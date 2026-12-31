@@ -2,10 +2,10 @@ import { createMediaDegradeRecovery } from '@moonshot-ai/core/llm/builtin/policy
 import { isMediaPart, type Message, type ToolMessage, type UserMessage } from '@moonshot-ai/core/llm/message';
 import type { PolicyRegistry } from '@moonshot-ai/core/llm/policy/registry';
 import type { LlmErrorMessage } from '@moonshot-ai/core/llm/response';
-import { IAgentMediaResolverService } from '#/agent/media/mediaResolver';
-import { buildMediaPathTag, matchMediaPathTags, type MediaPathTag } from '#/agent/media/mediaRef';
+import { IAgentMediaResolverService } from '#/features/media/mediaResolver';
+import { buildMediaPathTag, matchMediaPathTags, type MediaPathTag } from '#/features/media/mediaRef';
 import { READ_TOOL_NAME } from '#/agent/tools/os/read/read';
-import { READ_MEDIA_FILE_TOOL_NAME } from '#/agent/tools/read-media-file/read-media-file';
+import { READ_MEDIA_FILE_TOOL_NAME } from '#/features/media/tools/read-media-file/read-media-file';
 
 function mediaTagOf(message: ToolMessage): MediaPathTag | undefined {
   const text = message.content

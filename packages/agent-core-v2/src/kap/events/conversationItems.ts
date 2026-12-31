@@ -1,5 +1,5 @@
-import { IMAGE_COMPRESSION_CAPTION_OPENING } from '#/agent/media/image-compress';
-import { matchSingleMediaPathTag, parseDaemonFileUrl } from '#/agent/media/mediaRef';
+import { IMAGE_COMPRESSION_CAPTION_OPENING } from '#/features/media/image-compress';
+import { matchSingleMediaPathTag, parseDaemonFileUrl } from '#/features/media/mediaRef';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
 import {
   isMediaPart,

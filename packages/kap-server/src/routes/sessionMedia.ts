@@ -3,7 +3,7 @@ import { Readable } from 'node:stream';
 import {
   ISessionMediaStore,
   type SessionMediaFile,
-} from '@moonshot-ai/agent-core-v2/agent/media/sessionMediaStore';
+} from '@moonshot-ai/agent-core-v2/features/media/sessionMediaStore';
 import {
   FileErrors,
   IFileService,

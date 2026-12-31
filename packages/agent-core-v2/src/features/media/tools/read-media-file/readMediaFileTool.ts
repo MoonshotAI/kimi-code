@@ -1,7 +1,7 @@
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
 import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
 import type { ITelemetryService } from '#/app/telemetry/telemetry';
-import type { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
+import type { ISessionMediaStore } from '#/features/media/sessionMediaStore';
 import type { AgentToolContext, AgentToolFields, NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
 import {
   failedToolReturn,
@@ -14,7 +14,7 @@ import {
   isDaemonFileUrl,
   parseDaemonFileUrl,
   type MediaDeliveryBudget,
-} from '#/agent/media/mediaRef';
+} from '#/features/media/mediaRef';
 import { attachmentFileSource, environmentFileSource, withAttachmentLocation, type FileReadSource } from '#/agent/tools/fileReadSource';
 
 import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
@@ -25,12 +25,12 @@ import {
   MEDIA_SNIFF_BYTES,
   detectFileType,
   sniffImageDimensions,
-} from '#/agent/media/file-type';
+} from '#/features/media/file-type';
 import {
   MAX_IMAGE_DECODE_BYTES,
   cropImageForModel,
   type ImageCropRegion,
-} from '#/agent/media/image-compress';
+} from '#/features/media/image-compress';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { literalRulePattern, matchesGlobRuleSubject } from '#/tool/rule-match';
 import { resolveRuledPath } from '#/agent/tools/ruledPath';

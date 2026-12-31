@@ -18,8 +18,8 @@ import { createBashToolSchemaResolver } from './bashToolSchemaResolver';
 import { createManagedInstructionsResolver } from './managedInstructionsPolicy';
 import { createSubagentRestrictionResolver } from './subagentRestrictionPolicy';
 import { RequestMetadataTracker, createRequestMetadataResolver } from './requestMetadata';
-import { IAgentMediaResolverService } from '#/agent/media/mediaResolver';
-import { isMergedToolSet } from '#/agent/media/readMediaMode';
+import { IAgentMediaResolverService } from '#/features/media/mediaResolver';
+import { isMergedToolSet } from '#/features/media/readMediaMode';
 import { READ_TOOL_NAME } from '#/agent/tools/os/read/read';
 import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
 import { toolSelectKey } from '#/features/toolSelect/toolSelectOps';
@@ -61,10 +61,10 @@ import { turnStartingBlockedError,
 import type { HookImplementerRegistration, HookRegistration } from '@moonshot-ai/core/hook/registry';
 import { newMessageId } from '#/agent/contextMemory/messageId';
 import { type PromptOrigin } from '#/agent/contextMemory/types';
-import { gateImageFormatParts } from '#/agent/media/image-compress';
-import { daemonFileRefFromPart } from '#/agent/media/mediaRef';
-import { materializePromptDaemonRefs } from '#/agent/media/promptMediaIntake';
-import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
+import { gateImageFormatParts } from '#/features/media/image-compress';
+import { daemonFileRefFromPart } from '#/features/media/mediaRef';
+import { materializePromptDaemonRefs } from '#/features/media/promptMediaIntake';
+import { ISessionMediaStore } from '#/features/media/sessionMediaStore';
 import {
   IAgentProfileService,
   type ApplyProfileOptions,
