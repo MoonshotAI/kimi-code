@@ -1,5 +1,6 @@
 import { TestkitError } from '#/errors';
 import type { AcceptanceInput, Rejection } from '#/model/acceptance/shared';
+import type { KimiAnswerStyle } from '#/model/kimi-answers';
 import type { PromptPrefix } from '#/model/prompt-cache';
 import type { ErrorSpec, ProtocolName, ReplyStep, RequestView, ToolCallSpec } from '#/model/types';
 
@@ -15,6 +16,7 @@ export interface EncodeContext {
   readonly model: string;
   readonly usage: ResolvedUsage | null;
   readonly asServed?: boolean;
+  readonly kimi?: KimiAnswerStyle;
   callId(callIndex: number, call: ToolCallSpec): string;
 }
 

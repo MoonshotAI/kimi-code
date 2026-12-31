@@ -1,0 +1,5 @@
+---
+"@moonshot-ai/pi-tui": minor
+---
+
+Code can send events to the elements of `@moonshot-ai/pi-tui/dom`, as in a browser. `dispatchEvent()` sends a `TuiEvent`, or a `TuiCustomEvent` that carries a value in `detail`, and `addEventListener()` takes any event name. A class that extends `TuiEventTarget` has the same methods. Events have `bubbles`, `cancelable`, `eventPhase`, `isTrusted`, `timeStamp` and `composedPath()`, a listener runs with `this` set to the element it was added to, and `true` in place of the listener options stands for `{ capture: true }`. The type `TuiEvent` without type arguments now has any `TuiEventTarget` as its `target` and `currentTarget`, as `Event` does in a browser, where it used to have an element. Aborting a `signal` removes the listeners added with it before the `abort` listeners of the signal run, and an `abort` event that code dispatches to the signal does not remove them. A listener that throws no longer stops the other listeners or the code that sent the event: its error is thrown again from a microtask, as an uncaught exception.

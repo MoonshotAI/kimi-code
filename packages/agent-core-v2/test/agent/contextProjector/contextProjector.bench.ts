@@ -81,7 +81,7 @@ function isBlankText(part: ContentPart): boolean {
 }
 
 function canMergeUserMessage(message: ContextMessage): boolean {
-  return message.role === 'user' && message.origin?.kind === 'user';
+  return message.role === 'user' && message.attributes?.origin?.kind === 'user';
 }
 
 function mergeTwoUserMessages(a: ContextMessage, b: ContextMessage): ContextMessage {

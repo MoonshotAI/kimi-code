@@ -72,7 +72,7 @@ export class TodoListTool implements ITodoListTool {
     await this.todo.replace(next);
     const stored = this.todo.get();
     const progress = todoProgress(stored);
-    const stats = todoListWriteStatsBefore(this.context.history(), call.id);
+    const stats = todoListWriteStatsBefore(this.context.messages(), call.id);
     const properties: TodoListWrittenEvent = {
       turn_id: context.turnId,
       item_count: progress.total,

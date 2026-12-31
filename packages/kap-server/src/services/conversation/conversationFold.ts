@@ -1,17 +1,28 @@
 import { createHash } from 'node:crypto';
 
-import {
-  PROVIDER_FILTERED_ERROR_CODE,
-  type ContextMessage,
-} from '@moonshot-ai/agent-core-v2';
-import { isUserPromptSubmitHookPart } from '@moonshot-ai/agent-core-v2/agent/contextMemory/hookParts';
-import type { LoopRecordedEvent } from '@moonshot-ai/agent-core-v2/agent/contextMemory/loopEventFold';
-import { LoopErrors } from '@moonshot-ai/agent-core-v2/agent/loop/errors';
-import { turnModelStepSchema, type TurnModelStep, type TurnReplyModel } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
-import { isUndoAnchorOrigin, isValidUndoCount } from '@moonshot-ai/agent-core-v2/agent/undo/undoAnchor';
+import { retryErrorFields, toKimiErrorPayload, turnStartingBlockedError } from '@moonshot-ai/agent-core-v2';
+import type { CanonicalReplayFrame, StepObservedFrame } from '@moonshot-ai/agent-core-v2/wire/v1x';
 import { annotateBundledSkillParts, isSkillActivationPart, stripBundledSkillBlocks } from '@moonshot-ai/core/llm/origin';
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
-import type { WireRecord } from '@moonshot-ai/agent-core-v2/wire/record';
+import type { LoopEmitted, LoopLlmSettlement } from '@moonshot-ai/core/loop/index';
+
+import {
+  isCrashedReason,
+  isInterruptedOnResumeContent,
+  isUndoAnchorOrigin,
+  isUserCancelReason,
+  isUserInterruptedToolContent,
+  isUserPromptSubmitHookPart,
+  messageToFold,
+  parseModelSteps,
+  stepEndFromCanonical,
+  stepFinishReason,
+  toolResultParts,
+  type FoldCanonicalEvent,
+  type FoldMessage,
+  type TurnModelStep,
+  type TurnReplyModel,
+} from './canonicalFrames';
 
 import {
   conversationContinuationSchema,
@@ -21,7 +32,6 @@ import {
   type ConversationTurn,
   type ErrorInfo,
   type NotificationItem,
-  type RetryState,
   type ToolCallItem,
   type TurnEndReason,
   type UserMessageItem,
@@ -38,7 +48,6 @@ import {
   refreshToolCall,
   requestDebug,
   retryStateOf,
-  stepOutcome,
   stepSummary,
   toolCallItem,
   totalUsage,
@@ -84,7 +93,7 @@ type CompactionDetails = Pick<
   'trigger' | 'instruction' | 'summary' | 'tokens_before' | 'tokens_after' | 'compacted_count'
 >;
 
-interface PendingPrompt {
+export interface PendingPrompt {
   readonly turnNumber?: number;
   readonly promptId?: string;
   readonly originKind?: string;
@@ -99,11 +108,9 @@ interface UndoAnchor {
 
 export interface FeedbackTurnAttribution {
   readonly requestId?: string;
-  readonly replyModel?: TurnReplyModel & { readonly isKfc?: boolean };
+  readonly replyModel?: TurnReplyModel;
   readonly modelSteps?: readonly TurnModelStep[];
 }
-
-const modelStepsSchema = turnModelStepSchema.array();
 
 export interface ConversationState {
   readonly agentId: string;
@@ -130,6 +137,9 @@ export interface ConversationState {
   promptTurnNumbers: Map<string, number>;
   stepParts: Record<string, number>;
   stepNextBlock: Record<string, number>;
+  stepIds: Record<string, string>;
+  stepSettlements: Record<string, LoopLlmSettlement>;
+  stepObserved: Record<string, StepObservedFrame>;
   compaction?: CompactionDetails;
   modelContext: Record<string, ModelContextEntry[]>;
   pendingModelContext: ModelContextItem[];
@@ -159,6 +169,9 @@ export function createConversationState(agentId: string, fork?: ConversationFork
     promptTurnNumbers: new Map(),
     stepParts: {},
     stepNextBlock: {},
+    stepIds: {},
+    stepSettlements: {},
+    stepObserved: {},
     modelContext: {},
     pendingModelContext: [],
     modelContextSeq: 0,
@@ -170,68 +183,210 @@ const COMPLETED: TurnEnd = { outcome: 'completed' };
 const TASK_ORIGIN_KINDS: ReadonlySet<string> = new Set(['task', 'background_task', 'task_notification']);
 const TURN_OPENING_SYSTEM_TRIGGERS: ReadonlySet<string> = new Set(['goal_continuation', 'subagent']);
 
-export function applyConversationRecord(state: ConversationState, record: WireRecord): void {
-  if (applyModelContextSnapshot(state, record)) return;
-  const time = numberField(record.time) ?? state.clock;
+function stepKey(turnId: number, step: number): string {
+  return `${turnId}:${step}`;
+}
+
+export function reduceConversationFrame(
+  state: ConversationState,
+  frame: CanonicalReplayFrame,
+  persistedTurnError?: unknown,
+): void {
+  const event = frame.event as FoldCanonicalEvent;
+  if (applyModelContextFrame(state, event)) return;
+  const time = Number.isFinite(frame.time) ? frame.time : state.clock;
   state.clock = time;
   if (state.fork !== undefined) {
     addForkBoundary(state, state.fork, time);
     state.fork = undefined;
   }
   if (state.inheriting) {
-    if (record.type !== 'turn.prompt') return;
+    if (event.type !== 'turn.started' && event.type !== 'turn.resumed') return;
     state.inheriting = false;
   }
-  switch (record.type) {
-    case 'turn.prompt': {
-      if (typeof record['trigger'] === 'string') state.recordsTurnEnds = true;
+  switch (event.type) {
+    case 'turn.started':
+    case 'turn.resumed': {
       state.trailingRejectedPrompt = false;
-      const promptId = stringField(record['promptId']);
-      const turnNumber = numberField(record['turnId']);
+      state.pendingSteers = 0;
+      const promptId = event.promptIds[0];
+      const turnNumber = event.turnId;
       state.awaitingContinuationTurnNumber =
-        record['trigger'] === 'continue' && promptId === undefined ? (turnNumber ?? -1) : undefined;
-      if (promptId !== undefined) state.latestPromptId = promptId;
-      if (promptId !== undefined && turnNumber !== undefined) state.promptTurnNumbers.set(promptId, turnNumber);
-      state.pendingPrompt = {
-        turnNumber,
-        promptId,
-        originKind: stringField((record['origin'] as { kind?: unknown } | undefined)?.kind),
-      };
+        event.trigger === 'continue' && promptId === undefined ? turnNumber : undefined;
+      if (promptId !== undefined) {
+        state.latestPromptId = promptId;
+        state.promptTurnNumbers.set(promptId, turnNumber);
+      }
+      state.pendingPrompt = { turnNumber, promptId };
       return;
     }
-    case 'context.append_message':
-      applyMessage(state, record['message'] as ContextMessage | undefined, time);
+    case 'message.appended': {
+      if (event.message.role === 'assistant' && event.source === 'llm') {
+        const turn = turnForNumber(state, event.turnId, time);
+        const activeStep = state.steps[turn.turn_id]?.at(-1);
+        if (activeStep !== undefined && !activeStep.ended && (event.step === undefined || activeStep.index === event.step)) {
+          return;
+        }
+      }
+      if (event.message.role === 'tool' && event.source === 'tool' && event.message.attributes?.isError === true) {
+        if (isInterruptedOnResumeContent(event.message.content)) {
+          const found = findToolCall(state, event.message.toolCallId);
+          if (found !== undefined && found.item.status !== 'ended') {
+            endToolCall(found.item, event.message.content, 'interrupted', undefined, time);
+            refreshTool(state, found.item);
+          }
+          return;
+        }
+      }
+      applyMessage(state, messageToFold(event.message, event.promptId), time);
       return;
-    case 'context.append_loop_event':
-      applyLoopEvent(state, record['event'] as LoopRecordedEvent | undefined, time);
+    }
+    case 'step.started':
+      applyStepBegin(state, event.turnId, event.step, event.stepId, time);
       return;
-    case 'turn.steer':
-      applySteer(state, record);
+    case 'llm.part_sealed':
+      applyContentPart(state, event, time);
       return;
-    case 'turn.cancel':
-      markProvisionalEnd(state, record['turnId'], {
-        outcome: 'interrupted',
-        reason: record['reason'] === 'aborted' ? 'aborted' : 'user_cancelled',
-      });
+    case 'tool.started':
+      applyToolCall(state, event.turnId, event.step, event.toolCall.id, event.toolCall.name, event.args ?? safeToolArgs(event.toolCall.arguments), event.display, time);
       return;
-    case 'turn.step.interrupted':
-      applyStepInterrupted(state, record);
+    case 'tool.ended': {
+      if (event.detached) return;
+      const found = findToolCall(state, event.toolCallId);
+      if (found === undefined) return;
+      const result = toolResultParts(event.outcome);
+      if (event.outcome.type === 'aborted' || (result.isError && isUserInterruptedToolContent(result.content))) {
+        if (event.outcome.type === 'aborted') {
+          state.provisionalEnds[found.turn.turn_id] ??= {
+            outcome: 'interrupted',
+            reason: isUserCancelReason(event.outcome.reason) ? 'user_cancelled' : 'aborted',
+          };
+        }
+        if (found.item.status !== 'ended') {
+          endToolCall(found.item, result.content, 'interrupted', result.note, time);
+          refreshTool(state, found.item);
+        }
+        return;
+      }
+      finishToolCall(state, found, result.content, result.isError, result.note, time, false);
       return;
-    case 'turn.step.started': {
-      const turn = findTurnByNumber(state, numberField(record['turnId'])) ?? unnumberedOpenTurn(state);
+    }
+    case 'llm.ended':
+      state.stepSettlements[stepKey(event.turnId, event.step)] = event.outcome;
+      return;
+    case 'step.observed': {
+      state.stepObserved[stepKey(event.turnId, event.step)] = event;
+      if (!state.debug) return;
+      const stepId = state.stepIds[stepKey(event.turnId, event.step)];
+      const found = findStep(state, stepId);
+      if (found === undefined || !found.step.ended) return;
+      const key = stepKey(event.turnId, event.step);
+      const last = found.turn.items.findLast((item) => item.step_index === found.step.index);
+      if (last !== undefined) {
+        const finishReason = last.debug?.finish_reason
+          ?? found.turn.steps.find((summary) => summary.index === found.step.index)?.finish_reason
+          ?? 'end_turn';
+        last.debug = requestDebug({
+          ...stepEndFromCanonical({ type: 'done' }, state.stepSettlements[key], event),
+          finishReason,
+        });
+      }
+      return;
+    }
+    case 'step.ended':
+      applyStepEnd(state, event.turnId, event.step, event.outcome, time);
+      return;
+    case 'llm.requested': {
+      const turn = findTurnByNumber(state, event.turnId) ?? unnumberedOpenTurn(state);
+      if (turn?.retry !== undefined) turn.retry = turn.retry.next_attempt === event.attempt ? { ...turn.retry, delay_ms: 0 } : undefined;
+      return;
+    }
+    case 'llm.delta.part': {
+      const turn = findTurnByNumber(state, event.turnId) ?? unnumberedOpenTurn(state);
       if (turn !== undefined) turn.retry = undefined;
       return;
     }
-    case 'turn.step.retrying':
-      applyStepRetrying(state, record);
+    case 'llm.retry': {
+      if (event.reason === 'recovery') return;
+      const fields = retryErrorFields(event.error);
+      applyStepRetrying(state, {
+        turnId: event.turnId,
+        failedAttempt: event.failedAttempt,
+        nextAttempt: event.nextAttempt,
+        maxAttempts: event.maxAttempts,
+        delayMs: event.delayMs,
+        errorName: fields.errorName,
+        errorMessage: fields.errorMessage,
+        statusCode: fields.statusCode,
+      });
       return;
-    case 'turn.ended':
-      applyTurnEnded(state, record, time);
+    }
+    case 'session.turn_attribution_settled': {
+      const turn = findTurnByNumber(state, event.turnId) ?? openTurn(state);
+      if (turn === undefined) return;
+      const modelSteps = parseModelSteps(event.modelSteps);
+      const requestId = stringField(event.requestId);
+      const replyModel = feedbackReplyModel(event.replyModel);
+      state.feedbackAttribution.set(turn.turn_id, {
+        ...(requestId === undefined ? {} : { requestId }),
+        ...(replyModel === undefined ? {} : { replyModel }),
+        ...(modelSteps === undefined ? {} : { modelSteps }),
+      });
       return;
+    }
+    case 'turn.ended': {
+      const outcome = event.outcome;
+      const reason = outcome.type === 'done' ? 'completed'
+        : outcome.type === 'aborted' ? 'cancelled'
+        : outcome.type === 'blocked'
+          ? (outcome.at === 'turn.starting' && outcome.cause.reason !== 'blocked' ? 'failed' : 'blocked')
+          : 'failed';
+      const liveError = outcome.type === 'failed'
+        ? (outcome.error === undefined ? undefined : toKimiErrorPayload(outcome.error))
+        : outcome.type === 'blocked'
+          ? (outcome.at === 'turn.starting'
+              ? toKimiErrorPayload(turnStartingBlockedError(outcome.cause))
+              : { code: 'internal', message: outcome.cause.message ?? outcome.cause.reason })
+          : undefined;
+      const error = persistedTurnError ?? liveError;
+      const rawPromptIds = (event as { readonly promptIds?: unknown }).promptIds;
+      const target = findTurnByNumber(state, event.turnId) ?? unnumberedOpenTurn(state);
+      if (outcome.type === 'aborted' && !isUserCancelReason(outcome.reason) && !isCrashedReason(outcome.reason)) {
+        if (target?.status === 'running') {
+          state.provisionalEnds[target.turn_id] = { outcome: 'interrupted', reason: 'aborted' };
+        }
+      }
+      if (target !== undefined) {
+        const openStep = state.steps[target.turn_id]?.at(-1);
+        if (openStep !== undefined && !openStep.ended) {
+          const stepOutcome: Extract<LoopEmitted, { type: 'step.ended' }>['outcome'] = outcome.type === 'done'
+            ? { type: 'done' }
+            : outcome.type === 'failed'
+              ? { type: 'failed', error: outcome.error }
+              : outcome.type === 'blocked'
+                ? { type: 'failed', error: persistedTurnError }
+                : { type: 'aborted', reason: outcome.reason };
+          applyStepEnd(state, event.turnId, openStep.index, stepOutcome, time);
+        }
+      }
+      applyTurnEnded(state, {
+        turnId: event.turnId,
+        reason,
+        ...(error === undefined ? {} : { error }),
+        ...(event.durationMs === undefined ? {} : { durationMs: event.durationMs }),
+        ...(event.continuation === undefined ? {} : { continuation: event.continuation }),
+        ...(Array.isArray(rawPromptIds) ? { promptIds: rawPromptIds.filter((id): id is string => typeof id === 'string') } : {}),
+      }, time);
+      return;
+    }
+    case 'prompt.steered': {
+      applySteer(state, event);
+      return;
+    }
     case 'prompt.completed': {
-      const promptId = stringField(record['promptId']);
-      if (record['reason'] === 'blocked' || record['reason'] === 'failed') {
-        applyPromptRejected(state, promptId, record['reason'] === 'blocked', time);
+      const promptId = stringField(event.promptId);
+      if (event.reason === 'blocked' || event.reason === 'failed') {
+        applyPromptRejected(state, promptId, event.reason === 'blocked', time);
       } else {
         state.awaitingContinuationTurnNumber = undefined;
       }
@@ -240,101 +395,90 @@ export function applyConversationRecord(state: ConversationState, record: WireRe
     }
     case 'prompt.aborted': {
       state.awaitingContinuationTurnNumber = undefined;
-      const promptId = stringField(record['promptId']);
+      const promptId = stringField(event.promptId);
       if (promptId !== undefined) state.promptTurnNumbers.delete(promptId);
       return;
     }
     case 'interaction.request':
-      applyInteractionRequest(state, record, time);
+      applyInteractionRequest(state, event, time);
       return;
     case 'interaction.resolved':
-      applyInteractionResolved(state, record);
+      applyInteractionResolved(state, event);
       return;
     case 'subagent.spawned':
-      applySubagentSpawned(state, record);
+      applySubagentSpawned(state, event);
       return;
     case 'task.started':
-      applyTaskStarted(state, record);
+      applyTaskStarted(state, event);
       return;
-    case 'full_compaction.begin':
+    case 'compaction.started':
       state.compaction = {
-        trigger: record['source'] === 'manual' ? 'manual' : 'auto',
-        instruction: stringField(record['instruction']),
+        trigger: event.trigger === 'manual' ? 'manual' : 'auto',
+        instruction: event.instruction,
       };
       return;
-    case 'context.apply_compaction':
-      applyCompactionSummary(state, record, time);
-      return;
-    case 'full_compaction.complete':
+    case 'compaction.completed': {
+      if (event.result !== undefined) {
+        applyCompactionSummary(state, event.result as unknown as Record<string, unknown>, time);
+      }
       completeCompaction(state, time);
       return;
-    case 'full_compaction.cancel':
-      cancelCompaction(state, record, time);
+    }
+    case 'compaction.cancelled':
+      cancelCompaction(state, { error: event.error }, time);
       return;
-    case 'context.clear':
-      clearConversation(state);
-      return;
-    case 'context.undo': {
-      const count = record['count'];
-      if (typeof count === 'number' && isValidUndoCount(count)) undoConversationTurns(state, count);
+    case 'context.settled': {
+      if (event.reason === 'clear') clearConversation(state);
       return;
     }
+    case 'config.update':
+    case 'context.rejected':
+    case 'hook.failed':
+    case 'llm.delta.finish':
+    case 'llm.delta.message_id':
+    case 'llm.delta.request_id':
+    case 'llm.delta.response_header':
+    case 'llm.delta.timing':
+    case 'llm.delta.tool_call_end':
+    case 'llm.delta.usage':
+    case 'llm.notice':
+    case 'llm.started':
+    case 'llm.tools_snapshot':
+    case 'profile.bind':
+    case 'prompt.canceled':
+    case 'prompt.notified':
+    case 'prompt.reminded':
+    case 'prompt.submitted':
+    case 'system_prompt.settled':
+    case 'tool.async_ended':
+    case 'tool.delta':
+    case 'tools.settled':
+      return;
   }
 }
 
-function applyModelContextSnapshot(state: ConversationState, record: WireRecord): boolean {
-  switch (record.type) {
-    case 'profile.bind':
-    case 'config.update': {
-      const systemPrompt = record['systemPrompt'];
-      if (typeof systemPrompt === 'string' && systemPrompt !== state.modelContextSnapshot.system_prompt) {
-        state.modelContextSnapshot = { ...state.modelContextSnapshot, system_prompt: systemPrompt };
-      }
-      return true;
+function applyModelContextFrame(state: ConversationState, event: FoldCanonicalEvent): boolean {
+  if (event.type === 'system_prompt.settled' || event.type === 'profile.bind' || event.type === 'config.update') {
+    const systemPrompt = event.systemPrompt;
+    if (typeof systemPrompt === 'string' && systemPrompt !== state.modelContextSnapshot.system_prompt) {
+      state.modelContextSnapshot = { ...state.modelContextSnapshot, system_prompt: systemPrompt };
     }
-    case 'llm.tools_snapshot': {
-      const tools = modelContextToolsOf(record['tools']);
-      if (tools !== undefined) state.modelContextSnapshot = { ...state.modelContextSnapshot, tools };
-      return true;
-    }
-    default:
-      return false;
+    return true;
   }
+  if (event.type === 'tools.settled' || event.type === 'llm.tools_snapshot') {
+    const tools = modelContextToolsOf(event.tools);
+    if (tools !== undefined) state.modelContextSnapshot = { ...state.modelContextSnapshot, tools };
+    return true;
+  }
+  return false;
+}
+
+function safeToolArgs(raw: string | null): unknown {
+  return raw === null ? undefined : parseArguments(raw);
 }
 
 export interface RunningWork {
   readonly turnNumber?: number;
-}
-
-export function withConversationRetry(
-  state: ConversationState,
-  turnNumber: number,
-  retry: RetryState,
-): ConversationState {
-  const index = state.turns.findLastIndex(
-    (candidate) => candidate.turn_number === turnNumber && candidate.status === 'running',
-  );
-  if (index === -1) return state;
-  const turn = state.turns[index]!;
-  if (turn.retry !== undefined) return state;
-  const turns = [...state.turns];
-  turns[index] = { ...turn, retry };
-  return { ...state, turns };
-}
-
-export function clearConversationRetry(
-  state: ConversationState,
-  turnNumber: number,
-): ConversationState {
-  const index = state.turns.findLastIndex(
-    (candidate) => candidate.turn_number === turnNumber && candidate.status === 'running',
-  );
-  if (index === -1) return state;
-  const turn = state.turns[index]!;
-  if (turn.retry === undefined) return state;
-  const turns = [...state.turns];
-  turns[index] = { ...turn, retry: undefined };
-  return { ...state, turns };
 }
 
 export function settleOrphanTurns(state: ConversationState, running: RunningWork = {}): ConversationState {
@@ -396,6 +540,14 @@ export function undoConversationTurns(state: ConversationState, count: number): 
     delete state.modelContext[turnId];
     state.feedbackAttribution.delete(turnId);
   }
+  state.stepIds = {};
+  state.stepSettlements = {};
+  state.stepObserved = {};
+  for (const turn of state.turns) {
+    for (const step of state.steps[turn.turn_id] ?? []) {
+      if (turn.turn_number !== undefined) state.stepIds[stepKey(turn.turn_number, step.index)] = step.id;
+    }
+  }
   for (const toolCallId of Object.keys(state.tools)) {
     if (findToolCall(state, toolCallId) === undefined) delete state.tools[toolCallId];
   }
@@ -413,7 +565,7 @@ export function undoConversationTurns(state: ConversationState, count: number): 
   return state;
 }
 
-function applyMessage(state: ConversationState, message: ContextMessage | undefined, time: number): void {
+function applyMessage(state: ConversationState, message: FoldMessage | undefined, time: number): void {
   if (message === undefined) return;
   if (message.role === 'assistant') {
     applyLegacyAssistant(state, message, time);
@@ -456,7 +608,7 @@ function applyMessage(state: ConversationState, message: ContextMessage | undefi
   }
   const notification = kind !== undefined && TASK_ORIGIN_KINDS.has(kind);
   const open = openTurn(state);
-  if (notification && (state.pendingPrompt === undefined || steered)) {
+  if (notification && state.pendingPrompt === undefined) {
     const turn = open ?? addTurn(state, time);
     turn.items.push(...notificationItems(turn, message, time));
     if (open === undefined) endTurn(state, turn, COMPLETED, time);
@@ -498,7 +650,7 @@ function applyMessage(state: ConversationState, message: ContextMessage | undefi
   if (!owned) endTurn(state, turn, COMPLETED, time);
 }
 
-function recordUserMessageContext(state: ConversationState, turn: ConversationTurn, message: ContextMessage, time: number): void {
+function recordUserMessageContext(state: ConversationState, turn: ConversationTurn, message: FoldMessage, time: number): void {
   const origin = message.origin;
   if (origin?.kind === 'retry' || (origin?.kind === 'system_trigger' && origin.name !== 'subagent')) {
     const name = origin.kind === 'retry' ? 'retry' : origin.name;
@@ -544,7 +696,7 @@ function userMessage(
   id: string,
   placement: UserMessageItem['placement'],
   promptId: string | undefined,
-  message: ContextMessage,
+  message: FoldMessage,
   time: number,
 ): UserMessageItem {
   const origin = message.origin;
@@ -553,7 +705,7 @@ function userMessage(
   return userMessageItem(id, placement, promptId, origin, content, time);
 }
 
-function notificationItems(turn: ConversationTurn, message: ContextMessage, time: number): NotificationItem[] {
+function notificationItems(turn: ConversationTurn, message: FoldMessage, time: number): NotificationItem[] {
   const baseId = message.id ?? nextItemId(turn);
   const text = textOf(message.content, '\n');
   const parsed = parseTaskNotifications(text);
@@ -568,7 +720,7 @@ function notificationItems(turn: ConversationTurn, message: ContextMessage, time
 
 function applyLegacyAssistant(
   state: ConversationState,
-  message: Extract<ContextMessage, { role: 'assistant' }>,
+  message: FoldMessage & { readonly role: 'assistant'; readonly toolCalls?: readonly import('@moonshot-ai/core/llm/message').ToolCall[] },
   time: number,
 ): void {
   const open = openTurn(state);
@@ -590,87 +742,111 @@ function applyLegacyAssistant(
 
 function applyLegacyToolResult(
   state: ConversationState,
-  message: Extract<ContextMessage, { role: 'tool' }>,
+  message: FoldMessage & { readonly role: 'tool'; readonly toolCallId?: string },
   time: number,
 ): void {
+  if (message.toolCallId === undefined) return;
   const found = findToolCall(state, message.toolCallId);
   if (found !== undefined) finishToolCall(state, found, message.content, message.isError === true, message.note, time);
 }
 
-function applyLoopEvent(state: ConversationState, event: LoopRecordedEvent | undefined, time: number): void {
-  if (event === undefined) return;
-  switch (event.type) {
-    case 'step.begin': {
-      const turn = turnForNumber(state, numberField(event.turnId), time);
-      turn.retry = undefined;
-      const steps = (state.steps[turn.turn_id] ??= []);
-      const index = event.step ?? steps.length + 1;
-      const previous = steps.at(-1);
-      if (previous?.failed === true && previous.index === index) {
-        turn.items = turn.items.filter((item) => !item.item_id.startsWith(`${previous.id}:`));
-      }
-      steps.push({ id: event.uuid, index, startedAt: time, ended: false });
-      if (
-        state.stepNextBlock[event.uuid] === undefined &&
-        !turn.items.some((item) => item.item_id.startsWith(`${event.uuid}:`))
-      ) {
-        state.stepNextBlock[event.uuid] = 0;
-      }
-      return;
-    }
-    case 'step.end': {
-      delete state.stepParts[event.uuid];
-      delete state.stepNextBlock[event.uuid];
-      const found = findStep(state, event.uuid);
-      if (found === undefined) return;
-      const { turn, step } = found;
-      turn.retry = undefined;
-      step.ended = true;
-      step.failed = event.finishReason === 'error';
-      const summary = stepSummary(step.index, step.startedAt, time, step.interruptReason, event);
-      turn.steps = [...turn.steps.filter((existing) => existing.index !== step.index), summary].toSorted(
-        (a, b) => a.index - b.index,
-      );
-      turn.usage = totalUsage(turn.steps);
-      if (state.debug) {
-        const last = turn.items.findLast((item) => item.step_index === step.index);
-        if (last !== undefined) last.debug = requestDebug(event);
-      }
-      return;
-    }
-    case 'content.part': {
-      const turn = turnForNumber(state, numberField(event.turnId), time);
-      const position = state.stepParts[event.stepUuid] ?? 0;
-      state.stepParts[event.stepUuid] = position + 1;
-      const startedAt = event.startedAt ?? findStep(state, event.stepUuid)?.step.startedAt ?? time;
-      const block = event.block ?? position;
-      const item = contentItem(event.part, `${event.stepUuid}:${block}`, event.step, startedAt, event.durationMs);
-      if (item === undefined) return;
-      const nextBlock = state.stepNextBlock[event.stepUuid];
-      if (nextBlock !== undefined && block >= nextBlock) {
-        turn.items.push(item);
-        state.stepNextBlock[event.stepUuid] = block + 1;
-      } else {
-        upsertItem(turn, item);
-      }
-      return;
-    }
-    case 'tool.call': {
-      const turn = turnForNumber(state, numberField(event.turnId), time);
-      upsertToolCall(state, turn, toolCallItem(event.toolCallId, event.name, event.step, time, event.args, event.display));
-      return;
-    }
-    case 'tool.result': {
-      const found = findToolCall(state, event.toolCallId);
-      if (found !== undefined) {
-        finishToolCall(state, found, event.result.output, event.result.isError === true, event.result.note, time);
-      }
-      return;
-    }
+function applyStepBegin(state: ConversationState, turnId: number | undefined, stepIndex: number | undefined, stepId: string, time: number): void {
+  const turn = turnForNumber(state, turnId, time);
+  turn.retry = undefined;
+  const steps = (state.steps[turn.turn_id] ??= []);
+  const index = stepIndex ?? steps.length + 1;
+  if (turn.turn_number !== undefined) state.stepIds[stepKey(turn.turn_number, index)] = stepId;
+  const previous = steps.at(-1);
+  if (previous?.failed === true && previous.index === index) {
+    turn.items = turn.items.filter((item) => !item.item_id.startsWith(`${previous.id}:`));
+  }
+  steps.push({ id: stepId, index, startedAt: time, ended: false });
+  if (
+    state.stepNextBlock[stepId] === undefined &&
+    !turn.items.some((item) => item.item_id.startsWith(`${stepId}:`))
+  ) {
+    state.stepNextBlock[stepId] = 0;
   }
 }
 
-function applySteer(state: ConversationState, record: WireRecord): void {
+function applyStepEnd(
+  state: ConversationState,
+  turnId: number,
+  stepIndex: number,
+  outcome: Extract<LoopEmitted, { type: 'step.ended' }>['outcome'],
+  time: number,
+): void {
+  const key = stepKey(turnId, stepIndex);
+  const stepId = state.stepIds[key];
+  if (stepId === undefined) return;
+  delete state.stepParts[stepId];
+  delete state.stepNextBlock[stepId];
+  const found = findStep(state, stepId);
+  if (found === undefined) return;
+  const { turn, step } = found;
+  const finishReason = stepFinishReason(outcome);
+  const end = stepEndFromCanonical(outcome, state.stepSettlements[key], state.stepObserved[key]);
+  turn.retry = undefined;
+  step.ended = true;
+  step.failed = finishReason === 'error';
+  if (outcome.type === 'aborted' && typeof outcome.reason === 'string' && !isCrashedReason(outcome.reason)) {
+    step.interruptReason = outcome.reason === 'interrupted' || isUserCancelReason(outcome.reason) ? 'user_cancelled' : outcome.reason;
+  }
+  const summary = stepSummary(step.index, step.startedAt, time, step.interruptReason, end);
+  turn.steps = [...turn.steps.filter((existing) => existing.index !== step.index), summary].toSorted(
+    (a, b) => a.index - b.index,
+  );
+  turn.usage = totalUsage(turn.steps);
+  if (state.debug) {
+    const last = turn.items.findLast((item) => item.step_index === step.index);
+    if (last !== undefined) last.debug = requestDebug(end);
+  }
+}
+
+function applyContentPart(
+  state: ConversationState,
+  event: {
+    readonly turnId: number;
+    readonly step: number;
+    readonly stepId: string;
+    readonly block: number;
+    readonly part: ContentPart;
+    readonly startedAt?: number;
+    readonly durationMs?: number;
+  },
+  time: number,
+): void {
+  const turn = turnForNumber(state, event.turnId, time);
+  const position = state.stepParts[event.stepId] ?? 0;
+  state.stepParts[event.stepId] = position + 1;
+  const startedAt = event.startedAt ?? findStep(state, event.stepId)?.step.startedAt ?? time;
+  const block = event.block;
+  const item = contentItem(event.part, `${event.stepId}:${block}`, event.step, startedAt, event.durationMs);
+  if (item === undefined) return;
+  const nextBlock = state.stepNextBlock[event.stepId];
+  if (nextBlock !== undefined && block >= nextBlock) {
+    turn.items.push(item);
+    state.stepNextBlock[event.stepId] = block + 1;
+  } else {
+    upsertItem(turn, item);
+  }
+}
+
+function applyToolCall(
+  state: ConversationState,
+  turnId: number,
+  step: number,
+  toolCallId: string,
+  name: string,
+  args: unknown,
+  display: unknown,
+  time: number,
+): void {
+  const turn = turnForNumber(state, turnId, time);
+  upsertToolCall(state, turn, toolCallItem(toolCallId, name, step, time, args, display));
+}
+
+function applySteer(state: ConversationState, record: Record<string, unknown>): void {
   const messageId = stringField(record['messageId']);
   const promptIds = record['promptIds'];
   if (messageId !== undefined && Array.isArray(promptIds)) {
@@ -684,32 +860,7 @@ function applySteer(state: ConversationState, record: WireRecord): void {
   state.pendingSteers += 1;
 }
 
-function markProvisionalEnd(state: ConversationState, turnNumber: unknown, end: TurnEnd): void {
-  const turn = findTurnByNumber(state, numberField(turnNumber)) ?? unnumberedOpenTurn(state);
-  if (turn?.status === 'running') state.provisionalEnds[turn.turn_id] = end;
-}
-
-function applyStepInterrupted(state: ConversationState, record: WireRecord): void {
-  const reason = stringField(record['reason']);
-  const turn = findTurnByNumber(state, numberField(record['turnId'])) ?? unnumberedOpenTurn(state);
-  if (reason === undefined || turn === undefined) return;
-  const stepId = stringField(record['stepId']);
-  const index = numberField(record['step']);
-  const step = state.steps[turn.turn_id]?.findLast((candidate) =>
-    stepId === undefined ? candidate.index === index : candidate.id === stepId,
-  );
-  if (step !== undefined) {
-    step.interruptReason = reason;
-    const summary = step.ended ? turn.steps.find((candidate) => candidate.index === step.index) : undefined;
-    if (summary !== undefined) summary.outcome = stepOutcome(reason, summary.finish_reason);
-  }
-  if (turn.status !== 'running') return;
-  state.provisionalEnds[turn.turn_id] ??= reason === 'error'
-    ? { outcome: 'failed', reason: 'error' }
-    : { outcome: 'interrupted', reason: 'user_cancelled' };
-}
-
-function applyStepRetrying(state: ConversationState, record: WireRecord): void {
+function applyStepRetrying(state: ConversationState, record: Record<string, unknown>): void {
   const turn = findTurnByNumber(state, numberField(record['turnId'])) ?? unnumberedOpenTurn(state);
   const attempt = numberField(record['failedAttempt']);
   const nextAttempt = numberField(record['nextAttempt']);
@@ -728,7 +879,7 @@ function applyStepRetrying(state: ConversationState, record: WireRecord): void {
   });
 }
 
-function applyTurnEnded(state: ConversationState, record: WireRecord, time: number): void {
+function applyTurnEnded(state: ConversationState, record: Record<string, unknown>, time: number): void {
   state.recordsTurnEnds = true;
   if (record['reason'] !== 'failed' && record['reason'] !== 'blocked') {
     state.awaitingContinuationTurnNumber = undefined;
@@ -744,7 +895,7 @@ function applyTurnEnded(state: ConversationState, record: WireRecord, time: numb
   if (turn.turn_number === undefined && turnNumber !== undefined) turn.turn_number = turnNumber;
   const requestId = stringField(record['requestId']);
   const replyModel = feedbackReplyModel(record['replyModel']);
-  const modelSteps = record['modelSteps'] === undefined ? undefined : modelStepsSchema.safeParse(record['modelSteps']).data;
+  const modelSteps = parseModelSteps(record['modelSteps']);
   if (requestId !== undefined || replyModel !== undefined || modelSteps !== undefined) {
     state.feedbackAttribution.set(turn.turn_id, { requestId, replyModel, modelSteps });
   }
@@ -756,7 +907,7 @@ function applyTurnEnded(state: ConversationState, record: WireRecord, time: numb
   if (durationMs !== undefined) turn.duration_ms = durationMs;
 }
 
-function applyUnrecordedTurnEnded(state: ConversationState, record: WireRecord, turnNumber: number, time: number): void {
+function applyUnrecordedTurnEnded(state: ConversationState, record: Record<string, unknown>, turnNumber: number, time: number): void {
   const promptIds = Array.isArray(record['promptIds'])
     ? record['promptIds'].filter((id): id is string => typeof id === 'string' && id.length > 0)
     : [];
@@ -790,8 +941,8 @@ function turnEndOf(reason: unknown, error: ErrorInfo | undefined, provisional: T
 }
 
 function failureReasonOf(error: ErrorInfo | undefined): TurnEndReason {
-  if (error?.code === LoopErrors.codes.LOOP_MAX_STEPS_EXCEEDED) return 'max_steps';
-  if (error?.code === PROVIDER_FILTERED_ERROR_CODE) return 'filtered';
+  if (error?.code === 'loop.max_steps_exceeded') return 'max_steps';
+  if (error?.code === 'provider.filtered') return 'filtered';
   return 'error';
 }
 
@@ -826,7 +977,7 @@ function applyPromptRejected(
   state.trailingRejectedPrompt = true;
 }
 
-function applyInteractionRequest(state: ConversationState, record: WireRecord, time: number): void {
+function applyInteractionRequest(state: ConversationState, record: Record<string, unknown>, time: number): void {
   const toolCallId = stringField(record['toolCallId']);
   const id = stringField(record['id']);
   const kind = record['kind'];
@@ -850,7 +1001,7 @@ function openToolCallAwaitingApproval(state: ConversationState, toolCallId: stri
   upsertToolCall(state, turn, toolCallItem(toolCallId, toolName, stepIndex, time, undefined, display));
 }
 
-function applyInteractionResolved(state: ConversationState, record: WireRecord): void {
+function applyInteractionResolved(state: ConversationState, record: Record<string, unknown>): void {
   const id = stringField(record['id']);
   if (id === undefined) return;
   const toolCallId = state.interactions[id];
@@ -862,7 +1013,7 @@ function applyInteractionResolved(state: ConversationState, record: WireRecord):
   refreshRecordedTool(state, toolCallId);
 }
 
-function applySubagentSpawned(state: ConversationState, record: WireRecord): void {
+function applySubagentSpawned(state: ConversationState, record: Record<string, unknown>): void {
   const toolCallId = stringField(record['parentToolCallId']);
   const agentId = stringField(record['subagentId']);
   if (toolCallId === undefined || agentId === undefined) return;
@@ -872,7 +1023,7 @@ function applySubagentSpawned(state: ConversationState, record: WireRecord): voi
   found.item.agent_refs = [...(found.item.agent_refs ?? []).filter((existing) => existing.agent_id !== agentId), ref];
 }
 
-function applyTaskStarted(state: ConversationState, record: WireRecord): void {
+function applyTaskStarted(state: ConversationState, record: Record<string, unknown>): void {
   const info = record['info'] as
     | { readonly taskId?: unknown; readonly parentToolCallId?: unknown; readonly toolCallId?: unknown }
     | undefined;
@@ -883,7 +1034,7 @@ function applyTaskStarted(state: ConversationState, record: WireRecord): void {
   if (found !== undefined) found.item.task_id = taskId;
 }
 
-function applyCompactionSummary(state: ConversationState, record: WireRecord, time: number): void {
+function applyCompactionSummary(state: ConversationState, record: Record<string, unknown>, time: number): void {
   const details = {
     summary: compactionSummaryText(record['summary']) ?? stringField(record['contextSummary']),
     tokens_before: numberField(record['tokensBefore']),
@@ -911,7 +1062,7 @@ function completeCompaction(state: ConversationState, time: number): void {
   appendCompaction(state, compaction, time);
 }
 
-function cancelCompaction(state: ConversationState, record: WireRecord, time: number): void {
+function cancelCompaction(state: ConversationState, record: Record<string, unknown>, time: number): void {
   const compaction = state.compaction;
   state.compaction = undefined;
   const error = errorInfoOf(record['error'], undefined);
@@ -991,6 +1142,9 @@ function clearConversation(state: ConversationState): void {
   state.promptTurnNumbers.clear();
   state.stepParts = {};
   state.stepNextBlock = {};
+  state.stepIds = {};
+  state.stepSettlements = {};
+  state.stepObserved = {};
   state.compaction = undefined;
   state.modelContext = {};
   state.pendingModelContext = [];
@@ -1164,8 +1318,10 @@ function finishToolCall(
   isError: boolean,
   note: string | undefined,
   time: number,
+  useProvisionalCancel = true,
 ): void {
-  const cancelled = state.provisionalEnds[found.turn.turn_id]?.outcome === 'interrupted';
+  if (found.item.status === 'ended') return;
+  const cancelled = useProvisionalCancel && state.provisionalEnds[found.turn.turn_id]?.outcome === 'interrupted';
   endToolCall(found.item, output, !isError ? 'completed' : cancelled ? 'interrupted' : 'failed', note, time);
   refreshTool(state, found.item);
 }

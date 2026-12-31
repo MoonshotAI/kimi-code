@@ -137,6 +137,8 @@
                 [
                   ./build
                   ./patches
+                  # The CLI bundles skills/create-kimi-plugin/SKILL.md.
+                  ./skills
                   ./.npmrc
                   ./.nvmrc
                   ./package.json

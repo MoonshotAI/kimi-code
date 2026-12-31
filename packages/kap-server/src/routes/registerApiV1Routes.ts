@@ -87,6 +87,7 @@ export interface RegisterApiV1RoutesOptions {
   readonly feedbackProxy?: FeedbackProxyResolver;
   readonly pluginAssetToken?: string;
   readonly pluginMcpCaller?: PluginMcpDirectCaller;
+  readonly getProtectedLoopbackPorts?: () => ReadonlySet<number>;
 }
 
 export async function registerApiV1Routes(
@@ -219,6 +220,7 @@ export async function registerApiV1Routes(
           serverVersion: opts.serverVersion,
           assetToken: opts.pluginAssetToken,
           pluginMcpCaller: opts.pluginMcpCaller,
+          getProtectedLoopbackPorts: opts.getProtectedLoopbackPorts,
         },
       );
       if (opts.pluginAssetToken !== undefined) {

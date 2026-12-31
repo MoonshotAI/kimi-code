@@ -21,6 +21,7 @@ export interface RequestFacts {
   readonly view: RequestView;
   readonly metadata?: ClientMetadata;
   readonly tools: readonly string[];
+  readonly loadedTools: readonly string[];
   readonly firstUserText: string;
   readonly userTextsSinceReply: readonly string[];
   readonly remindersSinceReply: readonly string[];
@@ -45,6 +46,7 @@ export function factsOf(incoming: IncomingFacts): RequestFacts {
     authorization: incoming.headers['authorization'],
     metadata: parseMetadata(incoming.headers['x-msh-client-metadata']),
     tools: incoming.view.tools.map((tool) => tool.name),
+    loadedTools: (incoming.view.loadedTools ?? []).map((tool) => tool.name),
     firstUserText: firstUserText(messages),
     userTextsSinceReply: userTextsSinceReply(messages),
     remindersSinceReply: remindersSinceReply(messages),
@@ -106,6 +108,10 @@ export class RecordedRequest implements ModelRequest {
 
   get tools(): readonly string[] {
     return this.facts.tools;
+  }
+
+  get loadedTools(): readonly string[] {
+    return this.facts.loadedTools;
   }
 
   get firstUserText(): string {

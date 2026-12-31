@@ -1,6 +1,6 @@
 import { held, say, type ModelRequest } from '@moonshot-ai/testkit/model';
 
-import { expect, selfTest } from '../support/scenario';
+import { expect, mp4Video, selfTest } from '../support/scenario';
 
 const DOT = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==', 'base64');
 const FILES = { 'shots/dot.png': DOT, 'notes.txt': 'Release checklist: bump the version.\n' };
@@ -13,7 +13,6 @@ selfTest('addAttachment', {
   positive: {
     'adds an image to the message input without sending it, and the next message takes it along': {
       workspace: FILES,
-      provider: { capabilities: ['image_in'] },
       run: async ({ product, model }) => {
         model.script(say('A single dot.'));
         await product.addAttachment('shots/dot.png');
@@ -26,9 +25,21 @@ selfTest('addAttachment', {
         expect(images(request)).toHaveLength(1);
       },
     },
+    'adds a video and an image to the same message': {
+      workspace: { ...FILES, 'shots/clip.mp4': mp4Video(5) },
+      run: async ({ product, model }) => {
+        model.script(say('A clip and a dot.'));
+        await product.addAttachment('shots/clip.mp4');
+        await product.addAttachment('shots/dot.png');
+        await product.send('What is in these files?');
+        await product.waitIdle();
+        await product.expectReply('A clip and a dot.');
+        expect(model.uploads().map(({ filename }) => filename)).toEqual(['clip.mp4', 'dot.png']);
+      },
+    },
   },
   negative: {
-    'refuses a file that is not an image, and a path that is not inside the workspace': {
+    'refuses a file that is neither an image nor a video, and a path that is not inside the workspace': {
       workspace: FILES,
       run: async ({ product, model }) => {
         await expect(product.addAttachment('notes.txt')).rejects.toThrow('an image file');
@@ -42,7 +53,6 @@ selfTest('addAttachment', {
     },
     'fails for an image that is not in the workspace, and for one already in the message input': {
       workspace: FILES,
-      provider: { capabilities: ['image_in'] },
       run: async ({ product, model }) => {
         await expect(product.addAttachment('shots/missing.png')).rejects.toThrow('found no file "shots/missing.png"');
         await product.addAttachment('shots/dot.png');

@@ -1724,6 +1724,12 @@ export interface AppPluginContributedSessionCard {
   collapsed?: boolean;
 }
 
+export interface AppPluginContributedSelectionAction {
+  id: string;
+  title: string;
+  icon?: string;
+}
+
 export interface AppPluginContributedMarketplace {
   id: string;
   title: string;
@@ -1754,6 +1760,7 @@ export interface AppPluginUiManifest {
   pages?: AppPluginContributedPage[];
   panels?: AppPluginContributedPanel[];
   sessionCards?: AppPluginContributedSessionCard[];
+  selectionActions?: AppPluginContributedSelectionAction[];
   marketplaces?: AppPluginContributedMarketplace[];
   permissions?: AppPluginUiPermissions;
   settings?: AppPluginUiSetting[];

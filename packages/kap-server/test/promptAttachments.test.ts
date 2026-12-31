@@ -15,7 +15,6 @@ import { PRODUCT_DEFAULT_READ_MODEL } from './helpers/readModel';
 const test = base.extend<KapFixtures<RunningServer>>(kapFixtures({
   startServer,
   env: PRODUCT_DEFAULT_READ_MODEL,
-  provider: { capabilities: ['tool_use', 'image_in', 'video_in'] },
 }));
 
 const AVIF = Buffer.from('\0\0\0\u0018ftypavif\0\0\0\0avif\0\0\0\0', 'latin1');

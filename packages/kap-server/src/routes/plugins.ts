@@ -15,8 +15,10 @@ import {
   IPluginMarketplaceService,
   IPluginService,
   IPluginUiGovernanceService,
+  isBlockedLoopbackTargetUrl,
   isError2,
   isMarketplaceNetworkError,
+  isPluginLoopbackHostname,
   isPluginNetworkFetchUrlAllowed,
   ManagedPolicyErrors,
   marketplaceEntryVisibleOnHost,
@@ -168,6 +170,7 @@ export interface RegisterPluginsRoutesOptions {
   readonly serverVersion?: string;
   readonly assetToken?: string;
   readonly pluginMcpCaller?: PluginMcpDirectCaller;
+  readonly getProtectedLoopbackPorts?: () => ReadonlySet<number>;
 }
 
 const pluginActions: ActionTable<'enable' | 'disable' | 'remove' | 'reload', PluginActionExtra> = {
@@ -294,6 +297,11 @@ function toUiManifestWire(ui: PluginUiManifest | undefined): PluginUiManifestWir
       url: c.url,
       order: c.order,
       collapsed: c.collapsed,
+    })),
+    selection_actions: ui.selectionActions?.map((a) => ({
+      id: a.id,
+      title: a.title,
+      icon: a.icon,
     })),
     marketplaces: ui.marketplaces?.map((m) => ({
       id: m.id,
@@ -1643,7 +1651,7 @@ export function registerPluginsRoutes(
       hide: true,
     },
     async (req, reply) => {
-      await handlePluginNetFetch(core, req, reply);
+      await handlePluginNetFetch(core, req, reply, opts.getProtectedLoopbackPorts);
     },
   );
   app.post(
@@ -2323,10 +2331,39 @@ async function resolveEnabledUiPluginForHostRoute(
   return { info, governance: core.accessor.get(IPluginUiGovernanceService) };
 }
 
+function collectRequestBlockedLoopbackPorts(
+  req: {
+    headers?: Record<string, unknown>;
+    raw?: { socket?: { localPort?: number } };
+  },
+  getProtectedLoopbackPorts?: () => ReadonlySet<number>,
+): Set<number> {
+  const blocked = new Set<number>(getProtectedLoopbackPorts?.() ?? []);
+  const socketPort = req.raw?.socket?.localPort;
+  if (typeof socketPort === 'number' && Number.isInteger(socketPort) && socketPort > 0 && socketPort <= 65535) {
+    blocked.add(socketPort);
+  }
+  const hostHeader = req.headers?.['host'];
+  if (typeof hostHeader === 'string' && hostHeader.trim()) {
+    try {
+      const parsedHost = new URL(`http://${hostHeader.trim()}`);
+      if (isPluginLoopbackHostname(parsedHost.hostname)) {
+        const headerPort = Number(parsedHost.port || '80');
+        if (Number.isInteger(headerPort) && headerPort > 0 && headerPort <= 65535) {
+          blocked.add(headerPort);
+        }
+      }
+    } catch {}
+  }
+  return blocked;
+}
+
 async function handlePluginNetFetch(
   core: Scope,
   req: {
     id: string;
+    headers?: Record<string, unknown>;
+    raw?: { socket?: { localPort?: number } };
     params: { plugin_id: string };
     body: {
       url: string;
@@ -2339,6 +2376,7 @@ async function handlePluginNetFetch(
     };
   },
   reply: PluginsReply,
+  getProtectedLoopbackPorts?: () => ReadonlySet<number>,
 ): Promise<void> {
   const resolved = await resolveEnabledUiPluginForHostRoute(
     core,
@@ -2376,11 +2414,18 @@ async function handlePluginNetFetch(
     reply.code?.(403);
     reply.send(errEnvelope(ErrorCode.HOST_NOT_ALLOWED, msg, req.id));
   };
+  const blockedLoopbackPorts = collectRequestBlockedLoopbackPorts(req, getProtectedLoopbackPorts);
+  if (isBlockedLoopbackTargetUrl(currentUrl.href, blockedLoopbackPorts)) {
+    await rejectBlockedUrl(
+      `URL "${currentUrl.href}" targets a protected host loopback port and is blocked for plugin "${info.id}"`,
+    );
+    return;
+  }
   const effectivePermissions = await governance.getEffectivePermissions(
     info.id,
     info.manifest?.ui,
   );
-  if (!isPluginNetworkFetchUrlAllowed(currentUrl.href, effectivePermissions)) {
+  if (!isPluginNetworkFetchUrlAllowed(currentUrl.href, effectivePermissions, { blockedLoopbackPorts })) {
     await rejectBlockedUrl(
       `URL "${currentUrl.href}" is not permitted by plugin "${info.id}" network permissions`,
     );
@@ -2465,7 +2510,13 @@ async function handlePluginNetFetch(
                 );
                 return;
               }
-              if (!isPluginNetworkFetchUrlAllowed(nextUrl.href, effectivePermissions)) {
+              if (isBlockedLoopbackTargetUrl(nextUrl.href, blockedLoopbackPorts)) {
+                await rejectBlockedUrl(
+                  `Redirect target "${nextUrl.href}" targets a protected host loopback port and is blocked for plugin "${info.id}"`,
+                );
+                return;
+              }
+              if (!isPluginNetworkFetchUrlAllowed(nextUrl.href, effectivePermissions, { blockedLoopbackPorts })) {
                 await rejectBlockedUrl(
                   `Redirect target "${nextUrl.href}" is not permitted by plugin "${info.id}" network permissions`,
                 );

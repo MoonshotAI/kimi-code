@@ -114,8 +114,6 @@ class ActorTurn implements Turn {
   private readonly requester: FullLoopLlmRequester | undefined;
   private readonly profile: LoopProfile;
   private readonly startedAt: number;
-  private stopReason: string | undefined;
-  private requestId: string | undefined;
   private toolsSettled = false;
   private filtered = false;
   private terminal: TerminalTurnOutcome | undefined;
@@ -201,14 +199,26 @@ class ActorTurn implements Turn {
   }
 
   abort(reason?: unknown, options?: { readonly force?: boolean }): void {
-    if (this.doneSettled || ((this.closing || this.finished) && options?.force !== true)) return;
+    if (this.doneSettled) return;
+    if (this.closing || this.finished) {
+      if (options?.force === true) {
+        this.forceCloseRequested = true;
+        this.bypassCloseWait?.();
+        return;
+      }
+      this.actor.act((ctrl) => {
+        if (this.doneSettled || this.state.outcome?.type === 'aborted') return;
+        this.setOutcome(ctrl, { type: 'aborted', reason });
+        this.scope.abort(reason);
+      });
+      return;
+    }
     this.actor.act((ctrl) => {
       if (this.doneSettled) return;
       if (options?.force === true) {
         this.forceCloseRequested = true;
         this.bypassCloseWait?.();
       }
-      if (this.closing || this.finished) return;
       if (!this.started) {
         this.started = true;
         this.abortFrom = 'created';
@@ -350,10 +360,7 @@ class ActorTurn implements Turn {
       source: message.kind,
       ...(promptId === undefined ? {} : { promptId }),
     };
-    if (message.blocked !== undefined) {
-      this.runtime.emit({ ...appended, blocked: message.blocked });
-      return;
-    }
+    if (message.blocked !== undefined) return;
     this.runtime.emit({ ...appended, message: message.message });
   }
 
@@ -431,10 +438,6 @@ class ActorTurn implements Turn {
     };
     this.setPhase(proc, 'stepStarting', number);
     this.currentStep = step;
-    this.requestId = undefined;
-    this.runtime.transition(() => {
-      this.emit({ type: 'step.started', turnId: this.id, step: number, stepId: step.id });
-    });
     if (!this.accepts(step) || this.finishSteeredStep(proc, step)) return;
 
     const stepAppended: Message[] = [];
@@ -447,7 +450,9 @@ class ActorTurn implements Turn {
         hookFailureReports('step.starting', starting.failures),
         true,
       );
-      if (starting.blocked !== undefined) {
+      if (starting.blocked === undefined) {
+        this.ensureStepStarted(step);
+      } else {
         step.outcome = { type: 'blocked', at: 'step.starting', cause: starting.blocked };
         this.terminal ??= terminalFromHookFailures(starting.failures, step.scope.signal);
         this.setOutcome(proc, step.outcome);
@@ -654,10 +659,17 @@ class ActorTurn implements Turn {
     return true;
   }
 
+  private ensureStepStarted(step: TurnStep): void {
+    if (step.started === true) return;
+    step.started = true;
+    this.emit({ type: 'step.started', turnId: this.id, step: step.number, stepId: step.id });
+  }
+
   private finishSteeredStep(proc: TurnProcess, step: TurnStep): boolean {
     if (!step.steerRequested || this.state.outcome?.type === 'aborted') return false;
     step.outcome = { type: 'done', cause: STEERED };
     this.runtime.transition(() => {
+      this.ensureStepStarted(step);
       this.emit(this.endedStep(step));
     });
     this.currentStep = undefined;
@@ -706,7 +718,6 @@ class ActorTurn implements Turn {
     this.runtime.transition(() => {
       step.llm = outcome;
       step.settlement = llmSettlementOf(outcome);
-      this.requestId = outcome.requestId;
       const toolCalls = outcome.type === 'done' ? outcome.message.toolCalls : [];
       step.batch.calls.push(...toolCalls.map((toolCall, index) => ({ key: `${this.id}:${this.step}:${index}`, toolCall })));
       this.emit({ type: 'llm.ended', ...this.point, outcome: step.settlement });
@@ -803,12 +814,8 @@ class ActorTurn implements Turn {
     if (this.currentStep !== step) return;
     const outcome = step.outcome ?? { type: 'aborted' as const };
     step.outcome = outcome;
-    if (outcome.type === 'done') {
-      const cause = outcome.cause;
-      if (cause?.reason === 'stop_turn') this.stopReason = cause.message;
-      else if (cause?.by === 'toolDedupe') this.stopReason = cause.message ?? cause.reason;
-    }
     this.runtime.transition(() => {
+      this.ensureStepStarted(step);
       this.emit(this.endedStep(step));
     });
     this.currentStep = undefined;
@@ -1010,8 +1017,9 @@ class ActorTurn implements Turn {
     } catch (error) {
       outcome = { type: 'failed', error };
     }
-    const stopReason = this.state.promptOnly ? 'prompt_only' : this.stopReason;
-    const requestId = this.state.promptOnly || outcome.type === 'aborted' ? undefined : this.requestId;
+    const settledOutcome = this.state.outcome?.type === 'aborted' && outcome.type !== 'aborted'
+      ? this.state.outcome
+      : outcome;
     this.runtime.transition(() => {
       this.closingInput = undefined;
       this.doneSettled = true;
@@ -1019,16 +1027,10 @@ class ActorTurn implements Turn {
       this.emit({
         type: 'turn.ended',
         turnId: this.id,
-        outcome,
-        promptIds: this.state.initialPending.flatMap((item) =>
-          item.kind !== 'remind' && item.message.attributes?.promptId !== undefined
-            ? [item.message.attributes.promptId]
-            : []),
+        outcome: settledOutcome,
         durationMs: this.state.promptOnly ? 0 : Date.now() - this.startedAt,
-        ...(stopReason === undefined ? {} : { stopReason }),
-        requestId,
       });
-      this.resolveDone(outcome);
+      this.resolveDone(settledOutcome);
       proc.defer(() => {
         void this.actor.close();
       });

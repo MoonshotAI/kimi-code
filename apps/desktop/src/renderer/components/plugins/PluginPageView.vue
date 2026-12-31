@@ -11,7 +11,6 @@ import {
   useUiPlugins,
   type UiPluginPageEntry,
 } from '../../client/plugins';
-import { resolvePluginIcon, useFailedIconUrls } from '../../composables/usePluginIcons';
 
 const emit = defineEmits<{
   close: [];
@@ -30,7 +29,6 @@ const {
 
 const hostSlotEl = ref<HTMLElement | null>(null);
 const pluginQuickMenuRef = ref<InstanceType<typeof PluginQuickActionsMenu> | null>(null);
-const { hasValidIconUrl, markIconUrlFailed } = useFailedIconUrls();
 const activePage = computed<UiPluginPageEntry | null>(
   () => pages.value.find((entry) => entry.key === activePluginPageKey.value) ?? null,
 );
@@ -147,7 +145,7 @@ function onToggleMoreMenu(event: MouseEvent): void {
   });
 }
 
-function onTitleContextMenu(event: MouseEvent): void {
+function onHeaderContextMenu(event: MouseEvent): void {
   const page = activePage.value;
   if (!page) return;
   void pluginQuickMenuRef.value?.openContextMenu(event, {
@@ -161,19 +159,7 @@ defineExpose({ hostSlotEl, activePage });
 
 <template>
   <main class="plugin-page-view" role="main" :aria-label="activePage?.title ?? ''">
-    <header class="ppv-head">
-      <div class="ppv-title-wrap" @contextmenu.prevent.stop="onTitleContextMenu">
-        <img
-          v-if="activePage && hasValidIconUrl(activePage.key, activePage.iconUrl)"
-          class="ppv-custom-icon"
-          :src="activePage.iconUrl"
-          alt=""
-          data-testid="plugin-page-custom-icon"
-          @error="markIconUrlFailed(activePage.key, activePage.iconUrl)"
-        >
-        <Icon v-else :name="resolvePluginIcon(activePage?.icon, activePage?.iconName)" size="md" />
-        <h2 class="ppv-title">{{ activePage?.title }}</h2>
-      </div>
+    <header class="ppv-head" @contextmenu.prevent.stop="onHeaderContextMenu">
       <div class="ppv-actions">
         <RefreshIconButton
           v-if="canReloadPlugin && !activePage?.needsPermissionApproval"
@@ -195,14 +181,6 @@ defineExpose({ hostSlotEl, activePage });
           @click.stop="onToggleMoreMenu"
         >
           <Icon name="dots-horizontal" size="sm" />
-        </IconButton>
-        <IconButton
-          size="sm"
-          :label="t('common.close')"
-          :tooltip="t('common.close')"
-          @click="emit('close')"
-        >
-          <Icon name="close" size="sm" />
         </IconButton>
       </div>
     </header>
@@ -280,41 +258,19 @@ defineExpose({ hostSlotEl, activePage });
   flex: none;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: var(--space-3);
   padding: 0 var(--space-4);
-  border-bottom: var(--p-hairline) solid var(--color-line);
   -webkit-app-region: drag;
 }
 .ppv-head :deep(button) {
   -webkit-app-region: no-drag;
-}
-.ppv-title-wrap {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-}
-.ppv-custom-icon {
-  width: 16px;
-  height: 16px;
-  object-fit: contain;
-  border-radius: 3px;
-  flex: none;
 }
 .ppv-actions {
   display: flex;
   align-items: center;
   gap: var(--space-1-5);
   flex: none;
-}
-.ppv-title {
-  margin: 0;
-  font-size: var(--text-base);
-  font-weight: var(--weight-medium);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .ppv-body {
   position: relative;

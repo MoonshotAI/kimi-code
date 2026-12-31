@@ -9,6 +9,7 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { setLocale } from '../../../src/renderer/locale';
 import {
+  APP_MODEL,
   click,
   conversation,
   eventually,
@@ -403,7 +404,7 @@ describe('a returning user with one project', () => {
     await sendMessage('Run the build');
     await eventually(() => access(started));
     await eventually(() => {
-      conversation().getByRole('status', { name: label.commandRunning });
+      conversation().getAllByRole('status', { name: label.commandRunning });
       conversation().getByRole('button', { name: label.interrupt });
     });
     await typeMessage('Use the release profile');
@@ -730,7 +731,7 @@ describe('a returning user with one project', () => {
       await openFromSidebar('An older question');
       await answered('An older answer');
       const pick = async (from: string, to: string): Promise<HTMLElement> => {
-        await press(() => conversation().getByRole('button', { name: from }));
+        await press(() => conversation().getByRole('button', { name: starts(from) }));
         await press(() => screen.getByRole('menuitem', { name: starts(label.switchProvider) }));
         await press(() => screen.getByRole('menuitemradio', { name: label.kimiSubscription }));
         await press(() => screen.getByRole('menuitemradio', { name: to }));
@@ -741,11 +742,11 @@ describe('a returning user with one project', () => {
         eventually(() =>
           expect(screen.queryByRole('dialog', { name: label.modelSwitchDialog })).toBeNull(),
         );
-      const first = await pick('testkit-model', 'Kimi second');
+      const first = await pick(APP_MODEL, 'Kimi second');
       await press(() => within(first).getByRole('button', { name: label.cancel }));
       await gone();
-      await eventually(() => conversation().getByRole('button', { name: 'testkit-model' }));
-      const second = await pick('testkit-model', 'Kimi second');
+      await eventually(() => conversation().getByRole('button', { name: starts(APP_MODEL) }));
+      const second = await pick(APP_MODEL, 'Kimi second');
       await press(() => within(second).getByRole('button', { name: starts(label.continueAsIs) }));
       await gone();
       await eventually(() => conversation().getByRole('button', { name: 'Kimi second' }));

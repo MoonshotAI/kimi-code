@@ -1,5 +1,4 @@
-import type { ToolInputDisplay } from '@moonshot-ai/agent-core-v2/tool/toolInputDisplay';
-import type { ContentPart } from '@moonshot-ai/agent-core-v2';
+import type { ContentPart, ToolInputDisplay } from './v1-dto';
 import type { ApprovalReviewDetail } from '@moonshot-ai/agent-core-v2/features/interaction/approval';
 import type { QuestionRequest as CoreQuestionRequest } from '@moonshot-ai/agent-core-v2/features/interaction/question';
 

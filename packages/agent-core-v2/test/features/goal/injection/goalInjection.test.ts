@@ -1,3 +1,4 @@
+import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { call, reply, say, type ReplyStep } from '@moonshot-ai/testkit/model';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -91,16 +92,19 @@ describe('GoalInjection content', () => {
     expect(lastGoalReminder(localContext)).toContain('<untrusted_objective>');
     expect(
       localContext
-        .history()
+        .messages()
         .filter(
-          (message) => message.origin?.kind === 'injection' && message.origin.variant === 'goal',
+          (message) => {
+            const origin = message.attributes?.origin;
+            return origin?.kind === 'injection' && (origin as Extract<PromptOrigin, { kind: 'injection' }>).variant === 'goal';
+          },
         ),
     ).toHaveLength(1);
 
     await local.dispose();
-    const count = localContext.history().length;
+    const count = localContext.messages().length;
     await runWillBeginStepHooks(localLoop, true);
-    expect(localContext.history()).toHaveLength(count);
+    expect(localContext.messages()).toHaveLength(count);
   });
 
   it('wraps the objective for a paused goal', async () => {
@@ -301,7 +305,7 @@ describe('GoalInjection content', () => {
     expect(lastGoalReminder(context)).toContain('The full audit is in the earlier goal reminder.');
     compactContext(context, {
       summary: 'Earlier goal work.',
-      compactedCount: context.history().length,
+      compactedCount: context.messages().length,
       tokensBefore: 100,
     }, { dispatcher: ctx.dispatcher });
 
@@ -328,8 +332,9 @@ async function flushedGoalReminderRecords(
 }
 
 function lastGoalReminder(context: IAgentLoopService): string | undefined {
-  const message = context.history().findLast((item) => {
-    return item.origin?.kind === 'injection' && item.origin.variant === 'goal';
+  const message = context.messages().findLast((item) => {
+    const origin = item.attributes?.origin;
+    return origin?.kind === 'injection' && (origin as Extract<PromptOrigin, { kind: 'injection' }>).variant === 'goal';
   });
   if (message === undefined) return undefined;
   return message.content.map((part) => (part.type === 'text' ? part.text : '')).join('');

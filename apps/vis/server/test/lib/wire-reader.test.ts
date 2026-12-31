@@ -92,6 +92,8 @@ describe('wire-reader', () => {
     const result = await readAgentWire(path);
     expect(result.metadata.protocolVersion).toBe('0.9');
     expect(result.records.length).toBeGreaterThan(0);
+    expect(result.degraded).toBe(true);
+    expect(result.frames).toEqual([]);
     expect(result.warnings.some((w) => /unrecognised protocol_version.*0\.9/i.test(w))).toBe(
       true,
     );

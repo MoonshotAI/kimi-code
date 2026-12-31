@@ -1,11 +1,10 @@
 import type { IDisposable } from '#/_base/di/lifecycle';
-import type { ContextMessage } from '#/agent/contextMemory/types';
 import type { ContentPart, Message, ToolDescription as Tool } from '@moonshot-ai/core/llm/message';
 
 export interface ContextInjectionContext<D = unknown> {
   readonly injectedPositions: readonly number[];
   readonly lastInjectedAt: number | null;
-  readonly lastInjection?: ContextMessage;
+  readonly lastInjection?: Message;
   readonly lastDisclosure?: D;
   readonly isNewTurn: boolean;
   readonly signal?: AbortSignal;
