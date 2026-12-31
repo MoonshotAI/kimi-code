@@ -240,6 +240,7 @@ export const TuiConfigFileSchema = z.object({
   wheel_scroll_lines: z.unknown().optional(),
   render_latex: z.boolean().optional(),
   disable_paste_burst: z.boolean().optional(),
+  disable_history_recall: z.boolean().optional(),
   cache_expiry_hint: z.boolean().optional(),
   disable_feedback_survey: z.boolean().optional(),
   auto_session_title: z.boolean().optional(),
@@ -282,6 +283,7 @@ export const TuiConfigSchema = z.object({
   wheelScrollLines: WheelScrollLinesSchema.optional(),
   renderLatex: z.boolean().optional(),
   disablePasteBurst: z.boolean(),
+  disableHistoryRecall: z.boolean().optional(),
   cacheExpiryHint: z.boolean().optional(),
   disableFeedbackSurvey: z.boolean().optional(),
   autoSessionTitle: z.boolean().optional(),
@@ -484,6 +486,7 @@ export function normalizeTuiConfig(
     wheelScrollLines,
     renderLatex: config.render_latex ?? DEFAULT_TUI_CONFIG.renderLatex,
     disablePasteBurst: config.disable_paste_burst ?? DEFAULT_TUI_CONFIG.disablePasteBurst,
+    disableHistoryRecall: config.disable_history_recall,
     cacheExpiryHint: config.cache_expiry_hint ?? DEFAULT_TUI_CONFIG.cacheExpiryHint,
     disableFeedbackSurvey: config.disable_feedback_survey,
     autoSessionTitle: config.auto_session_title ?? DEFAULT_TUI_CONFIG.autoSessionTitle,
@@ -591,6 +594,7 @@ copy_on_select = ${String(config.copyOnSelect !== false)} # fullscreen only: fal
 ${wheelScrollLinesLine}
 render_latex = ${String(config.renderLatex !== false)} # false keeps LaTeX math in assistant messages as raw source
 disable_paste_burst = ${String(config.disablePasteBurst)} # true disables non-bracketed paste-burst fallback
+disable_history_recall = ${String(config.disableHistoryRecall ?? false)} # true disables prompt and shell history recall
 cache_expiry_hint = ${String(config.cacheExpiryHint !== false)} # false disables the "cache expired" dialog on resume / idle submit
 ${config.disableFeedbackSurvey === undefined ? '' : `disable_feedback_survey = ${String(config.disableFeedbackSurvey)}\n`}auto_session_title = ${String(config.autoSessionTitle !== false)} # false stops the TUI from auto-generating a session title after the first turn
 ${config.followUpBehavior === undefined ? `# ${followUpLine}` : followUpLine}

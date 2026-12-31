@@ -138,6 +138,7 @@ export function currentTuiConfig(host: Pick<SlashCommandHost, 'state'>): TuiConf
     tuiMode: host.state.appState.tuiMode,
     editorCommand: host.state.appState.editorCommand,
     disablePasteBurst: host.state.appState.disablePasteBurst ?? DEFAULT_TUI_CONFIG.disablePasteBurst,
+    disableHistoryRecall: host.state.appState.disableHistoryRecall,
     copyOnSelect:
       host.state.appState.copyOnSelect ?? DEFAULT_TUI_CONFIG.copyOnSelect,
     wheelScrollLines: host.state.appState.wheelScrollLines,

@@ -71,6 +71,7 @@ export interface AppState {
   version: string;
   editorCommand: string | null;
   disablePasteBurst?: boolean;
+  disableHistoryRecall?: boolean;
   copyOnSelect?: boolean;
   wheelScrollLines?: WheelScrollLines;
   renderLatex?: boolean;

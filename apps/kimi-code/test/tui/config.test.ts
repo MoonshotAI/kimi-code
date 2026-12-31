@@ -100,6 +100,10 @@ auto_install = false
     });
   });
 
+  it('parses disable_history_recall', () => {
+    expect(parseTuiConfig('disable_history_recall = true').disableHistoryRecall).toBe(true);
+  });
+
   it('parses disable_paste_burst', () => {
     const config = parseTuiConfig(`
 theme = "dark"
@@ -297,6 +301,7 @@ command = "   "
       {
         theme: 'light',
         disablePasteBurst: false,
+        disableHistoryRecall: true,
         cacheExpiryHint: true,
         editorCommand: 'vim',
         notifications: { enabled: false, condition: 'always' },
@@ -313,6 +318,7 @@ command = "   "
       renderLatex: true,
       disablePasteBurst: false,
       cacheExpiryHint: true,
+      disableHistoryRecall: true,
       autoSessionTitle: true,
       editorCommand: 'vim',
       notifications: { enabled: false, condition: 'always' },

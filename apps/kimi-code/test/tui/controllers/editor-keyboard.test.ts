@@ -2,6 +2,7 @@ import { Text, TuiAltScreen, TuiMainScreen, type TUI } from '@moonshot-ai/pi-tui
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { FollowUpBehavior, SubmitKey } from '#/tui/config';
+import { CustomEditor } from '#/tui/components/editor/custom-editor';
 import { CTRL_C_HINT, DOUBLE_ESC_WINDOW_MS } from '#/tui/constant/kimi-tui';
 import {
   EditorKeyboardController,
@@ -81,7 +82,7 @@ function createHarness(
       },
     },
     session,
-    btwPanelController: { cancelRunning: btwCancelRunning, closeOrCancel: btwCloseOrCancel },
+    btwPanelController: { scroll: vi.fn(() => false), cancelRunning: btwCancelRunning, closeOrCancel: btwCloseOrCancel },
     surveyController: survey,
     promptPredictionController: prediction,
     openUndoSelector,
@@ -327,6 +328,17 @@ describe('EditorKeyboardController skill variant selection', () => {
 });
 
 describe('EditorKeyboardController shell history recall', () => {
+  it('keeps an empty prompt when Up arrives with history recall disabled', () => {
+    const { host } = createHarness();
+    const editor = new CustomEditor(host.state.ui);
+    Object.assign(host.state, { editor });
+    Object.assign(host.state.appState, { disableHistoryRecall: true });
+    new EditorKeyboardController(host, new ImageAttachmentStore()).install();
+    editor.addToHistory('previous prompt');
+    editor.handleInput('\u001B[A');
+    expect(editor.getText()).toBe('');
+  });
+
   type Recall = (entry: string, direction: 1 | -1) => string | undefined;
   type Mock = ReturnType<typeof vi.fn>;
 
@@ -525,7 +537,7 @@ describe('EditorKeyboardController Shift-Tab plan toggle', () => {
       track,
       showError,
       showStatus,
-      btwPanelController: { cancelRunning: vi.fn(), closeOrCancel: vi.fn() },
+      btwPanelController: { scroll: vi.fn(() => false), cancelRunning: vi.fn(), closeOrCancel: vi.fn() },
     } as unknown as EditorKeyboardHost;
 
     new EditorKeyboardController(host, undefined as unknown as ImageAttachmentStore).install();

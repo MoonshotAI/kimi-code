@@ -75,6 +75,7 @@ export async function applyReloadedTuiConfig(
     editorCommand: config.editorCommand,
     tuiMode: config.tuiMode,
     disablePasteBurst: config.disablePasteBurst,
+    disableHistoryRecall: config.disableHistoryRecall,
     copyOnSelect: config.copyOnSelect,
     wheelScrollLines: config.wheelScrollLines,
     renderLatex: config.renderLatex,
