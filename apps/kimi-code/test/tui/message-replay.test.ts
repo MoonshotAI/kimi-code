@@ -15,6 +15,7 @@ import type {
 } from '@moonshot-ai/kimi-code-sdk';
 import { DOM_ELEMENT, themeColor, type Element } from '@moonshot-ai/pi-tui/dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { SESSION_EFFORT, SESSION_MODEL } from '../helpers/kimi-models';
 import { baseAgentState } from '../helpers/resume-agent';
 
 import { KimiTUI, type KimiTUIStartupInput, type TUIState } from '#/tui/kimi-tui';
@@ -177,11 +178,11 @@ function makeSession(
     summary: { title: null },
     getStatus: vi.fn(async () => ({
       model: 'k2',
-      thinkingEffort: 'off',
+      thinkingEffort: SESSION_EFFORT,
       permission: 'manual',
       planMode: false,
       contextTokens: 0,
-      maxContextTokens: 100,
+      maxContextTokens: SESSION_MODEL.maxContextSize,
       contextUsage: 0,
     })),
     getGoal: vi.fn(async () => ({ goal: null })),
@@ -208,7 +209,7 @@ function makeHarness(initialSession: Session) {
   return {
     getConfig: vi.fn(async () => ({
       models: {
-        k2: { model: 'moonshot-v1', maxContextSize: 100 },
+        k2: SESSION_MODEL,
       },
     })),
     setConfig: vi.fn(async () => ({ providers: {} })),

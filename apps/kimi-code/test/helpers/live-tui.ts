@@ -7,6 +7,7 @@ import type { SessionEventHandler } from '#/tui/controllers/session-event-handle
 import type { StreamingUIController } from '#/tui/controllers/streaming-ui';
 import { KimiTUI, type KimiTUIStartupInput, type TUIState } from '#/tui/kimi-tui';
 
+import { SESSION_EFFORT, SESSION_MODEL } from './kimi-models';
 import { baseAgentState } from './resume-agent';
 
 interface TuiInternals {
@@ -93,11 +94,11 @@ function fakeSession(id: string, overrides: Record<string, unknown>): FakeSessio
     predictNextPrompt: vi.fn(async () => null),
     getStatus: async () => ({
       model: 'k2',
-      thinkingEffort: 'off',
+      thinkingEffort: SESSION_EFFORT,
       permission: 'manual',
       planMode: false,
       contextTokens: 0,
-      maxContextTokens: 100,
+      maxContextTokens: SESSION_MODEL.maxContextSize,
       contextUsage: 0,
     }),
     getGoal: async () => ({ goal: null }),
@@ -123,7 +124,7 @@ function fakeSession(id: string, overrides: Record<string, unknown>): FakeSessio
 
 function fakeHarness(createSession: () => FakeSession) {
   return {
-    getConfig: async () => ({ models: { k2: { model: 'moonshot-v1', maxContextSize: 100 } }, promptPrediction: { enabled: false } }),
+    getConfig: async () => ({ models: { k2: SESSION_MODEL }, promptPrediction: { enabled: false } }),
     resolveSessionEnvironment: async () => ({ environmentId: 'local', cwd: undefined }),
     resolveWorkLocation: async (cwd: string) => ({ cwd, projectRoot: cwd, isGitRepo: true }),
     getWorkspaceAdditionalDirs: async () => [],
