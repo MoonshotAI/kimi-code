@@ -266,10 +266,7 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       mode: 'agent',
     });
     try {
-      const claimed = opts.restore === true
-        ? this.sessionLocks.held(this.ctx.sessionId)
-        : this.sessionLocks.tryHold(this.ctx.sessionId);
-      if (claimed) {
+      if (this.sessionLocks.tryHold(this.ctx.sessionId)) {
         lease = this.sessionLocks.lease(this.ctx.sessionId);
       }
       const blobView = new AgentBlobServiceImpl(this.blobStore, scopeContext);

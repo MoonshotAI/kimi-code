@@ -26,7 +26,6 @@ import {
 } from '#/features/task/agent/detachedTasks';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IEventService } from '#/app/event/event';
-import { ISessionIndex } from '#/app/sessionIndex/sessionIndex';
 import { ISessionAdmission } from '#/app/sessionAdmission/sessionAdmission';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
@@ -564,7 +563,6 @@ export const sessionTakeoverService = Object.assign(
     const sessionManager = fiber.get(ISessionManager);
     const appendLogStore = fiber.get(IAppendLogStore);
     const eventService = fiber.get(IEventService);
-    const sessionIndex = fiber.get(ISessionIndex);
     const log = fiber.get(ILogService);
 
     const disposables = new DisposableStore();
@@ -577,7 +575,7 @@ export const sessionTakeoverService = Object.assign(
     const handledRequests = new Map<string, number>();
     const inFlightHolderSessions = new Set<string>();
     const ownRequests = new Map<string, OwnPendingRequest>();
-    const accessEventSeq = new Map<string, number>();
+    const workspaceBySession = new Map<string, string>();
     const takeoverInFlight = new Map<string, number>();
     const handedOffSessions = new Set<string>();
     let timer: ReturnType<typeof setInterval> | undefined;
@@ -586,18 +584,16 @@ export const sessionTakeoverService = Object.assign(
     disposables.add(locks.onDidHold((event) => watchSession(event.sessionId)));
     disposables.add(
       locks.onDidChange((event) => {
-        const seq = (accessEventSeq.get(event.sessionId) ?? 0) + 1;
-        accessEventSeq.set(event.sessionId, seq);
-        void resolveWorkspaceId(event.sessionId).then((workspaceId) => {
-          if (accessEventSeq.get(event.sessionId) !== seq || takeoverInFlight.has(event.sessionId)) return;
-          const current = sessionAccess(event.sessionId);
-          if (current.writable !== event.writable) return;
-          const reason = !current.writable ? 'acquired' : locks.held(event.sessionId) ? 'acquired' : 'released';
-          publishAccessChanged(eventService, event.sessionId, workspaceId, {
-            writable: current.writable,
-            reason,
-            ...(current.holder === undefined ? {} : { holder: current.holder }),
-          });
+        if (takeoverInFlight.has(event.sessionId)) return;
+        if (sessionManager.get(event.sessionId) === undefined && !workspaceBySession.has(event.sessionId)) return;
+        const workspaceId = rememberWorkspace(event.sessionId);
+        const current = sessionAccess(event.sessionId);
+        if (current.writable !== event.writable) return;
+        const reason = !current.writable ? 'acquired' : locks.held(event.sessionId) ? 'acquired' : 'released';
+        publishAccessChanged(eventService, event.sessionId, workspaceId, {
+          writable: current.writable,
+          reason,
+          ...(current.holder === undefined ? {} : { holder: current.holder }),
         });
       }),
     );
@@ -623,14 +619,12 @@ export const sessionTakeoverService = Object.assign(
       return { session, entries, handles: entries.map((entry) => entry.handle) };
     }
 
-    async function resolveWorkspaceId(sessionId: string): Promise<string> {
+    function rememberWorkspace(sessionId: string): string {
       const live = sessionManager.get(sessionId);
-      if (live !== undefined) return sessionWorkspaceId(live);
-      try {
-        return (await sessionIndex.get(sessionId))?.projectId ?? '';
-      } catch {
-        return '';
-      }
+      if (live === undefined) return workspaceBySession.get(sessionId) ?? '';
+      const workspaceId = sessionWorkspaceId(live);
+      workspaceBySession.set(sessionId, workspaceId);
+      return workspaceId;
     }
 
     function isLocalSessionStale(sessionId: string): boolean {
@@ -729,7 +723,6 @@ export const sessionTakeoverService = Object.assign(
         if (result.status !== 'accepted' && result.status !== 'already_writable') return result;
 
         const handle = await materializeWritableSession(sessionId);
-        accessEventSeq.set(sessionId, (accessEventSeq.get(sessionId) ?? 0) + 1);
         publishAccessChanged(eventService, sessionId, sessionWorkspaceId(handle), {
           writable: true,
           reason: 'acquired',
@@ -1133,8 +1126,7 @@ export const sessionTakeoverService = Object.assign(
       };
       try {
         if (!locks.held(sessionId)) return;
-        const initialContext = liveContext(sessionId);
-        const workspaceId = sessionWorkspaceId(initialContext.session);
+        const workspaceId = rememberWorkspace(sessionId);
 
         const admissionHandle = admission.suspend([sessionId], 'session-takeover', { blockLockLease: true });
         disposeAdmission = () => admissionHandle.dispose();
@@ -1263,7 +1255,6 @@ export const sessionTakeoverService = Object.assign(
       ISessionManager,
       IAppendLogStore,
       IEventService,
-      ISessionIndex,
       ILogService,
     ],
   },

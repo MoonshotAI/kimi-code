@@ -14,7 +14,6 @@ export async function getOrRestoreAgent(
   if (meta === undefined) return undefined;
   await lifecycle.create({
     agentId,
-    restore: true,
     forkedFrom: meta.forkedFrom,
     labels: meta.labels,
   });

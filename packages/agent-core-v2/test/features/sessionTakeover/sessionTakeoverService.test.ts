@@ -16,7 +16,6 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IEventService } from '#/app/event/event';
 import { ISessionAdmission } from '#/app/sessionAdmission/sessionAdmission';
-import { ISessionIndex } from '#/app/sessionIndex/sessionIndex';
 import { SessionAdmissionService } from '#/app/sessionAdmission/sessionAdmissionService';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
@@ -262,9 +261,6 @@ describe('SessionTakeoverService', () => {
           },
         }),
     } as unknown as ISessionManager;
-    const sessionIndex = {
-      get: async (id: string) => ({ id, projectId: 'ws-1', createdAt: 0, updatedAt: 0, archived: false }),
-    } as unknown as ISessionIndex;
     const container = new InstantiationService(new ServiceCollection());
     container.provide(IBootstrapService, bootstrap);
     container.provide(ISessionLockService, locks);
@@ -272,7 +268,6 @@ describe('SessionTakeoverService', () => {
     container.provide(ISessionManager, sessionManager);
     container.provide(IAppendLogStore, appendLogStore);
     container.provide(IEventService, eventService);
-    container.provide(ISessionIndex, sessionIndex);
     container.provide(ILogService, logStub());
     container.provide(
       ISessionTakeoverService,
@@ -620,7 +615,8 @@ describe('SessionTakeoverService', () => {
   it('publishes acquired and released when another instance normally holds and frees the lock', async () => {
     const home = tempHome();
     const a = createInstance(home, 'kimi_code_desktop', new Map());
-    const b = createInstance(home, 'kimi_code_cli', new Map());
+    const sessionsB = new Map<string, ISessionScopeHandle>([[SID, makeLiveWithLockRef(SID, { wireReadOnly: true }, home)]]);
+    const b = createInstance(home, 'kimi_code_cli', sessionsB);
 
     a.locks.hold(SID);
     await vi.waitFor(() => expect(b.published).toHaveLength(1));

@@ -78,7 +78,10 @@ export class SessionRunGateService extends Disposable implements ISessionRunGate
 
   tryAcquire(): SessionLockLease | undefined {
     if (this.admission.isLockLeaseSuspended(this.ctx.sessionId)) return undefined;
-    if (!this.sessionLocks.held(this.ctx.sessionId)) return undefined;
+    if (!this.sessionLocks.held(this.ctx.sessionId)) {
+      if (this.liveWires().some((wire) => wire.readOnly)) return undefined;
+      if (!this.sessionLocks.tryHold(this.ctx.sessionId)) return undefined;
+    }
     this.checkWritable();
     return this.trackLease(this.sessionLocks.lease(this.ctx.sessionId));
   }

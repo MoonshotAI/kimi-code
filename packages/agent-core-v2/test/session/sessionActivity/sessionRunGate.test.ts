@@ -290,14 +290,18 @@ describe('SessionRunGateService', () => {
     serviceB.release(SID);
   });
 
-  it('never claims an unheld lock from tryAcquire, even after the other client releases', async () => {
+  it('does not claim an occupied lock from tryAcquire, and leases a writable session once free', async () => {
     await readAll();
     serviceB.hold(SID);
     const runGate = gate();
     expect(runGate.tryAcquire()).toBeUndefined();
     expect(serviceA.held(SID)).toBe(false);
     serviceB.release(SID);
-    expect(runGate.tryAcquire()).toBeUndefined();
+    const freeLease = runGate.tryAcquire();
+    expect(freeLease).toBeDefined();
+    expect(serviceA.held(SID)).toBe(true);
+    freeLease?.release();
+    serviceA.release(SID);
     expect(serviceA.held(SID)).toBe(false);
 
     expect(() => runGate.begin()).not.toThrow();
@@ -381,7 +385,9 @@ describe('SessionRunGateService', () => {
 
     suspension.dispose();
     expect(admission.isLockLeaseSuspended(SID)).toBe(false);
-    expect(runGate.tryAcquire()).toBeUndefined();
+    const resumed = runGate.tryAcquire();
+    expect(resumed).toBeDefined();
+    resumed?.release();
     const lease = runGate.acquire();
     expect(lease).toBeDefined();
     lease.release();

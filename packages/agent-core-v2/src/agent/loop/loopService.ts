@@ -177,6 +177,8 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   private taskReconciliation: Promise<void> | undefined;
   readonly loop: Loop;
   private startupGate: LoopGate | undefined;
+  private writeGate: LoopGate | undefined;
+  private completionsRestored = false;
   private released = false;
   private readonly beforeStartTasks = new Map<string, () => Promise<void> | void>();
   private beforeStartClosed = false;
@@ -353,6 +355,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     loop.policy.addResolver(createBashToolSchemaResolver());
     loop.policy.addResolver(createSubagentRestrictionResolver());
     this.startupGate = loop.acquireGate();
+    this.writeGate = loop.acquireGate();
     loop.subscribe((event) => {
       if (event.type !== 'turn.ended' || !this.turns.commitsTurnEnded(event)) {
         this.publishCoreEvent(event);
@@ -636,14 +639,32 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
 
   private beginWrite(): void {
     this.runGate.begin();
-    this.releaseStartup();
+    if (!this.completionsRestored) {
+      this.completionsRestored = true;
+      const gate = this.loop.acquireGate();
+      void this.restorePendingTaskCompletions()
+        .then((completions) => {
+          if (completions.length > 0) this.loop.remind(...completions);
+        })
+        .catch((error: unknown) => {
+          this.logger.error('deferred task completion restore failed', { error });
+        })
+        .finally(() => {
+          gate?.dispose();
+          if (!this.released || this.disposing || this.writeGate !== undefined || this.startupGate !== undefined) return;
+          if (this.loop.state.status === 'interrupted') this.loop.resume();
+          else if (this.loop.state.inbox.normal.length > 0 || this.loop.state.inbox.notify.length > 0) this.loop.start();
+        });
+    }
+    this.writeGate?.dispose();
+    this.writeGate = undefined;
   }
 
   private releaseStartup(): void {
     if (this.startupGate === undefined) return;
     this.startupGate.dispose();
     this.startupGate = undefined;
-    if (!this.released || this.disposing) return;
+    if (!this.released || this.disposing || this.writeGate !== undefined) return;
     if (this.loop.state.status === 'interrupted') this.loop.resume();
     else if (this.loop.state.inbox.normal.length > 0 || this.loop.state.inbox.notify.length > 0) this.loop.start();
   }
@@ -710,6 +731,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     this.beforeStartTasks.clear();
     let completions: readonly UserMessage[] = [];
     if (lease !== undefined) {
+      this.completionsRestored = true;
       tasks.push(async () => {
         completions = await this.restorePendingTaskCompletions();
       });
@@ -738,7 +760,11 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
         tools: [...tools],
       });
       for (const completion of completions) loop.recordNotification(completion);
-      if (lease !== undefined) this.releaseStartup();
+      if (lease !== undefined) {
+        this.writeGate?.dispose();
+        this.writeGate = undefined;
+      }
+      this.releaseStartup();
       if (initialTools !== undefined) this.journal.settleTools(tools);
       await this.taskReconciliation;
     } finally {
@@ -757,6 +783,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
 
   private async reconcileTasks(seededMessages?: readonly Message[]): Promise<void> {
     const loop = this.loop;
+    this.completionsRestored = true;
     let completions: readonly UserMessage[] = [];
     for (let attempt = 0; ; attempt += 1) {
       try {
@@ -850,6 +877,8 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     const baselineTools = loop.state.profile.tools ?? [];
     await this.taskReconciliation;
     const lease = this.runGate.acquire();
+    this.writeGate?.dispose();
+    this.writeGate = undefined;
     this.releaseStartup();
     try {
       await loop.reset(async () => {

@@ -1179,6 +1179,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     const fallbackCwd = persisted?.cwd ?? summary.cwd ?? this.projectContext.meta.root;
     const workDir = this.sessionWorkDir(fallbackCwd, environment);
 
+    const heldAtEntry = this.sessionLocks.held(sessionId);
     const handle = await this.materializeSession({
       sessionId,
       workDir,
@@ -1196,9 +1197,16 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       );
       const agents = handle.accessor.get(IAgentLifecycleService);
       if (agents.get(MAIN_AGENT_ID) === undefined) {
-        await agents.create({ agentId: MAIN_AGENT_ID, restore: true });
+        await agents.create({ agentId: MAIN_AGENT_ID });
       }
       await this.announceCreated({ sessionId, handle, source });
+      if (!heldAtEntry && !changesOpenSession(opts) && this.sessionLocks.held(sessionId)) {
+        const main = agents.handleOf(MAIN_AGENT_ID);
+        if (main !== undefined) await main.accessor.get(IEventDispatcher).flush();
+        if (this.sessions.get(sessionId) === handle && !handle.accessor.get(ISessionActivityView).state().busy) {
+          this.sessionLocks.release(sessionId);
+        }
+      }
     } catch (error) {
       this.sessions.delete(sessionId);
       void handle.dispose();
