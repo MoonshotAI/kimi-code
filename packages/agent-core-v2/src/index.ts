@@ -786,6 +786,35 @@ export * from '#/kap/errors/engineErrors';
 export * from '#/kap/operations/prompts';
 export * from '#/kap/operations/sessions';
 export * from '#/kap/operations/sessionActions';
+export * from '#/kap/operations/fileHistory';
+export * from '#/kap/operations/sessionContext';
 export * from '#/kap/operations/sessionList';
+export { selectContextItems } from '#/kap/sessions/contextItems';
+export * from '#/kap/operations/workspaces';
+export * from '#/kap/operations/worktrees';
+export * from '#/kap/worktrees/checkoutSkillPaths';
+export * from '#/kap/worktrees/heldPrompts';
+export * from '#/kap/worktrees/sessionWorktreeFacts';
+export { isDirty, listLocalBranches, resolveRemoteRef } from '#/kap/worktrees/gitRefs';
+export {
+  sessionWorktreeWire,
+  storedSessionWorktree,
+  writeStoredWorktree,
+  type StoredSessionWorktree,
+} from '#/kap/worktrees/sessionWorktreeState';
+export { WORKTREE_SIZE_CONCURRENCY } from '#/kap/worktrees/worktreeInventory';
+export {
+  WorktreeCreation,
+  abbreviateHome,
+  displayCommand,
+  plannedRecreationSteps,
+  recreateWorktree,
+  type SetupProgress,
+  type WorktreeCreationOptions,
+} from '#/kap/worktrees/worktreeSetup';
+export * from '#/kap/worktrees/sessionWorktreeService';
+export * from '#/kap/worktrees/worktreeError';
+export * from '#/kap/worktrees/worktreeHold';
+export type { WorktreeLogger } from '#/kap/worktrees/worktreeLogger';
 export * from '#/kap/events/conversationSubscription';
 export * from '#/kap/harness';

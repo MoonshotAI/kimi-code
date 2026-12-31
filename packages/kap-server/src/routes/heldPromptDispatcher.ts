@@ -1,9 +1,8 @@
-import type { Scope } from '@moonshot-ai/agent-core-v2';
+import type { HeldPromptDispatcher, Scope } from '@moonshot-ai/agent-core-v2';
 import { runPromptSubmission } from '@moonshot-ai/agent-core-v2/kap/prompts/promptSubmission';
 
 import { promptSubmissionSchema } from '../protocol/rest-prompt';
 import { activateSkillRequestSchema } from '../protocol/rest-skill';
-import type { HeldPromptDispatcher } from '../services/worktrees/heldPrompts';
 import { kapOperationContext } from './operationContext';
 import { runSkillActivation } from './skills';
 

@@ -1,8 +1,9 @@
 import type { Readable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { HostProcessService, type IHostProcess } from '@moonshot-ai/agent-core-v2';
-import { resolveProgramPath } from '@moonshot-ai/agent-core-v2/environment/programPath';
+import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
+import type { IHostProcess } from '#/os/interface/hostProcess';
+import { resolveProgramPath } from '#/environment/programPath';
 
 export const COMMAND_OUTPUT_TAIL_CHARS = 16_384;
 const COMMAND_STDOUT_MAX_CHARS = 16 * 1024 * 1024;

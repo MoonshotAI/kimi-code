@@ -1,9 +1,11 @@
-import type { Scope } from '@moonshot-ai/agent-core-v2';
+import type { Scope } from '#/_base/di/scope';
+import { Error2 } from '#/errors';
 
-import { ErrorCode } from '../../protocol/error-codes';
-import type { WorktreeHeldPrompt } from '../../protocol/worktree';
-import { mapError } from '../../transport/errors';
-import type { ServerLogger } from '../pinoLoggerService';
+import { kapErrorFromEngineError } from '../errors/engineErrors';
+import { isKapError } from '../errors/kapError';
+import { ErrorCode } from '../protocol/error-codes';
+import type { WorktreeHeldPrompt } from '../protocol/worktree';
+import type { WorktreeLogger } from './worktreeLogger';
 import {
   withoutHeldPrompt,
   worktreeHoldsPrompts,
@@ -18,6 +20,19 @@ export type HeldPromptDispatcher = (
   held: WorktreeHeldPrompt,
   request: HeldPromptRequest,
 ) => Promise<void>;
+
+export type HeldPromptFailure = NonNullable<WorktreeHeldPrompt['failure']>;
+
+/** Turns whatever a released prompt failed with into the code and message stored on the session. */
+export type HeldPromptFailureDescriber = (error: unknown) => HeldPromptFailure;
+
+export function describeHeldPromptFailure(error: unknown): HeldPromptFailure {
+  if (isKapError(error)) return { code: error.code, msg: error.message };
+  if (error instanceof Error2) {
+    return { code: kapErrorFromEngineError(error)?.code ?? ErrorCode.INTERNAL_ERROR, msg: error.message };
+  }
+  return { code: ErrorCode.INTERNAL_ERROR, msg: error instanceof Error ? error.message : String(error) };
+}
 
 export async function holdPromptForWorktree(
   core: Scope,
@@ -101,7 +116,8 @@ export class HeldPromptRelease {
   constructor(
     private readonly core: Scope,
     private readonly dispatch: HeldPromptDispatcher | undefined,
-    private readonly logger: Pick<ServerLogger, 'warn'> | undefined,
+    private readonly logger: WorktreeLogger | undefined,
+    private readonly describeFailure: HeldPromptFailureDescriber = describeHeldPromptFailure,
   ) {}
 
   release(sessionId: string): Promise<void> {
@@ -152,8 +168,7 @@ export class HeldPromptRelease {
       if (request === undefined) throw new Error('the held prompt has no stored request');
       await dispatch(sessionId, held, request);
     } catch (error) {
-      const envelope = mapError(error, '');
-      failure = { code: envelope.code, msg: envelope.msg };
+      failure = this.describeFailure(error);
     }
     try {
       await this.settleSent(sessionId, promptId, failure);

@@ -28,7 +28,6 @@ import {
 } from '../protocol/rest-session';
 import type { HostSources } from '../services/hosts/hostFanout';
 import type { SessionWorktreeService } from '../services/worktrees/sessionWorktreeService';
-import { sessionWorktreeFacts } from './operationContext';
 import { listAllSessionsAcrossHosts, listSessionsAcrossHosts, type SessionsListOutcome } from './sessionsAcrossHosts';
 
 export { mapSessionActivity } from '@moonshot-ai/agent-core-v2';
@@ -43,7 +42,8 @@ export function registerSessionListAndBatchRoutes(
   worktrees: Pick<SessionWorktreeService, 'refreshFacts'>,
   hosts?: HostSources,
 ): void {
-  const context: KapOperationContext = { core, sessionWorktrees: sessionWorktreeFacts(worktrees) };
+  const context: KapOperationContext = { core };
+  const listContext = { core, worktrees };
   const listRoute = defineRoute(
     {
       method: 'GET',
@@ -66,7 +66,7 @@ export function registerSessionListAndBatchRoutes(
       const view = visibilityClientKind(hostClientKind);
       const local = async (next: Omit<ListSessionsQuery, 'hosts'>): Promise<SessionsListOutcome> => {
         try {
-          return { ok: true, data: await listSessions(context, next, { clientKind: view }) };
+          return { ok: true, data: await listSessions(listContext, next, { clientKind: view }) };
         } catch (error) {
           if (isKapError(error)) return { ok: false, code: error.code, message: error.message };
           throw error;

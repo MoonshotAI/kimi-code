@@ -1,10 +1,13 @@
-import { IFileService, ISessionIndex, type ClientKind, type Scope } from '@moonshot-ai/agent-core-v2';
+import type { Scope } from '#/_base/di/scope';
+import type { ClientKind } from '#/app/clientKind/clientKind';
+import { IFileService } from '#/app/file/fileService';
+import { ISessionIndex } from '#/app/sessionIndex/sessionIndex';
 
-import { assertPromptFileRefs, assertPromptPathRefs } from '../lib/promptMedia';
+import { assertPromptFileRefs, assertPromptPathRefs } from '../prompts/promptMedia';
 import type { PromptItem, PromptSubmission } from '../protocol/rest-prompt';
 import type { ActivateSkillRequest, ActivateSkillResult } from '../protocol/rest-skill';
-import { holdPromptForWorktree } from '../services/worktrees/heldPrompts';
-import { storedSessionWorktree, worktreeHoldsPrompts } from '../services/worktrees/sessionWorktreeState';
+import { holdPromptForWorktree } from './heldPrompts';
+import { storedSessionWorktree, worktreeHoldsPrompts } from './sessionWorktreeState';
 
 async function mayHold(core: Scope, sessionId: string): Promise<boolean> {
   const summary = await core.accessor.get(ISessionIndex).get(sessionId);

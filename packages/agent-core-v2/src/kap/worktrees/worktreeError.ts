@@ -1,7 +1,7 @@
-import { ErrorCode } from '../../protocol/error-codes';
-import { ProtocolError } from '../../transport/errors';
+import { KapError } from '../errors/kapError';
+import { ErrorCode } from '../protocol/error-codes';
 
-export class WorktreeError extends ProtocolError {
+export class WorktreeError extends KapError {
   override readonly name = 'WorktreeError';
 }
 

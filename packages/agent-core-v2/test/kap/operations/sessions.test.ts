@@ -15,10 +15,10 @@ import {
   setSessionArchived,
   shutdownApp,
   type KapOperationContext,
-  type KapSessionWorktreeHooks,
   type Scope,
 } from '#/index';
 import { ErrorCode } from '#/kap/protocol/error-codes';
+import type { PlannedWorktreeSetup, SessionWorktreeService } from '#/kap/worktrees/sessionWorktreeService';
 import type { SessionWorktree, WorktreeSetupRequest } from '#/kap/protocol/worktree';
 
 import { stubClientIdentity } from '../../app/bootstrap/stubs';
@@ -144,20 +144,16 @@ test('an archived session comes back live when restored', async ({ kap: { core, 
   expect(await restoreSession({ core }, { session_id: id })).toMatchObject({ id, archived: false });
 });
 
-test('a worktree request is planned and started through the host hooks', async ({ kap: { core, workspace } }) => {
-  const start = vi.fn();
-  const planCreate = vi.fn<NonNullable<KapSessionWorktreeHooks['planCreate']>>(async (project) => ({
+test('a worktree request is planned before the session exists and started once it does', async ({ kap: { core, workspace } }) => {
+  const start = vi.fn<SessionWorktreeService['start']>();
+  const planCreate = vi.fn<SessionWorktreeService['planCreate']>(async (project) => ({
     workspaceId: project.id,
-    withMetadata: (custom) => ({ ...custom, worktree: plannedWorktree }),
-    start,
+    stored: { ...plannedWorktree, repo_root: project.root },
+    creation: {} as PlannedWorktreeSetup['creation'],
   }));
   const context: KapOperationContext = {
     core,
-    sessionWorktrees: {
-      wire: (custom) => (custom?.['worktree'] === undefined ? undefined : plannedWorktree),
-      refreshFacts: async () => {},
-      planCreate,
-    },
+    worktrees: { planCreate, start } as Partial<SessionWorktreeService> as SessionWorktreeService,
   };
 
   const created = await createSession(context, {
@@ -167,8 +163,8 @@ test('a worktree request is planned and started through the host hooks', async (
   });
 
   expect(planCreate).toHaveBeenCalledWith(expect.objectContaining({ root: workspace }), worktreeRequest);
-  expect(start).toHaveBeenCalledWith(created.id);
-  expect(created.worktree).toEqual(plannedWorktree);
+  expect(start).toHaveBeenCalledWith(created.id, await planCreate.mock.results[0]?.value);
+  expect(created.worktree).toMatchObject(plannedWorktree);
   expect(created.metadata).toEqual({ ticket: 'T-2' });
 });
 

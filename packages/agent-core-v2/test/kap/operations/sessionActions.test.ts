@@ -26,12 +26,12 @@ import {
   undoSession,
   updateSessionProfile,
   waitForSession,
-  type KapSessionWorktreeHooks,
   type Scope,
   type SessionRatingPort,
 } from '#/index';
 import { ConversationService } from '#/kap/events/conversationService';
 import { ErrorCode } from '#/kap/protocol/error-codes';
+import type { SessionWorktreeService } from '#/kap/worktrees/sessionWorktreeService';
 
 import { stubClientIdentity } from '../../app/bootstrap/stubs';
 
@@ -155,30 +155,40 @@ test('a fork is a new session with its own title, announced and listed beside th
   );
 });
 
-test('the worktree hooks can hold back a fork and are told about a deletion', async ({ kap: { core, workspace } }) => {
+test('a fork waits for worktree setup, and deleting a session stops setup and removes the worktree', async ({ kap: { core, workspace } }) => {
   const source = await createSession({ core }, { workspace_root: workspace });
-  const refusal = new KapError(ErrorCode.WORKTREE_STATE_INVALID, 'wait for worktree setup to finish');
-  const sessionWorktrees: KapSessionWorktreeHooks = {
-    wire: () => undefined,
-    refreshFacts: async () => {},
-    assertForkable: vi.fn(async () => {
-      throw refusal;
+  const stopSetup = vi.fn<SessionWorktreeService['stopSetup']>(async () => {});
+  const removeAfterSessionDeletion = vi.fn<SessionWorktreeService['inventory']['removeAfterSessionDeletion']>(
+    async () => ({ outcome: 'removed' as const }),
+  );
+  const worktrees = {
+    read: async () => ({
+      repo_root: workspace,
+      setup: {
+        status: 'running',
+        purpose: 'create',
+        request: { source_branch: 'main' },
+        steps: [],
+        commands_ran: 0,
+        started_at: '2026-01-01T00:00:00.000Z',
+      },
     }),
-    stopSetup: vi.fn(async () => {}),
-    removeAfterSessionDeletion: vi.fn(async () => ({ outcome: 'removed' as const })),
-  };
+    stopSetup,
+    inventory: { removeAfterSessionDeletion },
+  } as unknown as SessionWorktreeService;
 
-  expect(await failure(forkSession({ core, sessionWorktrees }, { session_id: source.id }, {}))).toBe(refusal);
+  const refusal = await failure(forkSession({ core, worktrees }, { session_id: source.id }, {}));
+  expect(refusal.code).toBe(ErrorCode.WORKTREE_STATE_INVALID);
 
   const deleted = await deleteSession(
-    { core, sessionWorktrees },
+    { core, worktrees },
     { session_id: source.id },
     { remove_worktree: true, delete_branch: true },
   );
 
   expect(deleted).toEqual({ deleted: true, worktree: { outcome: 'removed' } });
-  expect(sessionWorktrees.stopSetup).toHaveBeenCalledWith(source.id);
-  expect(sessionWorktrees.removeAfterSessionDeletion).toHaveBeenCalledWith(workspace, true);
+  expect(stopSetup).toHaveBeenCalledWith(source.id);
+  expect(removeAfterSessionDeletion).toHaveBeenCalledWith(workspace, true);
   expect(await hasSession({ core }, { session_id: source.id })).toBe(false);
 });
 

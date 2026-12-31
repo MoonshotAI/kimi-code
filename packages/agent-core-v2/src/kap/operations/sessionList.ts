@@ -42,6 +42,8 @@ import {
 } from '../sessions/sessionWire';
 import { loadWorkspaceVisibility } from '../sessions/workspaceVisibility';
 import { KapError } from '../errors/kapError';
+import { sessionWorktreeFacts } from '../worktrees/sessionWorktreeFacts';
+import type { SessionWorktreeService } from '../worktrees/sessionWorktreeService';
 import type { KapOperationContext } from './context';
 
 const DEFAULT_PAGE_SIZE = 50;
@@ -611,11 +613,13 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 
 /** Fails with PAGE_TOKEN_MISMATCH when the page token does not belong to this query. */
 export async function listSessions(
-  { core, sessionWorktrees }: KapOperationContext,
+  { core, worktrees }: Pick<KapOperationContext, 'core'> & {
+    readonly worktrees?: Pick<SessionWorktreeService, 'refreshFacts'>;
+  },
   query: Omit<ListSessionsQuery, 'hosts'>,
   options: SessionListOptions = {},
 ): Promise<SessionsPage> {
-  const outcome = await listSessionsHere(core, sessionWorktrees, gitResolverOf(core), query, options.clientKind);
+  const outcome = await listSessionsHere(core, sessionWorktreeFacts(worktrees), gitResolverOf(core), query, options.clientKind);
   if (!outcome.ok) throw new KapError(outcome.code, outcome.message);
   return outcome.data;
 }

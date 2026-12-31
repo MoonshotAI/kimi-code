@@ -1,6 +1,9 @@
-import { ISessionIndex, ISessionSkillCatalog, resumeSessionById, type Scope } from '@moonshot-ai/agent-core-v2';
+import type { Scope } from '#/_base/di/scope';
+import { ISessionIndex } from '#/app/sessionIndex/sessionIndex';
+import { resumeSessionById } from '#/app/sessionManager/sessionLookup';
+import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 
-import { checkoutRelocation, storedSessionWorktree } from '../services/worktrees/sessionWorktreeState';
+import { checkoutRelocation, storedSessionWorktree } from './sessionWorktreeState';
 
 type SkillPathChooser = (name: string, path: string) => string;
 

@@ -41,6 +41,7 @@ import { requestLog } from '../lib/requestLog';
 import { defineRoute, type GetRouteHost, type PostRouteHost, type PutRouteHost } from '../middleware/defineRoute';
 import { type ActionTable, resolveActionTarget, runAction } from './action-dispatch';
 import { sendEnvironmentError } from '../lib/environmentError';
+import type { SessionWorktreeService } from '../services/worktrees/sessionWorktreeService';
 import { kapOperationContext } from './operationContext';
 
 export { beginPromptAttempt, type PromptAttempt } from '@moonshot-ai/agent-core-v2/kap/prompts/promptAttempts';
@@ -78,8 +79,13 @@ async function untilDisconnected<T>(reply: DisconnectableReply, run: (signal: Ab
   }
 }
 
-export function registerPromptsRoutes(app: PromptRouteHost, core: Scope, _conversations?: ConversationService): void {
-  const context = kapOperationContext(core);
+export function registerPromptsRoutes(
+  app: PromptRouteHost,
+  core: Scope,
+  _conversations?: ConversationService,
+  worktrees?: SessionWorktreeService,
+): void {
+  const context = kapOperationContext(core, worktrees);
   core.accessor.get(ISessionManager).onWillDeleteSession?.((event) => {
     forgetPromptAttempts(event.sessionId);
   });

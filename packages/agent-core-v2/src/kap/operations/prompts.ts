@@ -27,6 +27,8 @@ import {
 } from '../prompts/promptProjection';
 import { performPromptSubmission, resolvePrompt } from '../prompts/promptSubmission';
 import { waitForLegacyPromptStatus } from '../prompts/promptTracking';
+import { withdrawHeldPrompt } from '../worktrees/heldPrompts';
+import { holdSubmissionForWorktree } from '../worktrees/worktreeHold';
 import type { KapOperationContext } from './context';
 
 export interface PromptSubmitOptions {
@@ -107,12 +109,12 @@ export function steerPrompts(
 }
 
 export function abortPrompt(
-  { core, worktree }: KapOperationContext,
+  { core }: KapOperationContext,
   { session_id, prompt_id }: PromptParams,
 ): Promise<PromptAbortResponse> {
   return asKapOperation(async () => {
     const resolved = await resolvePrompt(core, session_id);
-    const withdrawn = worktree !== undefined && (await worktree.withdrawHeldPrompt(session_id, prompt_id));
+    const withdrawn = await withdrawHeldPrompt(core, session_id, prompt_id);
     if (!withdrawn) {
       try {
         resolved.prompt.cancel({ promptId: prompt_id });
@@ -175,9 +177,10 @@ async function submit(
     ? undefined
     : promptIntake.begin(session_id, body.agent_id ?? MAIN_AGENT_ID, attempt.id);
   try {
-    const held = intake === undefined || context.worktree === undefined
+    const held = intake === undefined || context.worktrees === undefined
       ? undefined
-      : await context.worktree.holdPrompt(
+      : await holdSubmissionForWorktree(
+          context.core,
           session_id,
           attempt.id,
           body as PromptSubmission,

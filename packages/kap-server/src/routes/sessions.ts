@@ -23,6 +23,7 @@ import {
   type KapOperationContext,
   type Scope,
   type SessionCreateTarget,
+  sessionWorktreeFacts,
 } from '@moonshot-ai/agent-core-v2';
 import type { ServerResponse } from 'node:http';
 import {
@@ -77,7 +78,7 @@ import { requestClientKind } from '../lib/requestClientKind';
 import { defineRoute, type GetRouteHost, type PostRouteHost } from '../middleware/defineRoute';
 import { MAIN_AGENT_ID } from '../transport/mainAgent';
 import { type ActionTable, dispatchAction } from './action-dispatch';
-import { kapOperationContext, sessionWorktreeFacts } from './operationContext';
+import { kapOperationContext } from './operationContext';
 import { sendEnvironmentError } from '../lib/environmentError';
 import {
   sendMappedError as sendSessionMappedError,

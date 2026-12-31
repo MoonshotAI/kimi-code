@@ -71,6 +71,13 @@ function sessionShowing(entry: KapEntry, sessionId: string, lastPrompt: string):
   }, WAIT);
 }
 
+function definedKeys(value: Readonly<Record<string, unknown>>): string[] {
+  return Object.entries(value)
+    .filter(([, entry]) => entry !== undefined)
+    .map(([key]) => key)
+    .toSorted();
+}
+
 function expectOrderedTimes(frames: readonly KapFrame[]): void {
   const times = frames.map((frame) => String(frame['event_created_at']));
   for (const time of times) expect(time).toMatch(ISO_TIME);
@@ -244,6 +251,55 @@ const scenarios: Readonly<Record<string, Scenario>> = {
     record('archive of an unknown session', await attempt(entry, () => entry.archive('missing')));
     record('wait on an unknown session', await attempt(entry, () => entry.wait('missing')));
     record('warnings of an unknown session', await attempt(entry, () => entry.warnings('missing')));
+  },
+
+  'workspaces-and-context': async (entry, record) => {
+    const root = entry.home.workspace;
+    const named = async (): Promise<string[]> => {
+      const { items } = (await entry.workspaces()) as { readonly items: readonly { readonly name: string }[] };
+      return items.map((item) => item.name).toSorted();
+    };
+
+    const created = (await entry.createWorkspace({ root, name: 'Main' })) as { readonly id: string };
+    record('created', created);
+    record('listed', await named());
+    record('renamed', await entry.updateWorkspace(created.id, { name: 'Renamed' }));
+    record('trust at first', await entry.workspaceTrust(created.id));
+    record('trusted', await entry.workspaceTrust(created.id, 'trust'));
+    record('trust revoked', await entry.workspaceTrust(created.id, 'untrust'));
+    record('branches outside a repository', await entry.workspaceBranches(created.id));
+    record('same folder twice', await attempt(entry, () => entry.updateWorkspace(created.id, { additional_dirs: [root] })));
+    record('relative root', await attempt(entry, () => entry.createWorkspace({ root: 'relative/path' })));
+    record('root that is not there', await attempt(entry, () => entry.createWorkspace({ root: join(root, 'missing') })));
+    record('unknown workspace renamed', await attempt(entry, () => entry.updateWorkspace(MISSING_WORKSPACE, { name: 'Nope' })));
+    record('unknown workspace trusted', await attempt(entry, () => entry.workspaceTrust(MISSING_WORKSPACE, 'trust')));
+    record('unknown workspace branches', await attempt(entry, () => entry.workspaceBranches(MISSING_WORKSPACE)));
+
+    entry.model.script(say('an answer'));
+    const session = await entry.createSession({ cwd: root });
+    const watch = await entry.watch(session.id);
+    await entry.submit(session.id, 'prompt-1', 'hello');
+    await waitIdle(entry, session.id);
+    await settled(watch, 1);
+    const summary = (await entry.contextSummary(session.id)) as Readonly<Record<string, unknown>>;
+    record('context summary fields', definedKeys(summary));
+    const outline = (await entry.contextItems(session.id)) as {
+      readonly items: readonly { readonly id: string; readonly role: string }[];
+      readonly total: number;
+      readonly has_more: boolean;
+    };
+    record('context outline', { roles: outline.items.map((item) => item.role), total: outline.total, has_more: outline.has_more });
+    const users = (await entry.contextItems(session.id, { role: 'user' })) as typeof outline;
+    record('only what the user said', users.items.map((item) => item.role));
+    const first = (await entry.contextItem(session.id, outline.items[0]?.id ?? '')) as Readonly<Record<string, unknown>>;
+    record('one item in full', definedKeys(first));
+    record('unknown context item', await attempt(entry, () => entry.contextItem(session.id, 'missing')));
+    record('context of an unknown session', await attempt(entry, () => entry.contextSummary('missing')));
+    record('files changed by the turn', await entry.fileChanges(session.id, 1));
+    record('files changed in an unknown session', await attempt(entry, () => entry.fileChanges('missing', 1)));
+
+    record('removed', await entry.removeWorkspace(created.id));
+    record('unknown workspace removed', await attempt(entry, () => entry.removeWorkspace(MISSING_WORKSPACE)));
   },
 };
 
