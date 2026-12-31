@@ -6,11 +6,9 @@ import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/cl
 import {
   clearTurnFileHistorySession,
   turnFileChangesFetcher,
-  turnFileContentFetcher,
 } from '../../../src/renderer/client/client/turnFileHistory';
 
 const getTurnFileChanges = vi.fn<KimiWebApi['getTurnFileChanges']>();
-const getTurnFileContent = vi.fn<KimiWebApi['getTurnFileContent']>();
 
 function changes(path: string): TurnFileHistoryChange[] {
   return [{ path, status: 'modified', additions: 1, deletions: 0 }];
@@ -30,8 +28,7 @@ beforeEach(() => {
   clearTurnFileHistorySession('s1');
   clearTurnFileHistorySession('s2');
   getTurnFileChanges.mockReset();
-  getTurnFileContent.mockReset();
-  initClientApi(createFakeKimiWebApi({ getTurnFileChanges, getTurnFileContent } as never));
+  initClientApi(createFakeKimiWebApi({ getTurnFileChanges } as never));
   setKimiClientDeps({
     t: (key) => key,
   });
@@ -205,58 +202,4 @@ describe('turnFileChangesFetcher', () => {
     expect(await fetcher(1)).toEqual(changes('a.ts'));
     expect(getTurnFileChanges).toHaveBeenCalledTimes(3);
   });
-});
-
-describe('turnFileContentFetcher', () => {
-  it('keeps explicit content reads independent of automatic changes cancellation', async () => {
-    const controller = new AbortController();
-    const changesRequest = deferred<TurnFileHistoryChange[]>();
-    const contentRequest = deferred<{ version: number; content: string }>();
-    getTurnFileChanges.mockReturnValueOnce(changesRequest.promise);
-    getTurnFileContent.mockReturnValueOnce(contentRequest.promise);
-    const observed = turnFileChangesFetcher(() => 's1', () => ({ signal: controller.signal }))(1);
-    const fetchContent = turnFileContentFetcher(() => 's1');
-    const content = fetchContent(1, 'a.ts', 'end');
-    controller.abort();
-    changesRequest.resolve(changes('a.ts'));
-    contentRequest.resolve({ version: 1, content: 'file content' });
-
-    expect(await observed).toBe('cancelled');
-    expect(await content).toEqual({ version: 1, content: 'file content' });
-    expect(await fetchContent(1, 'a.ts', 'end')).toEqual({ version: 1, content: 'file content' });
-    expect(getTurnFileContent).toHaveBeenCalledExactlyOnceWith('s1', 1, 'a.ts', 'end');
-  });
-
-  it('preserves source session overrides and session cache clearing', async () => {
-    getTurnFileContent.mockResolvedValue({ version: 1, content: 'content' });
-    const fetchContent = turnFileContentFetcher(() => 's1');
-    await fetchContent(1, 'a.ts', 'start', 's2');
-    expect(getTurnFileContent).toHaveBeenCalledExactlyOnceWith('s2', 1, 'a.ts', 'start');
-    clearTurnFileHistorySession('s2');
-    await fetchContent(1, 'a.ts', 'start', 's2');
-    expect(getTurnFileContent).toHaveBeenCalledTimes(2);
-  });
-});
-
-
-it('caches supported large snapshots while enforcing the entry limit', async () => {
-  const fetch = turnFileContentFetcher(() => 's1');
-  getTurnFileContent.mockResolvedValue({ version: 1, content: 'x'.repeat(1024 * 1024) });
-  await fetch(1, 'large.ts', 'start');
-  await fetch(1, 'large.ts', 'start');
-  expect(getTurnFileContent).toHaveBeenCalledTimes(1);
-  getTurnFileContent.mockResolvedValue({ version: 1, content: 'x'.repeat(1024 * 1024 + 1) });
-  await fetch(1, 'oversized.ts', 'end');
-  await fetch(1, 'oversized.ts', 'end');
-  expect(getTurnFileContent).toHaveBeenCalledTimes(3);
-});
-
-it('evicts old large snapshots when the total cache exceeds 32 MiB', async () => {
-  const fetch = turnFileContentFetcher(() => 's1');
-  getTurnFileContent.mockResolvedValue({ version: 1, content: 'x'.repeat(1024 * 1024) });
-  for (let i = 0; i < 17; i++) await fetch(1, `file-${i}.ts`, 'end');
-  await fetch(1, 'file-16.ts', 'end');
-  expect(getTurnFileContent).toHaveBeenCalledTimes(17);
-  await fetch(1, 'file-0.ts', 'end');
-  expect(getTurnFileContent).toHaveBeenCalledTimes(18);
 });

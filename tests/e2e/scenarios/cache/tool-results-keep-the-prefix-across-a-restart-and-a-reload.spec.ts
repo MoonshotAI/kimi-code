@@ -1,6 +1,6 @@
 import { agent, askUserQuestion, bash, batch, edit, glob, grep, read, say, todoList, write, type PromptCacheEntry } from '@moonshot-ai/testkit/model';
 
-import { expect, scenario } from '../../support/scenario';
+import { approveRepositoryEdit, expect, scenario } from '../../support/scenario';
 
 const DATABASE = { question: 'Which database should we use?', header: 'Database', options: [{ label: 'Postgres' }, { label: 'SQLite' }], multi_select: false };
 const DEPLOY = { question: 'Should we deploy today?', header: 'Deploy', options: [{ label: 'Yes' }, { label: 'No' }], multi_select: false };
@@ -34,8 +34,8 @@ scenario(
     model.lane('subagent').script(say('Hello from the helper.'));
     await product.send('Run the batch.');
     await product.approve();
-    await product.approve();
-    await product.approve();
+    await approveRepositoryEdit(product, { name: 'Write', target: 'out.txt' });
+    await approveRepositoryEdit(product, { name: 'Edit', target: 'notes.txt' });
     await product.reject();
     await product.answer('SQLite');
     await product.dismissQuestion();
@@ -60,7 +60,7 @@ scenario(
 );
 
 scenario(
-  'keeps the prompt cache prefix when the user reloads the session after the model wrote and edited files',
+  'keeps the system prompt, the tool list and the prompt cache prefix when the user reloads the session after the model wrote and edited files',
   {
     except: { acp: 'ACP has no request to reload a session, and kimi acp does not offer /reload to the editor.' },
     workspace: { 'notes.txt': 'alpha\n' },
@@ -68,8 +68,8 @@ scenario(
   async ({ product, model, workspace }) => {
     model.script(write({ path: 'out.txt', content: 'written\n' }), edit({ path: 'notes.txt', old_string: 'alpha', new_string: 'beta' }), say('Wrote and edited.'));
     await product.send('Write out.txt and edit notes.txt.');
-    await product.approve();
-    await product.approve();
+    await approveRepositoryEdit(product, { name: 'Write', target: 'out.txt' });
+    await approveRepositoryEdit(product, { name: 'Edit', target: 'notes.txt' });
     await product.waitIdle();
     await product.expectReply('Wrote and edited.');
     await workspace.expectFile('out.txt', 'written\n');
@@ -81,7 +81,11 @@ scenario(
     await product.waitIdle();
     await product.expectReply('Still here after the reload.');
 
-    expect(model.requests('main').at(-1)?.texts('tool').join('\n'), '重新加载后，模型仍收到 out.txt 写入成功的结果').toContain('Wrote 8 bytes to out.txt');
+    const requests = model.requests('main');
+    expect(requests, '重新加载没有重发，写入、修改、回答和追问共四次主通道请求').toHaveLength(4);
+    expect(requests[3]?.texts('tool').join('\n'), '重新加载后，模型仍收到 out.txt 写入成功的结果').toContain('Wrote 8 bytes to out.txt');
+    expect(requests[3]?.view.system, '配置未变时，重新加载不改系统提示词').toEqual(requests[2]?.view.system);
+    expect(requests[3]?.tools, '配置未变时，重新加载不改工具列表').toEqual(requests[2]?.tools);
     lastTwoMainRequestsShareTheirPrefix(model.promptCache());
   },
 );

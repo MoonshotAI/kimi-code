@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { SessionNotification } from '@agentclientprotocol/sdk';
 import { useFileWatching } from '@moonshot-ai/testkit/vitest/preset';
 import { getLiveSessionById, ISessionSkillCatalog } from '@moonshot-ai/agent-core-v2';
-import { bash, batch, call, disconnect, held, httpError, paced, say, think, todoList, type ReplyStep } from '@moonshot-ai/testkit/model';
+import { FAKE_PROVIDER_DEFAULTS, bash, batch, call, disconnect, held, httpError, paced, say, think, todoList, type ReplyStep } from '@moonshot-ai/testkit/model';
 import {
   homeFixtures,
   modelFixtures,
@@ -240,7 +240,7 @@ test('measures the context against the model in use', { timeout: 30_000 }, async
   model.script(say('One.'), say('Two.'));
 
   await session.prompt('First.');
-  await vi.waitFor(() => { expect(sizes().at(-1)).toBe(262_144); });
+  await vi.waitFor(() => { expect(sizes().at(-1)).toBe(FAKE_PROVIDER_DEFAULTS.maxContextSize); });
 
   await editor.client.send('session/set_config_option', { sessionId: session.id, configId: 'model', value: 'small' });
   await session.prompt('Second.');

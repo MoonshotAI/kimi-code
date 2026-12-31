@@ -72,9 +72,10 @@ import {
   WorktreeErrors,
   APIProviderRateLimitError,
   APIStatusError,
+  type PromptOrigin,
 } from '@moonshot-ai/agent-core-v2';
 
-import { ISessionMediaStore } from '@moonshot-ai/agent-core-v2/agent/media/sessionMediaStore';
+import { ISessionMediaStore } from '@moonshot-ai/agent-core-v2/features/media/sessionMediaStore';
 import { IAppendLogStore } from '@moonshot-ai/agent-core-v2/persistence/interface/appendLogStore';
 import { AGENT_WIRE_RECORD_KEY } from '@moonshot-ai/agent-core-v2/wire/record';
 import { CapabilityService } from '@moonshot-ai/agent-core-v2/app/capability/capabilityService';
@@ -729,8 +730,11 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       const main = () => getLiveSessionById(client.engineAccessor, session.id)!.accessor
         .get(IAgentLifecycleService)
         .handleOf(MAIN_AGENT_ID)!;
-      const contextMessages = () => main().accessor.get(IAgentLoopService).history()
-        .filter((message) => message.origin?.kind === 'injection' && message.origin.variant === 'agents_md_context')
+      const contextMessages = () => main().accessor.get(IAgentLoopService).messages()
+        .filter((message) => {
+          const origin = message.attributes?.origin as PromptOrigin | undefined;
+          return origin?.kind === 'injection' && origin.variant === 'agents_md_context';
+        })
         .map((message) => message.content.map((part) => (part.type === 'text' ? part.text : '')).join(''));
       const prompt = main().accessor.get(IAgentLoopService).getSystemPrompt();
       expect(prompt).not.toContain('remote v1');
@@ -746,8 +750,11 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
 
       await harness.reloadSession({ id: session.id });
       expect(
-        main().accessor.get(IAgentLoopService).history()
-          .filter((m) => m.origin?.kind === 'injection' && m.origin.variant === 'agents_md_change'),
+        main().accessor.get(IAgentLoopService).messages()
+          .filter((m) => {
+            const origin = m.attributes?.origin as PromptOrigin | undefined;
+            return origin?.kind === 'injection' && origin.variant === 'agents_md_change';
+          }),
       ).toHaveLength(0);
 
       await writeFile(remoteAgentsMd, 'remote v2');
@@ -764,8 +771,11 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       await runLoopStepHooks(main().accessor.get(IAgentLoopService));
       expect(contextMessages()).toHaveLength(countAfterUpdate);
       expect(
-        main().accessor.get(IAgentLoopService).history()
-          .filter((m) => m.origin?.kind === 'injection' && m.origin.variant === 'agents_md_change'),
+        main().accessor.get(IAgentLoopService).messages()
+          .filter((m) => {
+            const origin = m.attributes?.origin as PromptOrigin | undefined;
+            return origin?.kind === 'injection' && origin.variant === 'agents_md_change';
+          }),
       ).toHaveLength(0);
     } finally {
       await provider.dispose(); await harness.close();
@@ -3475,14 +3485,13 @@ key = "${titleOAuthRef.key}"
           .handleOf('main')!
           .accessor.get(IAgentLoopService);
         loop.flushReminders();
-        return loop.history();
+        return loop.messages();
       };
       const dirsReminders = () =>
-        context().filter(
-          (message) =>
-            message.origin?.kind === 'injection' &&
-            message.origin.variant === 'workspace_dirs_change',
-        );
+        context().filter((message) => {
+          const origin = message.attributes?.origin as PromptOrigin | undefined;
+          return origin?.kind === 'injection' && origin.variant === 'workspace_dirs_change';
+        });
       expect(dirsReminders()).toHaveLength(0);
       await runLoopStepHooks(
         getLiveSessionById(client.engineAccessor, 'ses_dirs_reload')!
@@ -3490,11 +3499,10 @@ key = "${titleOAuthRef.key}"
           .handleOf('main')!
           .accessor.get(IAgentLoopService),
       );
-      const envReminders = context().filter(
-        (message) =>
-          message.origin?.kind === 'injection' &&
-          message.origin.variant === 'environment_snapshot',
-      );
+      const envReminders = context().filter((message) => {
+        const origin = message.attributes?.origin as PromptOrigin | undefined;
+        return origin?.kind === 'injection' && origin.variant === 'environment_snapshot';
+      });
       expect(envReminders.length).toBeGreaterThan(0);
       expect(JSON.stringify(envReminders.at(-1))).toContain(slashPathOf(extraDir));
 
@@ -3533,16 +3541,15 @@ key = "${titleOAuthRef.key}"
           .accessor.get(IAgentLoopService),
       );
       expect(
-        context().filter(
-          (message) =>
-            message.origin?.kind === 'injection' &&
-            message.origin.variant === 'environment_snapshot',
-        ),
+        context().filter((message) => {
+          const origin = message.attributes?.origin as PromptOrigin | undefined;
+          return origin?.kind === 'injection' && origin.variant === 'environment_snapshot';
+        }),
       ).toHaveLength(envReminders.length);
-      const workspaceDirsReminders = context().filter(
-        (message) =>
-          message.origin?.kind === 'injection' && message.origin.variant === 'workspace_dirs',
-      );
+      const workspaceDirsReminders = context().filter((message) => {
+        const origin = message.attributes?.origin as PromptOrigin | undefined;
+        return origin?.kind === 'injection' && origin.variant === 'workspace_dirs';
+      });
       expect(workspaceDirsReminders).toHaveLength(1);
       expect(JSON.stringify(workspaceDirsReminders[0])).toContain(slashPathOf(failureDir));
       expect(
@@ -5736,7 +5743,9 @@ describe('foldAgentWireReplay turn limiting', () => {
       },
     ];
     let time = 100;
+    let undoBaseLine = 0;
     for (let index = 0; index < 15; index++) {
+      if (index === 12) undoBaseLine = records.length;
       records.push({
         type: 'turn.prompt',
         agentId: 'main',
@@ -5791,8 +5800,11 @@ describe('foldAgentWireReplay turn limiting', () => {
         );
       }
       if (index === 12) {
+        const legacyUndoLine = records.length + 2;
         records.push(
+          { type: 'agent.switched', branch: 'b-rich', reason: 'undo', base: { branch: 'main', line: undoBaseLine }, turns: 1, legacyUndoLine, time: time++ },
           { type: 'context.undo', count: 1, time: time++ },
+          { type: 'context.undone', turns: 1, fromTurnId: 12, time: time++ },
           appendUser('post-undo note', time++, { kind: 'injection', variant: 'x' }),
           { type: 'forked', time: time++ },
         );
@@ -5845,7 +5857,9 @@ describe('foldAgentWireReplay turn limiting', () => {
       { type: 'metadata', protocol_version: '1.5', created_at: 1 },
     ];
     let time = 100;
+    let undoBaseLine = 0;
     for (let index = 0; index < 14; index++) {
+      if (index === 13) undoBaseLine = records.length;
       records.push(...turnRecords(index, time));
       time += 10;
     }
@@ -5862,7 +5876,9 @@ describe('foldAgentWireReplay turn limiting', () => {
     );
     time += 10;
     records.push(
+      { type: 'agent.switched', branch: 'b-undo', reason: 'undo', base: { branch: 'main', line: undoBaseLine }, turns: 2, legacyUndoLine: records.length + 2, time: time++ },
       { type: 'context.undo', count: 2, time: time++ },
+      { type: 'context.undone', turns: 2, fromTurnId: 13, time: time++ },
       { type: 'turn.prompt', turnId: 7, input: [{ type: 'text', text: 'persistent' }], origin: { kind: 'user' }, time: time++ },
       appendUser('persistent', time++, { kind: 'user' }),
       { type: 'turn.ended', turnId: 7, reason: 'completed', time: time++ },
@@ -6015,6 +6031,101 @@ describe('foldAgentWireReplay turn limiting', () => {
       replay: [],
       toolStore: {},
     });
+  });
+
+  it('ignores unpaired context.undo consistently', async () => {
+    const records: Record<string, unknown>[] = [
+      { type: 'metadata', protocol_version: '1.5', created_at: 1 },
+      ...turnRecords(0, 10),
+      ...turnRecords(1, 20),
+      { type: 'context.undo', count: 1, time: 30 },
+    ];
+    const wirePath = await writeWire(records);
+    const folded = await foldAgentWireReplay(wirePath);
+    const userMessages = folded.replay.filter((record) => record.type === 'message' && record.message.role === 'user');
+    expect(userMessages).toHaveLength(2);
+    expect(folded.userTurnCount).toBeUndefined();
+  });
+
+  it('does not deadlock deferred records after a bare historical assistant tool call without an active step', async () => {
+    const records: Record<string, unknown>[] = [
+      { type: 'metadata', protocol_version: '1.5', created_at: 1 },
+      {
+        type: 'context.append_message',
+        agentId: 'main',
+        message: {
+          role: 'assistant',
+          content: [{ type: 'text', text: 'calling tool' }],
+          toolCalls: [{ id: 'orphan-call', name: 'Read', arguments: '{"path":"a.txt"}' }],
+        },
+        time: 10,
+      },
+      { type: 'turn.prompt', agentId: 'main', turnId: 1, promptId: 'p1', trigger: 'normal', input: [{ type: 'text', text: 'next' }], time: 20 },
+      appendUser('next', 21, { kind: 'user' }),
+      { type: 'turn.ended', agentId: 'main', turnId: 1, reason: 'completed', time: 22 },
+      { type: 'turn.prompt', agentId: 'main', turnId: 2, promptId: 'p2', trigger: 'normal', input: [{ type: 'text', text: 'after' }], time: 30 },
+      appendUser('after', 31, { kind: 'user' }),
+      { type: 'turn.ended', agentId: 'main', turnId: 2, reason: 'completed', time: 32 },
+    ];
+    const wirePath = await writeWire(records);
+    const folded = await foldAgentWireReplay(wirePath);
+    expect(folded.replay.map((record) => record.type === 'message' ? record.message.role : record.type)).toEqual([
+      'assistant',
+      'user',
+      'turn_ended',
+      'user',
+      'turn_ended',
+    ]);
+  });
+
+  it('preserves serialized KimiErrorPayload code on failed turn_ended records', async () => {
+    const records: Record<string, unknown>[] = [
+      { type: 'metadata', protocol_version: '1.5', created_at: 1 },
+      { type: 'turn.prompt', agentId: 'main', turnId: 0, promptId: 'p0', trigger: 'normal', input: [{ type: 'text', text: 'go' }], time: 10 },
+      appendUser('go', 11, { kind: 'user' }),
+      {
+        type: 'turn.ended',
+        agentId: 'main',
+        turnId: 0,
+        reason: 'failed',
+        error: {
+          code: 'provider.rate_limit',
+          message: 'Too many requests',
+          name: 'APIProviderRateLimitError',
+          details: { statusCode: 429 },
+          retryable: true,
+        },
+        time: 12,
+      },
+    ];
+    const wirePath = await writeWire(records);
+    const folded = await foldAgentWireReplay(wirePath);
+    const ended = folded.replay.find((record) => record.type === 'turn_ended');
+    expect(ended).toMatchObject({
+      type: 'turn_ended',
+      turnId: 0,
+      reason: 'failed',
+      error: {
+        code: 'provider.rate_limit',
+        message: 'Too many requests',
+        name: 'APIProviderRateLimitError',
+        details: { statusCode: 429 },
+        retryable: true,
+      },
+    });
+  });
+
+  it('suppresses turn_ended replay records for unrecorded empty-promptIds turn.ended entries while keeping user-owned blocked turns', async () => {
+    const records: Record<string, unknown>[] = [
+      { type: 'metadata', protocol_version: '1.5', created_at: 1 },
+      { type: 'turn.ended', agentId: 'main', turnId: 0, reason: 'blocked', promptIds: [], time: 10 },
+      { type: 'turn.ended', agentId: 'main', turnId: 1, reason: 'blocked', promptIds: ['p1'], time: 20 },
+    ];
+    const wirePath = await writeWire(records);
+    const folded = await foldAgentWireReplay(wirePath);
+    expect(folded.replay.filter((record) => record.type === 'turn_ended')).toEqual([
+      expect.objectContaining({ type: 'turn_ended', turnId: 1, reason: 'blocked' }),
+    ]);
   });
 });
 

@@ -33,6 +33,7 @@ import {
   configureUiPluginHostDelegates,
   dispatchPluginDeepLink,
   ensurePluginSessionCardFrame,
+  getPluginBrowserAudioConsent,
   openPluginPage,
   registerHostIframeWindow,
   registerSessionCardIframeWindow,
@@ -47,6 +48,7 @@ import {
   runPluginSlashCommand,
   searchPluginMentionSource,
   setActivePluginHostTarget,
+  setPluginBrowserAudioConsent,
   setSessionInfoPanelOpen,
   startUiPluginHost,
   syncUiPluginFromDevToolOutput,
@@ -3145,6 +3147,482 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
     } finally {
       channel.port1.close();
       channel.port2.close();
+    }
+  });
+
+  it('validates, deduplicates, caps at 2, and routes SessionCard header actions via single headerActions state', async () => {
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    const prevMessageChannel = (globalThis as { MessageChannel?: unknown }).MessageChannel;
+    const windowListeners = new Set<(ev: unknown) => void>();
+    (globalThis as { window?: unknown }).window = {
+      location: { pathname: '/', search: '', origin: 'http://127.0.0.1:4173' },
+      addEventListener: (t: string, fn: (ev: unknown) => void) => { if (t === 'message') windowListeners.add(fn); },
+      removeEventListener: (t: string, fn: (ev: unknown) => void) => { if (t === 'message') windowListeners.delete(fn); },
+    };
+    (globalThis as { MessageChannel?: unknown }).MessageChannel = class {
+      raw = new MessageChannel();
+      port1 = adaptNodePortForBrowserBridge(this.raw.port1);
+      port2 = adaptNodePortForBrowserBridge(this.raw.port2);
+    };
+    const fakeCardWindow = {
+      initPayload: null as Record<string, unknown> | null,
+      transferredPort: null as PluginMessagePortLike | null,
+      postMessage(payload: Record<string, unknown>, _origin: string, ports?: PluginMessagePortLike[]) {
+        this.initPayload = payload;
+        this.transferredPort = ports?.[0] ?? null;
+      },
+    };
+    const primaryChannel = new MessageChannel();
+    const stopHost = startUiPluginHost();
+    try {
+      const uiPlugins = useUiPlugins();
+      const { createKimiBridge } = await loadPluginBridgeModule();
+      const cardPlugin: AppPluginSummary = {
+        ...installedPluginSummary,
+        id: 'card-actions-ext',
+        assetToken: 'asset-tok-card-actions',
+        ui: { apiVersion: 1, icon: './manifest-icon.png', main: './dist/index.js', entryPath: 'dist/index.js', permissions: {}, sessionCards: [{ id: 'prs', title: 'Pull Requests', order: 1, collapsed: true }] },
+      };
+      usePlugins().state.installed = [cardPlugin];
+      attachUiPluginPort(
+        { pluginId: 'card-actions-ext', displayName: 'Card Actions Ext', icon: './manifest-icon.png', assetToken: 'asset-tok-card-actions', manifest: cardPlugin.ui, effectivePermissions: {} },
+        adaptNodePortForBrowserBridge(primaryChannel.port1),
+      );
+      const primaryCtx = createKimiBridge(adaptNodePortForBrowserBridge(primaryChannel.port2), { pluginId: 'card-actions-ext', version: '0.1.0' });
+      const clicks: string[] = [];
+      primaryCtx.ui.registerSessionCard({
+        id: 'prs',
+        title: 'Pull Requests',
+        actions: [
+          { id: 'bad-png', icon: './icons/solid.png', title: 'Bitmap' },
+          { id: 'bad-ext', icon: 'https://example.com/icon.svg', title: 'External' },
+          { id: 'bad-trav', icon: './../evil.svg', title: 'Traversal' },
+          { id: 'empty', icon: '', title: 'Empty' },
+          { id: 'sync', icon: './icons/sync.svg', title: 'Sync PRs', onClick: () => clicks.push('primary:sync') },
+          { id: 'sync', icon: 'refresh', title: 'Duplicate ID', onClick: () => clicks.push('dup') },
+          { id: 'open', icon: 'external-link', title: 'Open Board', onClick: () => clicks.push('primary:open') },
+          { id: 'third', icon: 'plus', title: 'Overflow', onClick: () => clicks.push('third') },
+        ],
+      });
+
+      const getCard = () => uiPlugins.sessionCards.value.find((c) => c.key === 'card-actions-ext:prs');
+      await vi.waitFor(() => expect(getCard()?.headerActions).toHaveLength(2));
+      expect(getCard()!.headerActions![0]!.iconUrl).toContain('card-actions-ext/icons/sync.svg');
+      expect(getCard()!.headerActions![1]!.iconName).toBe('external-link');
+      await triggerPluginSessionCardAction('card-actions-ext', getCard()!.headerActions![0]!.targetId);
+      expect(clicks).toEqual(['primary:sync']);
+
+      const frameUrl = ensurePluginSessionCardFrame('card-actions-ext:prs')!;
+      const nonce = new URL(frameUrl, 'http://127.0.0.1:4173').searchParams.get('nonce')!;
+      registerSessionCardIframeWindow('card-actions-ext:prs', fakeCardWindow as unknown as Window);
+      for (const fn of windowListeners) {
+        fn({ data: { type: 'kimi.plugin.card.ready', pluginId: 'card-actions-ext', cardId: 'prs', nonce }, source: fakeCardWindow });
+      }
+      const frameCtx = createKimiBridge(
+        fakeCardWindow.transferredPort! as unknown as WorkerMessagePort,
+        fakeCardWindow.initPayload!,
+        { innerHTML: '', replaceChildren() { this.innerHTML = ''; } },
+      );
+      frameCtx.ui.registerSessionCard({
+        id: 'prs',
+        mount() {
+          void frameCtx.ui.sessionCard.setActions([
+            { id: 'sync', icon: 'refresh-cw', title: 'Frame Sync', onClick: () => clicks.push('frame:sync') },
+          ]);
+        },
+      });
+      await (frameCtx as unknown as { __awaitPendingCardMounts: () => Promise<void> }).__awaitPendingCardMounts();
+      await vi.waitFor(() => expect(getCard()?.headerActions?.[0]?.title).toBe('Frame Sync'));
+      expect(getCard()!.headerActions![0]!.iconName).toBe('refresh');
+      await triggerPluginSessionCardAction('card-actions-ext', getCard()!.headerActions![0]!.targetId);
+      expect(clicks).toEqual(['primary:sync', 'frame:sync']);
+
+      await frameCtx.ui.sessionCard.setActions([
+        { id: 'sync', icon: 'refresh', title: 'Busy', loading: true, onClick: () => clicks.push('blocked') },
+      ]);
+      await vi.waitFor(() => expect(getCard()?.headerActions?.[0]?.loading).toBe(true));
+      await triggerPluginSessionCardAction('card-actions-ext', getCard()!.headerActions![0]!.targetId);
+      expect(clicks).toEqual(['primary:sync', 'frame:sync']);
+
+      await frameCtx.ui.sessionCard.setActions([
+        { id: 'sync', icon: 'refresh', title: 'Sync Ready', onClick: () => clicks.push('frame:ready') },
+      ]);
+      await vi.waitFor(() => expect(getCard()?.headerActions?.[0]?.title).toBe('Sync Ready'));
+
+      teardownPluginSessionCardFrame('card-actions-ext:prs');
+      expect(getCard()?.headerActions).toHaveLength(1);
+      expect(getCard()?.headerActions?.[0]?.title).toBe('Sync Ready');
+      await triggerPluginSessionCardAction('card-actions-ext', getCard()!.headerActions![0]!.targetId);
+      expect(clicks).toEqual(['primary:sync', 'frame:sync', 'primary:sync']);
+
+      const headerCard = primaryCtx.ui.registerSessionCard({ id: 'header', title: 'Header Card' });
+      headerCard.update({ actions: [{ id: 'body-btn', label: 'Body', onClick: () => clicks.push('header:body') }] });
+      await triggerPluginSessionCardAction('card-actions-ext', getCard()!.headerActions![0]!.targetId);
+      await triggerPluginSessionCardAction('card-actions-ext', 'header:body-btn');
+      expect(clicks).toEqual(['primary:sync', 'frame:sync', 'primary:sync', 'primary:sync', 'header:body']);
+    } finally {
+      stopHost();
+      (globalThis as { window?: unknown }).window = prevWindow;
+      (globalThis as { MessageChannel?: unknown }).MessageChannel = prevMessageChannel;
+      primaryChannel.port1.close();
+      primaryChannel.port2.close();
+      fakeCardWindow.transferredPort?.close?.();
+    }
+  });
+
+  it('supports ctx.ui.openBrowser over MessageChannel with loopback wildcard permissions, host port SSRF blocking, tabKey/title/muted forwarding, and Web fallback', async () => {
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    const fakeApi = createFakeKimiWebApi();
+    fakeApi.getPluginAssetUrl = (pluginId, relPath) =>
+      `http://127.0.0.1:54123/api/v1/plugins/${pluginId}/assets/${relPath}`;
+    fakeApi.pluginNetFetch = pluginNetFetchSpy;
+    fakeApi.reportPluginDiagnostic = reportPluginDiagnosticSpy;
+    initClientApi(fakeApi);
+
+    (globalThis as { window?: unknown }).window = {
+      location: {
+        href: 'http://127.0.0.1:4173/workspace',
+        origin: 'http://127.0.0.1:4173',
+      },
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    };
+
+    const openBrowserCalls: Array<Record<string, unknown>> = [];
+    const openExternalCalls: string[] = [];
+    const audioConfirmPrompts: Array<Record<string, unknown>> = [];
+    const mutedPlugins: string[] = [];
+    const simulatedOpenTabKeys = new Set<string>();
+    const simulatedUserMutedKeys = new Set<string>();
+    let simulatedPluginTabCount = 0;
+    let nextAudioConfirmDecision = false;
+    let waitNextConfirmPrompt: {
+      entered: Promise<void>;
+      resolveDecision: (decision: boolean) => void;
+    } | null = null;
+    const armDeferredConfirmPrompt = () => {
+      let markEntered!: () => void;
+      let resolveDecision!: (decision: boolean) => void;
+      const entered = new Promise<void>((r) => {
+        markEntered = r;
+      });
+      const decisionPromise = new Promise<boolean>((r) => {
+        resolveDecision = r;
+      });
+      waitNextConfirmPrompt = {
+        entered,
+        resolveDecision,
+      };
+      return { markEntered, decisionPromise };
+    };
+    let pendingDeferredConfirm: ReturnType<typeof armDeferredConfirmPrompt> | null = null;
+    let simulateWebFallback = false;
+
+    configureUiPluginHostDelegates({
+      countPluginBrowserTabs: () => ({
+        count: simulatedPluginTabCount,
+        hasTabKey: (key) => simulatedOpenTabKeys.has(key),
+        isTabUserMuted: (key) => simulatedUserMutedKeys.has(key),
+      }),
+      confirmPluginBrowserAudio: async (input) => {
+        audioConfirmPrompts.push({ ...input });
+        if (pendingDeferredConfirm !== null) {
+          const current = pendingDeferredConfirm;
+          pendingDeferredConfirm = null;
+          current.markEntered();
+          return current.decisionPromise;
+        }
+        return nextAudioConfirmDecision;
+      },
+      mutePluginBrowserTabs: (pid) => {
+        mutedPlugins.push(pid);
+      },
+      openBrowser: async (input) => {
+        openBrowserCalls.push({ ...input });
+        if (input.pluginTabKey) {
+          if (!simulatedOpenTabKeys.has(input.pluginTabKey)) {
+            simulatedOpenTabKeys.add(input.pluginTabKey);
+            simulatedPluginTabCount += 1;
+          }
+          if (input.clearUserMuteOverride) {
+            simulatedUserMutedKeys.delete(input.pluginTabKey);
+          }
+        } else if (!simulateWebFallback) {
+          simulatedPluginTabCount += 1;
+        }
+        return simulateWebFallback ? { fallbackExternal: true } : { fallbackExternal: false };
+      },
+      openExternal: async (url) => {
+        openExternalCalls.push(url);
+      },
+    });
+
+    const { createKimiBridge } = await loadPluginBridgeModule();
+    const channel = new MessageChannel();
+    const studioCtx = createKimiBridge(
+      adaptNodePortForBrowserBridge(channel.port2),
+      {
+        pluginId: 'studio-plugin',
+        version: '0.1.0',
+      },
+    );
+    attachUiPluginPort(
+      {
+        pluginId: 'studio-plugin',
+        displayName: 'Studio Plugin',
+        version: '0.1.0',
+        manifest: { main: './dist/index.js', entryPath: 'dist/index.js' },
+        declaredPermissions: {
+          network: ['http://127.0.0.1:*', 'http://localhost:*', 'https://docs.example.com'],
+        },
+        effectivePermissions: {
+          network: ['http://127.0.0.1:*', 'http://localhost:*', 'https://docs.example.com'],
+        },
+      },
+      adaptNodePortForBrowserBridge(channel.port1),
+    );
+
+    try {
+      await expect(studioCtx.ui.openBrowser('')).rejects.toThrow(/non-empty http\(s\) URL/);
+      await expect(studioCtx.ui.openBrowser('http://127.0.0.1:49750', [])).rejects.toThrow(
+        /options must be an object/,
+      );
+      await expect(studioCtx.ui.openBrowser('javascript:alert(1)')).rejects.toThrow(
+        /only permits http\(s\) URLs/,
+      );
+      await expect(studioCtx.ui.openBrowser('file:///etc/passwd')).rejects.toThrow(
+        /only permits http\(s\) URLs/,
+      );
+      await expect(studioCtx.ui.openBrowser('data:text/html,<h1>hi</h1>')).rejects.toThrow(
+        /only permits http\(s\) URLs/,
+      );
+      await expect(
+        studioCtx.ui.openBrowser('http://user:secret@127.0.0.1:49750/studio'),
+      ).rejects.toThrow(/credentials/);
+
+      await expect(studioCtx.ui.openBrowser('https://unlisted.example.org/app')).rejects.toThrow(
+        /not permitted/,
+      );
+
+      for (const protectedUrl of [
+        'http://127.0.0.1:54123/api/v1/sessions',
+        'http://localhost:54123/api/v1/meta',
+        'http://127.0.0.1:4173/workspace',
+        'http://127.0.0.1:10086/status',
+      ]) {
+        await expect(studioCtx.ui.openBrowser(protectedUrl)).rejects.toThrow(
+          /protected host origin/,
+        );
+        await expect(studioCtx.net.fetch(protectedUrl)).rejects.toThrow(
+          /protected host loopback port/,
+        );
+      }
+
+      expect(
+        await studioCtx.permissions.contains({
+          network: ['http://127.0.0.1:49750', 'http://localhost:49750'],
+        }),
+      ).toBe(true);
+      expect(
+        await studioCtx.permissions.contains({
+          network: ['http://127.0.0.1:54123'],
+        }),
+      ).toBe(false);
+
+      nextAudioConfirmDecision = false;
+      await studioCtx.ui.openBrowser('http://127.0.0.1:49750/s/tok1', {
+        tabKey: 'studio',
+        title: 'Studio Workbench',
+        muted: false,
+      });
+      expect(audioConfirmPrompts).toEqual([
+        {
+          pluginId: 'studio-plugin',
+          pluginDisplayName: 'Studio Plugin',
+          origin: 'http://127.0.0.1:49750',
+          url: 'http://127.0.0.1:49750/s/tok1',
+          remuteOverride: false,
+        },
+      ]);
+      expect(getPluginBrowserAudioConsent('studio-plugin')).toBe('denied');
+      expect(openBrowserCalls[0]).toEqual({
+        url: 'http://127.0.0.1:49750/s/tok1',
+        pluginId: 'studio-plugin',
+        tabKey: 'studio',
+        pluginTabKey: 'studio-plugin:studio',
+        title: 'Studio Workbench',
+        activate: true,
+        muted: true,
+      });
+
+      await studioCtx.ui.openBrowser('http://127.0.0.1:49750/s/tok1/retry', {
+        tabKey: 'studio',
+        muted: false,
+      });
+      expect(audioConfirmPrompts).toHaveLength(1);
+      expect(openBrowserCalls[1]).toMatchObject({
+        url: 'http://127.0.0.1:49750/s/tok1/retry',
+        activate: true,
+        muted: true,
+      });
+
+      vi.useFakeTimers();
+      try {
+        vi.advanceTimersByTime(31_000);
+        nextAudioConfirmDecision = true;
+        await studioCtx.ui.openBrowser('http://127.0.0.1:49750/s/tok2', {
+          tabKey: 'studio',
+          title: 'Studio Workbench',
+          requestAudio: true,
+        });
+        expect(audioConfirmPrompts).toHaveLength(2);
+        expect(getPluginBrowserAudioConsent('studio-plugin')).toBe('granted');
+        expect(openBrowserCalls[2]).toEqual({
+          url: 'http://127.0.0.1:49750/s/tok2',
+          pluginId: 'studio-plugin',
+          tabKey: 'studio',
+          pluginTabKey: 'studio-plugin:studio',
+          title: 'Studio Workbench',
+          activate: true,
+          muted: false,
+          clearUserMuteOverride: true,
+        });
+
+        await studioCtx.ui.openBrowser('http://localhost:49750/s/tok2/bg', {
+          tabKey: 'studio',
+          activate: false,
+          muted: false,
+        });
+        expect(audioConfirmPrompts).toHaveLength(2);
+        expect(openBrowserCalls[3]).toEqual({
+          url: 'http://localhost:49750/s/tok2/bg',
+          pluginId: 'studio-plugin',
+          tabKey: 'studio',
+          pluginTabKey: 'studio-plugin:studio',
+          activate: false,
+          muted: true,
+        });
+
+        simulatedUserMutedKeys.add('studio-plugin:studio');
+        nextAudioConfirmDecision = false;
+        await studioCtx.ui.openBrowser('http://127.0.0.1:49750/s/tok2/after-user-mute', {
+          tabKey: 'studio',
+          muted: false,
+        });
+        expect(audioConfirmPrompts).toHaveLength(3);
+        expect(audioConfirmPrompts[2]).toMatchObject({
+          pluginId: 'studio-plugin',
+          remuteOverride: true,
+        });
+        expect(openBrowserCalls[4]).toMatchObject({
+          url: 'http://127.0.0.1:49750/s/tok2/after-user-mute',
+          muted: true,
+        });
+
+        vi.advanceTimersByTime(11_000);
+        setPluginBrowserAudioConsent('studio-plugin', 'revoked');
+        expect(mutedPlugins).toEqual(['studio-plugin']);
+        await studioCtx.ui.openBrowser('http://127.0.0.1:49750/s/tok3', {
+          tabKey: 'studio',
+          muted: false,
+        });
+        expect(audioConfirmPrompts).toHaveLength(3);
+        expect(openBrowserCalls[5]).toMatchObject({
+          url: 'http://127.0.0.1:49750/s/tok3',
+          muted: true,
+        });
+
+        await studioCtx.ui.openBrowser('http://127.0.0.1:49750/tab-2', { tabKey: 'tab-2' });
+        expect(openBrowserCalls[6]).toMatchObject({
+          url: 'http://127.0.0.1:49750/tab-2',
+          tabKey: 'tab-2',
+          muted: true,
+        });
+        await studioCtx.ui.openBrowser('http://127.0.0.1:49750/tab-3', { tabKey: 'tab-3' });
+        expect(openBrowserCalls[7]).toMatchObject({
+          url: 'http://127.0.0.1:49750/tab-3',
+          tabKey: 'tab-3',
+          muted: true,
+        });
+        expect(simulatedPluginTabCount).toBe(3);
+
+        await expect(
+          studioCtx.ui.openBrowser('http://127.0.0.1:49750/tab-4', { tabKey: 'tab-4' }),
+        ).rejects.toThrow(/already has 3 open built-in browser tabs/);
+
+        await studioCtx.ui.openBrowser('http://127.0.0.1:49750/tab-2-reused', { tabKey: 'tab-2' });
+        expect(openBrowserCalls[8]).toMatchObject({
+          url: 'http://127.0.0.1:49750/tab-2-reused',
+          tabKey: 'tab-2',
+          muted: true,
+        });
+        expect(simulatedPluginTabCount).toBe(3);
+
+        await expect(
+          studioCtx.ui.openBrowser('http://127.0.0.1:49750/rate-exceeded', { tabKey: 'tab-2' }),
+        ).rejects.toThrow(/rate limit/);
+
+        vi.advanceTimersByTime(45_000);
+        setPluginBrowserAudioConsent('studio-plugin', undefined);
+
+        pendingDeferredConfirm = armDeferredConfirmPrompt();
+        const longWaitControl = waitNextConfirmPrompt!;
+        const longModalPending = studioCtx.ui.openBrowser('http://127.0.0.1:49750/long-wait', {
+          tabKey: 'tab-2',
+          muted: false,
+        });
+        await longWaitControl.entered;
+        vi.advanceTimersByTime(45_000);
+        longWaitControl.resolveDecision(true);
+        await longModalPending;
+        expect(getPluginBrowserAudioConsent('studio-plugin')).toBe('granted');
+        expect(openBrowserCalls[9]).toMatchObject({
+          url: 'http://127.0.0.1:49750/long-wait',
+          tabKey: 'tab-2',
+          muted: false,
+        });
+
+        await studioCtx.ui.openBrowser('http://127.0.0.1:49750/default-still-muted', {
+          tabKey: 'tab-2',
+        });
+        expect(openBrowserCalls[10]).toMatchObject({
+          url: 'http://127.0.0.1:49750/default-still-muted',
+          tabKey: 'tab-2',
+          muted: true,
+        });
+
+        setPluginBrowserAudioConsent('studio-plugin', undefined);
+        const callCountBeforeAbort = openBrowserCalls.length;
+        pendingDeferredConfirm = armDeferredConfirmPrompt();
+        const abortControl = waitNextConfirmPrompt!;
+        const timedOutPending = studioCtx.ui.openBrowser('http://127.0.0.1:49750/timed-out', {
+          tabKey: 'tab-2',
+          muted: false,
+          timeoutMs: 40,
+        });
+        const timedOutAssertion = expect(timedOutPending).rejects.toThrow(/timed out/i);
+        await abortControl.entered;
+        vi.advanceTimersByTime(100);
+        await timedOutAssertion;
+        await studioCtx.permissions.contains({ network: ['http://127.0.0.1:49750'] });
+        abortControl.resolveDecision(true);
+        await studioCtx.permissions.contains({ network: ['http://127.0.0.1:49750'] });
+        expect(getPluginBrowserAudioConsent('studio-plugin')).toBeUndefined();
+        expect(openBrowserCalls).toHaveLength(callCountBeforeAbort);
+
+        vi.advanceTimersByTime(11_000);
+        simulateWebFallback = true;
+        await studioCtx.ui.openBrowser('https://docs.example.com/guide', {
+          tabKey: 'studio',
+        });
+        expect(openExternalCalls).toEqual(['https://docs.example.com/guide']);
+      } finally {
+        vi.useRealTimers();
+      }
+    } finally {
+      channel.port1.close();
+      channel.port2.close();
+      (globalThis as { window?: unknown }).window = prevWindow;
     }
   });
 });

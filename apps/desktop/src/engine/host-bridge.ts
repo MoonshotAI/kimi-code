@@ -3,6 +3,7 @@ import { Emitter } from '@moonshot-ai/agent-core-v2/_base/event';
 import type { ProcessTree } from '@moonshot-ai/agent-core-v2/os/interface/processTree';
 
 import type {
+  HostBrowserPolicyRestriction,
   HostBrowserRun,
   HostBrowserRunRequest,
   HostBrowserRunResult,
@@ -10,7 +11,12 @@ import type {
   HostBrowserSubagentState,
   IHostBrowser,
 } from './browser/browser-host-contract';
-import { DESKTOP_BROWSER_MESSAGES, DESKTOP_BROWSER_TOOL } from './browser/browser-tool-definition';
+import type { CoreBrowserPolicyInputs } from './browser/browser-policy-source';
+import {
+  DESKTOP_BROWSER_MANAGED_DISABLED_REMINDER,
+  DESKTOP_BROWSER_MESSAGES,
+  DESKTOP_BROWSER_TOOL,
+} from './browser/browser-tool-definition';
 import type { EngineHost } from './engine-host';
 import type { EngineHostInfo, EngineLog } from './host';
 import { monitorEventLoop, type EventLoopDelay, type EventLoopDelayMonitor } from './event-loop';
@@ -33,6 +39,7 @@ export interface MainHostApi extends RpcSide {
   };
   readonly notifications: {
     browserKeepSession(sessionId: string): void;
+    browserPolicyInputs(inputs: CoreBrowserPolicyInputs): void;
     browserObserveMainTurn(sessionId: string, turnId: number): void;
     browserAttachSubagent(sessionId: string, agentId: string, generation: number, state: HostBrowserSubagentState): void;
     browserSubagentState(sessionId: string, agentId: string, generation: number, state: HostBrowserSubagentState): void;
@@ -88,6 +95,7 @@ export interface EngineApi extends RpcSide {
 }
 
 export interface RemoteHostBrowser extends IHostBrowser, IDisposable {
+  setPolicyRestriction(restriction: HostBrowserPolicyRestriction): void;
   setControlEnabled(enabled: boolean): void;
   restoreKeptSessions(sessionIds: readonly string[]): void;
 }
@@ -101,6 +109,7 @@ export function createRemoteHostBrowser(main: RpcEndpoint<MainHostApi>, controlE
   const agents = new Map<string, { readonly sessionId: string; readonly agent: HostBrowserSubagent; readonly subscription: IDisposable }>();
   const availability = new Emitter<void>();
   let enabled = controlEnabled;
+  let policyHardDisabled = false;
 
   const forgetAgent = (key: string): void => {
     agents.get(key)?.subscription.dispose();
@@ -117,18 +126,34 @@ export function createRemoteHostBrowser(main: RpcEndpoint<MainHostApi>, controlE
   return {
     _serviceBrand: undefined,
     tool: DESKTOP_BROWSER_TOOL,
-    messages: DESKTOP_BROWSER_MESSAGES,
+    messages: {
+      ...DESKTOP_BROWSER_MESSAGES,
+      get disabledReminder() {
+        return policyHardDisabled ? DESKTOP_BROWSER_MANAGED_DISABLED_REMINDER : DESKTOP_BROWSER_MESSAGES.disabledReminder;
+      },
+      get controlOffGuidance() {
+        return policyHardDisabled ? DESKTOP_BROWSER_MANAGED_DISABLED_REMINDER : DESKTOP_BROWSER_MESSAGES.controlOffGuidance;
+      },
+    },
     onDidChangeAvailability: availability.event,
+    setPolicyRestriction: (restriction) => {
+      if (policyHardDisabled === restriction.hardDisabled) return;
+      policyHardDisabled = restriction.hardDisabled;
+      if (policyHardDisabled) kept.clear();
+      availability.fire();
+    },
     setControlEnabled: (next) => {
       enabled = next;
       if (next) kept.clear();
       availability.fire();
     },
     restoreKeptSessions: (sessionIds) => {
+      if (policyHardDisabled) return;
       for (const sessionId of sessionIds) kept.add(sessionId);
     },
-    allows: (sessionId) => enabled || kept.has(sessionId),
+    allows: (sessionId) => !policyHardDisabled && (enabled || kept.has(sessionId)),
     keepSession: (sessionId) => {
+      if (policyHardDisabled) return;
       kept.add(sessionId);
       main.notify('browserKeepSession', sessionId);
     },

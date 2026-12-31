@@ -6,11 +6,13 @@ export type ChatDialect = 'kimi' | 'openai';
 
 export interface Rejection {
   readonly problem: string;
+  /** What the service answers. Without it the request is answered as usual, and only `verify()` fails. */
   readonly message?: string;
+  readonly status?: number;
 }
 
-export function rejection(problem: string, message = problem): Rejection {
-  return { problem, message };
+export function rejection(problem: string, message = problem, status = 400): Rejection {
+  return { problem, message, status };
 }
 
 export function misuse(problem: string): Rejection {

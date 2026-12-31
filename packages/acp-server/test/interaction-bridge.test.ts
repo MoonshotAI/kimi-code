@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { AcpClient } from '../src/acp-client';
 import { AcpInteractionBridge } from '../src/interaction-bridge';
+import { log } from '../src/log';
 
 const SESSION_ID = 'session_test';
 
@@ -19,22 +20,24 @@ interface FakeSession {
   readonly responses: Array<{ id: string; response: unknown }>;
   setPending(pending: readonly Interaction[]): void;
   fire(): void;
+  fireResolved(id: string, response: unknown): void;
 }
 
-function makeFakeSession(getTasks: () => Promise<readonly object[]> = async () => []): FakeSession {
-  let listener: ((pending: readonly Interaction[]) => void) | undefined;
+function makeFakeSession(
+  getTasks: () => Promise<readonly object[]> = async () => [],
+  respondImpl?: (id: string, response: unknown) => Promise<void>,
+): FakeSession {
+  const listeners = new Map<string, Set<(payload: unknown) => void>>();
   let pending: readonly Interaction[] = [];
   const responses: Array<{ id: string; response: unknown }> = [];
   const handle = {
     agent: () => ({ getTasks }),
     events: {
-      on: (_event: string, l: (payload: readonly Interaction[]) => void) => {
-        listener = l;
-        return {
-          dispose: () => {
-            listener = undefined;
-          },
-        };
+      on: (event: string, listener: (payload: unknown) => void) => {
+        const group = listeners.get(event) ?? new Set();
+        group.add(listener);
+        listeners.set(event, group);
+        return { dispose: () => group.delete(listener) };
       },
       onError: () => ({ dispose: () => {} }),
     },
@@ -42,17 +45,21 @@ function makeFakeSession(getTasks: () => Promise<readonly object[]> = async () =
       list: () => Promise.resolve(pending),
       respond: (id: string, response: unknown) => {
         responses.push({ id, response });
-        return Promise.resolve();
+        return respondImpl?.(id, response) ?? Promise.resolve();
       },
     },
   } as unknown as SessionHandle;
+  const emit = (event: string, payload: unknown): void => {
+    for (const listener of listeners.get(event) ?? []) listener(payload);
+  };
   return {
     handle,
     responses,
     setPending: (p) => {
       pending = p;
     },
-    fire: () => listener?.(pending),
+    fire: () => emit('interactions.changed', pending),
+    fireResolved: (id, response) => emit('interactions.resolved', { id, response }),
   };
 }
 
@@ -307,6 +314,95 @@ describe('AcpInteractionBridge', () => {
       { id: 'approval-1', response: { decision: 'approved', selectedLabel: 'Approve once' } },
     ]);
     bridge.dispose();
+  });
+
+  it('never cancels its own request when the editor answer resolves the interaction mid-respond', async () => {
+    let finishRespond!: () => void;
+    const session = makeFakeSession(undefined, () => new Promise<void>((resolve) => { finishRespond = resolve; }));
+    let signal: AbortSignal | undefined;
+    const conn = {
+      requestPermission: (_params: unknown, cancellationSignal: AbortSignal) => {
+        signal = cancellationSignal;
+        return Promise.resolve<RequestPermissionResponse>({ outcome: { outcome: 'selected', optionId: 'approve_once' } });
+      },
+    } as unknown as AcpClient;
+    session.setPending([approvalInteraction]);
+    const bridge = new AcpInteractionBridge(conn, session.handle, SESSION_ID);
+    await vi.waitFor(() => { expect(session.responses).toHaveLength(1); });
+
+    session.fireResolved(approvalInteraction.id, { decision: 'approved' });
+    expect(signal?.aborted).toBe(false);
+
+    finishRespond();
+    await flush();
+    bridge.dispose();
+    expect(signal?.aborted).toBe(false);
+  });
+
+  it('gives up on a withdrawn approval without waiting for the editor, ignoring its late failure', async () => {
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
+    const session = makeFakeSession();
+    let signal: AbortSignal | undefined;
+    let rejectRequest!: (error: unknown) => void;
+    const conn = {
+      requestPermission: (_params: unknown, cancellationSignal: AbortSignal) => {
+        signal = cancellationSignal;
+        return new Promise<RequestPermissionResponse>((_resolve, reject) => { rejectRequest = reject; });
+      },
+    } as unknown as AcpClient;
+    session.setPending([approvalInteraction]);
+    const bridge = new AcpInteractionBridge(conn, session.handle, SESSION_ID);
+    await vi.waitFor(() => { expect(signal).toBeDefined(); });
+
+    session.fireResolved(approvalInteraction.id, { decision: 'approved', scope: 'session' });
+    expect(signal?.aborted).toBe(true);
+    rejectRequest(new Error('editor closed after cancel'));
+    await flush();
+
+    expect(session.responses).toEqual([]);
+    expect(warn).not.toHaveBeenCalledWith('acp: approval request failed', expect.anything());
+    warn.mockRestore();
+    bridge.dispose();
+  });
+
+  it('does not send a permission request once withdrawn while looking up the sub agent', async () => {
+    let finishLookup!: (tasks: readonly object[]) => void;
+    const session = makeFakeSession(() => new Promise<readonly object[]>((resolve) => { finishLookup = resolve; }));
+    const requestPermission = vi.fn(() => new Promise<RequestPermissionResponse>(() => {}));
+    const fromSubagent: Interaction = {
+      ...approvalInteraction,
+      payload: { ...(approvalInteraction.payload as object), agentId: 'agent-1' },
+    };
+    session.setPending([fromSubagent]);
+    const bridge = new AcpInteractionBridge({ requestPermission } as unknown as AcpClient, session.handle, SESSION_ID);
+    await flush();
+
+    session.fireResolved(approvalInteraction.id, { decision: 'approved', scope: 'session' });
+    finishLookup([]);
+    await flush();
+
+    expect(requestPermission).not.toHaveBeenCalled();
+    expect(session.responses).toEqual([]);
+    bridge.dispose();
+  });
+
+  it('aborts approvals still waiting on the editor when disposed', async () => {
+    const session = makeFakeSession();
+    let signal: AbortSignal | undefined;
+    const conn = {
+      requestPermission: (_params: unknown, cancellationSignal: AbortSignal) => {
+        signal = cancellationSignal;
+        return new Promise<RequestPermissionResponse>(() => {});
+      },
+    } as unknown as AcpClient;
+    session.setPending([approvalInteraction]);
+    const bridge = new AcpInteractionBridge(conn, session.handle, SESSION_ID);
+    await vi.waitFor(() => { expect(signal).toBeDefined(); });
+
+    bridge.dispose();
+    await flush();
+    expect(signal?.aborted).toBe(true);
+    expect(session.responses).toEqual([]);
   });
 
   const questionInteraction: Interaction = {

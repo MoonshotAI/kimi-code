@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { PermissionMode } from '../../types';
+import { permissionManualDescKey } from '../../client/lib';
 import { BottomSheet } from '../../features';
 import { Button, Icon, IconButton, Input, isImeKeyEvent } from '../../ui';
 
@@ -36,14 +37,14 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 
-const PERM_OPTIONS: { mode: PermissionMode; icon: string; labelKey: string; descKey: string }[] = [
-  { mode: 'manual', icon: 'hand', labelKey: 'status.permissionManual', descKey: 'status.permissionManualDesc' },
+const permOptions = computed<{ mode: PermissionMode; icon: string; labelKey: string; descKey: string }[]>(() => [
+  { mode: 'manual', icon: 'hand', labelKey: 'status.permissionManual', descKey: permissionManualDescKey() },
   { mode: 'yolo', icon: 'shield-question', labelKey: 'status.permissionYolo', descKey: 'status.permissionYoloDesc' },
   { mode: 'auto', icon: 'full-access', labelKey: 'status.permissionAuto', descKey: 'status.permissionAutoDesc' },
-];
+]);
 
 const permIcon = computed(
-  () => PERM_OPTIONS.find((p) => p.mode === props.permission)?.icon ?? 'hand',
+  () => permOptions.value.find((p) => p.mode === props.permission)?.icon ?? 'hand',
 );
 
 const permOpen = ref(false);
@@ -125,7 +126,7 @@ function onRenameEnter(event: KeyboardEvent): void {
       >
         <div class="mch-perm-list">
           <button
-            v-for="opt in PERM_OPTIONS"
+            v-for="opt in permOptions"
             :key="opt.mode"
             type="button"
             class="mch-perm-row"

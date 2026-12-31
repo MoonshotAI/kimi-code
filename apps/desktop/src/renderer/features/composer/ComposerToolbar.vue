@@ -29,7 +29,7 @@ import {
 import { useIsMobile, useConversationStatus, useModelProvider, useModelSwitching, useChatGate, useActiveSession, useSessionModes, useSessionPermission } from '../../client/composables';
 import { useUiPlugins } from '../../client/plugins';
 import { effortSwitchStore, sessionsStore, modelsStore, configStore, modeStore } from '../../client/stores';
-import { orderedModelProviders, providerModelsForMenu, recentModelsForMenu } from '../../client/lib';
+import { orderedModelProviders, permissionManualDescKey, providerModelsForMenu, recentModelsForMenu } from '../../client/lib';
 import {
   Icon,
   IconButton,
@@ -266,11 +266,11 @@ function formatThinkingSuffix(model: AppModel | undefined, level: ThinkingLevel)
 
 const thinkingSuffix = computed(() => formatThinkingSuffix(currentModel.value, thinkingLevel.value));
 
-const PERM_MODES: { mode: PermissionMode; icon: IconName; color: string; labelKey: string; descKey: string }[] = [
-  { mode: 'manual', icon: 'hand', color: 'var(--color-text)', labelKey: 'status.permissionManual', descKey: 'status.permissionManualDesc' },
+const permModes = computed<{ mode: PermissionMode; icon: IconName; color: string; labelKey: string; descKey: string }[]>(() => [
+  { mode: 'manual', icon: 'hand', color: 'var(--color-text)', labelKey: 'status.permissionManual', descKey: permissionManualDescKey() },
   { mode: 'yolo', icon: 'shield-question', color: 'var(--color-warning)', labelKey: 'status.permissionYolo', descKey: 'status.permissionYoloDesc' },
   { mode: 'auto', icon: 'full-access', color: 'var(--color-danger)', labelKey: 'status.permissionAuto', descKey: 'status.permissionAutoDesc' },
-];
+]);
 
 const menuMeasureRef = ref<HTMLElement | null>(null);
 const permissionDescriptionWidth = ref('');
@@ -336,7 +336,7 @@ function measureMenuDescriptions(): void {
   const style = getComputedStyle(probe);
   const permissionWidth = Math.max(
     0,
-    ...PERM_MODES.map((opt) => measureTextWidth(t(opt.descKey), style)),
+    ...permModes.value.map((opt) => measureTextWidth(t(opt.descKey), style)),
   );
   permissionDescriptionWidth.value = permissionWidth > 0 ? `${Math.ceil(permissionWidth)}px` : '';
 }
@@ -355,7 +355,7 @@ function scheduleMenuDescriptionMeasure(): void {
 }
 
 watch(
-  locale,
+  [locale, permModes],
   scheduleMenuDescriptionMeasure,
   { immediate: true },
 );
@@ -377,7 +377,7 @@ function choosePermission(mode: PermissionMode): void {
   closePermDropdown();
 }
 
-const permInfo = computed(() => PERM_MODES.find((p) => p.mode === status.value?.permission));
+const permInfo = computed(() => permModes.value.find((p) => p.mode === status.value?.permission));
 const permLabel = computed(() => (permInfo.value ? t(permInfo.value.labelKey) : ''));
 const permIcon = computed<IconName>(() => permInfo.value?.icon ?? 'hand');
 
@@ -813,7 +813,7 @@ onUnmounted(() => {
 
 const nativeMenuHost = useComposerNativeMenuHost();
 const nativeMenuId = `composer-${++composerMenuSequence}`;
-const nativePermissionItems = computed<NativeMenuItem[]>(() => PERM_MODES.map(option => ({
+const nativePermissionItems = computed<NativeMenuItem[]>(() => permModes.value.map(option => ({
   kind: 'item', id: option.mode, label: t(option.labelKey), description: t(option.descKey), icon: option.icon,
   selected: option.mode === status.value?.permission,
   ...(option.mode === 'manual' ? {} : { tone: option.mode === 'auto' ? 'danger' as const : 'warning' as const }),
@@ -821,7 +821,7 @@ const nativePermissionItems = computed<NativeMenuItem[]>(() => PERM_MODES.map(op
 const nativePermissionMenu = nativeMenuHost?.register({
   id: `${nativeMenuId}-permission`, width: 220, autoWidth: true, placement: 'top-start',
   items: () => nativePermissionItems.value,
-  onSelect: id => { if (PERM_MODES.some(option => option.mode === id)) choosePermission(id as PermissionMode); },
+  onSelect: id => { if (permModes.value.some(option => option.mode === id)) choosePermission(id as PermissionMode); },
 });
 const nativeModelMenu = nativeMenuHost?.register({
   id: `${nativeMenuId}-models`, width: 240, maxHeight: 480, placement: 'top-end',
@@ -915,7 +915,7 @@ defineExpose({
           @click.stop
         >
           <MenuItem
-            v-for="opt in PERM_MODES"
+            v-for="opt in permModes"
             :key="opt.mode"
             class="pd-row"
             :class="{ 'is-current': opt.mode === status.permission }"

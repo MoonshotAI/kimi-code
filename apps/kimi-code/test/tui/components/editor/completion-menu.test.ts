@@ -12,7 +12,7 @@ import {
 } from '@moonshot-ai/pi-tui';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import chalk from 'chalk';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
   FileMentionProvider,
@@ -173,6 +173,10 @@ function menuRows(screen: readonly string[]): string[] {
 
 describe('completion menu on the DOM host', () => {
   it('floats above the editor without moving the transcript or the cursor', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     const { state, vt } = await start(true);
     const before = rows(vt);
     const cursor = vt.getCursorPosition();

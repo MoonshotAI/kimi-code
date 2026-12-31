@@ -34,7 +34,7 @@ const assumedFilePathResolver = computed(() =>
 </script>
 
 <template>
-  <section class="cp" :aria-label="t('panel.tabs.compaction')">
+  <section class="compaction-panel" :aria-label="t('panel.tabs.compaction')">
     <ScrollArea v-if="displayText" class="cp-scroll" data-panel-content>
       <div class="cp-doc">
         <Markdown
@@ -52,7 +52,7 @@ const assumedFilePathResolver = computed(() =>
 </template>
 
 <style scoped>
-.cp {
+.compaction-panel {
   height: 100%;
   min-height: 0;
   min-width: 0;

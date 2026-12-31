@@ -1,3 +1,4 @@
+import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'pathe';
@@ -73,8 +74,8 @@ describe('AgentTaskService Wire history', () => {
   it('projects a restored running task as lost without manufacturing endedAt', async () => {
     await restoreTaskHistory(ctx, [processInfo()]);
     await vi.waitFor(() => {
-      expect(ctx.get(IAgentLoopService).history().filter((message) =>
-        message.origin?.kind === 'task' && message.origin.status === 'lost')).toHaveLength(1);
+      expect(ctx.get(IAgentLoopService).messages().filter((message) =>
+        message.attributes?.origin?.kind === 'task' && (message.attributes?.origin as Extract<PromptOrigin, { kind: 'task' }>)?.status === 'lost')).toHaveLength(1);
     });
     await ctx.get(IAgentLoopService).settled();
 
@@ -93,8 +94,8 @@ describe('AgentTaskService Wire history', () => {
     });
     await restoreTaskHistory(ctx, [processInfo()]);
     await vi.waitFor(() => {
-      expect(ctx.get(IAgentLoopService).history().filter((message) =>
-        message.origin?.kind === 'task' && message.origin.status === 'lost')).toHaveLength(1);
+      expect(ctx.get(IAgentLoopService).messages().filter((message) =>
+        message.attributes?.origin?.kind === 'task' && (message.attributes?.origin as Extract<PromptOrigin, { kind: 'task' }>)?.status === 'lost')).toHaveLength(1);
     });
     await ctx.get(IAgentLoopService).settled();
 
@@ -199,8 +200,8 @@ describe('AgentTaskService Wire history', () => {
     installControlledTask(ctx);
     await restoreTaskHistory(ctx, [processInfo()]);
     await vi.waitFor(() => {
-      expect(ctx.get(IAgentLoopService).history().filter((message) =>
-        message.origin?.kind === 'task' && message.origin.status === 'lost')).toHaveLength(1);
+      expect(ctx.get(IAgentLoopService).messages().filter((message) =>
+        message.attributes?.origin?.kind === 'task' && (message.attributes?.origin as Extract<PromptOrigin, { kind: 'task' }>)?.status === 'lost')).toHaveLength(1);
     });
     await ctx.get(IAgentLoopService).settled();
     const tasks = ctx.get(IAgentTaskService);
@@ -233,8 +234,8 @@ describe('AgentTaskService Wire history', () => {
     await loop.settled();
 
     expect(model().requests()).toEqual([]);
-    const origins = ctx.get(IAgentLoopService).history().map((message) => message.origin);
-    expect(origins.filter((origin) => origin?.kind === 'task' && origin.taskId === completed.taskId)).toHaveLength(1);
+    const origins = ctx.get(IAgentLoopService).messages().map((message) => message.attributes?.origin as PromptOrigin | undefined);
+    expect(origins.filter((origin: PromptOrigin | undefined) => origin?.kind === 'task' && (origin as Extract<PromptOrigin, { kind: 'task' }>).taskId === completed.taskId)).toHaveLength(1);
     expect(ctx.allEvents.filter((event) => event.event === 'task.notified')).toHaveLength(0);
     const records = await ctx.persistedWireRecords();
     expect(records.some((record) => record.type === 'turn.prompt' && (record['origin'] as { kind?: string }).kind === 'task')).toBe(true);
@@ -284,9 +285,9 @@ describe('AgentTaskService Wire history', () => {
     await ctx.restore(records);
     ctx.get(IAgentLoopService).flushReminders();
 
-    const origins = ctx.get(IAgentLoopService).history().map((message) => message.origin);
-    expect(origins.filter((candidate) => candidate?.kind === 'task' && candidate.taskId === completed.taskId)).toHaveLength(1);
-    expect(origins.some((candidate) => candidate?.kind === 'task' && candidate.taskId === waitCompleted.taskId)).toBe(false);
+    const origins = ctx.get(IAgentLoopService).messages().map((message) => message.attributes?.origin as PromptOrigin | undefined);
+    expect(origins.filter((candidate: PromptOrigin | undefined) => candidate?.kind === 'task' && (candidate as Extract<PromptOrigin, { kind: 'task' }>).taskId === completed.taskId)).toHaveLength(1);
+    expect(origins.some((candidate: PromptOrigin | undefined) => candidate?.kind === 'task' && (candidate as Extract<PromptOrigin, { kind: 'task' }>).taskId === waitCompleted.taskId)).toBe(false);
     expect(ctx.allEvents.filter((event) => event.event === 'task.notified')).toHaveLength(0);
     expect((await ctx.persistedWireRecords()).filter((record) => record.type === 'task.waitDelivered')).toHaveLength(1);
   });
@@ -330,9 +331,9 @@ describe('AgentTaskService Wire history', () => {
       completed.taskId,
       waitCompleted.taskId,
     ]);
-    const origins = ctx.get(IAgentLoopService).history().map((message) => message.origin);
-    expect(origins.filter((origin) => origin?.kind === 'task' && origin.taskId === completed.taskId)).toHaveLength(1);
-    expect(origins.some((origin) => origin?.kind === 'task' && origin.taskId === waitCompleted.taskId)).toBe(false);
+    const origins = ctx.get(IAgentLoopService).messages().map((message) => message.attributes?.origin as PromptOrigin | undefined);
+    expect(origins.filter((origin: PromptOrigin | undefined) => origin?.kind === 'task' && (origin as Extract<PromptOrigin, { kind: 'task' }>).taskId === completed.taskId)).toHaveLength(1);
+    expect(origins.some((origin: PromptOrigin | undefined) => origin?.kind === 'task' && (origin as Extract<PromptOrigin, { kind: 'task' }>).taskId === waitCompleted.taskId)).toBe(false);
   });
 
   it('reads restored output exclusively from output.log', async () => {
@@ -360,8 +361,8 @@ describe('AgentTaskService Wire history', () => {
   it('keeps repeated restores idempotent without synthesizing terminal records', async () => {
     await restoreTaskHistory(ctx, [processInfo()]);
     await vi.waitFor(() => {
-      expect(ctx.get(IAgentLoopService).history().filter((message) =>
-        message.origin?.kind === 'task' && message.origin.status === 'lost')).toHaveLength(1);
+      expect(ctx.get(IAgentLoopService).messages().filter((message) =>
+        message.attributes?.origin?.kind === 'task' && (message.attributes?.origin as Extract<PromptOrigin, { kind: 'task' }>)?.status === 'lost')).toHaveLength(1);
     });
     await ctx.get(IAgentLoopService).settled();
     await ctx.restore(await ctx.persistedWireRecords());
@@ -370,8 +371,8 @@ describe('AgentTaskService Wire history', () => {
     expect(model().requests()).toEqual([]);
     expect(ctx.get(IAgentTaskService).list(false)).toHaveLength(1);
     expect(ctx.get(IAgentTaskService).getTask('bash-00000001')?.endedAt).toBeNull();
-    expect(ctx.get(IAgentLoopService).history().filter((message) =>
-      message.origin?.kind === 'task' && message.origin.status === 'lost')).toHaveLength(1);
+    expect(ctx.get(IAgentLoopService).messages().filter((message) =>
+      message.attributes?.origin?.kind === 'task' && (message.attributes?.origin as Extract<PromptOrigin, { kind: 'task' }>)?.status === 'lost')).toHaveLength(1);
     expect((await ctx.persistedWireRecords()).filter((record) => record.type === 'task.terminated')).toEqual([]);
   });
 });

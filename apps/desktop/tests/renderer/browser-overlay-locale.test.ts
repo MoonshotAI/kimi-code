@@ -14,6 +14,7 @@ vi.mock('../../src/renderer/core', () => ({
 }));
 
 vi.mock('../../src/renderer/components/browser-overlay/BrowserOverlayMenu.vue', () => ({ default: {} }));
+vi.mock('../../src/renderer/ui/icons/icons', () => ({ getIcon: vi.fn() }));
 
 describe('browser overlay locale sync', () => {
   let storage: Map<string, string>;

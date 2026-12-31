@@ -23,22 +23,22 @@
  *   The kernel's `respond` no-ops on an id that is no longer
  *   pending, so a late answer after a turn cancellation is safe.
  */
-import type { Event } from '@moonshot-ai/agent-core-v2/events';
-import type { ToolInputDisplay } from '@moonshot-ai/agent-core-v2/tool/toolInputDisplay';
+import type { Event, ToolInputDisplay } from '../v1-dto';
+import { subscribeLegacyTurnEvents } from '#/v2/legacyTurnProjector';
 import {
   agentContextOf,
-  CoreLoopEvent,
+  AgentLoopEvent,
   INTERACTION_TAG_AGENT_ID,
   INTERACTION_TAG_SESSION_ID,
   IAgentLifecycleService,
-  IAgentLoopService,
+  IAgentLoopService, ISessionRequestAttributionService,
   IEventBus,
   interactions,
+  isInteractionCancellation,
   isMissingConfiguredModelError,
   ISessionTokenCountingService,
   ISessionUsageService,
   MAIN_AGENT_ID,
-  subscribeLegacyTurnEvents,
   toDisposable,
   type Event2,
   type IAgentScopeHandle,
@@ -112,6 +112,7 @@ export class SessionEventWiring {
   private readonly agentSubscriptions = new Map<string, IDisposable[]>();
   /** Pending interactions already handed to the sink (the kernel re-fires the full pending set on every change). */
   private readonly bridgedInteractionIds = new Set<string>();
+  private readonly approvalWithdrawals = new Map<string, AbortController>();
   private disposed = false;
 
   constructor(
@@ -126,8 +127,12 @@ export class SessionEventWiring {
         }),
       ),
       toDisposable(
-        interactions.onDidResolve(({ id }) => {
+        interactions.onDidResolve(({ id, response }) => {
           this.bridgedInteractionIds.delete(id);
+          this.approvalWithdrawals.get(id)?.abort(
+            isInteractionCancellation(response) ? { decision: 'cancelled' } satisfies ApprovalResponse : response,
+          );
+          this.approvalWithdrawals.delete(id);
         }),
       ),
     );
@@ -164,18 +169,19 @@ export class SessionEventWiring {
     const agentId = agent.id;
     const bus = agent.accessor.get(IEventBus);
     const loop = agent.accessor.get(IAgentLoopService) as IAgentLoopService | undefined;
+    const attribution = agent.accessor.get(ISessionRequestAttributionService) as ISessionRequestAttributionService | undefined;
     this.agentSubscriptions.set(agentId, [
       subscribeLegacyTurnEvents(bus, {
         agentId,
-        isTurnEnding: () => loop?.snapshot().turn?.ending === true,
         snapshot: () => loop?.snapshot(),
+        turnSummary: (turnId) => attribution?.turnSummary(agentId, turnId),
         onEvent: (event) => {
           const translated = translateDomainEvent(event, sessionId, agentId);
           if (translated !== undefined) this.sink.receiveEvent(translated);
         },
       }),
       bus.subscribe((event) => {
-        if (event instanceof CoreLoopEvent || event.type === CoreLoopEvent.type) return;
+        if (event instanceof AgentLoopEvent || event.type === AgentLoopEvent.type) return;
         const enriched =
           event.type === 'agent.status.updated' ? withStatusSnapshot(agent, event) : event;
         const translated = translateDomainEvent(enriched, sessionId, agentId);
@@ -223,6 +229,8 @@ export class SessionEventWiring {
    */
   private async bridgeApproval(interaction: Interaction): Promise<void> {
     const payload = interaction.payload as ApprovalInteractionPayload;
+    const withdrawal = new AbortController();
+    this.approvalWithdrawals.set(interaction.id, withdrawal);
     try {
       const response = await this.sink.requestApproval({
         turnId: payload.turnId,
@@ -233,8 +241,9 @@ export class SessionEventWiring {
         approvalDetail: payload.approvalDetail,
         sessionId: this.session.id,
         agentId: payload.agentId ?? interactionAgentId(interaction) ?? MAIN_AGENT_ID,
+        signal: withdrawal.signal,
       });
-      interactions.respond(interaction.id, response);
+      if (this.approvalWithdrawals.delete(interaction.id)) interactions.respond(interaction.id, response);
     } catch {}
   }
 

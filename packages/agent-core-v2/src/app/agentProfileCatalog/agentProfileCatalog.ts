@@ -1,14 +1,4 @@
-import type { ILogger } from '#/_base/log/log';
-import type { IHostProcessService } from '#/os/interface/hostProcess';
-
 export const DEFAULT_AGENT_PROFILE_NAME = 'agent';
-
-export interface AgentProfilePromptPrefixContext {
-  readonly cwd: string;
-  readonly process: IHostProcessService;
-  readonly environmentId: string;
-  readonly log?: ILogger;
-}
 
 export interface AgentProfileContext {
   readonly cwd?: string;
@@ -38,7 +28,6 @@ export interface AgentProfile {
   readonly subagents?: readonly string[];
   readonly systemPrompt: (context: AgentProfileContext) => string;
   readonly renderSystemPrompt: (context: AgentProfileContext) => SystemPromptRenderResult;
-  readonly promptPrefix?: (ctx: AgentProfilePromptPrefixContext) => Promise<string>;
 }
 
 export type AgentProfileInput = Omit<AgentProfile, 'systemPrompt' | 'renderSystemPrompt'> &

@@ -10,7 +10,6 @@ scenario(
     onlyOn: ['desktop', 'web'],
     reason: 'Only these windows attach an image with a file picker before a side question.',
     workspace: { 'shots/dot.png': DOT },
-    provider: { capabilities: ['image_in'] },
   },
   async ({ product, model }) => {
     const question = 'What does this picture show?';

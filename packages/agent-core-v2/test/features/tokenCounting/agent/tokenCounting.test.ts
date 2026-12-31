@@ -57,7 +57,7 @@ describe('Agent token counting (stateless projection)', () => {
 
     const exchangeTotal = totalOf(usage.status().total);
     expect(exchangeTotal).toBeGreaterThan(0);
-    expect(context.history()).toHaveLength(2);
+    expect(context.messages()).toHaveLength(2);
 
     const size = tokenCounting.get();
     expect(size.measured).toBe(exchangeTotal);
@@ -80,7 +80,7 @@ describe('Agent token counting (stateless projection)', () => {
 
     const lastExchangeTotal = totalOf(usage.status().currentTurn);
     expect(lastExchangeTotal).toBeGreaterThan(0);
-    expect(context.history()).toHaveLength(4);
+    expect(context.messages()).toHaveLength(4);
     expect(tokenCounting.get().measured).toBe(lastExchangeTotal);
     expect((await ctx.rpc.getContext({})).tokenCount).toBe(lastExchangeTotal);
   });
@@ -91,7 +91,7 @@ describe('Agent token counting (stateless projection)', () => {
 
     const size = tokenCounting.get();
     expect(size.measured).toBe(1_000);
-    expect(size.estimated).toBe(estimateMessagesTokens(context.history().slice(2)));
+    expect(size.estimated).toBe(estimateMessagesTokens(context.messages().slice(2)));
     expect(size.size).toBe(1_000 + size.estimated);
   });
 
@@ -102,7 +102,7 @@ describe('Agent token counting (stateless projection)', () => {
 
     await ctx.undoHistory(1);
 
-    expect(context.history().map((m) => m.role)).toEqual(['user', 'assistant']);
+    expect(context.messages().map((m) => m.role)).toEqual(['user', 'assistant']);
     expect(tokenCounting.get()).toEqual({ size: 1_000, measured: 1_000, estimated: 0 });
     expect(tokenCounting.latestMeasured()).toBe(1_000);
   });
@@ -142,7 +142,7 @@ describe('Agent token counting (stateless projection)', () => {
       expect(counting.estimateText('abcd')).toBe(estimateTextTokens('abcd'));
 
       measured.appendUserMessage([{ type: 'text', text: 'hello world, not measured yet' }]);
-      const tailEstimate = estimateMessagesTokens(measured.get(IAgentLoopService).history());
+      const tailEstimate = estimateMessagesTokens(measured.get(IAgentLoopService).messages());
       expect(counting.get()).toEqual({ size: tailEstimate, measured: 0, estimated: tailEstimate });
       expect(counting.statusSize()).toBe(0);
 
@@ -175,7 +175,7 @@ describe('Agent token counting (stateless projection)', () => {
       expect(counting.strategy).toBe('estimated');
 
       estimated.appendTurnExchange('u1', 'a1', 1_000_000);
-      const history = estimated.get(IAgentLoopService).history();
+      const history = estimated.get(IAgentLoopService).messages();
       expect(counting.get()).toEqual({ size: 1_000_000, measured: 1_000_000, estimated: 0 });
       expect(counting.latestMeasured()).toBe(1_000_000);
       expect(counting.statusSize()).toBe(estimateMessagesTokens(history));

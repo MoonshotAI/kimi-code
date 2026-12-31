@@ -37,7 +37,7 @@ scenario(
     await product.expectSessionTarget(otherReply, b.id);
     await product.openSession(first);
     await product.expectReply(second);
-    await product.rateReply(reply, 'down', { reasons: ['incorrect'], conversation: true });
+    await product.rateReply(reply, 'down', { reasons: ['incorrect_or_incomplete'], conversation: true });
     await expect.poll(() => kimi.feedback()[1]?.uploads[0]?.completion, { message: '切回后评价附带的归档已传完', timeout: 30_000 }).toBeDefined();
 
     const records = kimi.feedback();

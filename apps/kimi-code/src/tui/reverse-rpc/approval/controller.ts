@@ -10,15 +10,4 @@ export class ApprovalController extends ReverseRpcController<
   protected createCancelResponse(reason: string): ApprovalResponse {
     return { decision: 'cancelled', feedback: reason };
   }
-
-  protected override autoResolveFor(
-    resolvedPayload: ApprovalPanelData,
-    response: ApprovalResponse,
-    queuedPayload: ApprovalPanelData,
-  ): ApprovalResponse | undefined {
-    if (response.decision !== 'approved') return undefined;
-    if (response.scope !== 'session') return undefined;
-    if (resolvedPayload.action !== queuedPayload.action) return undefined;
-    return { decision: 'approved', scope: 'session' };
-  }
 }

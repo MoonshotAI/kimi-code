@@ -222,6 +222,15 @@ describe('KAP Extension v1 (per-plugin HMAC asset tokens, kimi-ui.css, baked hos
     expect(cssText).toContain('.kc-detail-hero');
     expect(cssText).toContain('.kc-table');
     expect(cssText).toContain('tabular-nums');
+    expect(cssText).toContain('html[data-kimi-view-mode="sessionCard"] body { padding: 0 8px; display: flow-root; }');
+    expect(cssText).toContain('.kc-list-item');
+    expect(cssText).toContain('.kc-list-item-icon');
+    expect(cssText).toContain('.kc-list-item-label');
+    expect(cssText).toContain('.kc-list-item-meta');
+    expect(cssText).toContain('.kc-list-item-action');
+    expect(cssText).toContain('margin: 0 -8px;');
+    expect(cssText).toContain('padding: 5px 8px;');
+    expect(cssText).toContain('border-radius: 6px;');
 
     const futurePluginDir = await writePluginFixture(
       fixturesDir,
@@ -2355,6 +2364,81 @@ describe('KAP Extension v1 (per-plugin HMAC asset tokens, kimi-ui.css, baked hos
     } finally {
       channel.port1.close();
       channel.port2.close();
+    }
+  });
+
+  it('allows dynamic loopback port wildcards on net:fetch while blocking kap-server and host sensitive loopback ports (including redirects)', async () => {
+    await setUiPluginsFlag(true);
+
+    const dynamicLocalApp = await startHttpFixture((req, res) => {
+      if (req.url === '/redirect-to-kap') {
+        res.writeHead(302, { location: `${baseUrl}/api/v1/meta` });
+        res.end();
+        return;
+      }
+      if (req.url === '/redirect-to-webbridge') {
+        res.writeHead(302, { location: 'http://127.0.0.1:10086/status' });
+        res.end();
+        return;
+      }
+      res.writeHead(200, 'OK', { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ studio: 'ready' }));
+    });
+
+    try {
+      const wildcardPluginDir = await writePluginFixture(fixturesDir, 'loopback-wildcard-plugin', {
+        name: 'loopback-wildcard-plugin',
+        version: '0.1.0',
+        main: './dist/index.js',
+        permissions: {
+          network: ['http://127.0.0.1:*', 'http://localhost:*'],
+        },
+      });
+      const installRes = await fetch(`${baseUrl}/api/v1/plugins`, {
+        method: 'POST',
+        headers: authHeaders(server, { 'content-type': 'application/json' }),
+        body: JSON.stringify({ source: wildcardPluginDir, grant_permissions: true }),
+      });
+      expect(installRes.status).toBe(200);
+
+      const okLocalFetch = await fetch(
+        `${baseUrl}/api/v1/plugins/loopback-wildcard-plugin/net:fetch`,
+        {
+          method: 'POST',
+          headers: authHeaders(server, { 'content-type': 'application/json' }),
+          body: JSON.stringify({ url: `${dynamicLocalApp.origin}/api/state` }),
+        },
+      );
+      expect(okLocalFetch.status).toBe(200);
+      const okPayload = (await okLocalFetch.json()) as Envelope<{ body_text: string }>;
+      expect(JSON.parse(okPayload.data.body_text)).toEqual({ studio: 'ready' });
+
+      for (const blockedUrl of [
+        `${baseUrl}/api/v1/meta`,
+        `http://localhost:${server.port}/api/v1/sessions`,
+        'http://127.0.0.1:10086/status',
+        `${dynamicLocalApp.origin}/redirect-to-kap`,
+        `${dynamicLocalApp.origin}/redirect-to-webbridge`,
+      ]) {
+        const blockedRes = await fetch(
+          `${baseUrl}/api/v1/plugins/loopback-wildcard-plugin/net:fetch`,
+          {
+            method: 'POST',
+            headers: authHeaders(server, { 'content-type': 'application/json' }),
+            body: JSON.stringify({ url: blockedUrl }),
+          },
+        );
+        expect(blockedRes.status).toBe(403);
+      }
+
+      const diagLog = await readFile(
+        path.join(homeDir, 'plugin-data', 'loopback-wildcard-plugin', 'diagnostics.log'),
+        'utf8',
+      );
+      expect(diagLog).toContain('[network-blocked]');
+      expect(diagLog).toContain('protected host loopback port');
+    } finally {
+      await dynamicLocalApp.close();
     }
   });
 });

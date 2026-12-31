@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { MEDIA_SNIFF_BYTES } from '#/agent/media/file-type';
+import { MEDIA_SNIFF_BYTES } from '#/features/media/file-type';
 import type { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import { stubWorkspaceContext } from '../../../../session/workspaceContext/stub-workspace-context';
 import { stubAgentEnvironment } from '../../../../environment/stubs';
@@ -29,7 +29,7 @@ const estimateTokens = (text: string): number =>
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import { EnvironmentRegistry } from '#/environment/environmentRegistry';
 import type { IHostEnvironment } from '#/os/interface/hostEnvironment';
-import type { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
+import type { ISessionMediaStore } from '#/features/media/sessionMediaStore';
 import {
   executePreparedTool,
   prepareNativeTool,

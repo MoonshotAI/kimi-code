@@ -37,7 +37,7 @@ test('retrying a queued prompt on reconnect keeps it once in its original sessio
   await back.subscribe(budget.id);
   await back.subscribe(report.id);
   const finished = await kap.turns(budget.id);
-  expect(finished).toMatchObject([{ items: [{ text: other }, { text: 'Budget checked.' }] }]);
+  expect(finished).toMatchObject([{ items: [{ text: other }, { type: 'reasoning' }, { text: 'Budget checked.' }] }]);
   expect(back.turns(budget.id)).toEqual(finished);
   expect(back.turns(report.id)).toMatchObject([{ status: 'running', items: [{ type: 'user_message', text: first }] }]);
   expect(await kap.prompt(report.id, next, retry)).toEqual(queued);
@@ -52,8 +52,8 @@ test('retrying a queued prompt on reconnect keeps it once in its original sessio
   await kap.waitIdle(report.id);
   const turns = await kap.turns(report.id);
   expect(turns).toMatchObject([
-    { items: [{ prompt_ids: [started.prompt_id], text: first }, { text: 'Report ready.' }] },
-    { items: [{ prompt_ids: [retry.promptId], text: next }, { text: 'Appendix added.' }] },
+    { items: [{ prompt_ids: [started.prompt_id], text: first }, { type: 'reasoning' }, { text: 'Report ready.' }] },
+    { items: [{ prompt_ids: [retry.promptId], text: next }, { type: 'reasoning' }, { text: 'Appendix added.' }] },
   ]);
   for (const client of [live, back]) {
     await client.waitFor(frame => frame.type === 'turn.ended' && frame['session_id'] === report.id && (frame['turn'] as { turn_id: string }).turn_id === turns[1]!.turn_id);

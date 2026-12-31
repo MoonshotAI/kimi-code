@@ -30,11 +30,11 @@ function labels(events: readonly LoopEmitted[]): string[] {
     if (event.type === 'turn.resumed') return [`turn.resumed:${event.step}`];
     if (event.type === 'step.started') return [`step.started:${event.step}`];
     if (event.type === 'message.appended') {
-      return [`message.appended:${event.source}:${event.step ?? 'turn'}${event.blocked === undefined ? '' : ':blocked'}`];
+      return [`message.appended:${event.source}:${event.step ?? 'turn'}`];
     }
     if (event.type === 'step.ended') return [`step.ended:${event.step}:${event.outcome.type}`];
     if (event.type === 'turn.ended') return [`turn.ended:${event.outcome.type}`];
-    if (event.type === 'prompt.canceled') return [`prompt.canceled:${event.promptId}:${event.startingTurnId ?? 'none'}`];
+    if (event.type === 'prompt.canceled') return [`prompt.canceled:${event.promptId}:none`];
     return [];
   });
 }
@@ -115,11 +115,8 @@ describe('honest turn lifecycle and authoritative envelopes', () => {
     expect(started).toMatchObject({
       turnId: 0,
       trigger: 'normal',
-      promptId: 'p1',
       promptIds: ['p1'],
-      origin: { kind: 'skill_activation' },
     });
-    expect(extractText(started.message!)).toBe('hello');
 
     const normalAppend = events.find((event): event is Extract<LoopEmitted, { type: 'message.appended' }> => event.type === 'message.appended' && event.source === 'normal')!;
     expect(extractText(normalAppend.message!)).toBe('hello [hook-part]');
@@ -128,13 +125,10 @@ describe('honest turn lifecycle and authoritative envelopes', () => {
     expect(ended).toMatchObject({
       turnId: 0,
       outcome: { type: 'done' },
-      promptId: 'p1',
-      promptIds: ['p1'],
-      origin: { kind: 'skill_activation' },
-      requestId: 'req-2',
       continuation: 'none',
     });
-    expect(ended).not.toHaveProperty('stopReason');
+    for (const field of ['requestId', 'stopReason', 'promptId', 'promptIds', 'origin']) expect(ended).not.toHaveProperty(field);
+    expect(events.filter((event) => event.type === 'llm.ended').at(-1)).toMatchObject({ outcome: { requestId: 'req-2' } });
     expect(ended.durationMs).toBeGreaterThanOrEqual(0);
     expect(events.some((event) => event.type === 'message.appended' && event.source === 'normal' && event.step !== undefined)).toBe(false);
     expect(JSON.stringify(events)).not.toContain('turn.rejected');
@@ -199,10 +193,8 @@ describe('honest turn lifecycle and authoritative envelopes', () => {
       'early reminder 2',
       'late reminder',
     ]]);
-    expect(events.find((event) => event.type === 'turn.ended')).toMatchObject({
-      promptId: 'p_multi',
-      promptIds: ['p_multi'],
-    });
+    expect(events.find((event) => event.type === 'turn.started')).toMatchObject({ promptIds: ['p_multi'] });
+    expect(events.find((event) => event.type === 'turn.ended')).not.toHaveProperty('promptIds');
     await loop.close();
   });
 
@@ -233,23 +225,19 @@ describe('honest turn lifecycle and authoritative envelopes', () => {
       'turn.ended:done',
     ]);
     const started = events.find((event): event is Extract<LoopEmitted, { type: 'turn.started' }> => event.type === 'turn.started')!;
-    expect(started).toMatchObject({ promptOnly: true, promptId: 'np1', promptIds: ['np1'], origin: { kind: 'task' } });
-    expect(extractText(started.message!)).toBe('raw notify');
+    expect(started).toMatchObject({ promptOnly: true, promptIds: ['np1'] });
     expect(extractText(loop.state.messages[0]!)).toBe('rewritten notify');
 
     const ended = events.find((event): event is Extract<LoopEmitted, { type: 'turn.ended' }> => event.type === 'turn.ended')!;
     expect(ended).toMatchObject({
       outcome: { type: 'done', cause: { by: 'loop', reason: 'prompt_only' } },
       durationMs: 0,
-      stopReason: 'prompt_only',
-      promptId: 'np1',
-      promptIds: ['np1'],
-      origin: { kind: 'task' },
     });
+    expect(ended).not.toHaveProperty('promptIds');
     await loop.close();
   });
 
-  it('records a blocked prompt as a payload-only append, returns reminders and notify to the mailbox, and ends blocked', async () => {
+  it('closes a blocked prompt without an empty append, returns reminders and notify to the mailbox, and ends blocked', async () => {
     const cause = { by: 'guard', reason: 'blocked', message: 'denied by test' };
     const seen: string[][] = [];
     const appending: string[] = [];
@@ -297,7 +285,6 @@ describe('honest turn lifecycle and authoritative envelopes', () => {
 
     expect(labels(events)).toEqual([
       'turn.started:normal',
-      'message.appended:normal:turn:blocked',
       'turn.ended:blocked',
       'turn.started:notify',
       'message.appended:notify:turn',
@@ -309,20 +296,18 @@ describe('honest turn lifecycle and authoritative envelopes', () => {
     ]);
 
     const blockedStart = events.find((event): event is Extract<LoopEmitted, { type: 'turn.started' }> => event.type === 'turn.started' && event.turnId === 0)!;
-    expect(blockedStart).toMatchObject({ promptId: 'p_block', promptIds: ['p_block'], origin: { kind: 'user' } });
+    expect(blockedStart).toMatchObject({ promptIds: ['p_block'] });
+    expect(blockedStart).not.toHaveProperty('startBlocked');
     expect(blockedStart).not.toHaveProperty('message');
-    const blockedAppend = events.find((event) => event.type === 'message.appended' && event.source === 'normal')!;
-    expect(blockedAppend).toEqual({ type: 'message.appended', turnId: 0, source: 'normal', promptId: 'p_block', blocked: cause });
+    expect(events.some((event) => event.type === 'message.appended' && event.source === 'normal')).toBe(false);
     expect(appending).not.toContain('please BLOCK me');
 
     const blockedEnd = events.find((event): event is Extract<LoopEmitted, { type: 'turn.ended' }> => event.type === 'turn.ended' && event.turnId === 0)!;
     expect(blockedEnd).toMatchObject({
       outcome: { type: 'blocked', at: 'turn.starting', cause },
-      promptId: 'p_block',
-      promptIds: ['p_block'],
-      origin: { kind: 'user' },
       continuation: 'turn',
     });
+    for (const field of ['promptId', 'promptIds', 'origin']) expect(blockedEnd).not.toHaveProperty(field);
     const records = events.flatMap((event) => toLoopRecord(event) ?? []);
     expect(JSON.stringify(records)).not.toContain('please BLOCK me');
     expect(seen).toEqual([[expect.stringContaining('starting hook warn'), 'blocked reminder']]);
@@ -382,14 +367,15 @@ describe('honest turn lifecycle and authoritative envelopes', () => {
     await loop.close();
   });
 
-  it('retracts an unannounced turn aborted during turn.starting and reuses its turnId', async () => {
+  it('emits turn.started and turn.ended(aborted) without message.appended when aborted during turn.starting', async () => {
     const entered = deferred();
     const release = deferred();
     const loop = createLoop({
       requester: fullRequester(() => done('after restart')),
       executor: new ToolExecutor([]),
       hook: {
-        'turn.starting': async () => {
+        'turn.starting': async (event) => {
+          if (event.turnId !== 0) return;
           entered.resolve();
           await release.promise;
         },
@@ -404,19 +390,19 @@ describe('honest turn lifecycle and authoritative envelopes', () => {
     release.resolve();
     await loop.waitForIdle();
 
-    expect(labels(events)).toEqual([]);
+    expect(labels(events)).toEqual(['turn.started:normal', 'turn.ended:aborted']);
     expect(loop.state.inbox.normal.map((message) => message.attributes?.promptId)).toEqual(['p_abort']);
     expect(loop.state.held).toBe(true);
-    expect(loop.state.nextTurnId).toBe(0);
+    expect(loop.state.nextTurnId).toBe(1);
 
     events.length = 0;
     loop.start();
     await loop.waitForIdle();
-    expect(events.find((event) => event.type === 'turn.started')).toMatchObject({ turnId: 0, promptId: 'p_abort' });
+    expect(events.find((event) => event.type === 'turn.started')).toMatchObject({ turnId: 1, promptIds: ['p_abort'] });
     await loop.close();
   });
 
-  it('retracts a cancelled starting turn with prompt.canceled(startingTurnId) and carries reminders into the reused turnId', async () => {
+  it('closes a cancelled starting turn with prompt.canceled and turn.ended(aborted) and carries reminders into the next turn', async () => {
     const entered = deferred();
     const release = deferred();
     const seen: string[][] = [];
@@ -453,8 +439,10 @@ describe('honest turn lifecycle and authoritative envelopes', () => {
     await loop.waitForIdle();
 
     expect(labels(events)).toEqual([
+      'turn.started:normal',
       'prompt.canceled:p_first:none',
-      'prompt.canceled:p_first:0',
+      'prompt.canceled:p_first:none',
+      'turn.ended:aborted',
       'turn.started:normal',
       'message.appended:normal:turn',
       'message.appended:remind:turn',
@@ -464,7 +452,7 @@ describe('honest turn lifecycle and authoritative envelopes', () => {
       'step.ended:1:done',
       'turn.ended:done',
     ]);
-    expect(events.find((event) => event.type === 'turn.started')).toMatchObject({ turnId: 0, promptId: 'p_second' });
+    expect(events.filter((event) => event.type === 'turn.started').at(-1)).toMatchObject({ turnId: 1, promptIds: ['p_second'] });
     expect(seen).toEqual([['survivor', 'early reminder', 'late reminder']]);
     await loop.close();
   });
@@ -597,21 +585,16 @@ describe('honest turn lifecycle and authoritative envelopes', () => {
     expect(started).toMatchObject({
       turnId: 5,
       trigger: 'continue',
-      message: lastUser,
-      promptId: 'q_prev',
-      promptIds: ['q_prev'],
-      origin: { kind: 'user' },
+      promptIds: [],
     });
     expect(events.find((event) => event.type === 'turn.ended')).toMatchObject({
       turnId: 5,
-      promptId: 'q_prev',
-      promptIds: ['q_prev'],
-      origin: { kind: 'user' },
+      outcome: { type: 'done' },
     });
     await loop.close();
   });
 
-  it('restores an unconsumed trigger interrupted before its append and does not lose it', async () => {
+  it('closes an unconsumed trigger interrupted before its append without requeueing it into the mailbox', async () => {
     const appendEntered = deferred();
     const neverRelease = deferred();
     const first = createLoop({
@@ -632,12 +615,12 @@ describe('honest turn lifecycle and authoritative envelopes', () => {
     await appendEntered.promise;
 
     const crashed = fold(records);
-    expect(crashed.unfinished).toMatchObject({
+    expect(crashed.unfinished).toEqual({
       turnId: 0,
+      trigger: 'normal',
       step: 0,
       stepUnfinished: false,
       appended: false,
-      message: trigger,
     });
     void first.close();
 
@@ -653,13 +636,12 @@ describe('honest turn lifecycle and authoritative envelopes', () => {
     const recoveryEvents: LoopEmitted[] = [];
     recovered.subscribe((event) => recoveryEvents.push(event));
 
-    recovered.start();
+    recovered.continue({ force: true });
     await recovered.waitForIdle();
 
     expect(labels(recoveryEvents)).toEqual([
       'turn.ended:aborted',
-      'turn.started:normal',
-      'message.appended:normal:turn',
+      'turn.started:continue',
       'step.started:1',
       'message.appended:llm:1',
       'step.ended:1:done',
@@ -668,12 +650,13 @@ describe('honest turn lifecycle and authoritative envelopes', () => {
     expect(recoveryEvents[0]).toMatchObject({
       type: 'turn.ended',
       turnId: 0,
-      promptId: 'p_crash_1',
-      promptIds: ['p_crash_1'],
+      outcome: { type: 'aborted' },
       continuation: 'turn',
     });
-    expect(seen).toEqual([['crash before append']]);
-    expect(recovered.state.messages.filter((message) => message.role === 'user')).toHaveLength(1);
+    expect(seen).toEqual([[]]);
+    expect(recovered.state.messages.filter((message) => message.role === 'user')).toEqual([]);
+    expect(recovered.state.inbox.normal).toEqual([]);
+    expect(recovered.state.inbox.notify).toEqual([]);
     await recovered.close();
   });
 
@@ -707,7 +690,6 @@ describe('honest turn lifecycle and authoritative envelopes', () => {
       stepUnfinished: false,
       appended: true,
     });
-    expect(crashed.unfinished?.message).toBeUndefined();
     void first.close();
 
     const seen: string[][] = [];
@@ -737,16 +719,11 @@ describe('honest turn lifecycle and authoritative envelopes', () => {
       turnId: 0,
       step: 0,
       trigger: 'normal',
-      promptId: 'p_crash_2',
-      promptIds: ['p_crash_2'],
-      origin: { kind: 'user' },
+      promptIds: [],
     });
-    expect(extractText(resumed.message!)).toBe('rewritten trigger');
     expect(recoveryEvents.find((event) => event.type === 'turn.ended')).toMatchObject({
       turnId: 0,
-      promptId: 'p_crash_2',
-      promptIds: ['p_crash_2'],
-      origin: { kind: 'user' },
+      outcome: { type: 'done' },
     });
     expect(seen).toEqual([['rewritten trigger']]);
     expect(recovered.state.messages.map((message) => extractText(message))).toEqual(['rewritten trigger', 'resumed reply']);
@@ -943,16 +920,15 @@ describe('honest turn lifecycle and authoritative envelopes', () => {
 
     const starts = events.filter((event): event is Extract<LoopEmitted, { type: 'turn.started' }> => event.type === 'turn.started');
     expect(starts).toHaveLength(2);
-    expect(starts.every((event) => !('blocked' in event))).toBe(true);
-    expect(starts[0]).not.toHaveProperty('message');
-    expect(extractText(starts[1]!.message!)).toBe('allowed prompt');
+    expect(starts[0]).not.toHaveProperty('startBlocked');
+    expect(starts[1]).not.toHaveProperty('startBlocked');
     expect(events.find((event) => event.type === 'turn.ended')).toMatchObject({
       outcome: { type: 'blocked', at: 'turn.starting', cause },
     });
     await loop.close();
   });
 
-  it('emits step.started before step.starting and keeps pre-request reminders, llm, and tool events inside the step', async () => {
+  it('emits step.started after step.starting passes and keeps pre-request reminders, llm, and tool events inside the step', async () => {
     const call: ToolCall = { type: 'function', id: 'call_nested', name: 'work', arguments: '{}' };
     let requests = 0;
     const tools = new ToolExecutor<LoopToolContext>([{
@@ -1308,15 +1284,11 @@ describe('continue turn crash recovery', () => {
       expect(started).toMatchObject({
         turnId: 1,
         trigger: 'continue',
-        promptId: 'p_orig',
-        promptIds: ['p_orig'],
-        origin: { kind: 'user' },
+        promptIds: [],
       });
-      expect(extractText(started!.message!)).toBe('original question');
 
       const folded = fold(events);
       expect(folded.unfinished).toMatchObject({ turnId: 1, trigger: 'continue' });
-      expect(folded.unfinished?.message).toBeUndefined();
 
       const recovered = createLoop({
         requester: fullRequester(() => done('recovered')),
@@ -1510,15 +1482,14 @@ describe('starting-window targeted cancel and non-user notify preservation', () 
         type: 'prompt.canceled',
         promptId: 'n_task',
         canceled: true,
-        startingTurnId: 0,
       });
       release.resolve();
       await loop.waitForIdle();
 
-      expect(labels(events)).toEqual(['prompt.canceled:n_task:0']);
+      expect(labels(events)).toEqual(['turn.started:notify', 'prompt.canceled:n_task:none', 'turn.ended:aborted']);
       expect(loop.state.inbox.notify).toEqual([]);
       expect(loop.state.inbox.normal).toEqual([]);
-      expect(loop.state.nextTurnId).toBe(0);
+      expect(loop.state.nextTurnId).toBe(1);
       expect(requests).toBe(0);
     } finally {
       release.resolve();
@@ -1556,7 +1527,7 @@ describe('starting-window targeted cancel and non-user notify preservation', () 
       release.resolve();
       await loop.waitForIdle();
 
-      expect(labels(events)).toEqual([]);
+      expect(labels(events)).toEqual(['turn.started:notify', 'turn.ended:aborted']);
       expect(loop.state.inbox.notify.map((message) => message.attributes?.promptId)).toEqual(['n_task']);
       expect(loop.state.held).toBe(true);
       expect(seen).toEqual([]);
@@ -1601,7 +1572,7 @@ describe('starting-window targeted cancel and non-user notify preservation', () 
       release.resolve();
       await loop.waitForIdle();
 
-      expect(labels(events)).toEqual(['prompt.canceled:s_slash:0']);
+      expect(labels(events)).toEqual(['turn.started:normal', 'prompt.canceled:s_slash:none', 'turn.ended:aborted']);
       expect(loop.state.inbox.normal).toEqual([]);
       expect(loop.state.inbox.notify).toEqual([]);
       expect(seen).toEqual([]);

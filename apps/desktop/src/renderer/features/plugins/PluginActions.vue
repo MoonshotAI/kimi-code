@@ -103,11 +103,12 @@ const canManageUiRuntime = computed(() =>
   !props.row.capabilityRequired,
 );
 const canMenuReload = computed(() =>
-  canManageUiRuntime.value && (state.uiPluginsEnabled || isLocalPathPlugin.value),
+  canManageUiRuntime.value && state.uiPluginsEnabled === true,
 );
-const canOpenDebugWindow = computed(() => canManageUiRuntime.value && state.uiPluginsEnabled);
+const canOpenDebugWindow = computed(() => canManageUiRuntime.value && state.uiPluginsEnabled === true);
 const showInlineReload = computed(() =>
   canManageUiRuntime.value &&
+  state.uiPluginsEnabled === true &&
   props.surface !== 'marketplace' &&
   (isLocalPathPlugin.value || props.row.installedPlugin?.locallyModified === true),
 );

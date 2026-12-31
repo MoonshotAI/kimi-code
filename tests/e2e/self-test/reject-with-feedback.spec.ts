@@ -5,6 +5,7 @@ import { expect, selfTest } from '../support/scenario';
 selfTest('rejectWithFeedback', {
   positive: {
     'rejects a pending write and gives the model the reason': {
+      outsideGit: 'An edit asks here on every system.',
       run: async ({ product, model, workspace }) => {
         model.script(write({ path: 'docs/d.md', content: '# Draft\n' }), say('I will not write it.'));
         await product.send('Write a draft doc.');

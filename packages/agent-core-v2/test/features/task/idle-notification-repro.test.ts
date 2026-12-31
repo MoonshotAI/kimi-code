@@ -11,11 +11,7 @@ import { IAgentTaskService, type AgentTaskInfo } from '#/features/task/agent/tas
 import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 import { runAgentTurn } from '#/features/subagent/session/runAgentTurn';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { onCoreTurnLifecycle, type CoreTurnStart } from '#/agent/loop/coreLoopEvent';
-import {
-  subscribeLegacyTurnEvents,
-  type ProjectedTurnEvent,
-} from '#/agent/loop/legacyTurnEventProjector';
+import { onLoopEvent, onLoopTurnStarted, turnStartFromFacts, type TurnStart } from '#/agent/loop/agentLoopEvent';
 import { IEventBus } from '#/app/event/eventBus';
 import {
   ISessionSubagentService,
@@ -37,7 +33,7 @@ import {
 } from './stubs';
 
 function notifiedCount(ctx: TestAgentContext): number {
-  return ctx.context.history().filter((message) => message.origin?.kind === 'task').length;
+  return ctx.context.messages().filter((message) => message.attributes?.origin?.kind === 'task').length;
 }
 
 function mockSubagentRuns(
@@ -113,21 +109,19 @@ describe('task notification → main agent (real Agent instance)', () => {
       const run = pendingResult('background agent finished its job');
       mockSubagentRuns(ctx, new Map([['idle-state repro', run.done]]));
 
-      const turnStarted: CoreTurnStart[] = [];
-      const turnPrompts: Array<Extract<ProjectedTurnEvent, { type: 'turn.prompt' }>> = [];
-      const subscription = onCoreTurnLifecycle(
+      const turnStarted: TurnStart[] = [];
+      const turnPrompts: Array<{ turnId: number; origin: { kind?: string }; input: unknown }> = [];
+      const subscription = onLoopTurnStarted(
         ctx.get(IEventBus),
-        {
-          onStarted: (_turnId, _envelope, started) => {
-            turnStarted.push(started);
-          },
+        (view) => {
+          turnStarted.push(turnStartFromFacts(view));
         },
       );
-      const promptSubscription = subscribeLegacyTurnEvents(ctx.get(IEventBus), {
-        agentId: 'main',
-        onEvent: (event) => {
-          if (event.type === 'turn.prompt') turnPrompts.push(event);
-        },
+      const promptSubscription = onLoopEvent(ctx.get(IEventBus), 'message.appended', (event) => {
+        const origin = event.message.attributes?.origin as { kind?: string } | undefined;
+        if ((event.source === 'normal' || event.source === 'notify') && event.message.role === 'user' && origin?.kind === 'task') {
+          turnPrompts.push({ turnId: event.turnId, origin, input: event.message.content });
+        }
       });
       const turnEnd = ctx.untilTurnEnd();
       const { handler } = await startControlledAgent(ctx, model(), 'idle-state repro');
@@ -224,7 +218,7 @@ describe('task notification → main agent (real Agent instance)', () => {
 
       const flatHistoryText = JSON.stringify(model().requests().map((request) => request.view.messages));
       for (const id of taskIds) expect(flatHistoryText).toContain(id);
-      const notifications = ctx.context.history().filter((message) => message.origin?.kind === 'task');
+      const notifications = ctx.context.messages().filter((message) => message.attributes?.origin?.kind === 'task');
       expect(notifications).toHaveLength(3);
       expect(JSON.stringify(notifications).match(/<notification /g)).toHaveLength(3);
       expect(flatHistoryText).toContain('<notification');
@@ -290,7 +284,6 @@ describe('task notification → main agent (real Agent instance)', () => {
           agentId: 'agent-child',
           profileName: options.plan.profileName ?? 'coder',
           model: options.plan.model,
-          promptText: options.prompt,
         }));
         vi.spyOn(main.get(ISessionSubagentService), 'run').mockImplementation(async (_agent, _request, options) =>
           runAgentTurn(
@@ -317,7 +310,7 @@ describe('task notification → main agent (real Agent instance)', () => {
         expect(childLoop.snapshot().state).toBe('idle');
         expect(childTasks.getTask(childTaskId)?.status).toBe('killed');
         expect(childTasks.list(true)).toEqual([]);
-        expect(child.context.history().filter((message) => message.origin?.kind === 'task')).toEqual([]);
+        expect(child.context.messages().filter((message) => message.attributes?.origin?.kind === 'task')).toEqual([]);
         expect(childModel().requests()).toHaveLength(3);
 
         await vi.waitFor(() => {
@@ -386,13 +379,11 @@ describe('task notification → main agent (real Agent instance)', () => {
     });
 
     it('RESUME: previous-session terminal and lost tasks record prompt-only turns without model requests', async () => {
-      const launches: CoreTurnStart[] = [];
-      const launchSubscription = onCoreTurnLifecycle(
+      const launches: TurnStart[] = [];
+      const launchSubscription = onLoopTurnStarted(
         ctx.get(IEventBus),
-        {
-          onStarted: (_turnId, _envelope, started) => {
-            launches.push(started);
-          },
+        (view) => {
+          launches.push(turnStartFromFacts(view));
         },
       );
 

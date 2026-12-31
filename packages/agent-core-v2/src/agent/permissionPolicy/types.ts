@@ -63,6 +63,7 @@ export type PermissionPolicyResult =
       readonly reason?: PermissionDecisionReason;
       readonly executionMetadata?: unknown;
       readonly unconditional?: boolean;
+      readonly sessionApprovalRule?: string;
     }
   | {
       readonly kind: 'deny';
@@ -72,6 +73,7 @@ export type PermissionPolicyResult =
   | {
       readonly kind: 'ask';
       readonly reviewable: AskReviewable;
+      readonly allowSessionApproval?: boolean;
       readonly reason?: PermissionDecisionReason;
       readonly approvalDetail?: ApprovalReviewDetail;
       readonly resolveApproval?: (

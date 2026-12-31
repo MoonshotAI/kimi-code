@@ -96,6 +96,7 @@ export interface WsOperationDefinition {
   readonly kind: WsOperationKind;
   readonly messageSchema: z.ZodTypeAny;
   readonly description: string;
+  readonly hide?: boolean;
 }
 
 export const clientControlOperations = [
@@ -159,6 +160,7 @@ export const clientControlOperations = [
     messageSchema: pluginToolRegisterMessageSchema,
     description:
       'Register a runtime plugin tool scoped to this WebSocket connection and optional session_id; requires ui_plugins enabled and tools:register granted on plugin_id.',
+    hide: true,
   },
   {
     type: 'plugin.tool.unregister',
@@ -166,6 +168,7 @@ export const clientControlOperations = [
     kind: 'control',
     messageSchema: pluginToolUnregisterMessageSchema,
     description: 'Unregister a runtime plugin tool previously registered on this connection.',
+    hide: true,
   },
   {
     type: 'plugin.tool.result',
@@ -173,6 +176,7 @@ export const clientControlOperations = [
     kind: 'control',
     messageSchema: pluginToolResultMessageSchema,
     description: 'Return the output or error of a plugin.tool.call callback matched by call_id.',
+    hide: true,
   },
   {
     type: 'plugin.hook.register',
@@ -181,6 +185,7 @@ export const clientControlOperations = [
     messageSchema: pluginHookRegisterMessageSchema,
     description:
       'Register a runtime plugin JS hook handler scoped to this WebSocket connection and optional session_id; requires ui_plugins enabled and hooks:register granted on plugin_id.',
+    hide: true,
   },
   {
     type: 'plugin.hook.unregister',
@@ -188,6 +193,7 @@ export const clientControlOperations = [
     kind: 'control',
     messageSchema: pluginHookUnregisterMessageSchema,
     description: 'Unregister a runtime plugin JS hook handler by hook_id on this connection.',
+    hide: true,
   },
   {
     type: 'plugin.hook.result',
@@ -195,6 +201,7 @@ export const clientControlOperations = [
     kind: 'control',
     messageSchema: pluginHookResultMessageSchema,
     description: 'Return the structured output of a plugin.hook.invoke callback matched by call_id.',
+    hide: true,
   },
 ] as const satisfies readonly WsOperationDefinition[];
 
@@ -396,6 +403,7 @@ export const pluginToolCallEventOperation = {
   messageSchema: pluginToolCallMessageSchema,
   description:
     'Callback sent to the connection that registered a runtime plugin tool when an agent invokes it; client replies with plugin.tool.result.',
+  hide: true,
 } as const satisfies WsOperationDefinition;
 
 export const pluginHookInvokeEventOperation = {
@@ -405,6 +413,7 @@ export const pluginHookInvokeEventOperation = {
   messageSchema: pluginHookInvokeMessageSchema,
   description:
     'Callback sent to the connection that registered a runtime plugin JS hook when the hook event fires (3s fail-open timeout); client replies with plugin.hook.result.',
+  hide: true,
 } as const satisfies WsOperationDefinition;
 
 export const wsOperations = [

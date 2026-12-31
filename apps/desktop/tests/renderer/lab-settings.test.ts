@@ -37,7 +37,7 @@ async function flush(): Promise<void> {
 }
 
 describe('SettingsDialog Lab two-tier layout', () => {
-  it('omits prompt prediction and the empty Beta group while rendering Experimental switches', async () => {
+  it('shows an empty Beta group and omits prompt prediction while rendering Experimental switches', async () => {
     vi.stubGlobal('kimiDesktop', undefined);
     const setConfig = vi.fn().mockResolvedValue({ providers: {} });
     const getMeta = vi.fn().mockResolvedValue(null);
@@ -187,18 +187,20 @@ describe('SettingsDialog Lab two-tier layout', () => {
     expect(labText).toContain('实验性功能');
     expect(labText).toContain('Agent 体验与形态探索，尚未定型，可能不稳定');
     expect(labText).toContain('重启 Kimi Code 后生效');
-    expect(labText).not.toContain('Beta 功能');
+    expect(labText).toContain('Beta 功能');
+    expect(labText).toContain('暂无 Beta 功能');
     expect(labText).not.toContain('提示词预测');
     expect(labText).not.toContain('抢先体验');
     expect(labText).not.toContain('先锋探索');
 
     const labSections = labPanel.querySelectorAll('section.settings-section');
-    expect(labSections).toHaveLength(1);
-    expect(labSections[0]!.querySelector('.lab-beta-toggle-label')).toBeNull();
+    expect(labSections).toHaveLength(2);
+    expect(labSections[0]!.querySelector('.lab-beta-toggle-label')).not.toBeNull();
     expect(
       document.querySelector('button[role="switch"][aria-label="开启全部 Beta 功能"]'),
-    ).toBeNull();
-    expect(labSections[0]!.querySelectorAll('.settings-section__list > .settings-row')).toHaveLength(5);
+    ).not.toBeNull();
+    expect(labSections[0]!.querySelectorAll('.settings-section__list > .settings-row')).toHaveLength(0);
+    expect(labSections[1]!.querySelectorAll('.settings-section__list > .settings-row')).toHaveLength(5);
     expect(document.querySelector('[data-testid="settings-lab-ui-plugins-switch"]')).toBeNull();
     expect(document.querySelector('button[role="switch"][aria-label="上下文用量"]')).toBeNull();
     expect(labPanel.querySelector('button[role="switch"][aria-label="提示词预测"]')).toBeNull();

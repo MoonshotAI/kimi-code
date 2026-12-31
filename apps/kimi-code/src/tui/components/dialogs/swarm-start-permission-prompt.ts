@@ -36,8 +36,8 @@ const swarmStartOptions = (): readonly StartPermissionOption<SwarmStartPermissio
 
 const noticeLines = (): readonly string[] => [
   t({
-    en: 'Always Ask mode asks you before Kimi Code runs commands, edits files, or takes other risky actions, and can block swarm work while agents are running.',
-    zh: '「始终询问」模式会在运行命令、修改文件或执行其他有风险的操作前先问你，正在运行的 Swarm 任务可能因此卡住。',
+    en: 'Always Ask mode asks you before Kimi Code runs commands or takes other risky actions, and can block swarm work while agents are running.',
+    zh: '「始终询问」模式会在运行命令或执行其他有风险的操作前先问你，正在运行的 Swarm 任务可能因此卡住。',
   }),
   t({ en: 'You can go back without losing your command.', zh: '可以返回，命令不会丢失。' }),
 ];

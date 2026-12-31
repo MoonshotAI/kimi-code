@@ -21,6 +21,7 @@ selfTest('setPermissionMode', {
       },
     },
     'switches back to Always Ask so an edit asks again': {
+      outsideGit: 'An edit asks here on every system.',
       workspace: { 'n.txt': 'a\n' },
       run: async ({ product, model }) => {
         await product.setPermissionMode('auto');

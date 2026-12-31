@@ -8,13 +8,11 @@ function userImages(request: ModelRequest | undefined): number {
   return (request?.view.messages ?? []).filter((message) => message.role === 'user').flatMap((message) => message.parts).filter((part) => part.type === 'image').length;
 }
 
-const SEES_IMAGES = { capabilities: ['image_in'] } as const;
 
 selfTest('pasteImage', {
   positive: {
     'delivers the prompt and the pasted image to the model': {
       workspace: FILES,
-      provider: SEES_IMAGES,
       run: async ({ product, model }) => {
         model.script(say('A red square.'));
         await product.pasteImage('shot.png', 'What is in this picture?');
@@ -30,7 +28,6 @@ selfTest('pasteImage', {
   negative: {
     'refuses a file that is not an image or is not in the workspace': {
       workspace: FILES,
-      provider: SEES_IMAGES,
       run: async ({ product, model }) => {
         await expect(product.pasteImage('notes.txt', 'Look at this.')).rejects.toThrow('pastes an image file');
         await expect(product.pasteImage('../outside.png', 'Look at this.')).rejects.toThrow('must be relative and stay inside the workspace');

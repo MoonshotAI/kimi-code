@@ -27,7 +27,7 @@
 // references become '(circular)', and class instances collapse to a '(ClassName)'
 // marker — the wire shape of an entry is the JSON projection of the type here.
 //
-// Index (App: 0 keys · Workspace: 7 keys · Session: 9 keys · Agent: 62 keys)
+// Index (App: 0 keys · Workspace: 7 keys · Session: 9 keys · Agent: 61 keys)
 //   App
 //   Workspace
 //     workspaceDirs.fileDirs               src/project/projectDirs/projectDirsService.ts
@@ -74,9 +74,9 @@
 //     mcp.discoveryWritesReady                          src/features/mcp/agent/mcpService.ts
 //     mcp.failures                                      src/features/mcp/agent/mcpFailureOps.ts
 //     mcp.mcpToolsByServer                              src/features/mcp/agent/mcpService.ts
-//     media.budgetDropped                               src/agent/media/mediaResolverService.ts
-//     media.registeredKey                               src/agent/media/mediaToolsRegistrar.ts
-//     media.resolved                                    src/agent/media/mediaResolverService.ts
+//     media.budgetDropped                               src/features/media/mediaResolverService.ts
+//     media.registeredKey                               src/features/media/mediaToolsRegistrar.ts
+//     media.resolved                                    src/features/media/mediaResolverService.ts
 //     permissionMode                                    src/agent/permissionMode/permissionModeOps.ts
 //     permissionMode.configured                         src/agent/permissionMode/permissionModeOps.ts
 //     permissionMode.lastMode                           src/agent/permissionMode/injection/permissionModeInjection.ts
@@ -107,7 +107,6 @@
 //     toolSelect                                        src/features/toolSelect/toolSelectOps.ts
 //     tower                                             src/features/tower/towerOps.ts
 //     tower.owner                                       src/features/tower/towerOps.ts
-//     turn                                              src/agent/loop/turnOps.ts
 //     userTool                                          src/agent/userTool/userToolOps.ts
 //     workdirMove                                       src/features/worktree/agent/workdirMoveOps.ts
 
@@ -1105,95 +1104,6 @@ export interface AgentStateSnapshot {
     readonly messageCount: number;
     readonly historyHash: string;
   } | undefined;
-  // src/agent/loop/turnOps.ts
-  // replayable · durable — folds: ContextAppendLoopEvent, TurnPrompt, TurnSteer, ToolsSettled, ContextUndo, ContextApplyCompaction, ContextClear, TurnCancel, TurnEnded
-  'turn': /* TurnModelState — packages/agent-core-v2/src/agent/loop/turnOps.ts */ {
-    readonly nextTurnId: number;
-    readonly cancelledTurnIds: readonly number[];
-    readonly anchorTurnIds: readonly number[];
-    readonly lastEnded?: {
-      readonly turnId: number;
-      readonly reason: 'completed' | 'cancelled' | 'failed' | 'blocked';
-      readonly durationMs?: number;
-      readonly endedAt?: number;
-    };
-  };
-  // src/agent/media/mediaResolverService.ts
-  'media.budgetDropped': Set<string>;
-  'media.resolved': Map<string, /* ContentPart — packages/core/src/llm/message.ts */ /* TextPart — packages/core/src/llm/message.ts */ {
-    type: 'text';
-    text: string;
-    contentType?: string;
-    meta?: /* ContentPartMeta — packages/core/src/llm/message.ts */ {
-      readonly kind?: string;
-      [key: string]: unknown;
-    };
-    passthrough?: /* PassthroughFields — packages/core/src/llm/message.ts */ {
-      [key: string]: Record<string, unknown>;
-    };
-  } | /* ThinkPart — packages/core/src/llm/message.ts */ {
-    type: 'think';
-    think: string;
-    encrypted?: string;
-    redacted?: boolean;
-    detailsIndex?: number;
-    hidden?: boolean;
-    reasoningKey?: string;
-    contentType?: string;
-    meta?: /* ContentPartMeta — packages/core/src/llm/message.ts */ {
-      readonly kind?: string;
-      [key: string]: unknown;
-    };
-    passthrough?: /* PassthroughFields — packages/core/src/llm/message.ts */ {
-      [key: string]: Record<string, unknown>;
-    };
-  } | /* ImageURLPart — packages/core/src/llm/message.ts */ {
-    type: 'image_url';
-    imageUrl: {
-      url: string;
-      id?: string;
-      name?: string;
-    };
-    omitted?: 'degraded' | 'stripped' | 'budget' | 'unsupported' | 'protocol_unsupported' | 'unavailable';
-    media?: /* MediaMetadata — packages/core/src/llm/media-metadata.ts */ {
-      readonly width?: number;
-      readonly height?: number;
-      readonly durationSeconds?: number;
-      readonly fps?: number;
-      readonly byteLength?: number;
-    };
-  } | /* AudioURLPart — packages/core/src/llm/message.ts */ {
-    type: 'audio_url';
-    audioUrl: {
-      url: string;
-      id?: string;
-    };
-    omitted?: 'degraded' | 'stripped' | 'budget' | 'unsupported' | 'protocol_unsupported' | 'unavailable';
-    media?: /* MediaMetadata — packages/core/src/llm/media-metadata.ts */ {
-      readonly width?: number;
-      readonly height?: number;
-      readonly durationSeconds?: number;
-      readonly fps?: number;
-      readonly byteLength?: number;
-    };
-  } | /* VideoURLPart — packages/core/src/llm/message.ts */ {
-    type: 'video_url';
-    videoUrl: {
-      url: string;
-      id?: string;
-      name?: string;
-    };
-    omitted?: 'degraded' | 'stripped' | 'budget' | 'unsupported' | 'protocol_unsupported' | 'unavailable';
-    media?: /* MediaMetadata — packages/core/src/llm/media-metadata.ts */ {
-      readonly width?: number;
-      readonly height?: number;
-      readonly durationSeconds?: number;
-      readonly fps?: number;
-      readonly byteLength?: number;
-    };
-  }>;
-  // src/agent/media/mediaToolsRegistrar.ts
-  'media.registeredKey': string | undefined;
   // src/agent/permissionMode/injection/permissionModeInjection.ts
   'permissionMode.lastMode': 'manual' | 'yolo' | 'auto' | undefined;
   // src/agent/permissionMode/permissionModeOps.ts
@@ -1207,8 +1117,8 @@ export interface AgentStateSnapshot {
     readonly rules: readonly /* PermissionRule — packages/agent-core-v2/src/agent/permissionRules/permissionRules.ts */ {
       readonly scope: /* PermissionRuleScope — packages/agent-core-v2/src/agent/permissionRules/permissionRules.ts */ 'project' | 'user' | 'managed' | 'turn-override' | 'session-runtime';
       readonly pattern: string;
-      readonly reason?: string;
       readonly decision: /* PermissionRuleDecision — packages/agent-core-v2/src/agent/permissionRules/permissionRules.ts */ 'allow' | 'deny' | 'ask';
+      readonly reason?: string;
     }[];
     readonly sessionApprovalRulePatterns: readonly string[];
   };
@@ -1243,7 +1153,7 @@ export interface AgentStateSnapshot {
     readonly name: string;
     readonly description: string;
     readonly parameters: Record<string, unknown>;
-    readonly disclosure?: 'deferred' | 'inline';
+    readonly disclosure?: 'inline' | 'deferred';
   }>;
   // src/features/autoReview/autoReviewEvents.ts
   // replayable · durable — folds: AutoReviewAncestryRecorded
@@ -1331,6 +1241,82 @@ export interface AgentStateSnapshot {
   // src/features/mcp/agent/mcpService.ts
   'mcp.discoveryWritesReady': boolean;
   'mcp.mcpToolsByServer': Map<string, string[]>;
+  // src/features/media/mediaResolverService.ts
+  'media.budgetDropped': Set<string>;
+  'media.resolved': Map<string, /* ContentPart — packages/core/src/llm/message.ts */ /* TextPart — packages/core/src/llm/message.ts */ {
+    type: 'text';
+    text: string;
+    contentType?: string;
+    meta?: /* ContentPartMeta — packages/core/src/llm/message.ts */ {
+      readonly kind?: string;
+      [key: string]: unknown;
+    };
+    passthrough?: /* PassthroughFields — packages/core/src/llm/message.ts */ {
+      [key: string]: Record<string, unknown>;
+    };
+  } | /* ThinkPart — packages/core/src/llm/message.ts */ {
+    type: 'think';
+    think: string;
+    encrypted?: string;
+    redacted?: boolean;
+    detailsIndex?: number;
+    hidden?: boolean;
+    reasoningKey?: string;
+    contentType?: string;
+    meta?: /* ContentPartMeta — packages/core/src/llm/message.ts */ {
+      readonly kind?: string;
+      [key: string]: unknown;
+    };
+    passthrough?: /* PassthroughFields — packages/core/src/llm/message.ts */ {
+      [key: string]: Record<string, unknown>;
+    };
+  } | /* ImageURLPart — packages/core/src/llm/message.ts */ {
+    type: 'image_url';
+    imageUrl: {
+      url: string;
+      id?: string;
+      name?: string;
+    };
+    omitted?: 'unavailable' | 'degraded' | 'stripped' | 'budget' | 'unsupported' | 'protocol_unsupported';
+    media?: /* MediaMetadata — packages/core/src/llm/media-metadata.ts */ {
+      readonly width?: number;
+      readonly height?: number;
+      readonly durationSeconds?: number;
+      readonly fps?: number;
+      readonly byteLength?: number;
+    };
+  } | /* AudioURLPart — packages/core/src/llm/message.ts */ {
+    type: 'audio_url';
+    audioUrl: {
+      url: string;
+      id?: string;
+    };
+    omitted?: 'unavailable' | 'degraded' | 'stripped' | 'budget' | 'unsupported' | 'protocol_unsupported';
+    media?: /* MediaMetadata — packages/core/src/llm/media-metadata.ts */ {
+      readonly width?: number;
+      readonly height?: number;
+      readonly durationSeconds?: number;
+      readonly fps?: number;
+      readonly byteLength?: number;
+    };
+  } | /* VideoURLPart — packages/core/src/llm/message.ts */ {
+    type: 'video_url';
+    videoUrl: {
+      url: string;
+      id?: string;
+      name?: string;
+    };
+    omitted?: 'unavailable' | 'degraded' | 'stripped' | 'budget' | 'unsupported' | 'protocol_unsupported';
+    media?: /* MediaMetadata — packages/core/src/llm/media-metadata.ts */ {
+      readonly width?: number;
+      readonly height?: number;
+      readonly durationSeconds?: number;
+      readonly fps?: number;
+      readonly byteLength?: number;
+    };
+  }>;
+  // src/features/media/mediaToolsRegistrar.ts
+  'media.registeredKey': string | undefined;
   // src/features/plan/injection/planModeInjection.ts
   'plan.wasActive': boolean;
   // src/features/plan/planOps.ts
@@ -1417,7 +1403,7 @@ export interface AgentStateSnapshot {
       readonly description: string;
       readonly parameters: Record<string, unknown>;
       readonly source: /* ToolSource — packages/agent-core-v2/src/tool/toolContract.ts */ 'user' | 'builtin' | 'mcp';
-      readonly disclosure?: 'deferred' | 'inline';
+      readonly disclosure?: 'inline' | 'deferred';
       readonly origin: 'initial' | 'runtime';
     }[] | undefined;
     readonly current: readonly /* ToolSelectTool — packages/agent-core-v2/src/features/toolSelect/toolSelectOps.ts */ {
@@ -1425,7 +1411,7 @@ export interface AgentStateSnapshot {
       readonly description: string;
       readonly parameters: Record<string, unknown>;
       readonly source: /* ToolSource — packages/agent-core-v2/src/tool/toolContract.ts */ 'user' | 'builtin' | 'mcp';
-      readonly disclosure?: 'deferred' | 'inline';
+      readonly disclosure?: 'inline' | 'deferred';
       readonly origin: 'initial' | 'runtime';
     }[];
     readonly changes: readonly /* ToolSelectChange — packages/agent-core-v2/src/features/toolSelect/toolSelectOps.ts */ {
@@ -1434,7 +1420,7 @@ export interface AgentStateSnapshot {
         readonly description: string;
         readonly parameters: Record<string, unknown>;
         readonly source: /* ToolSource — packages/agent-core-v2/src/tool/toolContract.ts */ 'user' | 'builtin' | 'mcp';
-        readonly disclosure?: 'deferred' | 'inline';
+        readonly disclosure?: 'inline' | 'deferred';
         readonly origin: 'initial' | 'runtime';
       }[];
       readonly removed: readonly /* ToolSelectTool — packages/agent-core-v2/src/features/toolSelect/toolSelectOps.ts */ {
@@ -1442,7 +1428,7 @@ export interface AgentStateSnapshot {
         readonly description: string;
         readonly parameters: Record<string, unknown>;
         readonly source: /* ToolSource — packages/agent-core-v2/src/tool/toolContract.ts */ 'user' | 'builtin' | 'mcp';
-        readonly disclosure?: 'deferred' | 'inline';
+        readonly disclosure?: 'inline' | 'deferred';
         readonly origin: 'initial' | 'runtime';
       }[];
     }[];
@@ -1451,7 +1437,7 @@ export interface AgentStateSnapshot {
       readonly description: string;
       readonly parameters: Record<string, unknown>;
       readonly source: /* ToolSource — packages/agent-core-v2/src/tool/toolContract.ts */ 'user' | 'builtin' | 'mcp';
-      readonly disclosure?: 'deferred' | 'inline';
+      readonly disclosure?: 'inline' | 'deferred';
       readonly origin: 'initial' | 'runtime';
     }[];
   };

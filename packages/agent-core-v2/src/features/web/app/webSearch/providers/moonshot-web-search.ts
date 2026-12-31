@@ -1,4 +1,5 @@
 import type { WebSearchProvider, WebSearchResult } from '#/features/web/tools/web-search/web-search';
+import { isPlainObject } from '#/app/config/configPure';
 import { Error2, ErrorCodes } from '#/errors';
 import { boundedHttpErrorDetail, readHttpErrorBody } from '../../http-error-body';
 
@@ -13,21 +14,6 @@ export interface MoonshotWebSearchProviderOptions {
   defaultHeaders?: Record<string, string>;
   customHeaders?: Record<string, string>;
   fetchImpl?: typeof fetch;
-}
-
-interface MoonshotSearchResult {
-  site_name?: string;
-  title?: string;
-  url?: string;
-  snippet?: string;
-  content?: string;
-  date?: string;
-  icon?: string;
-  mime?: string;
-}
-
-interface MoonshotSearchResponse {
-  search_results?: MoonshotSearchResult[];
 }
 
 export class MoonshotWebSearchProvider implements WebSearchProvider {
@@ -61,28 +47,49 @@ export class MoonshotWebSearchProvider implements WebSearchProvider {
     const response = await this.post(bodyJson, toolCallId, options?.signal);
 
     if (response.status !== 200) {
-      const detail = boundedHttpErrorDetail(await readHttpErrorBody(response));
-      const status = response.status === 401 ? '401 (auth/unauthorized)' : String(response.status);
+      const body = await readHttpErrorBody(response);
+      const detail = boundedHttpErrorDetail(body);
+      const retryAfter = response.headers.get('retry-after');
+      const suffix = retryAfter === null ? '' : ` Retry-After: ${retryAfter.slice(0, 100)}`;
       throw new Error2(
         ErrorCodes.WEB_FETCH_FAILED,
-        `Moonshot search request failed: HTTP ${status}. ${detail}`.trim(),
-        { details: { status: response.status } },
+        `Moonshot search request failed: HTTP ${String(response.status)}. ${detail}${suffix}`.trim(),
+        {
+          details: {
+            status: response.status,
+            ...(body.errorType === undefined ? {} : { errorType: body.errorType }),
+          },
+        },
       );
     }
 
-    const json = (await response.json()) as MoonshotSearchResponse;
-    const raw = Array.isArray(json.search_results) ? json.search_results : [];
+    let json: unknown;
+    try {
+      json = await response.json();
+    } catch (cause) {
+      if (options?.signal?.aborted || !(cause instanceof SyntaxError)) throw cause;
+      throw new Error2(ErrorCodes.WEB_FETCH_FAILED, 'Invalid search response: malformed JSON.', { cause });
+    }
+    const raw = isPlainObject(json) ? json['search_results'] : undefined;
+    if (!Array.isArray(raw)) {
+      throw new Error2(ErrorCodes.WEB_FETCH_FAILED, 'Invalid search response: expected a search_results array.');
+    }
 
-    return raw.map((r): WebSearchResult => {
-      const out: WebSearchResult = {
-        title: r.title ?? '',
-        url: r.url ?? '',
-        snippet: r.snippet ?? '',
-      };
-      if (typeof r.date === 'string' && r.date.length > 0) out.date = r.date;
-      if (typeof r.site_name === 'string' && r.site_name.length > 0) out.siteName = r.site_name;
-      return out;
-    });
+    const results: WebSearchResult[] = [];
+    for (const item of raw) {
+      if (!isPlainObject(item)) continue;
+      const title = typeof item['title'] === 'string' ? item['title'] : '';
+      const url = typeof item['url'] === 'string' ? item['url'] : '';
+      if (!title.trim() && !url.trim()) continue;
+      const snippet = typeof item['snippet'] === 'string' ? item['snippet'] : '';
+      const result: WebSearchResult = { title, url, snippet };
+      const date = item['date'];
+      const siteName = item['site_name'];
+      if (typeof date === 'string' && date.length > 0) result.date = date;
+      if (typeof siteName === 'string' && siteName.length > 0) result.siteName = siteName;
+      results.push(result);
+    }
+    return results;
   }
 
   private async post(
@@ -110,7 +117,8 @@ export class MoonshotWebSearchProvider implements WebSearchProvider {
   private async resolveApiKey(): Promise<string> {
     if (this.tokenProvider !== undefined) {
       try {
-        return await this.tokenProvider.getAccessToken();
+        const token = await this.tokenProvider.getAccessToken();
+        if (token.trim().length > 0) return token;
       } catch (error) {
         if (this.apiKey !== undefined && this.apiKey.length > 0) return this.apiKey;
         throw error;

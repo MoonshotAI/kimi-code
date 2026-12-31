@@ -20,7 +20,7 @@ import { selectWsBearerProtocol } from '../../transport/ws/bearerProtocol';
 import type { HostBridgeManager } from './hostBridgeManager';
 import { HostRequestError, type HostSession } from './hostSession';
 
-type HostConnections = Pick<HostBridgeManager, 'session' | 'connect'>;
+type HostConnections = Pick<HostBridgeManager, 'session' | 'connect' | 'probeHealth'>;
 
 const PROXY_PATH = /^\/api\/v1\/hosts\/([^/?]+)\/proxy(\/[^?]*)?(\?.*)?$/;
 const HOP_BY_HOP = new Set([
@@ -155,6 +155,9 @@ async function proxyHttp(
   try {
     await request();
   } catch (error) {
+    if (error instanceof HostRequestError && (error.failure === 'timeout' || error.failure === 'cancelled')) {
+      manager.probeHealth(target.hostId);
+    }
     if (reply.raw.destroyed) return;
     const message = error instanceof Error ? error.message : String(error);
     if (error instanceof HostRequestError && error.failure === 'body_too_large') {
