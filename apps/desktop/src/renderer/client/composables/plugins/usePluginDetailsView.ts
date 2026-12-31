@@ -20,8 +20,7 @@ export function usePluginDetailsView(options: {
   row: Ref<PluginViewModel>;
   sourceView: Ref<PluginSourceView>;
   locale: Ref<string>;
-  plugins: Pick<ReturnType<typeof usePlugins>, 'loadPluginCapabilities'> &
-    Partial<Pick<ReturnType<typeof usePlugins>, 'approvePendingPermissions' | 'state' | 'busyKey'>>;
+  plugins: Pick<ReturnType<typeof usePlugins>, 'loadPluginCapabilities'>;
   authorization: ReturnType<typeof useMcpAuthorization>;
   onOpenWebbridgeGuide: () => void;
   onRequestCuPermissions: () => void;
@@ -30,6 +29,12 @@ export function usePluginDetailsView(options: {
   const { t } = useKimiI18n();
 
   const originLabel = computed(() => {
+    if (row.value.installedPlugin?.managed === true) {
+      return t('settings.plugins.managed');
+    }
+    if (row.value.customMarketplaceTitle) {
+      return row.value.customMarketplaceTitle;
+    }
     if (sourceView.value === 'installed' && row.value.installedPlugin?.origin === 'custom') {
       return t('settings.plugins.custom');
     }
@@ -40,27 +45,24 @@ export function usePluginDetailsView(options: {
     }
     return t('settings.plugins.custom');
   });
-  const officialBadge = computed(() => originLabel.value === t('settings.plugins.official'));
+
+  const authorLabel = computed(() => {
+    const entry = row.value.catalogEntry as { author?: unknown; publisher?: unknown } | undefined;
+    const raw =
+      typeof entry?.author === 'string'
+        ? entry.author
+        : typeof entry?.publisher === 'string'
+          ? entry.publisher
+          : '';
+    return raw.trim();
+  });
+
   const membershipPlugin = computed(() => isMembershipCreditPlugin(row.value));
   const installedVersion = computed(() => row.value.installedPlugin?.version);
   const catalogVersion = computed(
     () => row.value.catalogEntry?.version ?? row.value.capability?.version ?? row.value.customVersion,
   );
-  const broken = computed(() => row.value.installedPlugin?.state === 'error');
   const repairNeeded = computed(() => isCapabilityRepairNeeded(row.value));
-  const updateVersionLabel = computed(() => {
-    if (
-      !broken.value &&
-      !repairNeeded.value &&
-      row.value.updateAvailable &&
-      installedVersion.value &&
-      catalogVersion.value &&
-      installedVersion.value !== catalogVersion.value
-    ) {
-      return t('plugins.updateToVersion', { version: formatPluginVersion(catalogVersion.value) });
-    }
-    return '';
-  });
   const currentVersionLabel = computed(() => {
     const current = installedVersion.value ?? catalogVersion.value;
     return current ? formatPluginVersion(current) : '';
@@ -71,6 +73,7 @@ export function usePluginDetailsView(options: {
     if (plugin?.origin !== 'custom' || plugin.source !== 'local-path' || !plugin.originalSource) return '';
     return plugin.originalSource.replace(/^(?:\/Users\/|\/home\/|[A-Za-z]:\\Users\\)[^/\\]+(?=[/\\]|$)/, '~');
   });
+  const homepageUrl = computed(() => row.value.catalogEntry?.homepage);
   const webBridgeDisconnected = computed(() => isWebBridgeExtensionDisconnected(row.value));
   const cuPermissionMissing = computed(() => isKimiCuPermissionMissing(row.value));
   const needsConfig = computed(() => webBridgeDisconnected.value || cuPermissionMissing.value);
@@ -143,74 +146,6 @@ export function usePluginDetailsView(options: {
     void refreshAuthorizationStatuses();
   }, { immediate: true });
 
-  type HooksRuntimeState = 'market' | 'active' | 'disabled' | 'untrusted';
-  const hooksRuntimeState = computed<HooksRuntimeState>(() => {
-    const id = pluginId.value;
-    const installed = row.value.installedPlugin;
-    if (id === undefined || installed === undefined) return 'market';
-    if (!installed.enabled) return 'disabled';
-    const governance = installed.uiGovernance;
-    const trustLevel =
-      installed.trustLevel ??
-      governance?.trustLevel ??
-      installed.ui?.trustLevel ??
-      capabilities.value?.trustLevel ??
-      'sandbox';
-    const localProcessTrusted =
-      governance !== undefined ? governance.localProcessTrusted : installed.ui === undefined;
-    if (trustLevel === 'local-process' && !localProcessTrusted && installed.managed !== true) {
-      return 'untrusted';
-    }
-    return 'active';
-  });
-
-  const hooksStatus = computed(() => {
-    switch (hooksRuntimeState.value) {
-      case 'active':
-        return { tone: 'success' as const, text: t('settings.plugins.hooksStatusActive') };
-      case 'disabled':
-        return { tone: 'muted' as const, text: t('settings.plugins.hooksStatusDisabled') };
-      case 'untrusted':
-        return { tone: 'danger' as const, text: t('settings.plugins.hooksStatusUntrusted') };
-      case 'market':
-        return undefined;
-    }
-  });
-
-  const hooksHint = computed(() => {
-    switch (hooksRuntimeState.value) {
-      case 'market':
-        return { kind: 'market' as const, text: t('settings.plugins.hooksMarketHint') };
-      case 'active':
-        return { kind: 'active' as const, text: t('settings.plugins.hooksActiveHint') };
-      case 'disabled':
-        return { kind: 'disabled' as const, text: t('settings.plugins.hooksDisabledHint') };
-      case 'untrusted':
-        return { kind: 'untrusted' as const, text: t('settings.plugins.hooksUntrustedHint') };
-    }
-  });
-
-  const hooksApproveOpen = ref(false);
-  const hooksGovernanceBusy = computed(() => {
-    const id = pluginId.value;
-    if (id === undefined) return false;
-    const busyKey = options.plugins.busyKey?.(id, 'governance') ?? `${id}:governance`;
-    return options.plugins.state?.busy?.[busyKey] === true;
-  });
-
-  function onHooksAuthorizeLocalProcess(): void {
-    hooksApproveOpen.value = true;
-  }
-
-  async function onConfirmHooksLocalProcess(payload?: { trustLocalProcess: boolean }): Promise<void> {
-    const id = pluginId.value;
-    if (id === undefined || options.plugins.approvePendingPermissions === undefined) return;
-    const updated = await options.plugins.approvePendingPermissions(id, {
-      localProcessTrusted: payload?.trustLocalProcess === true,
-    });
-    if (updated !== undefined) hooksApproveOpen.value = false;
-  }
-
   const authFlow = useMcpAuthFlow({
     authorization,
     onSettled: ({ target, outcome, error, errorKind }) => {
@@ -227,12 +162,12 @@ export function usePluginDetailsView(options: {
 
   return {
     originLabel,
-    officialBadge,
+    authorLabel,
     membershipPlugin,
-    updateVersionLabel,
     currentVersionLabel,
     hasTagline,
     localPath,
+    homepageUrl,
     cuPermissionMissing,
     needsConfig,
     showPendingConfig,
@@ -248,11 +183,5 @@ export function usePluginDetailsView(options: {
     onAuthorize: (target: McpAuthorizationTarget) => authFlow.start(target),
     onCancelAuthorization: (runtimeName: string) => void authFlow.cancel(runtimeName),
     onResetAuthorization: (target: McpAuthorizationTarget) => authFlow.resetWithToast(target),
-    hooksStatus,
-    hooksHint,
-    hooksApproveOpen,
-    hooksGovernanceBusy,
-    onHooksAuthorizeLocalProcess,
-    onConfirmHooksLocalProcess,
   };
 }

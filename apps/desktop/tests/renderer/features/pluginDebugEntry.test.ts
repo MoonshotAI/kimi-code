@@ -8,7 +8,9 @@ import type { PluginsShelfState, PluginViewModel } from '../../../src/renderer/c
 
 const fakes = vi.hoisted(() => ({
   shelfState: null as unknown as PluginsShelfState,
-  openPluginDebugWindow: vi.fn(async () => ({ opened: true, mode: 'desktop' as const })),
+  pluginDevMode: { value: false },
+  canTogglePluginDevTools: vi.fn(() => true),
+  togglePluginDevTools: vi.fn(async () => ({ opened: true })),
   reloadPluginSandbox: vi.fn(async () => true),
   loadPluginCapabilities: vi.fn(async () => ({ skills: [], mcpServers: [] })),
 }));
@@ -30,13 +32,12 @@ vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
       curatedRows: computed(() => []),
       capabilityRows: computed(() => []),
       installedRows: computed(() => []),
-      installedGroups: computed(() => ({ marketplace: [], custom: [] })),
+      installedGroups: computed(() => ({ marketplace: [], custom: [], managed: [] })),
       installRow: vi.fn(),
       loadPluginCapabilities: fakes.loadPluginCapabilities,
       getGovernance: vi.fn(),
       approvePendingPermissions: vi.fn(),
-      updateWorkspaceScope: vi.fn(),
-      updateDisabledCapabilities: vi.fn(),
+      clearPluginData: vi.fn(),
       updatePluginSettings: vi.fn(),
       remove: vi.fn(),
       setEnabled: vi.fn(),
@@ -65,11 +66,11 @@ vi.mock('../../../src/renderer/client/plugins', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/renderer/client/plugins')>();
   return {
     ...actual,
-    openPluginDebugWindow: fakes.openPluginDebugWindow,
+    canTogglePluginDevTools: fakes.canTogglePluginDevTools,
+    togglePluginDevTools: fakes.togglePluginDevTools,
     reloadPluginSandbox: fakes.reloadPluginSandbox,
     useUiPlugins: () => ({
-      pluginDiagnostics: reactive({}),
-      clearPluginDiagnostics: vi.fn(),
+      pluginDevMode: computed(() => fakes.pluginDevMode.value),
     }),
   };
 });
@@ -95,6 +96,7 @@ function makeInstalledRow(overrides: Partial<PluginViewModel> = {}): PluginViewM
       hasErrors: false,
       source: 'local-path',
       origin: 'custom',
+      originalSource: '/workspace/custom-inspector',
       installedAt: '2026-12-01T00:00:00.000Z',
     },
     capabilityRequired: false,
@@ -108,7 +110,7 @@ function makeInstalledRow(overrides: Partial<PluginViewModel> = {}): PluginViewM
   };
 }
 
-describe('Plugin debug window entry points', () => {
+describe('Plugin DevTools and reload developer visibility gating', () => {
   let host: HTMLElement | null = null;
   let app: App | null = null;
 
@@ -125,12 +127,15 @@ describe('Plugin debug window entry points', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    fakes.pluginDevMode.value = false;
+    fakes.canTogglePluginDevTools.mockReturnValue(true);
     fakes.shelfState = reactive<PluginsShelfState>({
       entries: [],
       installed: [],
       capabilities: [],
       uiPluginsEnabled: true,
       loaded: true,
+      catalogLoaded: true,
       loading: false,
       error: null,
       errorKind: null,
@@ -149,9 +154,10 @@ describe('Plugin debug window entry points', () => {
     app = null;
     host?.remove();
     host = null;
+    document.body.innerHTML = '';
   });
 
-  it('shows Debug Window in the PluginDetails more menu and triggers openPluginDebugWindow for installed unmanaged plugins', async () => {
+  it('shows Reload and Open DevTools in PluginDetails for local-path plugins and invokes togglePluginDevTools', async () => {
     const row = makeInstalledRow();
     const el = mountComponent(() =>
       h(PluginDetails, {
@@ -161,159 +167,54 @@ describe('Plugin debug window entry points', () => {
     );
     await nextTick();
 
+    expect(el.querySelector('[data-testid="plugin-reload-btn"]')).not.toBeNull();
     el.querySelector<HTMLButtonElement>('.plugin-details__hero button[aria-haspopup="menu"]')?.click();
     await nextTick();
-    const btn = document.body.querySelector<HTMLButtonElement>('[data-testid="plugin-menu-debug-window"]');
+    const btn = document.body.querySelector<HTMLButtonElement>('[data-testid="plugin-menu-devtools"]');
     expect(btn).not.toBeNull();
-    expect(btn?.textContent).toContain('调试窗口');
+    expect(btn?.textContent).toContain('打开 DevTools');
 
     btn?.click();
     await nextTick();
-    expect(fakes.openPluginDebugWindow).toHaveBeenCalledExactlyOnceWith({
-      pluginId: 'custom-inspector',
-      pluginName: 'Custom Inspector',
-    });
+    expect(fakes.togglePluginDevTools).toHaveBeenCalledOnce();
   });
 
-  it('shows Debug Window item in PluginActions overflow menu and hides it when uiPluginsEnabled is false or plugin is managed', async () => {
-    const row = makeInstalledRow();
-    const el = mountComponent(() => h(PluginActions, { row }));
-    await nextTick();
-
-    const moreBtn = el.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]');
-    expect(moreBtn).not.toBeNull();
-    moreBtn?.click();
-    await nextTick();
-
-    const menuItem = document.body.querySelector<HTMLButtonElement>(
-      '[data-testid="plugin-menu-debug-window"]',
-    );
-    expect(menuItem).not.toBeNull();
-    menuItem?.click();
-    await nextTick();
-    expect(fakes.openPluginDebugWindow).toHaveBeenCalledExactlyOnceWith({
-      pluginId: 'custom-inspector',
-      pluginName: 'Custom Inspector',
-    });
-
-    app?.unmount();
-    host?.remove();
-
-    fakes.shelfState.uiPluginsEnabled = false;
-    const disabledEl = mountComponent(() =>
-      h(PluginDetails, {
-        row,
-        sourceView: 'installed',
-      }),
-    );
-    await nextTick();
-    expect(disabledEl.querySelector('[data-testid="plugin-details-debug-window-btn"]')).toBeNull();
-
-    app?.unmount();
-    host?.remove();
-
-    fakes.shelfState.uiPluginsEnabled = true;
-    const managedRow = makeInstalledRow({
+  it('hides Reload and Open DevTools by default for ordinary marketplace/git plugins unless locallyModified or pluginDevMode is active', async () => {
+    const marketRow = makeInstalledRow({
       installedPlugin: {
-        ...row.installedPlugin!,
-        managed: true,
+        ...makeInstalledRow().installedPlugin!,
+        source: 'marketplace',
+        origin: 'marketplace',
+        originalSource: undefined,
       },
-    });
-    const managedEl = mountComponent(() =>
-      h(PluginDetails, {
-        row: managedRow,
-        sourceView: 'installed',
-      }),
-    );
-    await nextTick();
-    expect(managedEl.querySelector('[data-testid="plugin-details-debug-window-btn"]')).toBeNull();
-  });
-
-  it('exposes Reload in overflow menu for all installed unmanaged plugins and inline Reload when locallyModified is true', async () => {
-    const gitRow = makeInstalledRow({
-      installedPlugin: {
-        id: 'git-plugin',
-        displayName: 'Git Plugin',
-        version: '1.0.0',
-        enabled: true,
-        state: 'ok',
-        skillCount: 0,
-        mcpServerCount: 0,
-        enabledMcpServerCount: 0,
-        hookCount: 0,
-        commandCount: 0,
-        hasErrors: false,
-        source: 'git',
-        origin: 'custom',
-        originalSource: 'https://example.com/repo.git',
-        installedAt: '2026-12-01T00:00:00.000Z',
-      },
-      displayName: 'Git Plugin',
+      displayName: 'Market Plugin',
     });
 
-    const el = mountComponent(() => h(PluginActions, { row: gitRow }));
+    const el = mountComponent(() => h(PluginActions, { row: marketRow }));
     await nextTick();
 
     expect(el.querySelector('[data-testid="plugin-reload-btn"]')).toBeNull();
-
-    const moreBtn = el.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]');
-    moreBtn?.click();
+    el.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')?.click();
     await nextTick();
 
     const menuLabels = [...document.body.querySelectorAll<HTMLElement>('.plugin-actions__menu .ui-menu-item')]
       .map((item) => item.textContent?.trim());
-    expect(menuLabels).toEqual(['查看详情', '重载', '调试窗口', '卸载插件']);
-
-    const reloadMenuItem = document.body.querySelector<HTMLButtonElement>(
-      '[data-testid="plugin-menu-reload"]',
-    );
-    expect(reloadMenuItem).not.toBeNull();
-    reloadMenuItem?.click();
-    await nextTick();
-    expect(fakes.reloadPluginSandbox).toHaveBeenCalledExactlyOnceWith('git-plugin');
-
-    app?.unmount();
-    host?.remove();
-    vi.clearAllMocks();
-
-    const modifiedGitRow = makeInstalledRow({
-      installedPlugin: {
-        ...gitRow.installedPlugin!,
-        locallyModified: true,
-      },
-      displayName: 'Git Plugin',
-    });
-    const modifiedEl = mountComponent(() => h(PluginActions, { row: modifiedGitRow }));
-    await nextTick();
-
-    const inlineReloadBtn = modifiedEl.querySelector<HTMLButtonElement>(
-      '[data-testid="plugin-reload-btn"]',
-    );
-    expect(inlineReloadBtn).not.toBeNull();
-    inlineReloadBtn?.click();
-    await nextTick();
-    expect(fakes.reloadPluginSandbox).toHaveBeenCalledExactlyOnceWith('git-plugin');
-
-    app?.unmount();
-    host?.remove();
-    vi.clearAllMocks();
-
-    fakes.shelfState.uiPluginsEnabled = false;
-    const localModifiedRow = makeInstalledRow({
-      installedPlugin: {
-        ...makeInstalledRow().installedPlugin!,
-        source: 'local-path',
-        originalSource: '/Users/dev/demo-plugin',
-        locallyModified: true,
-      },
-      displayName: 'Demo Plugin',
-    });
-    const disabledLocalEl = mountComponent(() => h(PluginActions, { row: localModifiedRow }));
-    await nextTick();
-
-    expect(disabledLocalEl.querySelector('[data-testid="plugin-reload-btn"]')).toBeNull();
-    disabledLocalEl.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')?.click();
-    await nextTick();
+    expect(menuLabels).toEqual(['卸载插件']);
     expect(document.body.querySelector('[data-testid="plugin-menu-reload"]')).toBeNull();
+    expect(document.body.querySelector('[data-testid="plugin-menu-devtools"]')).toBeNull();
+
+    app?.unmount();
+    host?.remove();
+    document.body.innerHTML = '';
+
+    fakes.pluginDevMode.value = true;
+    const devEl = mountComponent(() => h(PluginActions, { row: marketRow }));
+    await nextTick();
+
+    expect(devEl.querySelector('[data-testid="plugin-reload-btn"]')).not.toBeNull();
+    devEl.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')?.click();
+    await nextTick();
+    expect(document.body.querySelector('[data-testid="plugin-menu-reload"]')).not.toBeNull();
+    expect(document.body.querySelector('[data-testid="plugin-menu-devtools"]')).not.toBeNull();
   });
 });

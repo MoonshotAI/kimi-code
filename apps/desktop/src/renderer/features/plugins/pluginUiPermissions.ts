@@ -1,102 +1,41 @@
 import type { IconName } from '../../ui/icons/icons';
 import type {
+  AppPluginCapabilities,
   AppPluginPermissionScope,
   AppPluginSandboxPermission,
+  AppPluginSummary,
   AppPluginUiManifest,
   AppPluginUiPermissions,
 } from '../../core/api';
-
-export interface PluginUiCapabilityRow {
-  capabilityKey: string;
-  label: string;
-  code: string;
-  granted: boolean;
-}
 
 export interface PluginHumanSummaryItem {
   key: string;
   label: string;
   icon: IconName;
   code?: string;
+  title?: string;
 }
 
 export type PluginUiSlotDescriptors = Pick<
   AppPluginUiManifest,
-  'pages' | 'panels' | 'sessionCards' | 'marketplaces'
+  'pages' | 'panels' | 'sessionCards' | 'selectionActions' | 'marketplaces'
 >;
+
+export interface PluginExtraCapabilitiesInput {
+  skillCount?: number;
+  mcpServerCount?: number;
+  commandCount?: number;
+  staticAgentCount?: number;
+  hookCount?: number;
+  hasBackend?: boolean;
+  remoteMcpNames?: readonly string[];
+}
 
 type TranslateFn = (key: string, params?: Record<string, unknown>) => string;
 
-const SANDBOX_PERMISSION_I18N_KEY: Record<AppPluginSandboxPermission, string> = {
-  clipboardRead: 'settings.plugins.permClipboardRead',
-  clipboardWrite: 'settings.plugins.permClipboardWrite',
-  downloads: 'settings.plugins.permDownloads',
-  media: 'settings.plugins.permMedia',
-  openExternal: 'settings.plugins.permOpenExternal',
-};
-
-const SANDBOX_PERMISSION_ICON: Record<AppPluginSandboxPermission, IconName> = {
-  clipboardRead: 'copy',
-  clipboardWrite: 'copy',
-  downloads: 'download',
-  media: 'microphone',
-  openExternal: 'external-link',
-};
-
-const SCOPE_PERMISSION_I18N_KEY: Record<AppPluginPermissionScope, string> = {
-  'session:read': 'settings.plugins.permScopeSessionRead',
-  'session:write': 'settings.plugins.permScopeSessionWrite',
-  'session:interactions': 'settings.plugins.permScopeSessionInteractions',
-  'workspace:read': 'settings.plugins.permScopeWorkspaceRead',
-  'workspace:files': 'settings.plugins.permScopeWorkspaceFiles',
-  'workspace:git': 'settings.plugins.permScopeWorkspaceGit',
-  'workspace:sessions': 'settings.plugins.permScopeWorkspaceSessions',
-  'workspace:all': 'settings.plugins.permScopeWorkspaceAll',
-  'tools:register': 'settings.plugins.permScopeToolsRegister',
-  'hooks:register': 'settings.plugins.permScopeHooksRegister',
-  'commands:register': 'settings.plugins.permScopeCommandsRegister',
-  'mentions:register': 'settings.plugins.permScopeMentionsRegister',
-  'providers:register': 'settings.plugins.permScopeProvidersRegister',
-  'plugins:manage': 'settings.plugins.permScopePluginsManage',
-};
-
-const SCOPE_PERMISSION_ICON: Record<AppPluginPermissionScope, IconName> = {
-  'session:read': 'message',
-  'session:write': 'message',
-  'session:interactions': 'shield-question',
-  'workspace:read': 'folder',
-  'workspace:files': 'file-text',
-  'workspace:git': 'git-fork',
-  'workspace:sessions': 'folder',
-  'workspace:all': 'folder',
-  'tools:register': 'terminal',
-  'hooks:register': 'sparkles',
-  'commands:register': 'terminal',
-  'mentions:register': 'at',
-  'providers:register': 'model',
-  'plugins:manage': 'plugin',
-};
-
-export function resolvePluginSummaryItemIcon(key: string): IconName {
-  if (key.startsWith('slot:page:')) return 'layout-grid';
-  if (key.startsWith('slot:panel:')) return 'panel-collapse-right';
-  if (key.startsWith('slot:card:')) return 'session-info';
-  if (key.startsWith('slot:marketplace:')) return 'plugin';
-  if (key.startsWith('network:')) return 'globe';
-  if (key.startsWith('skill:')) return 'skill';
-  if (key.startsWith('mcp:')) return 'mcp';
-  if (key.startsWith('backend:')) return 'terminal';
-  if (key.startsWith('hooks:')) return 'sparkles';
-  if (key.startsWith('sandbox:')) {
-    const sb = key.slice('sandbox:'.length) as AppPluginSandboxPermission;
-    return SANDBOX_PERMISSION_ICON[sb] ?? 'shield-question';
-  }
-  if (key.startsWith('scope:')) {
-    const scope = key.slice('scope:'.length) as AppPluginPermissionScope;
-    return SCOPE_PERMISSION_ICON[scope] ?? 'shield-question';
-  }
-  return 'plugin';
-}
+const HTTP_SOURCE_RE = /^https?:\/\//i;
+const SSH_GIT_RE = /^git@([^:]+):(.+)$/i;
+const HOME_PREFIX_RE = /^(?:\/Users\/|\/home\/|[A-Za-z]:\\Users\\)[^/\\]+(?=[/\\]|$)/;
 
 export function formatPluginBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
@@ -105,153 +44,334 @@ export function formatPluginBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+export function formatPluginSourceLabel(
+  rawSource: string | undefined,
+): { label: string; title?: string } | null {
+  const trimmed = rawSource?.trim();
+  if (!trimmed) return null;
+  if (HTTP_SOURCE_RE.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      return { label: parsed.host, title: trimmed };
+    } catch {
+      return { label: trimmed, title: trimmed };
+    }
+  }
+  const sshMatch = SSH_GIT_RE.exec(trimmed);
+  if (sshMatch !== null) {
+    const repoPath = sshMatch[2]!.replace(/\.git(?=#|$)/i, '');
+    return { label: `${sshMatch[1]}/${repoPath}`, title: trimmed };
+  }
+  if (trimmed.startsWith('/') || trimmed.startsWith('~') || /^[A-Za-z]:[\\/]/.test(trimmed)) {
+    return { label: trimmed.replace(HOME_PREFIX_RE, '~'), title: trimmed };
+  }
+  return { label: trimmed };
+}
+
+export function extractExtraCapabilitiesFromPreview(
+  preview: AppPluginCapabilities | null | undefined,
+  existing?: AppPluginSummary,
+): PluginExtraCapabilitiesInput | undefined {
+  if (!preview) return undefined;
+  const incomingHooks = preview.target?.hookCount ?? preview.hooks?.length ?? 0;
+  const addedHooks =
+    existing === undefined ? incomingHooks : Math.max(0, incomingHooks - existing.hookCount);
+  const hasAddedBackend =
+    (preview.backend !== undefined || preview.target?.hasBackend === true) &&
+    (existing === undefined || existing.hasBackend !== true);
+  const remoteServers =
+    existing === undefined || preview.mcpServers.length > existing.mcpServerCount
+      ? preview.mcpServers
+          .filter((server) => server.transport !== 'stdio')
+          .map((server) => server.displayName || server.name)
+      : [];
+  return {
+    skillCount: existing === undefined ? preview.skills.length : 0,
+    mcpServerCount: existing === undefined ? preview.mcpServers.length : 0,
+    staticAgentCount: existing === undefined ? (preview.staticAgents?.length ?? 0) : 0,
+    hookCount: addedHooks,
+    hasBackend: hasAddedBackend,
+    remoteMcpNames: remoteServers,
+  };
+}
+
+export function resolvePluginSummaryItemIcon(key: string): IconName {
+  if (key.startsWith('slot:marketplace:')) return 'plugin';
+  if (key.startsWith('network')) return 'globe';
+  if (key.startsWith('mcp:')) return 'mcp';
+  if (key.startsWith('backend:')) return 'terminal';
+  if (key.startsWith('hooks:')) return 'sparkles';
+  if (key === 'sandbox:media') return 'microphone';
+  if (key.startsWith('sandbox:')) return 'external-link';
+  if (key === 'scope:session') return 'message';
+  if (key === 'scope:workspace') return 'folder';
+  if (key === 'scope:hooks:register') return 'sparkles';
+  if (key === 'scope:providers:register') return 'model';
+  if (key === 'scope:plugins:manage') return 'plugin';
+  return 'shield-question';
+}
+
+function normalizeDisplayHost(rawOrigin: string): string {
+  const cleaned = rawOrigin.trim().replace(/\/\*$/, '').replace(/\/$/, '');
+  const loopback = /^(?:https?:\/\/)?((?:127\.0\.0\.1|localhost):\S+)$/i.exec(cleaned);
+  if (loopback !== null) return loopback[1]!.toLowerCase();
+  const wildcard = /^https?:\/\/(\*\.[A-Za-z0-9.-]+(?::\d+)?)$/i.exec(cleaned);
+  if (wildcard !== null) return wildcard[1]!.toLowerCase();
+  try {
+    return new URL(cleaned).host.toLowerCase();
+  } catch {
+    return cleaned.replace(/^https?:\/\//i, '');
+  }
+}
+
+export function buildPluginEntryOverview(input: {
+  permissions?: AppPluginUiPermissions;
+  ui?: PluginUiSlotDescriptors;
+  extra?: PluginExtraCapabilitiesInput;
+  t: TranslateFn;
+}): string[] {
+  const { permissions, ui, extra, t } = input;
+  const scopes = new Set<AppPluginPermissionScope>(permissions?.scopes ?? []);
+  const entries: string[] = [];
+
+  if ((ui?.pages?.length ?? 0) > 0) {
+    entries.push(t('settings.plugins.entryPages'));
+  }
+  if ((ui?.panels?.length ?? 0) > 0) {
+    entries.push(t('settings.plugins.entryPanels'));
+  }
+  if ((ui?.sessionCards?.length ?? 0) > 0) {
+    entries.push(t('settings.plugins.entrySessionCards'));
+  }
+  if (scopes.has('commands:register') || (extra?.commandCount ?? 0) > 0) {
+    entries.push(t('settings.plugins.entryCommands'));
+  }
+  if (scopes.has('mentions:register')) {
+    entries.push(t('settings.plugins.entryMentions'));
+  }
+  if (
+    scopes.has('tools:register') ||
+    (extra?.skillCount ?? 0) > 0 ||
+    (extra?.mcpServerCount ?? 0) > 0 ||
+    (extra?.staticAgentCount ?? 0) > 0
+  ) {
+    entries.push(t('settings.plugins.entryAgentTools'));
+  }
+  if ((ui?.selectionActions?.length ?? 0) > 0) {
+    entries.push(t('settings.plugins.entrySelectionActions'));
+  }
+  return entries;
+}
+
+function buildSandboxSummaryItems(
+  sandbox: readonly AppPluginSandboxPermission[],
+  t: TranslateFn,
+): PluginHumanSummaryItem[] {
+  if (sandbox.length === 0) return [];
+  const set = new Set(sandbox);
+  const out: PluginHumanSummaryItem[] = [];
+
+  if (set.has('media')) {
+    out.push({
+      key: 'sandbox:media',
+      label: t('settings.plugins.permMedia'),
+      icon: 'microphone',
+      code: 'media',
+    });
+  }
+
+  const actions: string[] = [];
+  const codes: string[] = [];
+  if (set.has('clipboardRead') && set.has('clipboardWrite')) {
+    actions.push(t('settings.plugins.permActionClipboardReadWrite'));
+    codes.push('clipboardRead', 'clipboardWrite');
+  } else if (set.has('clipboardRead')) {
+    actions.push(t('settings.plugins.permActionClipboardRead'));
+    codes.push('clipboardRead');
+  } else if (set.has('clipboardWrite')) {
+    actions.push(t('settings.plugins.permActionClipboardWrite'));
+    codes.push('clipboardWrite');
+  }
+  if (set.has('downloads')) {
+    actions.push(t('settings.plugins.permActionDownloads'));
+    codes.push('downloads');
+  }
+  if (set.has('openExternal')) {
+    actions.push(t('settings.plugins.permActionOpenExternal'));
+    codes.push('openExternal');
+  }
+
+  if (actions.length > 0) {
+    const separator = t('settings.plugins.listSeparator');
+    const joined = actions.join(separator);
+    const capitalized = joined.length > 0 ? joined[0]!.toUpperCase() + joined.slice(1) : joined;
+    const icon: IconName =
+      codes.length === 1 && (codes[0] === 'clipboardRead' || codes[0] === 'clipboardWrite')
+        ? 'copy'
+        : codes.length === 1 && codes[0] === 'downloads'
+          ? 'download'
+          : 'external-link';
+    out.push({
+      key: 'sandbox:actions',
+      label: capitalized,
+      icon,
+      code: codes[0],
+    });
+  }
+
+  return out;
+}
+
 export function buildPluginHumanSummaryItems(input: {
   permissions?: AppPluginUiPermissions;
   ui?: PluginUiSlotDescriptors;
+  extra?: PluginExtraCapabilitiesInput;
   t: TranslateFn;
 }): PluginHumanSummaryItem[] {
-  const { permissions, ui, t } = input;
+  const { permissions, ui, extra, t } = input;
   const items: PluginHumanSummaryItem[] = [];
+  const scopes = new Set<AppPluginPermissionScope>(permissions?.scopes ?? []);
 
-  for (const page of ui?.pages ?? []) {
+  const marketplaces = ui?.marketplaces ?? [];
+  if (marketplaces.length > 0) {
     items.push({
-      key: `slot:page:${page.id}`,
-      label: t('settings.plugins.contribPageSummary', { title: page.title }),
-      icon: 'layout-grid',
-      code: `pages:${page.id}`,
-    });
-  }
-  for (const panel of ui?.panels ?? []) {
-    items.push({
-      key: `slot:panel:${panel.id}`,
-      label: t('settings.plugins.contribPanelSummary', { title: panel.title }),
-      icon: 'panel-collapse-right',
-      code: `panels:${panel.id}`,
-    });
-  }
-  for (const card of ui?.sessionCards ?? []) {
-    items.push({
-      key: `slot:card:${card.id}`,
-      label: t('settings.plugins.contribSessionCardSummary', { title: card.title }),
-      icon: 'session-info',
-      code: `sessionCards:${card.id}`,
-    });
-  }
-  for (const marketplace of ui?.marketplaces ?? []) {
-    items.push({
-      key: `slot:marketplace:${marketplace.id}`,
-      label: t('settings.plugins.contribMarketplaceSummary', { title: marketplace.title }),
+      key: `slot:marketplace:${marketplaces.map((item) => item.id).join(',')}`,
+      label: t('settings.plugins.contribMarketplaceSummary', {
+        title: marketplaces.map((item) => item.title).join(t('settings.plugins.listSeparator')),
+      }),
       icon: 'plugin',
-      code: marketplace.url,
+      code: marketplaces[0]!.url,
+      title: marketplaces.map((item) => item.url).join(', '),
     });
   }
 
-  for (const origin of permissions?.network ?? []) {
+  const hasSessionMutate = scopes.has('session:write') || scopes.has('session:interactions');
+  if (hasSessionMutate || scopes.has('session:read')) {
     items.push({
-      key: `network:${origin}`,
-      label: t('settings.plugins.permNetworkOrigin', { origin }),
-      icon: 'globe',
-      code: origin,
+      key: 'scope:session',
+      label: hasSessionMutate
+        ? t('settings.plugins.permGroupSessionReadWrite')
+        : t('settings.plugins.permGroupSessionRead'),
+      icon: 'message',
+      code: scopes.has('session:write')
+        ? 'session:write'
+        : scopes.has('session:interactions')
+          ? 'session:interactions'
+          : 'session:read',
     });
   }
-  for (const sb of permissions?.sandbox ?? []) {
-    const key = SANDBOX_PERMISSION_I18N_KEY[sb];
+
+  const hasWorkspaceAny =
+    scopes.has('workspace:read') ||
+    scopes.has('workspace:files') ||
+    scopes.has('workspace:git') ||
+    scopes.has('workspace:sessions') ||
+    scopes.has('workspace:all');
+  if (hasWorkspaceAny) {
+    const label = scopes.has('workspace:files')
+      ? scopes.has('workspace:sessions') || scopes.has('workspace:all')
+        ? t('settings.plugins.permGroupWorkspaceFilesAndSessions')
+        : t('settings.plugins.permGroupWorkspaceFiles')
+      : scopes.has('workspace:all')
+        ? t('settings.plugins.permGroupWorkspaceAll')
+        : scopes.has('workspace:sessions')
+          ? t('settings.plugins.permGroupWorkspaceSessions')
+          : t('settings.plugins.permGroupWorkspaceRead');
+    const primaryCode = scopes.has('workspace:files')
+      ? 'workspace:files'
+      : scopes.has('workspace:all')
+        ? 'workspace:all'
+        : scopes.has('workspace:sessions')
+          ? 'workspace:sessions'
+          : scopes.has('workspace:git')
+            ? 'workspace:git'
+            : 'workspace:read';
     items.push({
-      key: `sandbox:${sb}`,
-      label: key ? t(key) : sb,
-      icon: SANDBOX_PERMISSION_ICON[sb] ?? 'shield-question',
-      code: sb,
+      key: 'scope:workspace',
+      label,
+      icon: 'folder',
+      code: primaryCode,
     });
   }
-  for (const scope of permissions?.scopes ?? []) {
-    const key = SCOPE_PERMISSION_I18N_KEY[scope];
+
+  const rawNetwork = permissions?.network ?? [];
+  if (rawNetwork.length > 0) {
+    const hosts: string[] = [];
+    const seen = new Set<string>();
+    for (const origin of rawNetwork) {
+      const host = normalizeDisplayHost(origin);
+      if (host && !seen.has(host)) {
+        seen.add(host);
+        hosts.push(host);
+      }
+    }
+    if (hosts.length > 0) {
+      items.push({
+        key: 'network',
+        label:
+          hosts.length === 1
+            ? t('settings.plugins.permGroupNetworkSingle', { host: hosts[0] })
+            : t('settings.plugins.permGroupNetworkMultiple', { count: hosts.length }),
+        icon: 'globe',
+        code: rawNetwork[0],
+        title: hosts.join(', '),
+      });
+    }
+  }
+
+  items.push(...buildSandboxSummaryItems(permissions?.sandbox ?? [], t));
+
+  if (scopes.has('hooks:register')) {
     items.push({
-      key: `scope:${scope}`,
-      label: key ? t(key) : scope,
-      icon: SCOPE_PERMISSION_ICON[scope] ?? 'shield-question',
-      code: scope,
+      key: 'scope:hooks:register',
+      label: t('settings.plugins.permScopeHooksRegister'),
+      icon: 'sparkles',
+      code: 'hooks:register',
+    });
+  }
+  if (scopes.has('providers:register')) {
+    items.push({
+      key: 'scope:providers:register',
+      label: t('settings.plugins.permScopeProvidersRegister'),
+      icon: 'model',
+      code: 'providers:register',
+    });
+  }
+  if (scopes.has('plugins:manage')) {
+    items.push({
+      key: 'scope:plugins:manage',
+      label: t('settings.plugins.permScopePluginsManage'),
+      icon: 'plugin',
+      code: 'plugins:manage',
+    });
+  }
+
+  if (extra?.remoteMcpNames && extra.remoteMcpNames.length > 0) {
+    items.push({
+      key: 'mcp:remote',
+      label: t('settings.plugins.extraRemoteMcpSummary', {
+        names: extra.remoteMcpNames.join(t('settings.plugins.listSeparator')),
+      }),
+      icon: 'mcp',
+      code: 'mcp',
+    });
+  }
+  if (extra?.hasBackend) {
+    items.push({
+      key: 'backend:manifest',
+      label: t('settings.plugins.extraLocalBackendSummary'),
+      icon: 'terminal',
+      code: 'backend',
+    });
+  }
+  if ((extra?.hookCount ?? 0) > 0) {
+    items.push({
+      key: 'hooks:manifest',
+      label: t('settings.plugins.extraLifecycleHooksSummary', { count: extra!.hookCount }),
+      icon: 'sparkles',
+      code: 'hooks',
     });
   }
 
   return items;
-}
-
-export function buildPluginPermissionRows(
-  permissions: AppPluginUiPermissions | undefined,
-  t: TranslateFn,
-  granted?: AppPluginUiPermissions,
-  ui?: PluginUiSlotDescriptors,
-): PluginUiCapabilityRow[] {
-  const rows: PluginUiCapabilityRow[] = [];
-
-  if ((ui?.pages?.length ?? 0) > 0) {
-    rows.push({
-      capabilityKey: 'pages',
-      label: t('settings.plugins.capPages'),
-      code: 'pages',
-      granted: true,
-    });
-  }
-  if ((ui?.panels?.length ?? 0) > 0) {
-    rows.push({
-      capabilityKey: 'panels',
-      label: t('settings.plugins.capPanels'),
-      code: 'panels',
-      granted: true,
-    });
-  }
-  if ((ui?.sessionCards?.length ?? 0) > 0) {
-    rows.push({
-      capabilityKey: 'sessionCards',
-      label: t('settings.plugins.capSessionCards'),
-      code: 'sessionCards',
-      granted: true,
-    });
-  }
-  const marketplaceTitles = (ui?.marketplaces ?? []).map((marketplace) => marketplace.title);
-  if (marketplaceTitles.length > 0) {
-    rows.push({
-      capabilityKey: 'marketplaces',
-      label: t('settings.plugins.contribMarketplaceSummary', { title: marketplaceTitles.join(', ') }),
-      code: 'marketplaces',
-      granted: granted === undefined || (granted.scopes ?? []).includes('plugins:manage'),
-    });
-  }
-
-  if (!permissions) return rows;
-
-  const grantedNetwork = new Set(granted?.network ?? permissions.network ?? []);
-  const grantedSandbox = new Set(granted?.sandbox ?? permissions.sandbox ?? []);
-  const grantedScopes = new Set(granted?.scopes ?? permissions.scopes ?? []);
-
-  for (const origin of permissions.network ?? []) {
-    rows.push({
-      capabilityKey: `network:${origin}`,
-      label: t('settings.plugins.permNetworkOrigin', { origin }),
-      code: origin,
-      granted: granted === undefined ? true : grantedNetwork.has(origin),
-    });
-  }
-
-  for (const sb of permissions.sandbox ?? []) {
-    const key = SANDBOX_PERMISSION_I18N_KEY[sb];
-    rows.push({
-      capabilityKey: sb,
-      label: key ? t(key) : sb,
-      code: sb,
-      granted: granted === undefined ? true : grantedSandbox.has(sb),
-    });
-  }
-
-  for (const scope of permissions.scopes ?? []) {
-    const key = SCOPE_PERMISSION_I18N_KEY[scope];
-    rows.push({
-      capabilityKey: scope,
-      label: key ? t(key) : scope,
-      code: scope,
-      granted: granted === undefined ? true : grantedScopes.has(scope),
-    });
-  }
-
-  return rows;
 }

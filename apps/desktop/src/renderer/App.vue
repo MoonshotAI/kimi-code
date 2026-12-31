@@ -15,11 +15,10 @@ import Sidebar from './components/Sidebar.vue';
 import { ResizeHandle } from './features';
 import ConversationPane from './components/chat/ConversationPane.vue';
 import PanelTabs from './components/panel/PanelTabs.vue';
-import PluginDebugBanner from './components/plugins/PluginDebugBanner.vue';
 import PluginPageView from './components/plugins/PluginPageView.vue';
 import PluginSandboxStage from './components/plugins/PluginSandboxStage.vue';
 import { focusAfterTabClose, focusClosedPanelToggle } from './components/panel/tabCloseFocus';
-import { ExtensionsView, SessionAdminView, useSessionAdminBatch, PluginDeepLinkInstallDialog, PluginRuntimePermissionHost } from './features';
+import { ExtensionsView, SessionAdminView, useSessionAdminBatch, PluginDeepLinkInstallDialog, PluginPermissionDialog, buildPluginHumanSummaryItems } from './features';
 import { SelectionActionBubble } from './features';
 import { MediaLightbox } from './features';
 import { FileContextMenuHost } from './features';
@@ -51,13 +50,11 @@ import { InsertPathMentionKey, ModelDisplayKey, OpenWithDefaultAppKey, ResolveSw
 import { OpenFileLinkKey, OpenHtmlFileInPanelKey, OpenLocalHtmlFileKey, OpenPluginLinkKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, ResolveImageKey } from './core/contracts';
 import {
   dispatchPluginDeepLink,
-  ensurePluginSandboxBooted,
-  openPluginPage,
-  parsePluginDebugQuery,
   removeKeepAlivePluginPanel,
   startUiPluginHost,
   stopUiPluginHost,
   useUiPlugins,
+  type PluginInstallConfirmationTarget,
   type UiPluginHostViewKind,
 } from './client/plugins';
 import { getKimiWebApi } from './api';
@@ -122,7 +119,7 @@ import { createLocalHtmlOpener, createLocalPagesCapability, localHtmlLinkHandler
 import { observeDesktopFailureToasts } from './lib/desktopFailureToasts';
 import { canUseBrowserOverlayDialog } from './lib/browserOverlayDialog';
 import { shortcutTooltip } from './composables/useShortcuts';
-import { openPluginSettings, useAppDialogs, useCliSessionImportNotice, usePlugins } from './client/composables';
+import { openPluginSettings, useAppDialogs, useCliSessionImportNotice } from './client/composables';
 import { useWorkspaceTrust } from './client/composables';
 import { useDeviceFs, useFileDiffs, usePinnedOrdering, useSessionViews, useWorkspaceActions, useWorkspaceFiles, useWorkspaceNavigation, useWorkspaceViews } from './client/composables';
 import { canOpenInNative, openInNativeApp } from './lib/nativeOpenIn';
@@ -133,9 +130,7 @@ import { watchStartupMilestones } from './lib/startupMilestones';
 import { setSessionIntent } from './lib/session-intent';
 import type { SessionCreatedSource } from '../shared/track-events';
 
-const pluginDebugId = parsePluginDebugQuery(window.location.search);
-const isPluginDebugMode = pluginDebugId !== null;
-const startupPluginInstallSource = isPluginDebugMode ? null : parsePluginInstallQuery(window.location.search);
+const startupPluginInstallSource = parsePluginInstallQuery(window.location.search);
 {
   const urlWithoutPluginInstall = stripPluginInstallQuery(window.location.href);
   if (urlWithoutPluginInstall !== null) {
@@ -317,7 +312,7 @@ useTrayAttention({ initialized, selectSession });
 const pluginInstallSource = ref<string | null>(null);
 
 function requestPluginInstall(source: string): void {
-  if (isPluginDebugMode || !isAllowedRemotePluginInstallSource(source)) return;
+  if (!isAllowedRemotePluginInstallSource(source)) return;
   runWhenInitialized(initialized, () => {
     pluginInstallSource.value = source;
   });
@@ -473,60 +468,91 @@ const extensionsMarketplaceHostView = ref<{
 const {
   pages: registeredPluginPages,
   panels: registeredPluginPanels,
-  pendingRuntimePermissionRequest,
   activePluginPageKey,
   closePluginPage,
 } = useUiPlugins();
-let pluginDebugBootRequested = false;
-let pluginDebugAutoFocused = false;
-if (pluginDebugId !== null) {
-  const { state: debugPluginsShelf } = usePlugins();
-  watch(
-    () =>
-      [
-        initialized.value,
-        experimentalFlags.value['ui_plugins'] === true,
-        debugPluginsShelf.installed.some((item) => item.id === pluginDebugId && item.enabled),
-      ] as const,
-    ([ready, uiEnabled, targetInstalled]) => {
-      if (!ready || !uiEnabled || !targetInstalled || pluginDebugBootRequested) return;
-      pluginDebugBootRequested = true;
-      void ensurePluginSandboxBooted(pluginDebugId);
-    },
-    { immediate: true },
+
+type PendingPluginInstallConfirm = PluginInstallConfirmationTarget & {
+  requesterPluginId: string;
+  requesterDisplayName: string;
+  resolve: (decision: { approved: boolean; trustLocalProcess?: boolean }) => void;
+};
+
+const pendingPluginInstallConfirm = ref<PendingPluginInstallConfirm | null>(null);
+
+const pendingPluginInstallLead = computed(() => {
+  const req = pendingPluginInstallConfirm.value;
+  if (!req) return '';
+  const hasPerms =
+    buildPluginHumanSummaryItems({
+      permissions: req.permissions,
+      ui: req.ui,
+      extra: req.extra,
+      t,
+    }).length > 0;
+  const requester = req.requesterDisplayName || req.requesterPluginId;
+  const name = req.targetDisplayName;
+  const versionSuffix = req.targetVersion ? ` (${req.targetVersion})` : '';
+  if (req.kind === 'plugin-upgrade') {
+    const fromVersion = req.previousVersion ?? '0.0.0';
+    const toVersion = req.targetVersion ?? fromVersion;
+    if (hasPerms) {
+      return t('settings.plugins.pluginRequestedUpgradePermissionsLead', {
+        requester,
+        name,
+        fromVersion,
+        toVersion,
+      });
+    }
+    if (req.previousVersion && req.targetVersion && req.previousVersion !== req.targetVersion) {
+      return t('settings.plugins.pluginRequestedUpgradeMinimalLead', {
+        requester,
+        name,
+        fromVersion,
+        toVersion,
+      });
+    }
+    return t('settings.plugins.pluginRequestedReinstallLead', {
+      requester,
+      name,
+      version: versionSuffix,
+    });
+  }
+  return t(
+    hasPerms
+      ? 'settings.plugins.pluginRequestedInstallLead'
+      : 'settings.plugins.pluginRequestedInstallMinimalLead',
+    { requester, name, version: versionSuffix },
   );
-  watch(
-    () =>
-      [
-        initialized.value,
-        registeredPluginPages.value,
-        registeredPluginPanels.value,
-        activeSessionId.value,
-        mainView.value,
-      ] as const,
-    ([ready, pagesList, panelsList, sessionId, view]) => {
-      if (pluginDebugAutoFocused || !ready) return;
-      const firstPage = pagesList.find((entry) => entry.pluginId === pluginDebugId);
-      if (firstPage !== undefined) {
-        pluginDebugAutoFocused = true;
-        openPluginPage(firstPage.key, { urlMode: 'replace' });
-        return;
-      }
-      const firstPanel = panelsList.find((entry) => entry.pluginId === pluginDebugId);
-      if (firstPanel !== undefined && Boolean(sessionId) && view === 'chat') {
-        pluginDebugAutoFocused = true;
-        closeDockWorkPanel();
-        panel.openPluginPanel({
-          pluginId: firstPanel.pluginId,
-          panelId: firstPanel.id,
-          title: firstPanel.title,
-          icon: firstPanel.icon,
-          expandable: firstPanel.expandable,
-        });
-      }
-    },
-    { immediate: true },
-  );
+});
+
+const pendingPluginInstallConfirmLabel = computed(() => {
+  const req = pendingPluginInstallConfirm.value;
+  if (!req) return t('settings.plugins.permissionConfirmAction');
+  const hasPerms =
+    buildPluginHumanSummaryItems({
+      permissions: req.permissions,
+      ui: req.ui,
+      extra: req.extra,
+      t,
+    }).length > 0 || req.requireLocalProcessConfirm || req.trustLevel === 'local-process';
+  if (req.kind === 'plugin-upgrade') {
+    if (hasPerms) return t('settings.plugins.permissionConfirmAction');
+    if (req.previousVersion && req.targetVersion && req.previousVersion !== req.targetVersion) {
+      return t('settings.plugins.update');
+    }
+    return t('settings.plugins.reinstall');
+  }
+  return hasPerms ? t('settings.plugins.permissionConfirmAction') : t('settings.plugins.install');
+});
+
+function settlePendingPluginInstallConfirm(
+  approved: boolean,
+  payload?: { trustLocalProcess: boolean },
+): void {
+  const current = pendingPluginInstallConfirm.value;
+  pendingPluginInstallConfirm.value = null;
+  current?.resolve({ approved, trustLocalProcess: payload?.trustLocalProcess });
 }
 const systemPrefersDark = ref(
   typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -1091,33 +1117,16 @@ onMounted(() => {
       openPluginDetails: (pluginId) => {
         openPluginSettings(pluginId);
       },
+      confirmPluginInstall: (input) =>
+        new Promise((resolve) => {
+          pendingPluginInstallConfirm.value?.resolve({ approved: false });
+          pendingPluginInstallConfirm.value = { ...input, resolve };
+        }),
       countPluginBrowserTabs: (pluginId) =>
         panelTabsRef.value?.countPluginBrowserTabs(pluginId) ?? {
           count: 0,
           hasTabKey: () => false,
-          isTabUserMuted: () => false,
         },
-      mutePluginBrowserTabs: async (pluginId) => {
-        await panelTabsRef.value?.mutePluginBrowserTabs(pluginId);
-      },
-      confirmPluginBrowserAudio: async ({ pluginDisplayName, origin, remuteOverride }) =>
-        confirm({
-          title: t('settings.plugins.browserAudioConfirmTitle', { name: pluginDisplayName }),
-          message: t(
-            remuteOverride
-              ? 'settings.plugins.browserAudioRemuteConfirmMessage'
-              : 'settings.plugins.browserAudioConfirmMessage',
-            { name: pluginDisplayName, origin },
-          ),
-          confirmLabel: t('settings.plugins.browserAudioAllowAction'),
-          cancelLabel: t(
-            remuteOverride
-              ? 'settings.plugins.browserAudioKeepMutedAction'
-              : 'settings.plugins.browserAudioOpenMutedAction',
-          ),
-          variant: 'primary',
-          initialFocus: 'cancel',
-        }),
       openBrowser: async (input) => {
         if (!canUseNativeBrowser() || isMobile.value) {
           return { fallbackExternal: true };
@@ -1138,7 +1147,6 @@ onMounted(() => {
           customTitle: input.title,
           activate: input.activate,
           muted: input.muted,
-          clearUserMuteOverride: input.clearUserMuteOverride,
         });
         return { fallbackExternal: false };
       },
@@ -1366,7 +1374,7 @@ const offQuitConfirm = useQuitConfirm({
   confirmWithCheckbox,
   cancelCurrent: () => settleConfirm(false),
   isBusy: () => confirmBusy.value,
-  isBlockingOverlayOpen: () => (!isPluginDebugMode && showOnboarding.value) || showLogin.value || showServerAuth.value,
+  isBlockingOverlayOpen: () => showOnboarding.value || showLogin.value || showServerAuth.value,
   t: (key, params) => (params === undefined ? t(key) : t(key, params)),
 });
 onUnmounted(offQuitConfirm);
@@ -1441,7 +1449,7 @@ const internalPage = useInternalPageNavigation({
 
 const currentAccount = useAccount();
 const announcement = useDesktopAnnouncement({
-  enabled: desktopBridge && !isPluginDebugMode,
+  enabled: desktopBridge,
   clientVersion: typeof __KIMI_CLIENT_VERSION__ === 'string' ? __KIMI_CLIENT_VERSION__ : '',
   openExternal: (url) => window.open(url, '_blank', 'noopener'),
   openInternalPage: internalPage.open,
@@ -1451,7 +1459,7 @@ const announcement = useDesktopAnnouncement({
   },
 });
 useStartupPopup({
-  ready: computed(() => !isPluginDebugMode && initialized.value && uiPreferencesSynced.value && authChecked.value),
+  ready: computed(() => initialized.value && uiPreferencesSynced.value && authChecked.value),
   onboarding: showOnboarding,
   candidates: [
     {
@@ -1697,11 +1705,6 @@ function openPr(url: string): void {
 <template>
   <div class="app-shell" :data-ui-preferences="uiPreferencesSynced ? 'synced' : 'syncing'">
     <ServerAuthDialog v-if="showServerAuth" />
-    <PluginDebugBanner
-      v-if="pluginDebugId !== null"
-      :plugin-id="pluginDebugId"
-      @open-settings="openPluginSettings($event)"
-    />
     <div
       class="app"
       :class="{
@@ -1717,7 +1720,7 @@ function openPr(url: string): void {
         'right-panel-open': panel.panelVisible.value,
         'layout-moving': layoutMotion.layoutMoving.value,
       }"
-      :inert="showOnboarding && !isPluginDebugMode"
+      :inert="showOnboarding"
       @transitionend="layoutMotion.onTransitionEnd"
     >
     <CustomTitleBar
@@ -2142,7 +2145,7 @@ function openPr(url: string): void {
          the connecting splash. Outside `.app` like LoginDialog — `.app` goes
          inert while the wizard is up, and the wizard must stay focusable. -->
     <OnboardingWizard
-      v-if="initialized && showOnboarding && !isPluginDebugMode"
+      v-if="initialized && showOnboarding"
       :signed-in="signedIn"
       :on-start-o-auth-login="localLogin.start"
       :on-poll-o-auth-login="localLogin.poll"
@@ -2183,16 +2186,32 @@ function openPr(url: string): void {
       @close="closeMediaLightbox"
     />
     <FileContextMenuHost />
-    <PluginRuntimePermissionHost />
+    <PluginPermissionDialog
+      :open="pendingPluginInstallConfirm !== null"
+      :plugin-name="pendingPluginInstallConfirm?.targetDisplayName ?? ''"
+      :version="pendingPluginInstallConfirm?.targetVersion"
+      :description="pendingPluginInstallConfirm?.targetDescription"
+      :source="pendingPluginInstallConfirm?.source"
+      :icon-url="pendingPluginInstallConfirm?.iconUrl"
+      :permissions="pendingPluginInstallConfirm?.permissions"
+      :ui="pendingPluginInstallConfirm?.ui"
+      :extra="pendingPluginInstallConfirm?.extra"
+      :trust-level="pendingPluginInstallConfirm?.trustLevel"
+      :require-local-process-confirm="pendingPluginInstallConfirm?.requireLocalProcessConfirm ?? false"
+      :overwrite-warning="pendingPluginInstallConfirm?.overwriteLocalChanges ?? false"
+      :lead-text="pendingPluginInstallLead"
+      :confirm-label="pendingPluginInstallConfirmLabel"
+      @confirm="settlePendingPluginInstallConfirm(true, $event)"
+      @cancel="settlePendingPluginInstallConfirm(false)"
+    />
     <PluginDeepLinkInstallDialog
-      v-if="!isPluginDebugMode"
       :source="pluginInstallSource"
       @close="pluginInstallSource = null"
       @installed="onPluginDeepLinkInstalled"
     />
     <ForcedUpgradeDialog ref="forcedUpgradeDialogRef" @update:visible="forcedUpgradeVisible = $event" />
     <DesktopAnnouncementDialog
-      v-if="!isPluginDebugMode && announcement.current.value"
+      v-if="announcement.current.value"
       :announcement="announcement.current.value"
       @button="announcement.clickButton"
       @dismiss="announcement.dismiss"
@@ -2203,9 +2222,9 @@ function openPr(url: string): void {
       :panel-host-slot-el="panelTabsRef?.pluginHostSlotEl ?? null"
       :marketplace-host-slot-el="extensionsMarketplaceSlotEl ?? extensionsViewRef?.customMarketplaceSlotEl ?? null"
       :active-host-view="activePluginHostView"
-      :occluded="anyOverlayOpen || pendingRuntimePermissionRequest !== null || extensionsViewRef?.hasOpenDialog === true"
+      :occluded="anyOverlayOpen || pendingPluginInstallConfirm !== null || extensionsViewRef?.hasOpenDialog === true"
       :layout-moving="layoutMotion.layoutMoving.value || panel.panelDragging.value"
-      :layout-sync-key="`${pluginDebugId ?? ''}:${activePluginPageKey ?? ''}:${panel.panelVisible.value}:${panel.panelExpanded.value}:${panel.previewPanelWidth.value}:${sidebarCollapsed}:${sessionColWidth}`"
+      :layout-sync-key="`${activePluginPageKey ?? ''}:${panel.panelVisible.value}:${panel.panelExpanded.value}:${panel.previewPanelWidth.value}:${sidebarCollapsed}:${sessionColWidth}`"
     />
   </div>
 </template>

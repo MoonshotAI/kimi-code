@@ -348,23 +348,14 @@ describe('the menus in the Windows title bar', () => {
 });
 
 describe('windows', () => {
-  it('opens one debug window per plugin, and hiding or asking about full screen means the window that asked', async () => {
+  it('hiding or asking about full screen means the window that asked', async () => {
     await win.loadURL('https://kimi.example/app?kimi_desktop=1');
     win.fullScreen = true;
-    expect(await page.openPluginDebugWindow({ pluginId: 'notes', pluginName: 'My notes' })).toMatchObject({ opened: true });
-    const debug = FakeWindow.all.at(-1)!;
-    expect((debug.options as { title?: string }).title).toContain('My notes');
-    expect(new URL(debug.webContents.url).searchParams.get('pluginDebug')).toBe('notes');
-    expect(await page.openPluginDebugWindow({ pluginId: ' notes ' })).toMatchObject({ opened: true, reused: true });
-    expect(FakeWindow.all.at(-1)).toBe(debug);
-    for (const payload of [null, 'notes', { pluginId: '  ' }]) expect(await desktop.invokeAs(win.webContents, IPC.pluginDebugOpenWindow, payload)).toEqual({ opened: false });
-    expect(await desktop.invokeAs(new FakeContents(), IPC.pluginDebugOpenWindow, { pluginId: 'other' })).toEqual({ opened: false });
-    expect(FakeWindow.all.at(-1)).toBe(debug);
-
+    const secondary = new FakeWindow();
     expect(await page.isFullscreen()).toBe(true);
-    expect(await desktop.invokeAs(debug.webContents, IPC.isFullscreen)).toBe(false);
-    desktop.sendAs(debug.webContents, IPC.hideWindow);
-    expect([debug.destroyed, win.destroyed]).toEqual([true, false]);
+    expect(await desktop.invokeAs(secondary.webContents, IPC.isFullscreen)).toBe(false);
+    desktop.sendAs(secondary.webContents, IPC.hideWindow);
+    expect([secondary.close.mock.calls.length, win.close.mock.calls.length]).toEqual([1, 0]);
     page.hideWindow();
     expect(win.close).toHaveBeenCalledTimes(1);
   });

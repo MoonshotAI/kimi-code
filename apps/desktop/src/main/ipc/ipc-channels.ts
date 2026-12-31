@@ -61,7 +61,6 @@ export const IPC = {
   linuxNativeTitleBar: 'kimi:linux-native-titlebar',
   showWindow: 'kimi:show-window',
   hideWindow: 'kimi:hide-window',
-  pluginDebugOpenWindow: 'kimi:plugin-debug-open-window',
   pluginDebugToggleDevTools: 'kimi:plugin-debug-toggle-devtools',
   selectionContextMenu: 'kimi:selection-context-menu',
   rendererLog: 'kimi:renderer-log',

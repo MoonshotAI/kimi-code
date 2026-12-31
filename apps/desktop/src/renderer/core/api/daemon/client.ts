@@ -1631,6 +1631,9 @@ export class DaemonKimiWebApi implements KimiWebApi {
     if (patch.enabledWorkspaceIds !== undefined) {
       body['enabled_workspace_ids'] = [...patch.enabledWorkspaceIds];
     }
+    if (patch.clearData !== undefined) {
+      body['clear_data'] = patch.clearData;
+    }
     const data = await this.http.put<WirePluginUiGovernance>(
       `/plugins/${encodeURIComponent(pluginId)}/governance`,
       body,

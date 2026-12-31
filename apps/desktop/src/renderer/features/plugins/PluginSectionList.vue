@@ -21,13 +21,11 @@ const props = withDefaults(defineProps<{
   installed?: boolean;
   layout?: 'card' | 'flat' | 'grid' | 'list';
   highlight?: string;
-  showEmptyCustom?: boolean;
   attentionFor?: (row: PluginViewModel) => PluginRowAttention | undefined;
   expansion?: SectionExpansion;
 }>(), {
   layout: 'card',
   highlight: '',
-  showEmptyCustom: false,
   attentionFor: undefined,
   expansion: undefined,
 });
@@ -57,7 +55,7 @@ function onRowAction(attention?: PluginRowAttention): void {
 <template>
   <section
     v-for="{ section, view } in sectionViews"
-    v-show="section.rows.length > 0 || (showEmptyCustom && section.key === 'custom')"
+    v-show="section.rows.length > 0"
     :key="section.key"
     class="pp-section"
     :class="{
@@ -81,7 +79,7 @@ function onRowAction(attention?: PluginRowAttention): void {
       />
     </div>
     <div
-      v-else-if="section.rows.length > 0"
+      v-else
       class="pp-plain-list"
       :class="{ 'pp-plain-list--grid': layout === 'grid' }"
     >
@@ -110,7 +108,6 @@ function onRowAction(attention?: PluginRowAttention): void {
         @toggle="expansion?.toggle(section.key)"
       />
     </div>
-    <slot v-else name="empty" />
   </section>
 </template>
 

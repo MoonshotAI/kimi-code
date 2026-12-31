@@ -50,18 +50,10 @@ const searching = computed(() => props.search.trim() !== '');
       :sections="sections"
       installed
       :layout="layout"
-      :show-empty-custom="layout === 'flat' && !searching"
       :attention-for="attentionFor"
       :expansion="searching ? undefined : expansion"
       @details="emit('details', $event)"
-    >
-      <template #empty>
-        <div class="ext-inline-empty">
-          <p class="ext-inline-empty__title">{{ t('plugins.emptyCustomPluginsTitle') }}</p>
-          <p class="ext-inline-empty__hint">{{ t('plugins.emptyCustomPluginsHint') }}</p>
-        </div>
-      </template>
-    </PluginSectionList>
+    />
     <SearchEmpty
       v-if="searching && !hasVisibleRows"
       :query="search.trim()"

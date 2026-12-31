@@ -31,12 +31,11 @@ const fakes = vi.hoisted(() => ({
   activePluginPageKey: null as unknown as ReturnType<typeof ref<string | null>>,
   pluginDiagnostics: {} as Record<string, UiPluginDiagnosticEntry[]>,
   pluginCrashErrors: {} as Record<string, string | null>,
-  pendingRuntimePermissionRequest: null as unknown as ReturnType<typeof ref<null>>,
   openPluginPage: vi.fn(),
   closePluginPage: vi.fn(),
   reloadPluginSandbox: vi.fn(async () => true),
-  openPluginDebugWindow: vi.fn(async () => ({ opened: true, mode: 'desktop' as const })),
-  requestPluginPermissionApproval: vi.fn(async () => true),
+  canTogglePluginDevTools: vi.fn(() => true),
+  togglePluginDevTools: vi.fn(async () => ({ opened: true })),
   setEnabled: vi.fn(async () => undefined),
   remove: vi.fn(async () => undefined),
   openPluginSettings: vi.fn(),
@@ -75,23 +74,20 @@ vi.mock('../../src/renderer/client/plugins', async (importOriginal) => {
   return {
     ...actual,
     reloadPluginSandbox: fakes.reloadPluginSandbox,
-    openPluginDebugWindow: fakes.openPluginDebugWindow,
-    requestPluginPermissionApproval: fakes.requestPluginPermissionApproval,
+    canTogglePluginDevTools: fakes.canTogglePluginDevTools,
+    togglePluginDevTools: fakes.togglePluginDevTools,
     openPluginPage: fakes.openPluginPage,
     closePluginPage: fakes.closePluginPage,
     useUiPlugins: () => ({
+      pluginDevMode: computed(() => false),
       pages: computed(() => fakes.pages),
       panels: computed(() => fakes.panels),
-      canMovePageOrder: vi.fn(() => false),
-      movePageOrder: vi.fn(() => false),
       sessionCards: computed(() => fakes.sessionCards),
       activePluginPageKey: fakes.activePluginPageKey,
       pluginDiagnostics: fakes.pluginDiagnostics,
       pluginCrashErrors: fakes.pluginCrashErrors,
-      pendingRuntimePermissionRequest: fakes.pendingRuntimePermissionRequest,
       openPluginPage: fakes.openPluginPage,
       closePluginPage: fakes.closePluginPage,
-      requestPermissionApproval: fakes.requestPluginPermissionApproval,
       triggerSessionCardAction: vi.fn(),
       triggerSessionCardToggle: vi.fn(),
       ensureSessionCardFrame: vi.fn(),
@@ -218,9 +214,9 @@ describe('PluginQuickActionsMenu across 4 host touchpoints', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    fakes.canTogglePluginDevTools.mockReturnValue(true);
     const installed = buildInstalledPlugin();
     fakes.activePluginPageKey = ref<string | null>(null);
-    fakes.pendingRuntimePermissionRequest = ref(null);
     fakes.pluginDiagnostics = reactive({});
     fakes.pluginCrashErrors = reactive({});
     fakes.shelfState = reactive<PluginsShelfState>({
@@ -295,13 +291,12 @@ describe('PluginQuickActionsMenu across 4 host touchpoints', () => {
     document.body.innerHTML = '';
   });
 
-  it('opens from Sidebar plugin item via right-click and ... button, and triggers settings, reload, debug window, and manage all', async () => {
+  it('opens from Sidebar plugin item without manual reorder items and triggers settings, reload, DevTools, and manage all for local-path plugins', async () => {
     const el = mountWithI18n(() => h(Sidebar));
     await nextTick();
 
     const row = el.querySelector<HTMLElement>('[data-plugin-page-row="usage-board:overview"]');
     expect(row).not.toBeNull();
-    expect(row?.querySelector('button button')).toBeNull();
 
     row!.dispatchEvent(
       new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 120 }),
@@ -310,12 +305,12 @@ describe('PluginQuickActionsMenu across 4 host touchpoints', () => {
     await nextTick();
 
     expect(document.querySelector('[data-testid="plugin-quick-menu"]')).not.toBeNull();
+    expect(document.querySelector('[data-testid="plugin-quick-action-move-up"]')).toBeNull();
+    expect(document.querySelector('[data-testid="plugin-quick-action-move-down"]')).toBeNull();
+
     document.querySelector<HTMLButtonElement>('[data-testid="plugin-quick-action-settings"]')?.click();
     await nextTick();
     expect(fakes.openPluginSettings).toHaveBeenCalledExactlyOnceWith('usage-board');
-    expect(
-      document.querySelector('[data-testid="plugin-quick-menu"]:not(.ui-menu-pop-leave-active)'),
-    ).toBeNull();
 
     const moreBtn = el.querySelector<HTMLButtonElement>(
       '[data-testid="sidebar-plugin-more-usage-board:overview"]',
@@ -331,12 +326,9 @@ describe('PluginQuickActionsMenu across 4 host touchpoints', () => {
     moreBtn!.click();
     await nextTick();
     await nextTick();
-    document.querySelector<HTMLButtonElement>('[data-testid="plugin-quick-action-debug"]')?.click();
+    document.querySelector<HTMLButtonElement>('[data-testid="plugin-quick-action-devtools"]')?.click();
     await nextTick();
-    expect(fakes.openPluginDebugWindow).toHaveBeenCalledExactlyOnceWith({
-      pluginId: 'usage-board',
-      pluginName: 'Usage Board',
-    });
+    expect(fakes.togglePluginDevTools).toHaveBeenCalledOnce();
 
     moreBtn!.click();
     await nextTick();
@@ -348,37 +340,27 @@ describe('PluginQuickActionsMenu across 4 host touchpoints', () => {
     expect(fakes.openAllPluginsManager).toHaveBeenCalledOnce();
   });
 
-  it('opens from PluginPageView header ... button, disables active page plugin, and confirms uninstall with deleteData checkbox', async () => {
-    fakes.activePluginPageKey.value = 'usage-board:overview';
-    const pendingPlugin = buildInstalledPlugin({
-      uiGovernance: {
-        ...buildInstalledPlugin().uiGovernance!,
-        hasPendingPermissions: true,
-      },
+  it('hides reload and DevTools items for ordinary marketplace plugins while keeping disable and uninstall', async () => {
+    const remotePlugin = buildInstalledPlugin({
+      source: 'zip-url',
+      origin: 'marketplace',
     });
-    fakes.shelfState.installed = [pendingPlugin];
-    fakes.rows[0] = { ...fakes.rows[0]!, installedPlugin: pendingPlugin };
+    fakes.shelfState.installed = [remotePlugin];
+    fakes.rows[0] = { ...fakes.rows[0]!, installedPlugin: remotePlugin };
+    fakes.activePluginPageKey.value = 'usage-board:overview';
 
     const el = mountWithI18n(() => h(PluginPageView));
     await nextTick();
 
+    expect(el.querySelector('[data-testid="plugin-page-reload-btn"]')).toBeNull();
     const moreBtn = el.querySelector<HTMLButtonElement>('[data-testid="plugin-page-more-btn"]');
-    expect(moreBtn).not.toBeNull();
     moreBtn!.click();
     await nextTick();
     await nextTick();
 
-    const approveItem = document.querySelector<HTMLButtonElement>(
-      '[data-testid="plugin-quick-action-approve"]',
-    );
-    expect(approveItem).not.toBeNull();
-    approveItem!.click();
-    await nextTick();
-    expect(fakes.requestPluginPermissionApproval).toHaveBeenCalledExactlyOnceWith('usage-board');
+    expect(document.querySelector('[data-testid="plugin-quick-action-reload"]')).toBeNull();
+    expect(document.querySelector('[data-testid="plugin-quick-action-devtools"]')).toBeNull();
 
-    moreBtn!.click();
-    await nextTick();
-    await nextTick();
     document.querySelector<HTMLButtonElement>('[data-testid="plugin-quick-action-disable"]')?.click();
     await nextTick();
     await nextTick();
@@ -396,8 +378,6 @@ describe('PluginQuickActionsMenu across 4 host touchpoints', () => {
 
     const dialog = document.querySelector('.ui-dialog');
     expect(dialog).not.toBeNull();
-    expect(dialog?.textContent).toContain('同时删除此插件本地数据目录');
-
     const checkbox = dialog?.querySelector<HTMLElement>('[role="checkbox"], input[type="checkbox"]');
     checkbox?.click();
     await nextTick();
@@ -405,7 +385,6 @@ describe('PluginQuickActionsMenu across 4 host touchpoints', () => {
     const confirmBtn = [...(dialog?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find(
       (btn) => btn.textContent?.trim() === '卸载',
     );
-    expect(confirmBtn).not.toBeUndefined();
     confirmBtn!.click();
     await nextTick();
     await nextTick();
@@ -447,17 +426,16 @@ describe('PluginQuickActionsMenu across 4 host touchpoints', () => {
 
     const contextMenu = document.querySelector('.panel-context-menu');
     expect(contextMenu).not.toBeNull();
-    expect(contextMenu?.querySelector('.ui-menu-sep')).not.toBeNull();
 
     const items = [...(contextMenu?.querySelectorAll<HTMLButtonElement>('.ui-menu-item') ?? [])];
     const labels = items.map((item) => item.textContent?.trim());
-    expect(labels).toContain('插件设置与权限');
+    expect(labels).toContain('插件设置');
     expect(labels).toContain('重载插件');
-    expect(labels).toContain('调试窗口');
+    expect(labels).toContain('打开 DevTools');
     expect(labels).toContain('停用插件');
     expect(labels).toContain('管理所有插件');
 
-    items.find((item) => item.textContent?.trim() === '插件设置与权限')?.click();
+    items.find((item) => item.textContent?.trim() === '插件设置')?.click();
     await nextTick();
     expect(fakes.openPluginSettings).toHaveBeenCalledExactlyOnceWith('usage-board');
   });
@@ -471,11 +449,7 @@ describe('PluginQuickActionsMenu across 4 host touchpoints', () => {
     );
     await nextTick();
 
-    expect(el.querySelector('[data-testid="plugin-card-more-usage-board:quota"]')).toBeNull();
-    expect(el.querySelector('.sipc-more')).toBeNull();
-
     const headRow = el.querySelector<HTMLElement>('.sipc-head-row');
-    expect(headRow).not.toBeNull();
     headRow!.dispatchEvent(
       new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 48, clientY: 32 }),
     );

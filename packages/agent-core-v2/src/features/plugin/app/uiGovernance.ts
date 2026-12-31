@@ -141,6 +141,7 @@ export interface UpdatePluginUiGovernancePatch {
   readonly disabledCapabilities?: readonly string[];
   readonly scopeMode?: PluginWorkspaceScopeMode;
   readonly enabledWorkspaceIds?: readonly string[];
+  readonly clearData?: boolean;
 }
 
 export interface RemovePluginGovernanceOptions {
@@ -1294,6 +1295,10 @@ export class PluginUiGovernanceManager {
         version: 1,
         plugins: { ...file.plugins, [id]: nextRecord },
       });
+      if (patch.clearData === true) {
+        await this.fs.removePluginDataDir(id);
+        await this.kv.removePluginKv(id);
+      }
       return this.buildSnapshot(id, manifestUi, trustLevel);
     });
   }

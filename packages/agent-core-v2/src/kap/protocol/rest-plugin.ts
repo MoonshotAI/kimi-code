@@ -463,6 +463,7 @@ export const updatePluginGovernanceRequestSchema = z
     disabled_capabilities: z.array(z.string()).optional(),
     scope_mode: z.enum(['all', 'workspace']).optional(),
     enabled_workspace_ids: z.array(z.string()).optional(),
+    clear_data: z.boolean().optional(),
   })
   .strict();
 

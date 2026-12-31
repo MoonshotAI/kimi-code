@@ -5,16 +5,15 @@ import { createKimiI18n } from '../../src/renderer/i18n';
 import { IconResolverKey } from '../../src/renderer/ui';
 import { getIcon, type IconName } from '../../src/renderer/ui/icons/icons';
 import type { PluginsShelfState } from '../../src/renderer/client/composables';
-import type { UiPluginPageEntry, UiPluginRuntimePermissionRequest } from '../../src/renderer/client/plugins';
+import type { UiPluginPageEntry } from '../../src/renderer/client/plugins';
 
 const fakes = vi.hoisted(() => ({
   shelfState: null as unknown as PluginsShelfState,
   pages: [] as UiPluginPageEntry[],
+  pluginDevMode: { value: false },
   activePluginPageKey: { value: null as string | null },
   pluginCrashErrors: {} as Record<string, string | null>,
-  pendingRuntimePermissionRequest: { value: null as UiPluginRuntimePermissionRequest | null },
   reloadPluginSandbox: vi.fn(async () => true),
-  requestPluginPermissionApproval: vi.fn(async () => true),
   dismissPluginCrashError: vi.fn((pluginId: string) => {
     delete fakes.pluginCrashErrors[pluginId];
   }),
@@ -26,7 +25,9 @@ vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
     ...actual,
     usePlugins: () => ({
       state: fakes.shelfState,
+      rows: computed(() => []),
       setEnabled: vi.fn(async () => {}),
+      remove: vi.fn(async () => {}),
       busyKey: (id: string, action: string) => `${id}:${action}`,
     }),
   };
@@ -37,12 +38,11 @@ vi.mock('../../src/renderer/client/plugins', async (importOriginal) => {
   return {
     ...actual,
     reloadPluginSandbox: fakes.reloadPluginSandbox,
-    requestPluginPermissionApproval: fakes.requestPluginPermissionApproval,
     useUiPlugins: () => ({
+      pluginDevMode: computed(() => fakes.pluginDevMode.value),
       pages: computed(() => fakes.pages),
       activePluginPageKey: fakes.activePluginPageKey,
       pluginCrashErrors: fakes.pluginCrashErrors,
-      pendingRuntimePermissionRequest: fakes.pendingRuntimePermissionRequest,
       dismissPluginCrashError: fakes.dismissPluginCrashError,
     }),
   };
@@ -69,8 +69,8 @@ describe('PluginPageView', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    fakes.pluginDevMode.value = false;
     fakes.activePluginPageKey = ref<string | null>('acme-board:home');
-    fakes.pendingRuntimePermissionRequest = ref<UiPluginRuntimePermissionRequest | null>(null);
     fakes.pluginCrashErrors = reactive({});
     fakes.shelfState = reactive<PluginsShelfState>({
       entries: [],
@@ -116,7 +116,7 @@ describe('PluginPageView', () => {
     host = null;
   });
 
-  it('renders a borderless drag topbar with lightweight reload and more actions without duplicate title or close button', async () => {
+  it('hides the topbar reload button for ordinary remote plugins and reveals it for local-path or locallyModified plugins', async () => {
     fakes.pages = [
       {
         key: 'acme-board:home',
@@ -140,61 +140,23 @@ describe('PluginPageView', () => {
 
     const mainEl = el.querySelector<HTMLElement>('main.plugin-page-view');
     expect(mainEl?.getAttribute('aria-label')).toBe('Board Home');
-    expect(el.querySelector('.ppv-head')).not.toBeNull();
-    expect(el.querySelector('.ppv-title')).toBeNull();
-    expect(el.querySelector('.ppv-title-wrap')).toBeNull();
-    expect(el.querySelector('[data-testid="plugin-page-custom-icon"]')).toBeNull();
+    expect(el.querySelector('[data-testid="plugin-page-reload-btn"]')).toBeNull();
+    expect(el.querySelector('[data-testid="plugin-page-more-btn"]')).not.toBeNull();
+
+    fakes.shelfState.installed[0] = {
+      ...fakes.shelfState.installed[0]!,
+      locallyModified: true,
+    };
+    await nextTick();
 
     const reloadBtn = el.querySelector<HTMLButtonElement>('[data-testid="plugin-page-reload-btn"]');
-    const moreBtn = el.querySelector<HTMLButtonElement>('[data-testid="plugin-page-more-btn"]');
     expect(reloadBtn).not.toBeNull();
-    expect(moreBtn).not.toBeNull();
-    expect(el.querySelectorAll('.ppv-actions button')).toHaveLength(2);
-
     reloadBtn?.click();
     await nextTick();
     expect(fakes.reloadPluginSandbox).toHaveBeenCalledExactlyOnceWith('acme-board');
   });
 
-  it('hides background permission gate copy while permission dialog is open for active plugin', async () => {
-    fakes.pages = [
-      {
-        key: 'acme-board:home',
-        pluginId: 'acme-board',
-        id: 'home',
-        title: 'Board Home',
-        iconName: 'plugin',
-        isLocalAsset: true,
-        hasMount: true,
-        usesHostFrame: true,
-        iframeSandbox: 'allow-scripts',
-        iframeAllow: '',
-        bootNonce: 1,
-        needsPermissionApproval: true,
-      },
-    ];
-
-    const el = mountView();
-    await nextTick();
-
-    const gate = el.querySelector<HTMLElement>('[data-testid="plugin-page-permission-gate"]');
-    expect(gate).not.toBeNull();
-    expect(gate?.classList.contains('is-dialog-open')).toBe(false);
-
-    fakes.pendingRuntimePermissionRequest.value = {
-      id: 'req-1',
-      pluginId: 'acme-board',
-      pluginDisplayName: 'Acme Board',
-      permissions: { scopes: ['workspace:read'] },
-      kind: 'plugin-activate',
-      resolve: () => {},
-    };
-    await nextTick();
-
-    expect(gate?.classList.contains('is-dialog-open')).toBe(true);
-  });
-
-  it('dismisses crash banner when clicking plugin-crash-dismiss-btn', async () => {
+  it('retries and dismisses the crash banner via PluginSandboxStatusGate', async () => {
     fakes.pages = [
       {
         key: 'acme-board:home',
@@ -216,7 +178,10 @@ describe('PluginPageView', () => {
     const el = mountView();
     await nextTick();
 
-    expect(el.querySelector('[data-testid="plugin-page-crash-bar"]')).not.toBeNull();
+    const bar = el.querySelector('[data-testid="plugin-page-crash-bar"]');
+    expect(bar).not.toBeNull();
+    expect(bar?.textContent).toContain('重试');
+
     const dismissBtn = el.querySelector<HTMLButtonElement>(
       '[data-testid="plugin-crash-dismiss-btn"]',
     );

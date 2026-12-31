@@ -9,10 +9,10 @@ import {
   type PluginRowAction,
 } from '../../client/composables';
 import {
-  doesPluginNeedPermissionApproval,
-  openPluginDebugWindow,
+  canTogglePluginDevTools,
+  isPluginDevEligible,
   reloadPluginSandbox,
-  requestPluginPermissionApproval,
+  togglePluginDevTools,
   useUiPlugins,
 } from '../../client/plugins';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
@@ -31,7 +31,8 @@ const emit = defineEmits<{
 
 const { t, locale } = useI18n();
 const { state, rows, remove, setEnabled, busyKey } = usePlugins({ locale });
-const { activePluginPageKey, closePluginPage, pages, canMovePageOrder, movePageOrder } = useUiPlugins();
+const uiPlugins = useUiPlugins();
+const { activePluginPageKey, closePluginPage } = uiPlugins;
 
 const menuRef = ref<InstanceType<typeof Menu> | null>(null);
 const anchored = useAnchoredMenu(menuRef);
@@ -68,11 +69,6 @@ const installedPlugin = computed(() => {
   return matchedRow.value?.installedPlugin ?? state.installed.find((item) => item.id === pid);
 });
 
-const pluginDisplayName = computed(() => {
-  const pid = resolvedPluginId.value;
-  return matchedRow.value?.displayName || installedPlugin.value?.displayName || pid;
-});
-
 const isManaged = computed(() => installedPlugin.value?.managed === true);
 const isCapabilityRequired = computed(() => matchedRow.value?.capabilityRequired === true);
 
@@ -93,39 +89,22 @@ const pluginBusy = computed(() => {
   );
 });
 
-const hasPendingPermissions = computed(
-  () =>
-    !isManaged.value &&
-    installedPlugin.value !== undefined &&
-    doesPluginNeedPermissionApproval(installedPlugin.value),
-);
-
-const showReloadItem = computed(() => !isManaged.value && !isCapabilityRequired.value);
-
-const showDebugWindowItem = computed(
+const devEligible = computed(
   () =>
     state.uiPluginsEnabled &&
     !isManaged.value &&
     !isCapabilityRequired.value &&
-    installedPlugin.value !== undefined,
+    isPluginDevEligible(installedPlugin.value, {
+      pluginDevMode: uiPlugins.pluginDevMode?.value === true,
+    }),
 );
+
+const showReloadItem = computed(() => devEligible.value);
+const showDevToolsItem = computed(() => devEligible.value && canTogglePluginDevTools());
 
 const showDisableItem = computed(
   () => installedPlugin.value === undefined || installedPlugin.value.enabled,
 );
-
-const pageOrderKey = computed(() => {
-  const key = activeAnchorKey.value;
-  if (key === null || pages.value.length < 2) return null;
-  return pages.value.some((page) => page.key === key) ? key : null;
-});
-
-function onMovePage(direction: 'up' | 'down'): void {
-  const key = pageOrderKey.value;
-  if (key === null) return;
-  movePageOrder(key, direction);
-  closeMenu({ refocus: true });
-}
 
 const showRemoveItem = computed(
   () => !isManaged.value && installedPlugin.value !== undefined,
@@ -189,13 +168,6 @@ function onMenuKeydown(event: KeyboardEvent): void {
   anchored.onMenuKeydown(event, () => closeMenu({ refocus: true }));
 }
 
-async function onApprovePermissions(): Promise<void> {
-  const pid = resolvedPluginId.value;
-  if (!pid || pluginBusy.value) return;
-  closeMenu();
-  await requestPluginPermissionApproval(pid);
-}
-
 function onOpenSettings(): void {
   const pid = resolvedPluginId.value;
   if (!pid) return;
@@ -211,15 +183,10 @@ async function onReloadPlugin(): Promise<void> {
   await reloadPluginSandbox(pid);
 }
 
-async function onOpenDebugWindow(): Promise<void> {
-  const pid = resolvedPluginId.value;
-  const name = pluginDisplayName.value;
-  if (!pid || pluginBusy.value) return;
+async function onOpenDevTools(): Promise<void> {
+  if (pluginBusy.value) return;
   closeMenu();
-  await openPluginDebugWindow({
-    pluginId: pid,
-    pluginName: name,
-  });
+  await togglePluginDevTools();
 }
 
 async function onDisablePlugin(): Promise<void> {
@@ -316,15 +283,6 @@ defineExpose({
         @keydown="onMenuKeydown"
       >
         <MenuItem
-          v-if="hasPendingPermissions"
-          :disabled="pluginBusy"
-          data-testid="plugin-quick-action-approve"
-          @click="onApprovePermissions"
-        >
-          <Icon name="shield-question" size="sm" />
-          <span>{{ t('settings.plugins.confirmPermissionsAction') }}</span>
-        </MenuItem>
-        <MenuItem
           data-testid="plugin-quick-action-settings"
           @click="onOpenSettings"
         >
@@ -341,33 +299,14 @@ defineExpose({
           <span>{{ t('settings.plugins.reloadPluginAction') }}</span>
         </MenuItem>
         <MenuItem
-          v-if="showDebugWindowItem"
+          v-if="showDevToolsItem"
           :disabled="pluginBusy"
-          data-testid="plugin-quick-action-debug"
-          @click="onOpenDebugWindow"
+          data-testid="plugin-quick-action-devtools"
+          @click="onOpenDevTools"
         >
           <Icon name="terminal" size="sm" />
-          <span>{{ t('settings.plugins.openDebugWindow') }}</span>
+          <span>{{ t('settings.plugins.openDevTools') }}</span>
         </MenuItem>
-        <template v-if="pageOrderKey !== null">
-          <MenuItem separator />
-          <MenuItem
-            :disabled="!canMovePageOrder(pageOrderKey, 'up')"
-            data-testid="plugin-quick-action-move-up"
-            @click="onMovePage('up')"
-          >
-            <Icon name="arrow-up" size="sm" />
-            <span>{{ t('settings.plugins.movePluginPageUp') }}</span>
-          </MenuItem>
-          <MenuItem
-            :disabled="!canMovePageOrder(pageOrderKey, 'down')"
-            data-testid="plugin-quick-action-move-down"
-            @click="onMovePage('down')"
-          >
-            <Icon name="arrow-down" size="sm" />
-            <span>{{ t('settings.plugins.movePluginPageDown') }}</span>
-          </MenuItem>
-        </template>
         <MenuItem v-if="showDisableItem || showRemoveItem" separator />
         <MenuItem
           v-if="showDisableItem"

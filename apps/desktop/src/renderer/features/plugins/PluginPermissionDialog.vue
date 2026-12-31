@@ -7,10 +7,14 @@ import type {
   AppPluginTrustLevel,
   AppPluginUiPermissions,
 } from '../../core/api';
+import { formatPluginVersion } from '../../client/composables/plugins/pluginPresentation';
 import ItemIcon from './ItemIcon.vue';
 import {
+  buildPluginEntryOverview,
   buildPluginHumanSummaryItems,
+  formatPluginSourceLabel,
   resolvePluginSummaryItemIcon,
+  type PluginExtraCapabilitiesInput,
   type PluginHumanSummaryItem,
   type PluginUiSlotDescriptors,
 } from './pluginUiPermissions';
@@ -24,14 +28,20 @@ const props = withDefaults(
   defineProps<{
     open: boolean;
     pluginName: string;
+    version?: string;
+    description?: string;
+    source?: string;
     iconUrl?: string;
     permissions?: AppPluginUiPermissions;
     ui?: PluginUiSlotDescriptors;
+    extra?: PluginExtraCapabilitiesInput;
     extraItems?: ExtraSummaryItemInput[];
     trustLevel?: AppPluginTrustLevel;
     requireLocalProcessConfirm?: boolean;
     overwriteWarning?: boolean;
+    overwriteExistingVersion?: string | boolean;
     leadText?: string;
+    errorText?: string;
     confirmLabel?: string;
     loading?: boolean;
   }>(),
@@ -39,6 +49,7 @@ const props = withDefaults(
     loading: false,
     requireLocalProcessConfirm: false,
     overwriteWarning: false,
+    overwriteExistingVersion: false,
   },
 );
 
@@ -64,10 +75,26 @@ const needsLocalProcessCheck = computed(
   () => props.requireLocalProcessConfirm || props.trustLevel === 'local-process',
 );
 
+const formattedVersion = computed(() =>
+  props.version ? formatPluginVersion(props.version) : '',
+);
+
+const resolvedSource = computed(() => formatPluginSourceLabel(props.source));
+
+const entryOverviewText = computed(() =>
+  buildPluginEntryOverview({
+    permissions: props.permissions,
+    ui: props.ui,
+    extra: props.extra,
+    t,
+  }).join(' · '),
+);
+
 const summaryItems = computed<PluginHumanSummaryItem[]>(() => [
   ...buildPluginHumanSummaryItems({
     permissions: props.permissions,
     ui: props.ui,
+    extra: props.extra,
     t,
   }),
   ...(props.extraItems ?? []).map((item) => ({
@@ -76,8 +103,33 @@ const summaryItems = computed<PluginHumanSummaryItem[]>(() => [
   })),
 ]);
 
-const resolvedLead = computed(
-  () => props.leadText ?? t('settings.plugins.permissionConfirmMessage', { name: props.pluginName }),
+const overwriteText = computed(() => {
+  if (props.overwriteWarning) {
+    return t('settings.plugins.overwriteLocalWarningDesc');
+  }
+  if (typeof props.overwriteExistingVersion === 'string' && props.overwriteExistingVersion.trim() !== '') {
+    return t('settings.plugins.overwriteExistingInline', {
+      version: formatPluginVersion(props.overwriteExistingVersion),
+    });
+  }
+  if (props.overwriteExistingVersion === true) {
+    return t('settings.plugins.overwriteExistingInlineNoVersion');
+  }
+  return '';
+});
+
+const resolvedLead = computed(() => {
+  if (props.leadText !== undefined) return props.leadText;
+  return summaryItems.value.length > 0 ? t('settings.plugins.permissionConfirmMessage') : '';
+});
+
+const showQuietFallback = computed(
+  () =>
+    !resolvedLead.value &&
+    !entryOverviewText.value &&
+    summaryItems.value.length === 0 &&
+    !overwriteText.value &&
+    !needsLocalProcessCheck.value,
 );
 
 const resolvedConfirmLabel = computed(
@@ -90,7 +142,9 @@ const confirmDisabled = computed(
 
 function onConfirm(): void {
   if (confirmDisabled.value) return;
-  emit('confirm', { trustLocalProcess: needsLocalProcessCheck.value ? localProcessChecked.value : false });
+  emit('confirm', {
+    trustLocalProcess: needsLocalProcessCheck.value ? localProcessChecked.value : false,
+  });
 }
 </script>
 
@@ -108,52 +162,44 @@ function onConfirm(): void {
   >
     <template #head>
       <div class="ppd-head">
-        <ItemIcon :src="iconUrl" size="sm" />
-        <span class="ppd-title">{{ pluginName }}</span>
+        <ItemIcon :src="iconUrl" size="md" />
+        <div class="ppd-head-text">
+          <div class="ppd-title-row">
+            <span class="ppd-title">{{ pluginName }}</span>
+            <span v-if="formattedVersion" class="ppd-version">{{ formattedVersion }}</span>
+          </div>
+          <p v-if="description" class="ppd-desc">{{ description }}</p>
+          <p
+            v-if="resolvedSource"
+            class="ppd-source"
+            :title="resolvedSource.title"
+            data-testid="plugin-install-source"
+          >
+            {{ t('settings.plugins.installSourceInline', { source: resolvedSource.label }) }}
+          </p>
+        </div>
       </div>
     </template>
 
     <div class="ppd-body">
-      <div
-        v-if="overwriteWarning"
-        class="ppd-warning-box"
-        role="alert"
-        data-testid="plugin-overwrite-local-warning"
-      >
-        <div class="ppd-warning-head">
-          <Icon name="alert-triangle" size="sm" class="ppd-danger-icon" />
-          <span class="ppd-warning-title">{{ t('settings.plugins.overwriteLocalWarningTitle') }}</span>
-        </div>
-        <p class="ppd-danger-desc">{{ t('settings.plugins.overwriteLocalWarningDesc') }}</p>
-      </div>
+      <p v-if="overwriteText" class="ppd-inline-notice" role="alert" data-testid="plugin-overwrite-local-warning">
+        <Icon name="alert-triangle" size="sm" class="ppd-inline-notice__icon" />
+        <span>{{ overwriteText }}</span>
+      </p>
 
-      <div
-        v-if="needsLocalProcessCheck"
-        class="ppd-danger-box"
-        role="alert"
-        data-testid="plugin-local-process-warning"
-      >
-        <div class="ppd-danger-head">
-          <Icon name="alert-triangle" size="sm" class="ppd-danger-icon" />
-          <span class="ppd-danger-title">{{ t('settings.plugins.localProcessWarningTitle') }}</span>
-        </div>
-        <p class="ppd-danger-desc">{{ t('settings.plugins.localProcessWarningDesc') }}</p>
-        <Checkbox
-          v-model="localProcessChecked"
-          :disabled="loading"
-          data-testid="plugin-local-process-checkbox"
-        >
-          {{ t('settings.plugins.localProcessConfirmCheck') }}
-        </Checkbox>
-      </div>
+      <p v-if="entryOverviewText" class="ppd-entries" data-testid="plugin-entry-overview">
+        <span class="ppd-entries__prefix">{{ t('settings.plugins.entryOverviewPrefix') }}</span>
+        <span>{{ entryOverviewText }}</span>
+      </p>
 
       <template v-if="summaryItems.length > 0">
-        <p class="ppd-lead">{{ resolvedLead }}</p>
+        <p v-if="resolvedLead" class="ppd-lead">{{ resolvedLead }}</p>
         <ul class="ppd-list" role="list">
           <li
             v-for="item in summaryItems"
             :key="item.key"
             class="ppd-item"
+            :title="item.title"
             :data-permission-code="item.code || undefined"
           >
             <span class="ppd-item-icon" aria-hidden="true">
@@ -163,7 +209,30 @@ function onConfirm(): void {
           </li>
         </ul>
       </template>
-      <p v-else-if="props.leadText" class="ppd-lead">{{ props.leadText }}</p>
+      <p v-else-if="resolvedLead" class="ppd-lead">{{ resolvedLead }}</p>
+      <p v-else-if="showQuietFallback" class="ppd-lead">
+        {{ t('settings.plugins.deepLinkInstallNoPermissions') }}
+      </p>
+
+      <div
+        v-if="needsLocalProcessCheck"
+        class="ppd-local-process"
+        data-testid="plugin-local-process-warning"
+      >
+        <p class="ppd-risk-note" role="alert">
+          <Icon name="alert-triangle" size="sm" class="ppd-risk-note__icon" />
+          <span>{{ t('settings.plugins.localProcessRiskInline') }}</span>
+        </p>
+        <Checkbox
+          v-model="localProcessChecked"
+          :disabled="loading"
+          data-testid="plugin-local-process-checkbox"
+        >
+          {{ t('settings.plugins.localProcessConfirmCheck') }}
+        </Checkbox>
+      </div>
+
+      <p v-if="errorText" class="ppd-error" role="alert">{{ errorText }}</p>
     </div>
 
     <template #foot>
@@ -191,16 +260,58 @@ function onConfirm(): void {
 <style scoped>
 .ppd-head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--space-3);
   min-width: 0;
   flex: 1;
+}
+
+.ppd-head-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.ppd-title-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
 }
 
 .ppd-title {
   color: var(--color-text);
   font-size: var(--text-base);
   font-weight: var(--weight-medium);
+  line-height: 22px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ppd-version {
+  flex: none;
+  color: var(--color-text-faint);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 18px;
+}
+
+.ppd-desc {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.ppd-source {
+  margin: 2px 0 0;
+  color: var(--color-text-faint);
+  font-size: var(--text-xs);
+  line-height: 18px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -212,78 +323,53 @@ function onConfirm(): void {
   gap: var(--space-3);
 }
 
-.ppd-danger-box {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding: var(--space-3);
-  border-radius: var(--radius-md);
-  border: var(--p-hairline) solid var(--color-danger-bd, var(--color-warning-bd));
-  background: var(--color-danger-soft, var(--color-warning-soft));
-}
-
-.ppd-warning-box {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1-5);
-  padding: var(--space-3);
-  border-radius: var(--radius-md);
-  border: var(--p-hairline) solid var(--color-warning-bd);
-  background: var(--color-warning-soft);
-}
-
-.ppd-warning-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  color: var(--color-warning);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
-}
-
-.ppd-danger-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  color: var(--color-danger);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
-}
-
-.ppd-danger-icon {
-  flex: none;
-}
-
-.ppd-danger-desc {
+.ppd-inline-notice {
   margin: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  color: var(--color-warning);
   font-size: var(--text-xs);
-  line-height: var(--leading-relaxed);
-  color: var(--color-text);
+  line-height: 18px;
+}
+
+.ppd-inline-notice__icon {
+  flex: none;
+  margin-top: 2px;
+}
+
+.ppd-entries {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.ppd-entries__prefix {
+  color: var(--color-text-faint);
 }
 
 .ppd-lead {
   margin: 0;
-  font-size: var(--text-sm);
-  line-height: var(--leading-relaxed);
-  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  line-height: 18px;
+  color: var(--color-text-faint);
 }
 
 .ppd-list {
   margin: 0;
-  padding: 2px 4px 2px 0;
+  padding: 0;
   list-style: none;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  max-height: 320px;
-  overflow-y: auto;
-  scrollbar-width: thin;
+  gap: var(--space-2);
 }
 
 .ppd-item {
   display: flex;
   align-items: flex-start;
-  gap: var(--space-2-5);
+  gap: var(--space-2);
 }
 
 .ppd-item-icon {
@@ -304,11 +390,41 @@ function onConfirm(): void {
   color: var(--color-text);
   overflow-wrap: anywhere;
 }
+
+.ppd-local-process {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-top: var(--space-3);
+  border-top: var(--p-hairline) solid var(--color-separator);
+}
+
+.ppd-risk-note {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  color: var(--color-danger);
+  font-size: var(--text-xs);
+  line-height: 18px;
+}
+
+.ppd-risk-note__icon {
+  flex: none;
+}
+
+.ppd-error {
+  margin: 0;
+  color: var(--color-danger);
+  font-size: var(--text-xs);
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
 </style>
 
 <style>
 .plugin-permission-dialog .ui-dialog__head {
-  align-items: center;
+  align-items: flex-start;
   gap: var(--space-2-5);
 }
 </style>

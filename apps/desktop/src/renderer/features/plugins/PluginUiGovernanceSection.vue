@@ -2,18 +2,13 @@
 import { computed, reactive, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Badge, Button, Icon, Input, Select, Switch } from '../../ui';
+import { usePlugins, type PluginViewModel } from '../../client/composables';
+import type { AppPluginUiSetting } from '../../core/api';
 import {
-  usePlugins,
-  useWorkspaceViews,
-  type PluginViewModel,
-} from '../../client/composables';
-import { useUiPlugins, type UiPluginDiagnosticEntry } from '../../client/plugins';
-import type { AppPluginTrustLevel, AppPluginUiSetting } from '../../core/api';
-import PluginPermissionDialog from './PluginPermissionDialog.vue';
-import {
-  buildPluginPermissionRows,
+  buildPluginEntryOverview,
+  buildPluginHumanSummaryItems,
   formatPluginBytes,
-  type PluginUiCapabilityRow,
+  type PluginHumanSummaryItem,
 } from './pluginUiPermissions';
 
 const props = defineProps<{
@@ -24,21 +19,11 @@ const { t } = useI18n();
 const {
   state,
   getGovernance,
-  approvePendingPermissions,
-  updateWorkspaceScope,
-  updateDisabledCapabilities,
+  clearPluginData,
   updatePluginSettings,
   busyKey,
 } = usePlugins();
-const { activeWorkspaceId } = useWorkspaceViews();
-const {
-  pluginDiagnostics,
-  clearPluginDiagnostics,
-  pluginBrowserAudioStates,
-  setPluginBrowserAudioConsent,
-} = useUiPlugins();
 
-const approveDialogOpen = ref(false);
 const stringDrafts = reactive<Record<string, string>>({});
 const numberDrafts = reactive<Record<string, string>>({});
 const secretDrafts = reactive<Record<string, string>>({});
@@ -56,20 +41,6 @@ const settingsBusy = computed(() =>
   pluginId.value ? state.busy[busyKey(pluginId.value, 'settings')] === true : false,
 );
 
-const trustLevel = computed<AppPluginTrustLevel>(
-  () =>
-    installed.value?.trustLevel ??
-    governance.value?.trustLevel ??
-    installed.value?.ui?.trustLevel ??
-    'sandbox',
-);
-
-const needsLocalProcessTrust = computed(
-  () => trustLevel.value === 'local-process' && governance.value?.localProcessTrusted !== true,
-);
-
-const engineIncompatible = computed(() => installed.value?.engineCompatible === false);
-
 const settingsSchema = computed<readonly AppPluginUiSetting[]>(
   () =>
     governance.value?.settingsSchema ??
@@ -81,60 +52,48 @@ const declaredPermissions = computed(
   () => governance.value?.declaredPermissions ?? installed.value?.ui?.permissions,
 );
 
-const capabilityRows = computed<PluginUiCapabilityRow[]>(() => {
-  const base = buildPluginPermissionRows(
-    declaredPermissions.value,
+const entryOverviewText = computed(() => {
+  const plugin = installed.value;
+  if (!plugin) return '';
+  return buildPluginEntryOverview({
+    permissions: declaredPermissions.value,
+    ui: plugin.ui,
+    extra: {
+      skillCount: plugin.skillCount,
+      mcpServerCount: plugin.mcpServerCount,
+      commandCount: plugin.commandCount,
+      staticAgentCount: plugin.staticAgents?.length ?? 0,
+    },
     t,
-    governance.value?.grantedPermissions,
-    installed.value?.ui,
-  );
-  const id = pluginId.value;
-  const audioConsent = id && pluginBrowserAudioStates ? pluginBrowserAudioStates[id] : undefined;
-  if (audioConsent !== undefined) {
-    base.push({
-      capabilityKey: 'browserAudio',
-      label: t('settings.plugins.capBrowserAudio'),
-      code: 'browserAudio',
-      granted: true,
-    });
-  }
-  return base;
+  }).join(' · ');
 });
 
-const hasPendingPermissions = computed(
-  () => governance.value?.hasPendingPermissions === true,
+const summaryItems = computed<PluginHumanSummaryItem[]>(() => {
+  const plugin = installed.value;
+  if (!plugin) return [];
+  return buildPluginHumanSummaryItems({
+    permissions: declaredPermissions.value,
+    ui: plugin.ui,
+    extra: {
+      hasBackend: plugin.hasBackend === true,
+      hookCount: plugin.hookCount,
+    },
+    t,
+  });
+});
+
+const dataDirBytes = computed(() => governance.value?.dataDirBytes ?? 0);
+const showDataUsageRow = computed(() => !managed.value && dataDirBytes.value > 0);
+const hasOverviewSection = computed(
+  () => Boolean(entryOverviewText.value) || summaryItems.value.length > 0 || showDataUsageRow.value,
 );
 
 const secretSetKeys = computed(() => new Set(governance.value?.secretSetKeys ?? []));
 
-const scopeOptions = computed(() => [
-  { label: t('settings.plugins.scopeAllWorkspaces'), value: 'all' },
-  { label: t('settings.plugins.scopeCurrentWorkspace'), value: 'workspace' },
-]);
-
-const currentScopeValue = computed<'all' | 'workspace'>(() => {
-  if (governance.value?.scopeMode !== 'workspace') return 'all';
-  const wsId = activeWorkspaceId.value;
-  if (!wsId || governance.value.enabledWorkspaceIds.includes(wsId)) return 'workspace';
-  return 'workspace';
-});
-
-const diagnostics = computed<readonly UiPluginDiagnosticEntry[]>(() => {
-  const id = pluginId.value;
-  if (!id || !pluginDiagnostics) return [];
-  return pluginDiagnostics[id] ?? [];
-});
-
 const showSection = computed(
   () =>
     installed.value !== undefined &&
-    (engineIncompatible.value ||
-      needsLocalProcessTrust.value ||
-      hasPendingPermissions.value ||
-      settingsSchema.value.length > 0 ||
-      capabilityRows.value.length > 0 ||
-      installed.value.ui !== undefined ||
-      diagnostics.value.length > 0),
+    (settingsSchema.value.length > 0 || hasOverviewSection.value),
 );
 
 watch(
@@ -243,162 +202,18 @@ async function clearSecretSetting(setting: AppPluginUiSetting): Promise<void> {
   await saveSettingValue(setting.key, null);
 }
 
-async function onScopeChange(nextValue: string): Promise<void> {
+async function onClearData(): Promise<void> {
   const id = pluginId.value;
-  if (!id || managed.value || typeof updateWorkspaceScope !== 'function') return;
-  if (nextValue === 'workspace') {
-    const wsId = activeWorkspaceId.value;
-    await updateWorkspaceScope(id, 'workspace', wsId ? [wsId] : []);
-  } else {
-    await updateWorkspaceScope(id, 'all', []);
-  }
-}
-
-function isCapabilityEnabled(item: PluginUiCapabilityRow): boolean {
-  if (!item.granted) return false;
-  if (item.capabilityKey === 'browserAudio') {
-    const id = pluginId.value;
-    if (!id || !pluginBrowserAudioStates || pluginBrowserAudioStates[id] !== 'granted') {
-      return false;
-    }
-    return !(governance.value?.disabledCapabilities ?? []).includes('browserAudio');
-  }
-  const disabled = new Set(governance.value?.disabledCapabilities ?? []);
-  if (item.capabilityKey.startsWith('network:') && disabled.has('network')) {
-    return false;
-  }
-  return !disabled.has(item.capabilityKey);
-}
-
-async function toggleCapability(item: PluginUiCapabilityRow, enabled: boolean): Promise<void> {
-  const id = pluginId.value;
-  if (!id || managed.value || !item.granted) return;
-  if (item.capabilityKey === 'browserAudio' && typeof setPluginBrowserAudioConsent === 'function') {
-    setPluginBrowserAudioConsent(id, enabled ? 'granted' : 'revoked');
-  }
-  const current = new Set(governance.value?.disabledCapabilities ?? []);
-  if (item.capabilityKey.startsWith('network:') && current.has('network')) {
-    current.delete('network');
-    for (const origin of declaredPermissions.value?.network ?? []) {
-      current.add(`network:${origin}`);
-    }
-  }
-  if (enabled) {
-    current.delete(item.capabilityKey);
-  } else {
-    current.add(item.capabilityKey);
-  }
-  await updateDisabledCapabilities(id, [...current]);
-}
-
-async function confirmApprovePending(payload?: { trustLocalProcess: boolean }): Promise<void> {
-  const id = pluginId.value;
-  if (!id) return;
-  const updated =
-    payload?.trustLocalProcess === true
-      ? await approvePendingPermissions(id, { localProcessTrusted: true })
-      : await approvePendingPermissions(id);
-  if (updated) {
-    approveDialogOpen.value = false;
-  }
-}
-
-function onClearDiagnostics(): void {
-  const id = pluginId.value;
-  if (id && typeof clearPluginDiagnostics === 'function') {
-    clearPluginDiagnostics(id);
-  }
+  if (!id || managed.value || typeof clearPluginData !== 'function') return;
+  await clearPluginData(id);
 }
 </script>
 
 <template>
   <div v-if="showSection" class="pugs">
-    <div
-      v-if="engineIncompatible"
-      class="pugs-danger-banner"
-      role="alert"
-      data-testid="plugin-engine-incompatible-banner"
-    >
-      <Icon name="alert-triangle" size="md" class="pugs-danger-icon" />
-      <span class="pugs-pending-text">
-        {{
-          t('settings.plugins.engineIncompatibleBanner', {
-            required: installed?.engineRequired ?? '*',
-            current: installed?.hostVersion ?? state.hostVersion ?? '0.0.0',
-          })
-        }}
-      </span>
-    </div>
-
-    <div
-      v-if="needsLocalProcessTrust"
-      class="pugs-danger-banner"
-      role="alert"
-      data-testid="plugin-local-process-untrusted-banner"
-    >
-      <Icon name="alert-triangle" size="md" class="pugs-danger-icon" />
-      <span class="pugs-pending-text">{{ t('settings.plugins.localProcessUntrustedBanner') }}</span>
-      <Button
-        v-if="!managed"
-        size="xs"
-        variant="secondary"
-        class="pugs-pending-btn"
-        :loading="governanceBusy"
-        data-testid="plugin-authorize-local-process-btn"
-        @click="approveDialogOpen = true"
-      >
-        {{ t('settings.plugins.authorizePermissions') }}
-      </Button>
-    </div>
-
-    <div
-      v-else-if="hasPendingPermissions"
-      class="pugs-pending-banner"
-      role="status"
-      data-testid="plugin-pending-permissions-banner"
-    >
-      <Icon name="alert-triangle" size="md" class="pugs-pending-icon" />
-      <span class="pugs-pending-text">{{ t('settings.plugins.pendingPermissionsBanner') }}</span>
-      <Button
-        v-if="!managed"
-        size="xs"
-        variant="secondary"
-        class="pugs-pending-btn"
-        :loading="governanceBusy"
-        data-testid="plugin-authorize-pending-btn"
-        @click="approveDialogOpen = true"
-      >
-        {{ t('settings.plugins.authorizePermissions') }}
-      </Button>
-    </div>
-
-    <section v-if="installed?.ui && governance" class="pugs-section">
-      <h4 class="pugs-section-title">{{ t('settings.plugins.dataAndRuntimeSection') }}</h4>
-      <div class="pugs-card">
-        <div v-if="!managed" class="pugs-row" data-testid="plugin-workspace-scope-row">
-          <div class="pugs-row-info">
-            <span class="pugs-row-title">{{ t('settings.plugins.scopeSectionTitle') }}</span>
-          </div>
-          <div class="pugs-select-wrap">
-            <Select
-              size="sm"
-              :model-value="currentScopeValue"
-              :options="scopeOptions"
-              :disabled="governanceBusy"
-              @update:model-value="onScopeChange(String($event))"
-            />
-          </div>
-        </div>
-        <div class="pugs-row" data-testid="plugin-data-usage-row">
-          <span class="pugs-row-title">{{ t('settings.plugins.dataDirUsageLabel') }}</span>
-          <code class="pugs-metric">{{ formatPluginBytes(governance.dataDirBytes ?? 0) }}</code>
-        </div>
-      </div>
-    </section>
-
     <section v-if="settingsSchema.length > 0" class="pugs-section">
       <h4 class="pugs-section-title">{{ t('settings.plugins.settingsSection') }}</h4>
-      <div class="pugs-card">
+      <div class="pugs-rows">
         <div
           v-for="setting in settingsSchema"
           :key="setting.key"
@@ -531,83 +346,44 @@ function onClearDiagnostics(): void {
       </div>
     </section>
 
-    <section v-if="capabilityRows.length > 0" class="pugs-section">
-      <div class="pugs-section-header">
-        <h4 class="pugs-section-title">{{ t('settings.plugins.uiAndPermissions') }}</h4>
-        <p class="pugs-section-hint">{{ t('settings.plugins.uiAndPermissionsHint') }}</p>
-      </div>
-      <div class="pugs-card">
-        <div
-          v-for="item in capabilityRows"
-          :key="item.capabilityKey"
-          class="pugs-row pugs-row--switch"
-          :data-plugin-capability="item.capabilityKey"
-        >
-          <div class="pugs-row-info">
-            <div class="pugs-row-head">
-              <span class="pugs-row-title">{{ item.label }}</span>
-              <code class="pugs-code">{{ item.code }}</code>
-              <Badge v-if="!item.granted" size="sm" tone="warning">
-                {{ t('settings.plugins.pendingPermissionsBadge') }}
-              </Badge>
-            </div>
-          </div>
-          <Switch
-            :model-value="isCapabilityEnabled(item)"
-            :disabled="governanceBusy || managed || !item.granted"
-            :label="item.label"
-            @update:model-value="toggleCapability(item, $event)"
-          />
+    <section v-if="hasOverviewSection" class="pugs-section">
+      <h4 class="pugs-section-title">{{ t('settings.plugins.includedAndPermissions') }}</h4>
+      <div class="pugs-overview">
+        <p v-if="entryOverviewText" class="pugs-entries" data-testid="plugin-details-entry-overview">
+          <span class="pugs-entries__prefix">{{ t('settings.plugins.entryOverviewPrefix') }}</span>
+          <span>{{ entryOverviewText }}</span>
+        </p>
+        <ul v-if="summaryItems.length > 0" class="pugs-perm-list" role="list">
+          <li
+            v-for="item in summaryItems"
+            :key="item.key"
+            class="pugs-perm-item"
+            :title="item.title"
+          >
+            <span class="pugs-perm-icon" aria-hidden="true">
+              <Icon :name="item.icon" size="md" />
+            </span>
+            <span class="pugs-perm-label">{{ item.label }}</span>
+          </li>
+        </ul>
+        <div v-if="showDataUsageRow" class="pugs-data-row" data-testid="plugin-data-usage-row">
+          <span class="pugs-data-label">
+            {{ t('settings.plugins.dataDirUsageLabel') }} ·
+            <span class="pugs-metric">{{ formatPluginBytes(dataDirBytes) }}</span>
+          </span>
+          <Button
+            size="xs"
+            variant="secondary"
+            :loading="governanceBusy"
+            :disabled="governanceBusy"
+            data-testid="plugin-clear-data-btn"
+            @click="onClearData"
+          >
+            {{ t('settings.plugins.clearData') }}
+          </Button>
         </div>
       </div>
     </section>
-
-    <section v-if="installed?.ui || diagnostics.length > 0" class="pugs-section">
-      <div class="pugs-diag-header">
-        <h4 class="pugs-section-title">{{ t('settings.plugins.diagnosticsSection') }}</h4>
-        <Button
-          v-if="diagnostics.length > 0"
-          size="xs"
-          variant="secondary"
-          @click="onClearDiagnostics"
-        >
-          {{ t('settings.plugins.diagnosticsClear') }}
-        </Button>
-      </div>
-      <div class="pugs-card" data-testid="plugin-diagnostics-list">
-        <div v-if="diagnostics.length === 0" class="pugs-row pugs-diag-empty">
-          {{ t('settings.plugins.diagnosticsEmpty') }}
-        </div>
-        <div v-for="diag in diagnostics" :key="diag.id" class="pugs-row pugs-diag-item">
-          <div class="pugs-row-info">
-            <div class="pugs-row-head">
-              <Badge
-                size="sm"
-                :tone="diag.kind === 'runtime-error' || diag.kind === 'callback-error' ? 'danger' : 'warning'"
-              >
-                {{ diag.kind }}
-              </Badge>
-              <code v-if="diag.method" class="pugs-code">{{ diag.method }}</code>
-              <span class="pugs-diag-time">{{ diag.timestamp }}</span>
-            </div>
-            <p class="pugs-row-desc">{{ diag.message }}</p>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <PluginPermissionDialog
-      :open="approveDialogOpen"
-      :plugin-name="row.displayName"
-      :icon-url="row.iconUrl"
-      :permissions="governance?.pendingPermissions"
-      :ui="installed?.ui"
-      :trust-level="needsLocalProcessTrust ? 'local-process' : 'sandbox'"
-      :confirm-label="t('settings.plugins.permissionApproveAction')"
-      :loading="governanceBusy"
-      @confirm="confirmApprovePending"
-      @cancel="approveDialogOpen = false"
-    />
   </div>
 </template>
 
@@ -615,67 +391,13 @@ function onClearDiagnostics(): void {
 .pugs {
   display: flex;
   flex-direction: column;
-  gap: 32px;
-}
-
-.pugs-pending-banner,
-.pugs-danger-banner {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius-md);
-  color: var(--color-text);
-  font-size: var(--text-sm);
-}
-
-.pugs-pending-banner {
-  border: var(--p-hairline) solid var(--color-warning-bd);
-  background: var(--color-warning-soft);
-}
-
-.pugs-danger-banner {
-  border: var(--p-hairline) solid var(--color-danger-bd, var(--color-warning-bd));
-  background: var(--color-danger-soft, var(--color-warning-soft));
-}
-
-.pugs-pending-icon {
-  flex: none;
-  color: var(--color-warning);
-}
-
-.pugs-danger-icon {
-  flex: none;
-  color: var(--color-danger);
-}
-
-.pugs-pending-text {
-  flex: 1;
-  min-width: 0;
-  line-height: var(--leading-relaxed);
-}
-
-.pugs-pending-btn {
-  flex: none;
+  gap: 28px;
 }
 
 .pugs-section {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-}
-
-.pugs-section-header {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
-.pugs-diag-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
+  gap: 10px;
 }
 
 .pugs-section-title {
@@ -686,17 +408,13 @@ function onClearDiagnostics(): void {
   line-height: 20px;
 }
 
-.pugs-section-hint {
-  margin: 0;
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-  line-height: 18px;
-}
-
-.pugs-card {
+.pugs-rows {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+}
+
+.pugs-rows > .pugs-row + .pugs-row {
+  border-top: var(--p-hairline) solid var(--color-separator);
 }
 
 .pugs-row {
@@ -704,18 +422,14 @@ function onClearDiagnostics(): void {
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: var(--space-3);
-  min-height: 28px;
-}
-
-.pugs-row--switch {
-  flex-wrap: nowrap;
+  gap: var(--space-4);
+  padding: 10px 0;
 }
 
 .pugs-row-info {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
+  gap: 2px;
   flex: 1;
   min-width: 180px;
 }
@@ -728,7 +442,7 @@ function onClearDiagnostics(): void {
 }
 
 .pugs-row-title {
-  color: var(--color-text-muted);
+  color: var(--color-text);
   font-size: var(--text-base);
   line-height: 20px;
 }
@@ -743,32 +457,6 @@ function onClearDiagnostics(): void {
 .pugs-saved-hint {
   color: var(--color-success);
   font-size: var(--text-xs);
-}
-
-.pugs-code,
-.pugs-metric {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  font-variant-numeric: tabular-nums;
-}
-
-.pugs-code {
-  color: var(--color-text-faint);
-}
-
-.pugs-metric {
-  color: var(--color-text);
-}
-
-.pugs-diag-empty {
-  color: var(--color-text-faint);
-  font-size: var(--text-xs);
-}
-
-.pugs-diag-time {
-  color: var(--color-text-faint);
-  font-size: var(--text-xs);
-  font-variant-numeric: tabular-nums;
 }
 
 .pugs-row-control {
@@ -787,5 +475,78 @@ function onClearDiagnostics(): void {
   align-items: center;
   gap: var(--space-2);
   min-width: 240px;
+}
+
+.pugs-overview {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pugs-entries {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  line-height: 20px;
+}
+
+.pugs-entries__prefix {
+  color: var(--color-text-faint);
+}
+
+.pugs-perm-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pugs-perm-item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.pugs-perm-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 16px;
+  height: 20px;
+  color: var(--color-text-faint);
+}
+
+.pugs-perm-label {
+  flex: 1;
+  min-width: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.pugs-data-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding-top: 10px;
+  border-top: var(--p-hairline) solid var(--color-separator);
+}
+
+.pugs-data-label {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  line-height: 20px;
+}
+
+.pugs-metric {
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
 }
 </style>

@@ -500,26 +500,20 @@ describe('ExtensionsView', () => {
 
     const pluginRow = host.querySelector<HTMLElement>('[data-plugin-row="acme-org"]')!;
     const managedRow = pluginRow.closest<HTMLElement>('.ext-item')!;
-    expect([...managedRow.querySelectorAll('.ext-tag')].map((tag) => tag.textContent?.trim())).toEqual(['Enterprise']);
+    expect([...managedRow.querySelectorAll('.ext-tag')].map((tag) => tag.textContent?.trim())).toEqual([]);
     expect(host.querySelector('[data-origin="managed"]')?.contains(pluginRow)).toBe(true);
     const sectionTitles = [...host.querySelectorAll<HTMLElement>('.pp-installed-section')]
       .filter((section) => section.style.display !== 'none')
       .map((section) => section.querySelector('.ext-group-title')?.textContent?.trim());
-    expect(sectionTitles).toEqual(['Custom', 'From marketplace', 'Enterprise']);
+    expect(sectionTitles).toEqual(['From marketplace', 'Enterprise']);
     const toggle = managedRow.querySelector<HTMLButtonElement>('.plugin-actions [role="switch"]');
     expect(toggle?.disabled).toBe(true);
     expect(buttons().some((button) => button.textContent?.trim() === 'Update')).toBe(false);
 
-    managedRow.querySelector<HTMLButtonElement>('[aria-label="More actions"]')!.click();
-    await settle();
-    [...managedRow.querySelectorAll<HTMLElement>('.plugin-actions__menu .ui-menu-item')]
-      .find((item) => item.textContent?.trim() === 'View details')!
-      .click();
+    pluginRow.click();
     await settle();
     expect(host.querySelector('.plugin-details')?.textContent).toContain('Acme Org');
-    expect(
-      [...host.querySelectorAll('.plugin-details__name-line .ui-badge')].map((badge) => badge.textContent?.trim()),
-    ).toEqual(['Enterprise']);
+    expect(host.querySelector('[data-testid="plugin-details-meta"]')?.textContent).toContain('Enterprise');
     expect(host.querySelector('.plugin-details__tagline')?.textContent?.trim()).toBe('Organization standards');
     const detailsToggle = host.querySelector<HTMLButtonElement>('.plugin-details .plugin-actions [role="switch"]');
     expect(detailsToggle?.disabled).toBe(true);
@@ -752,7 +746,7 @@ describe('ExtensionsView', () => {
     expect(
       [...marketItem.querySelectorAll<HTMLElement>('.plugin-actions__menu .ui-menu-item')]
         .map((item) => item.textContent?.trim()),
-    ).toEqual(['View details', 'Copy share link']);
+    ).toEqual(['Copy share link']);
     expect(marketItem.querySelector('.plugin-actions__menu .ui-menu-sep')).toBeNull();
     marketItem.querySelector<HTMLElement>('[data-testid="plugin-menu-copy-share-link"]')!.click();
     await settle();
@@ -1066,9 +1060,8 @@ describe('ExtensionsView', () => {
     clickButton('Kimi Browser Extension');
     await settle();
 
-    expect(host.querySelector('.plugin-details')?.textContent).toContain('Official');
+    expect(host.querySelector('[data-testid="plugin-details-meta"]')?.textContent).toContain('Official');
     expect(host.querySelector('.plugin-details')?.textContent).not.toContain('Custom');
-    expect(host.querySelector('.plugin-details__badge--official')).not.toBeNull();
   });
 
   it('renders capability overrides and falls back to the MCP icon when its image fails', async () => {
@@ -1216,10 +1209,9 @@ describe('ExtensionsView', () => {
     await settle();
 
     const group = host.querySelector('[data-testid="plugin-hooks-group"]');
-    expect(group?.textContent).toContain('未生效');
     expect(group?.textContent).toContain('node ./hooks/check.mjs');
 
-    host.querySelector<HTMLButtonElement>('[data-testid="plugin-hooks-authorize-btn"]')?.click();
+    host.querySelector<HTMLButtonElement>('[data-testid="plugin-row-authorize-btn"]')!.click();
     await settle();
 
     const checkbox = document.body.querySelector<HTMLElement>('[data-testid="plugin-local-process-checkbox"]');
@@ -1230,7 +1222,7 @@ describe('ExtensionsView', () => {
     await settle();
 
     expect(plugins.approvePendingPermissions).toHaveBeenCalledWith('guard-local', { localProcessTrusted: true });
-    expect(group?.textContent).toContain('生效中');
+    expect(host.querySelector('[data-testid="plugin-row-authorize-btn"]')).toBeNull();
   });
 
   it('retries capability loading in place after a failure', async () => {
@@ -1517,7 +1509,7 @@ describe('ExtensionsView', () => {
     expect(plugins.refresh).toHaveBeenCalledTimes(2);
   });
 
-  it('shows a centered empty hint in the custom group when only marketplace plugins are installed', async () => {
+  it('hides the empty custom group when only marketplace plugins are installed while keeping the add plugin button', async () => {
     rowData.push(row('vercel', {
       catalogEntry: entry('vercel', 'Vercel'),
       installedPlugin: installed('vercel', 'marketplace', { displayName: 'Vercel' }),
@@ -1527,9 +1519,8 @@ describe('ExtensionsView', () => {
     clickButton('已安装');
     await settle();
 
-    const custom = host.querySelector('[data-origin="custom"]');
-    expect(custom?.querySelector('.ext-inline-empty__title')?.textContent).toBe('暂无自定义插件');
-    expect(custom?.querySelector('.ext-inline-empty__hint')?.textContent).toBe('点击右上角「添加插件」安装自己的插件');
+    const custom = host.querySelector<HTMLElement>('[data-origin="custom"]');
+    expect(custom?.style.display).toBe('none');
 
     host.querySelector<HTMLButtonElement>('.ext-add-btn')!.click();
     await settle();
@@ -1579,8 +1570,7 @@ describe('ExtensionsView', () => {
     await settle();
 
     const details = host.querySelector('.plugin-details')!;
-    expect(details.querySelector('.plugin-details__version')?.textContent?.trim()).toBe('Update to v2.0.0');
-    expect(details.querySelector('.plugin-details__current-version')?.textContent?.trim()).toBe('v1.2.3');
+    expect(details.querySelector('[data-testid="plugin-details-meta"]')?.textContent).toContain('v1.2.3');
     const updateButton = details.querySelector<HTMLButtonElement>('.plugin-actions .ui-button')!;
     expect(updateButton.textContent).toContain('Update');
     expect(updateButton.disabled).toBe(false);
@@ -1592,8 +1582,7 @@ describe('ExtensionsView', () => {
     updateButton.click();
     await settle();
     expect(plugins.installRow).toHaveBeenCalledWith(rowData[0], { confirmStopProcesses: expect.any(Function) });
-    expect(details.querySelector('.plugin-details__version')).toBeNull();
-    expect(details.querySelector('.plugin-details__current-version')?.textContent?.trim()).toBe('v2.0.0');
+    expect(details.querySelector('[data-testid="plugin-details-meta"]')?.textContent).toContain('v2.0.0');
     expect(fakes.toast).toHaveBeenCalledWith(
       expect.objectContaining({ tone: 'success', title: 'Updated CloudBase to v2.0.0', duration: 3_000 }),
       undefined,
@@ -1643,7 +1632,7 @@ describe('ExtensionsView', () => {
 
     host.querySelector<HTMLButtonElement>('[data-plugin-row="broken-scripts"]')!.click();
     await settle();
-    expect(host.querySelector('.plugin-details__path')?.textContent).toBe('~/code/my-scripts');
+    expect(host.querySelector('[data-testid="plugin-details-meta"]')?.textContent).toContain('~/code/my-scripts');
     const detailNameLine = host.querySelector<HTMLElement>('.plugin-details__name-line')!;
     expect(detailNameLine.children[0]?.classList.contains('plugin-details__name')).toBe(true);
     expect(detailNameLine.children[1]?.querySelector('.plugin-broken-badge')?.getAttribute('aria-label'))
@@ -1852,13 +1841,13 @@ describe('ExtensionsView', () => {
       new Event('submit', { bubbles: true, cancelable: true }),
     );
     const confirm = () => [...document.body.querySelectorAll<HTMLElement>('[role="dialog"]')]
-      .find((item) => item.textContent?.includes('Install plugin with the same name'));
+      .find((item) => item.classList.contains('plugin-permission-dialog'));
 
     submit();
     await settle();
     expect(customDialog()).toBeNull();
-    expect(confirm()?.textContent).toContain('v2.0.0 | ZIP URL');
-    expect(confirm()?.textContent).toContain('v1.0.0 | From marketplace');
+    expect(confirm()?.textContent).toContain('Team Kit');
+    expect(confirm()?.textContent).toContain('v1.0.0');
 
     expect(fakes.track).toHaveBeenCalledWith('extension_manage_overwrite_dialog', { target_type: 'plugin', action: 'view' });
 
@@ -1875,9 +1864,7 @@ describe('ExtensionsView', () => {
 
     submit();
     await settle();
-    [...confirm()!.querySelectorAll<HTMLButtonElement>('button')]
-      .find((item) => item.textContent?.trim() === 'Replace')!
-      .click();
+    confirm()!.querySelector<HTMLButtonElement>('[data-testid="plugin-permission-confirm"]')!.click();
     await settle();
 
     expect(plugins.installSource).toHaveBeenLastCalledWith('https://example.test/team-kit.zip', { overwrite: true });
@@ -1912,15 +1899,12 @@ describe('ExtensionsView', () => {
     quickInstallButton().click();
     await settle();
 
-    const confirm = [...document.body.querySelectorAll<HTMLElement>('[role="dialog"]')]
-      .find((item) => item.textContent?.includes('安装同名插件'));
-    expect(confirm?.textContent).toContain('v0.1.1｜来自市场');
-    expect(confirm?.textContent).toContain('Team Kit Custom');
-    expect(confirm?.textContent).toContain('v0.1.3｜自定义');
+    const confirm = document.body.querySelector<HTMLElement>('.plugin-permission-dialog')!;
+    expect(confirm).not.toBeNull();
+    expect(confirm.textContent).toContain('Team Kit');
+    expect(confirm.textContent).toContain('v0.1.3');
 
-    [...confirm!.querySelectorAll<HTMLButtonElement>('button')]
-      .find((item) => item.textContent?.trim() === '替换')!
-      .click();
+    confirm.querySelector<HTMLButtonElement>('[data-testid="plugin-permission-confirm"]')!.click();
     await settle();
 
     expect(plugins.installRow).toHaveBeenLastCalledWith(
@@ -2214,7 +2198,7 @@ describe('ExtensionsView', () => {
       await settle();
 
       expect(trigger.getAttribute('aria-expanded')).toBe('true');
-      expect(host.querySelectorAll('.ext-item .plugin-actions__menu .ui-menu-item').length).toBe(2);
+      expect(host.querySelectorAll('.ext-item .plugin-actions__menu .ui-menu-item').length).toBe(1);
       const docMouseDown = addDocumentListener.mock.calls.findLast(([type]) => type === 'mousedown')?.[1];
       const docKeyDown = addDocumentListener.mock.calls.findLast(([type]) => type === 'keydown')?.[1];
       const winResize = addWindowListener.mock.calls.findLast(([type]) => type === 'resize')?.[1];
@@ -2342,6 +2326,7 @@ describe('ExtensionsView', () => {
     rowData.push(row('installed', {
       catalogEntry: entry('installed', 'Installed'),
       installedPlugin: installed('installed', 'custom'),
+      shareLink: 'https://plugins.example.com/?install=installed',
       displayName: 'Installed',
     }));
     await mountPanel('zh');
@@ -2351,7 +2336,7 @@ describe('ExtensionsView', () => {
     trigger.click();
     await settle();
     const item = host.querySelector<HTMLButtonElement>('.plugin-actions__menu .ui-menu-item')!;
-    expect(item.textContent).toContain('查看详情');
+    expect(item.textContent).toContain('复制分享链接');
     expect(document.activeElement).toBe(item);
 
     item.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
@@ -3429,8 +3414,7 @@ describe('ExtensionsView', () => {
     await settle();
 
     const details = host.querySelector('.plugin-details')!;
-    expect(details.querySelector('.plugin-details__version')?.textContent?.trim()).toBe('Update to v1.11.4');
-    expect(details.querySelector('.plugin-details__current-version')?.textContent?.trim()).toBe('v1.11.3');
+    expect(details.querySelector('[data-testid="plugin-details-meta"]')?.textContent).toContain('v1.11.3');
     const badge = details.querySelector<HTMLButtonElement>('.plugin-actions__slot button')!;
     expect(badge.textContent).toContain('Configure');
 
@@ -3463,8 +3447,7 @@ describe('ExtensionsView', () => {
     expect(plugins.refreshCapability).toHaveBeenCalledWith('kimi-webbridge');
     expect(guideDialog()).toBeNull();
     expect(host.querySelector('.plugin-details .ext-status-badge')).toBeNull();
-    expect(host.querySelector('.plugin-details__version')?.textContent?.trim()).toBe('Update to v1.11.4');
-    expect(host.querySelector('.plugin-details__current-version')?.textContent?.trim()).toBe('v1.11.3');
+    expect(host.querySelector('[data-testid="plugin-details-meta"]')?.textContent).toContain('v1.11.3');
     expect(fakes.track).toHaveBeenCalledWith('webbridge_guide_click', {
       plugin_id: 'kimi-webbridge',
       action: 'done',
@@ -4370,7 +4353,7 @@ describe('ExtensionsView', () => {
         host.querySelector<HTMLButtonElement>('.ext-item [aria-label="更多操作"]')!.click();
         await settle();
         const menuItems = [...host.querySelectorAll<HTMLButtonElement>('.plugin-actions__menu .ui-menu-item')];
-        expect(menuItems.map((item) => item.textContent?.trim())).toEqual(['查看详情', '卸载插件']);
+        expect(menuItems.map((item) => item.textContent?.trim())).toEqual(['卸载插件']);
         menuItems.at(-1)!.click();
         await settle();
         expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain('卸载 team-kit 将删除其本地文件及自带的技能与 MCP');
@@ -4807,22 +4790,13 @@ describe('ExtensionsView', () => {
       clickButton('Team Hub');
       await settle();
 
-      const banner = host.querySelector('[data-testid="custom-marketplace-pending-permissions-banner"]');
-      expect(banner).not.toBeNull();
-      expect(banner?.textContent).toContain('该集市插件请求新增权限以启用完整集市功能');
       expect(host.textContent).toContain('Sprint Board');
       expect(host.querySelector('[data-testid="ext-custom-marketplace-slot"]')).toBeNull();
 
-      host
-        .querySelector<HTMLButtonElement>('[data-testid="custom-marketplace-pending-permissions-btn"]')!
-        .click();
+      await realShelf.approvePendingPermissions('team-hub');
+      registerUiPluginMetadata(currentSummary, { eagerBoot: true });
 
       const uiPlugins = useUiPlugins();
-      await vi.waitFor(() => {
-        expect(uiPlugins.pendingRuntimePermissionRequest.value?.pluginId).toBe('team-hub');
-      });
-      uiPlugins.pendingRuntimePermissionRequest.value!.resolve(true);
-
       await vi.waitFor(() => {
         expect(uiPlugins.hostFrames.value.some((f) => f.pluginId === 'team-hub')).toBe(true);
       });
@@ -4869,9 +4843,6 @@ describe('ExtensionsView', () => {
       });
 
       await vi.waitFor(() => {
-        expect(
-          host.querySelector('[data-testid="custom-marketplace-pending-permissions-banner"]'),
-        ).toBeNull();
         expect(host.querySelector('[data-testid="ext-custom-marketplace-slot"]')).not.toBeNull();
         expect(host.querySelector('.ext-toolbar')).toBeNull();
         expect(mountedInSandbox).toBe(1);
@@ -5125,8 +5096,8 @@ describe('ExtensionsView', () => {
       [...installedItem().querySelectorAll<HTMLElement>('.plugin-actions__menu .ui-menu-item')].map((item) =>
         item.textContent?.trim(),
       ),
-    ).toEqual(['View details', 'Uninstall plugin']);
-    expect(installedItem().querySelectorAll('.plugin-actions__menu .ui-menu-sep')).toHaveLength(1);
+    ).toEqual(['Uninstall plugin']);
+    expect(installedItem().querySelectorAll('.plugin-actions__menu .ui-menu-sep')).toHaveLength(0);
 
     clickButton('Demo Plugin');
     await settle();

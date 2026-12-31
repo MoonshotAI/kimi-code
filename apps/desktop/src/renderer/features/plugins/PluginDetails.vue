@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { toRef } from 'vue';
+import { computed, toRef } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Badge, Button, Icon, Link } from '../../ui';
+import { Button, Icon, Link } from '../../ui';
 import {
   usePlugins,
   useMcpAuthorization,
@@ -14,7 +14,6 @@ import PluginActions from './PluginActions.vue';
 import PluginBrokenBadge from './PluginBrokenBadge.vue';
 import PluginCapabilities from './PluginCapabilities.vue';
 import PluginMembershipBadge from './PluginMembershipBadge.vue';
-import PluginPermissionDialog from './PluginPermissionDialog.vue';
 import PluginStatus from './PluginStatus.vue';
 import PluginUiGovernanceSection from './PluginUiGovernanceSection.vue';
 import StatusBadge from './StatusBadge.vue';
@@ -38,12 +37,12 @@ const authorization = useMcpAuthorization();
 
 const {
   originLabel,
-  officialBadge,
+  authorLabel,
   membershipPlugin,
-  updateVersionLabel,
   currentVersionLabel,
   hasTagline,
   localPath,
+  homepageUrl,
   cuPermissionMissing,
   needsConfig,
   showPendingConfig,
@@ -59,12 +58,6 @@ const {
   onAuthorize,
   onCancelAuthorization,
   onResetAuthorization,
-  hooksStatus,
-  hooksHint,
-  hooksApproveOpen,
-  hooksGovernanceBusy,
-  onHooksAuthorizeLocalProcess,
-  onConfirmHooksLocalProcess,
 } = usePluginDetailsView({
   row: toRef(props, 'row'),
   sourceView: toRef(props, 'sourceView'),
@@ -74,7 +67,17 @@ const {
   onOpenWebbridgeGuide: () => emit('openWebbridgeGuide'),
   onRequestCuPermissions: () => emit('requestCuPermissions'),
 });
+
+const metaSegments = computed(() => {
+  const parts: string[] = [];
+  if (currentVersionLabel.value) parts.push(currentVersionLabel.value);
+  if (authorLabel.value) parts.push(authorLabel.value);
+  if (localPath.value) parts.push(localPath.value);
+  else if (originLabel.value) parts.push(originLabel.value);
+  return parts;
+});
 </script>
+
 <template>
   <section class="plugin-details">
     <div class="plugin-details__hero">
@@ -83,34 +86,32 @@ const {
         <div class="plugin-details__name-line">
           <h4 class="plugin-details__name">{{ row.displayName }}</h4>
           <PluginBrokenBadge v-if="row.installedPlugin?.state === 'error'" />
-          <Badge
-            v-if="!row.installedPlugin?.managed"
-            size="sm"
-            class="plugin-details__origin-badge"
-            :class="{ 'plugin-details__badge--official': officialBadge }"
-          >
-            {{ originLabel }}
-          </Badge>
-          <PluginMembershipBadge v-if="membershipPlugin" />
-          <Badge
-            v-if="updateVersionLabel"
-            size="sm"
-            class="plugin-details__origin-badge plugin-details__version"
-          >
-            {{ updateVersionLabel }}
-          </Badge>
-          <Badge
-            v-if="row.installedPlugin?.managed"
-            size="sm"
-            class="plugin-details__origin-badge"
-            :title="t('settings.plugins.managedReadonly')"
-          >
-            {{ t('settings.plugins.managed') }}
-          </Badge>
+          <PluginMembershipBadge v-if="!row.installedPlugin && membershipPlugin" />
           <StatusBadge v-if="showPendingConfig" tone="warning" :text="t('plugins.pendingConfig')" />
         </div>
         <p v-if="hasTagline" class="plugin-details__tagline">{{ row.shortDescription }}</p>
-        <p v-else-if="localPath" class="plugin-details__tagline plugin-details__path">{{ localPath }}</p>
+        <div
+          v-if="metaSegments.length > 0 || homepageUrl"
+          class="plugin-details__meta"
+          data-testid="plugin-details-meta"
+        >
+          <template v-for="(segment, index) in metaSegments" :key="`${index}:${segment}`">
+            <span v-if="index > 0" class="plugin-details__meta-sep" aria-hidden="true">·</span>
+            <span class="plugin-details__meta-item">{{ segment }}</span>
+          </template>
+          <template v-if="homepageUrl">
+            <span v-if="metaSegments.length > 0" class="plugin-details__meta-sep" aria-hidden="true">·</span>
+            <Link
+              :href="homepageUrl"
+              external
+              variant="muted"
+              class="plugin-details__homepage"
+            >
+              {{ t('settings.plugins.homepage') }}
+              <Icon name="external-link" size="sm" />
+            </Link>
+          </template>
+        </div>
       </div>
       <PluginActions
         :row="row"
@@ -134,25 +135,11 @@ const {
     <PluginStatus :row="row" />
 
     <div class="plugin-details__content">
-      <section v-if="row.longDescription || row.catalogEntry?.homepage" class="plugin-details__section">
+      <section v-if="row.longDescription" class="plugin-details__section">
         <h4 class="plugin-details__section-title">{{ t('settings.plugins.introduction') }}</h4>
-        <p v-if="row.longDescription" class="plugin-details__description">{{ row.longDescription }}</p>
-        <Link
-          v-if="row.catalogEntry?.homepage"
-          :href="row.catalogEntry.homepage"
-          external
-          variant="muted"
-          class="plugin-details__homepage"
-        >
-          {{ t('settings.plugins.homepage') }}
-          <Icon name="external-link" size="sm" />
-        </Link>
+        <p class="plugin-details__description">{{ row.longDescription }}</p>
       </section>
-      <section v-if="currentVersionLabel" class="plugin-details__section">
-        <h4 class="plugin-details__section-title">{{ t('settings.plugins.version') }}</h4>
-        <p class="plugin-details__description plugin-details__current-version">{{ currentVersionLabel }}</p>
-      </section>
-      <PluginUiGovernanceSection v-if="row.installedPlugin && !row.installedPlugin.managed" :row="row" />
+      <PluginUiGovernanceSection v-if="row.installedPlugin" :row="row" />
       <PluginCapabilities
         :capabilities="capabilities"
         :loading="capabilitiesLoading"
@@ -160,28 +147,13 @@ const {
         :plugin-id="pluginId"
         :authorization="authorizationStates"
         :authorization-error="authorizationError"
-        :hooks-status="hooksStatus"
-        :hooks-hint="hooksHint"
         @authorize="onAuthorize"
         @cancel="onCancelAuthorization"
         @reset="onResetAuthorization"
         @retry="refreshAuthorizationStatuses"
         @retry-capabilities="loadCapabilities"
-        @authorize-local-process="onHooksAuthorizeLocalProcess"
       />
     </div>
-
-    <PluginPermissionDialog
-      :open="hooksApproveOpen"
-      :plugin-name="row.displayName"
-      :icon-url="row.iconUrl"
-      :ui="row.installedPlugin?.ui"
-      trust-level="local-process"
-      :confirm-label="t('settings.plugins.permissionApproveAction')"
-      :loading="hooksGovernanceBusy"
-      @confirm="onConfirmHooksLocalProcess"
-      @cancel="hooksApproveOpen = false"
-    />
   </section>
 </template>
 
@@ -201,10 +173,10 @@ const {
 
 .plugin-details__hero {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   flex-wrap: wrap;
   gap: var(--space-4);
-  margin-bottom: 40px;
+  margin-bottom: 32px;
 }
 
 .plugin-details__hero > :deep(.plugin-actions) {
@@ -234,20 +206,6 @@ const {
   line-height: 24px;
 }
 
-.plugin-details__origin-badge {
-  flex: none;
-  height: auto;
-  padding: 1px 4px;
-  border: none;
-  border-radius: var(--radius-xs);
-  background: var(--color-fill-1);
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-regular);
-  line-height: 18px;
-  white-space: nowrap;
-}
-
 .plugin-details__tagline {
   margin: 0;
   color: var(--color-text-muted);
@@ -256,8 +214,26 @@ const {
   overflow-wrap: anywhere;
 }
 
-.plugin-details__path {
+.plugin-details__meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
   color: var(--color-text-faint);
+  font-size: var(--text-xs);
+  line-height: 18px;
+}
+
+.plugin-details__meta-sep {
+  color: var(--color-text-quaternary);
+}
+
+.plugin-details__homepage {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: var(--text-xs);
+  line-height: 18px;
 }
 
 .plugin-details__content,
@@ -267,11 +243,11 @@ const {
 }
 
 .plugin-details__content {
-  gap: 32px;
+  gap: 28px;
 }
 
 .plugin-details__section {
-  gap: 12px;
+  gap: 10px;
 }
 
 .plugin-details__section-title {
@@ -284,15 +260,8 @@ const {
 .plugin-details__description {
   color: var(--color-text-muted);
   font-size: var(--text-base);
-  line-height: 20px;
+  line-height: 22px;
   white-space: pre-wrap;
-}
-
-.plugin-details__homepage {
-  display: inline-flex;
-  align-items: center;
-  align-self: flex-start;
-  gap: var(--space-1);
 }
 
 .plugin-details > :deep(.plugin-status) {
