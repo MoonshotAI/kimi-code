@@ -1783,9 +1783,19 @@ class ScenarioSession {
       ...replies,
     ]);
     const main = requests.filter((request) => request.lane === 'main');
+    // Only a send followed by a confirmed stop without a model request can
+    // leave a prompt on the terminal that was never committed to the session.
+    const stoppedBeforeRequest = this.surface !== 'tui' ? [] : this.calls.flatMap((call, index) => {
+      if (call.action !== 'stop' || call.observed !== 'stopped' || call.outcome !== 'returned') return [];
+      const send = this.calls[index - 1];
+      if (send?.action !== 'send' || send.outcome !== 'returned') return [false];
+      const start = this.stepRequests.find((step) => step.step === send.step)?.before;
+      const end = this.stepRequests.find((step) => step.step === call.step)?.after;
+      return [start !== undefined && start === end];
+    });
     const shown = (driver: RunningProduct['driver']): Promise<ShownConversation> => {
       if (!driver.shownConversation) throw new Error(`${verb}() cannot read the conversation on ${this.surface}`);
-      return driver.shownConversation(said, main);
+      return driver.shownConversation(said, main, driver === running.driver ? stoppedBeforeRequest : undefined);
     };
     const before = options === undefined ? await shown(running.driver) : { whole: true, entries: options.resumes };
     await this.reopen(verb, running, () => running.driver.close(), verb === 'reopenOnAnotherPort' ? { anotherPort: true } : {});

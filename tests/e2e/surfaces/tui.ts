@@ -1899,7 +1899,9 @@ export function withForegrounds(page: Screen, getCell: (x: number, y: number) =>
 const REPLY_BOUNDARIES = [...TRANSCRIPT_NOTES, ...PLAN_NOTICES, SESSION_RESUMED, TURN_COMPLETED, '◦ '];
 
 /** Leaves out the notices and the cards that the terminal UI words differently after a restart. */
-export function shownEntries(screen: Screen, said: Said, requests: readonly Pick<ModelRequest, 'step' | 'userTextsSinceReply'>[] = [], prompted = false): ShownEntry[] {
+export function shownEntries(screen: Screen, said: Said, requests: readonly Pick<ModelRequest, 'step' | 'userTextsSinceReply'>[] = [], stoppedBeforeRequest: readonly boolean[] = []): ShownEntry[] {
+  const markers = screen.transcript.filter((row) => row.trim() === TURN_STOPPED).length;
+  let stop = 0;
   const thought = saidIn(requests.flatMap(({ step }) => step?.kind === 'reply' ? step.parts.flatMap((part) => part.type === 'think' ? [part.text] : []) : []));
   const entries: { readonly from: ShownEntry['from']; text: string }[] = [];
   let open: (typeof entries)[number] | undefined;
@@ -1910,8 +1912,11 @@ export function shownEntries(screen: Screen, said: Said, requests: readonly Pick
     // In scrollback the preview stays above the interruption even when the call was never submitted.
     const last = entries.at(-1);
     if (mark === undefined && line === TURN_STOPPED && last?.from === 'tools' && last.text.startsWith('Using ') && TOOL_CARD.test(last.text)) entries.pop();
-    // Stopping inside the submit hook leaves a prompt on screen that never reached the model.
-    if (prompted && mark === undefined && line === TURN_STOPPED && last?.from === 'user' && !said(last.text)) entries.pop();
+    // A partial history may not contain every interruption. Keep the prompts if the counts differ.
+    if (mark === undefined && line === TURN_STOPPED && markers === stoppedBeforeRequest.length) {
+      if (stoppedBeforeRequest[stop] && last?.from === 'user') entries.pop();
+      stop += 1;
+    }
     if (mark === undefined && line === '… 1 messages' && last?.from === 'user') {
       const matching = requests.filter((request) => request.userTextsSinceReply.at(-1) === last.text);
       const step = matching.length === 1 ? matching[0]?.step : undefined;
@@ -5068,7 +5073,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     return this.wait(`${label}: the dialog that opened meanwhile to point at ${JSON.stringify(first)} again`, (screen) => (dialogChoice(screen) === first ? screen : undefined));
   }
 
-  async shownConversation(said: Said, main: readonly ModelRequest[]): Promise<ShownConversation> {
+  async shownConversation(said: Said, main: readonly ModelRequest[], stoppedBeforeRequest?: readonly boolean[]): Promise<ShownConversation> {
     let pages = 0;
     let sawPrompt = false;
     const capture = (page: Screen) => withForegrounds(page, (x, y) => this.terminal.getBufferCell(x, y));
@@ -5080,7 +5085,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
       return (pages += 1) > PAGES_COMPARED && sawPrompt;
     };
     const read = this.fullscreen ? await this.readAcrossPages(screen, enough, capture) : screen;
-    const entries = shownEntries(read, said, main, this.prompted);
+    const entries = shownEntries(read, said, main, this.prompted ? stoppedBeforeRequest : undefined);
     if (!showsConversationStart(read)) return { entries: entries.slice(1), whole: false };
     return { entries, whole: entries.filter(({ from }) => from === 'user').length < TURNS_SHOWN_AFTER_RESUME };
   }

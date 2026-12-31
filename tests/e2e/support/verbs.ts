@@ -1225,7 +1225,7 @@ export interface SurfaceControls {
   readonly processExit?: Promise<number>;
   idle(): Promise<boolean>;
   reopenState(): ReopenState;
-  shownConversation?(said: Said, main: readonly ModelRequest[]): Promise<ShownConversation>;
+  shownConversation?(said: Said, main: readonly ModelRequest[], stoppedBeforeRequest?: readonly boolean[]): Promise<ShownConversation>;
   frame(): Promise<Frame>;
   close(): Promise<void>;
   quitDuringTurn(): Promise<void>;

@@ -80,10 +80,21 @@ test('the terminal’s goal detail marker and elapsed time do not extend a reply
 
 test('a stopped prompt can disappear only before it reached the model, and cannot be added on replay', () => {
   const rows = [' ❯ Cancel this.', '   Interrupted by user', ' ❯ Instead.', ' ● Okay.'];
-  const before = shownEntries(screenOf(rows, rows), saidIn(['Instead.', 'Okay.']), [], true);
+  const before = shownEntries(screenOf(rows, rows), saidIn(['Instead.', 'Okay.']), [], [true]);
   expect(before).toEqual([{ from: 'user', text: 'Instead.' }, { from: 'model', text: 'Okay.' }]);
-  expect(shownEntries(screenOf(rows, rows), saidIn(['Cancel this.', 'Instead.', 'Okay.']), [], true)[0]?.text).toBe('Cancel this.');
+  expect(shownEntries(screenOf(rows, rows), saidIn(['Cancel this.', 'Instead.', 'Okay.']), [], [false])[0]?.text).toBe('Cancel this.');
   expect(shownEntries(screenOf(rows, rows), () => false)[0]?.text).toBe('Cancel this.');
+});
+
+test('a repeated prompt belongs to its own attempt when the user stops it', () => {
+  const rows = [' ❯ Again?', ' ● First answer.', ' ❯ Again?', '   Interrupted by user'];
+  const said = saidIn(['Again?', 'First answer.']);
+  const captured = (stops: boolean[]) => shownEntries(screenOf(rows, rows), said, [], stops);
+  const first = [{ from: 'user', text: 'Again?' }, { from: 'model', text: 'First answer.' }];
+  expect(captured([true])).toEqual(first);
+  expect(captured([false])).toEqual([...first, first[0]]);
+  expect(captured([true, false])).toEqual(captured([false]));
+  expect(captured([])).toEqual(captured([false]));
 });
 
 test('an answer folded into a one-message step must return with its own text', () => {
