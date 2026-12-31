@@ -54,9 +54,9 @@ const emit = defineEmits<TaskListEmits>();
             />
             <span class="tp-glyph" role="img" :aria-label="stateLabel(task.state)">
               <StatusDot v-if="task.state === 'run'" status="running" />
-              <Icon v-else-if="task.state === 'done'" class="tp-done" name="circle-check" size="sm" />
-              <Icon v-else-if="task.state === 'cancelled'" class="tp-cancelled" name="stop" size="sm" />
-              <Icon v-else class="tp-fail" name="close" size="sm" />
+              <Icon v-else-if="task.state === 'done'" class="tp-done" name="circle-check" size="md" />
+              <Icon v-else-if="task.state === 'cancelled'" class="tp-cancelled" name="stop" size="md" />
+              <Icon v-else class="tp-fail" name="close" size="md" />
             </span>
             <span class="tp-name">{{ task.name }}</span>
             <span v-if="task.meta" class="tp-meta">{{ task.meta }}</span>
@@ -66,7 +66,7 @@ const emit = defineEmits<TaskListEmits>();
             <Tooltip v-if="task.state === 'run'" :text="t('tasks.stop')">
               <IconButton
                 class="tp-stop"
-                size="sm"
+                size="xs"
                 :label="t('tasks.stop')"
                 :disabled="isCancelling(task)"
                 @click.stop="emit('cancel', task.id)"
@@ -98,12 +98,9 @@ const emit = defineEmits<TaskListEmits>();
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: var(--space-05);
+  gap: var(--space-3);
 }
 
-.tp-row {
-  padding: var(--space-1) 0;
-}
 .tp-row.fail .tp-name {
   color: var(--color-danger);
 }
@@ -112,13 +109,14 @@ const emit = defineEmits<TaskListEmits>();
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  min-height: var(--icon-button-xs);
+  padding: 0 var(--space-2);
   font-size: var(--text-base);
+  line-height: var(--leading-caption);
 }
 .tp-row.expandable > .tp-main {
   position: relative;
   border-radius: var(--radius-lg);
-  padding: var(--space-1) var(--space-2);
-  margin: calc(-1 * var(--space-1)) 0;
 }
 .tp-row.expandable > .tp-main:hover {
   background: var(--color-hover);
@@ -171,7 +169,6 @@ const emit = defineEmits<TaskListEmits>();
 }
 .tp-done {
   color: var(--color-success);
-  transform: scale(0.91);
 }
 .tp-cancelled { color: var(--color-text-muted); }
 .tp-fail { color: var(--color-danger); }
@@ -179,7 +176,7 @@ const emit = defineEmits<TaskListEmits>();
 .tp-time {
   flex: none;
   font-size: var(--text-base);
-  color: var(--color-text-faint);
+  color: var(--color-text-muted);
   font-variant-numeric: tabular-nums;
   text-autospace: normal;
 }

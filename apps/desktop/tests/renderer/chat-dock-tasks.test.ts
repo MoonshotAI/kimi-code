@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { computed, h, ref } from 'vue';
 import { expect, it } from 'vitest';
 
@@ -59,4 +61,47 @@ it('keeps the stopped task in the list while the other task and running count st
   expect(row('Release build').queryByRole('button', { name: 'stop' })).toBeNull();
   expect(screen.getByRole('button', { name: 'Bash' }).textContent?.trim()).toBe('Bash');
   expect(screen.queryByRole('button', { name: /^Bash / })).toBeNull();
+});
+
+it('gives the Bash and todo panels the same gap below the header as between list rows', async () => {
+  const readCss = (file: string) => readFileSync(resolve(__dirname, file), 'utf8').match(/<style[^>]*>([\s\S]*?)<\/style>/)?.[1] ?? '';
+  const style = document.createElement('style');
+  style.textContent = [
+    readCss('../../src/renderer/components/chat/ChatDock.vue'),
+    readCss('../../src/renderer/features/chat/dock/TasksPane.vue'),
+    readCss('../../src/renderer/features/chat/dock/TodoCard.vue'),
+  ].join('\n');
+  document.head.append(style);
+  try {
+    const panel = ref<'bash' | 'todos'>('bash');
+    const { host } = await ui.mount(() => h(ChatDock, {
+      dockPanel: panel.value,
+      bashTasks: [
+        { id: 'build', name: 'Release build', kind: 'bash', state: 'run', timing: '' },
+        { id: 'watch', name: 'Watch logs', kind: 'bash', state: 'done', timing: '' },
+      ],
+      subagentTasks: [],
+      bashRunning: 1,
+      subagentRunning: 0,
+      todoDoneCount: 1,
+      hasDockWork: true,
+      todos: [{ title: 'Build', status: 'done' }, { title: 'Ship', status: 'pending' }],
+    }));
+
+    const gapBelowHeader = (name: 'bash' | 'todos', listSelector: string) => {
+      const body = host.querySelector(`.panel-${name} .dock-work-body`)!;
+      const list = host.querySelector(`.panel-${name} ${listSelector}`)!;
+      return { headerGap: getComputedStyle(body).marginTop, rowGap: getComputedStyle(list).gap };
+    };
+    const bashGaps = gapBelowHeader('bash', '.tp-list');
+    panel.value = 'todos';
+    await settle();
+    const todoGaps = gapBelowHeader('todos', '.todo-card');
+
+    expect(bashGaps.headerGap).toBe('var(--space-3)');
+    expect(bashGaps.headerGap).toBe(bashGaps.rowGap);
+    expect(todoGaps).toEqual(bashGaps);
+  } finally {
+    style.remove();
+  }
 });
