@@ -97,6 +97,7 @@ import {
   type SessionAction,
 } from '../protocol/rest-session';
 import { toWireLockHolder, toWireTakeoverResponse } from '../transport/sessionLockWire';
+import { visibilityClientKindSchema } from '../protocol/workspace';
 import {
   sessionSchema,
   type Session,
@@ -166,6 +167,7 @@ const sessionActionRequestSchema = z.preprocess(
     title: z.string().min(1).optional(),
     metadata: z.record(z.string(), z.unknown()).optional(),
     turn_index: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
+    visibility: z.array(visibilityClientKindSchema).optional(),
     instruction: z.string().optional(),
     prompt_id: z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/).optional(),
     turn_id: z.string().min(1).optional(),
@@ -290,12 +292,12 @@ export function registerSessionsRoutes(
       try {
         const touched = workspaceId === undefined ? undefined : await registry.touch(workspaceId);
         const callerKind = requestClientKind(core, req);
-        const clientKind = body.hidden === true ? 'acp' : callerKind;
+        const visibility = body.visibility ?? (body.hidden === true ? [] : undefined);
         const planned =
           body.worktree === undefined
             ? undefined
             : await worktrees.planCreate(
-                touched ?? (await registry.resolveImplicit(workDir, callerKind)),
+                touched ?? (await registry.resolveImplicit(workDir, callerKind, visibility)),
                 body.worktree,
               );
         const clientCustom = customSessionMetadata(body.metadata);
@@ -318,7 +320,8 @@ export function registerSessionsRoutes(
           workDir,
           environmentId: LOCAL_ENVIRONMENT_ID,
           mainAgentBinding,
-          clientKind,
+          clientKind: callerKind,
+          ...(visibility !== undefined ? { visibility } : {}),
           prepare: async (session) => {
             if (Object.keys(custom).length > 0) {
               await session.accessor.get(ISessionMetadata).update({ custom });
@@ -863,6 +866,7 @@ async function forkSessionAction(
       metadata: body.metadata,
       turnIndex: body.turn_index,
       clientKind: requestClientKind(core, req),
+      ...(body.visibility !== undefined ? { visibility: body.visibility } : {}),
     });
     const inherited = storedSessionWorktree(forked.custom);
     const meta =

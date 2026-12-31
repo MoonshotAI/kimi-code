@@ -93,7 +93,7 @@ const LEGACY_GROUP_CHUNK_SIZE = 500;
 
 type SharedSessionQuery = Pick<
   SessionListQuery,
-  'projectIds' | 'includeArchived' | 'visibility'
+  'projectIds' | 'includeArchived' | 'visibility' | 'visibilityMode'
 >;
 
 function applySharedQueryFilters(
@@ -107,7 +107,18 @@ function applySharedQueryFilters(
         : { $in: [...query.projectIds] };
   }
   if (query.includeArchived !== true) filter['archived'] = false;
-  if (query.visibility !== undefined) filter['visibility'] = { $visibleTo: query.visibility };
+  const mode = query.visibilityMode ?? 'visible';
+  if (mode === 'hidden') {
+    filter['visibility'] = { $hiddenOnly: true };
+  } else if (mode === 'all') {
+    if (query.visibility !== undefined) {
+      filter['visibility'] = { $includeHidden: query.visibility };
+    }
+  } else if (query.visibility !== undefined) {
+    filter['visibility'] = { $visibleTo: query.visibility };
+  } else {
+    filter['visibility'] = { $notHidden: true };
+  }
 }
 
 function matchesSharedQuery(
@@ -121,6 +132,10 @@ function matchesSharedQuery(
     return false;
   }
   if (query.includeArchived !== true && summary.archived) return false;
+  const mode = query.visibilityMode ?? 'visible';
+  const isHidden = summary.visibility !== undefined && summary.visibility.length === 0;
+  if (mode === 'hidden') return isHidden;
+  if (mode === 'all') return isHidden || isVisibleToClient(summary.visibility, query.visibility);
   return isVisibleToClient(summary.visibility, query.visibility);
 }
 

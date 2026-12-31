@@ -36,7 +36,11 @@ export interface IProjectService {
   list(): Promise<readonly Project[]>;
   get(id: string): Promise<Project | undefined>;
   create(input: ProjectCreate): Promise<Project>;
-  resolveImplicit(dir: string, clientKind?: ClientKind): Promise<Project>;
+  resolveImplicit(
+    dir: string,
+    clientKind?: ClientKind,
+    visibility?: readonly VisibilityClientKind[],
+  ): Promise<Project>;
   peekImplicit(dir: string): Promise<ImplicitDecision>;
   reviveImplicit(id: string, workDir: string): Promise<Project>;
   projectDirAt(project: Pick<Project, 'root'>, dir: string): Promise<string | undefined>;

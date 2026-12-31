@@ -15,6 +15,7 @@ import {
   setSessionArchivedBatch,
   type Scope,
   type SessionSummary,
+  type SessionVisibilityMode,
   type VisibilityClientKind,
 } from '@moonshot-ai/agent-core-v2';
 import { IGitService, type FsPullRequest } from '@moonshot-ai/agent-core-v2/app/git/git';
@@ -77,6 +78,7 @@ interface NormalizedQuery {
   readonly updatedAfter?: number;
   readonly updatedBefore?: number;
   readonly archived: SessionsArchivedFilter;
+  readonly visibilityMode: SessionVisibilityMode;
   readonly hasPrompt?: boolean;
   readonly text?: string;
   readonly view: SessionsView;
@@ -128,6 +130,7 @@ function queryFingerprint(query: NormalizedQuery): string {
     query.updatedAfter ?? null,
     query.updatedBefore ?? null,
     query.archived,
+    query.visibilityMode,
     query.hasPrompt ?? null,
     query.view,
     query.groupPageSize,
@@ -318,6 +321,8 @@ async function listSessionsHere(
   clientKind: VisibilityClientKind | undefined,
 ): Promise<SessionsListOutcome> {
       const text = raw.query?.trim().toLowerCase();
+      const visibilityMode: SessionVisibilityMode =
+        raw.visibility ?? (raw.include_hidden === true ? 'all' : 'visible');
       const query: NormalizedQuery = {
         workspaceFilter: asArray(raw.workspace_id),
         busy: raw.busy,
@@ -325,6 +330,7 @@ async function listSessionsHere(
         updatedAfter: raw.updated_after === undefined ? undefined : Date.parse(raw.updated_after),
         updatedBefore: raw.updated_before === undefined ? undefined : Date.parse(raw.updated_before),
         archived: raw.archived ?? (raw.archived_only === true ? 'true' : raw.include_archive === true ? 'all' : 'false'),
+        visibilityMode,
         hasPrompt: raw.exclude_empty === true ? true : raw.has_prompt,
         text: text === '' ? undefined : text,
         view: raw.view ?? 'flat',
@@ -360,13 +366,19 @@ async function listSessionsHere(
       const { roots, registeredWorkspaceIds, visibleWorkspaceIds } =
         await loadWorkspaceVisibility(core, clientKind);
       const index = core.accessor.get(ISessionIndex);
-      const page = await index.listRecent({
-        projectIds:
-          workspaceIds === undefined
+      const effectiveProjectIds =
+        visibilityMode === 'visible'
+          ? workspaceIds === undefined
             ? [...visibleWorkspaceIds]
-            : workspaceIds.filter((id) => visibleWorkspaceIds.has(id)),
+            : workspaceIds.filter((id) => visibleWorkspaceIds.has(id))
+          : workspaceIds === undefined
+            ? [...roots.keys()]
+            : workspaceIds.filter((id) => roots.has(id));
+      const page = await index.listRecent({
+        projectIds: effectiveProjectIds,
         includeArchived: query.archived !== 'false',
         visibility: clientKind,
+        visibilityMode,
       });
 
       const factsById = new Map<string, SessionFacts>();
@@ -386,6 +398,13 @@ async function listSessionsHere(
 
       const filtered = page.items.filter((summary) => {
         if (cwdOf(summary) === undefined) return false;
+        if (
+          visibilityMode === 'all' &&
+          !(summary.visibility !== undefined && summary.visibility.length === 0) &&
+          !visibleWorkspaceIds.has(summary.projectId)
+        ) {
+          return false;
+        }
         if (query.archived === 'true' && !summary.archived) return false;
         if (
           query.hasPrompt !== undefined &&

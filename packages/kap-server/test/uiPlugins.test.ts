@@ -878,9 +878,14 @@ describe('KAP Extension v1 (per-plugin HMAC asset tokens, kimi-ui.css, baked hos
     });
     expect(createHiddenRes.status).toBe(200);
     const hiddenSession = (
-      (await createHiddenRes.json()) as Envelope<{ id: string; visibility?: string[] }>
+      (await createHiddenRes.json()) as Envelope<{
+        id: string;
+        client_kind?: string;
+        visibility?: string[];
+      }>
     ).data;
-    expect(hiddenSession.visibility).toEqual(['acp']);
+    expect(hiddenSession.visibility).toEqual([]);
+    expect(hiddenSession.client_kind).toBe('desktop');
 
     const listDesktopSessions = await fetch(
       `${baseUrl}/api/v1/sessions?workspace_id=${encodeURIComponent(createdWs.id)}`,

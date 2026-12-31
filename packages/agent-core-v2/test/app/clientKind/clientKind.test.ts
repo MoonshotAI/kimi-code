@@ -10,6 +10,7 @@ import {
     parseClientKind,
     parseVisibility,
     resolveKapClientKind,
+    VISIBILITY_NONE_SENTINEL,
     visibilityClientKind,
     visibilityFromMask,
     visibilityMask,
@@ -50,8 +51,11 @@ describe('isVisibleToClient', () => {
     expect(isVisibleToClient([...visibility, 'desktop'], 'desktop')).toBe(true);
   });
 
-  it('does not filter when the host declares no client kind', () => {
+  it('does not filter non-empty visibility when the host declares no client kind, while keeping empty-set hidden', () => {
     expect(isVisibleToClient(['cli'], undefined)).toBe(true);
+    for (const clientKind of ['cli', 'vscode', 'acp', 'desktop', undefined] as const) {
+      expect(isVisibleToClient([], clientKind)).toBe(false);
+    }
   });
 });
 
@@ -98,20 +102,22 @@ describe('parseClientKind / parseVisibility', () => {
     expect(parseClientKind(undefined)).toBeUndefined();
   });
 
-  it('filters and dedupes visibility entries to view kinds only', () => {
+  it('filters and dedupes visibility entries to view kinds and encodes empty-set sentinel', () => {
     expect(parseVisibility(['cli', 'desktop', 'cli/web', 'cli/rc', 'cli', 'unknown'])).toEqual(['cli', 'desktop']);
     expect(visibilityFromMask(visibilityMask(undefined))).toBeUndefined();
-    expect(visibilityFromMask(visibilityMask([]))).toBeUndefined();
+    expect(visibilityMask([])).toBe(VISIBILITY_NONE_SENTINEL);
+    expect(visibilityFromMask(VISIBILITY_NONE_SENTINEL)).toEqual([]);
+    expect(visibilityFromMask(visibilityMask([]))).toEqual([]);
     expect(visibilityMask(['cli', 'desktop'])).toBe(3);
     expect(visibilityFromMask(3)).toEqual(['desktop', 'cli']);
     expect(visibilityFromMask(visibilityMask(['acp']))).toEqual(['acp']);
   });
 
-  it('falls back to unrestricted visibility for non-arrays and empty results', () => {
+  it('falls back to unrestricted visibility for non-arrays while preserving empty arrays', () => {
     expect(parseVisibility(undefined)).toBeUndefined();
     expect(parseVisibility('cli')).toBeUndefined();
-    expect(parseVisibility([])).toBeUndefined();
-    expect(parseVisibility(['unknown'])).toBeUndefined();
+    expect(parseVisibility([])).toEqual([]);
+    expect(parseVisibility(['unknown'])).toEqual([]);
   });
 });
 

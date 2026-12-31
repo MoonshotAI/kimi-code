@@ -156,4 +156,38 @@ describe('useInteractionNotifications', () => {
     expect(sessionViewsStore().unreadBySession[SID]).toBeUndefined();
     expect(notify).not.toHaveBeenCalled();
   });
+
+  it('isolates visibility: [] hidden sessions from unread state, title generation, and system notifications', () => {
+    setWatching(false, false);
+    const hiddenId = 's-hidden-empty';
+    sessionsStore().setSessions([
+      appSession({ id: SID, title: 'Visible session', visibility: ['desktop'] }),
+      appSession({ id: hiddenId, title: 'Hidden background session', visibility: [] }),
+    ]);
+    const notifyCompletion = vi.spyOn(notificationsStore(), 'maybeNotifyCompletion').mockImplementation(() => undefined);
+    const notifyQuestion = vi.spyOn(notificationsStore(), 'maybeNotifyQuestion').mockImplementation(() => undefined);
+    const notifyApproval = vi.spyOn(notificationsStore(), 'maybeNotifyApproval').mockImplementation(() => undefined);
+    const { onMainTurnEnd, onQuestionRequested, onApprovalRequested } = useInteractionNotifications();
+
+    const question = {
+      questionId: 'q-hidden',
+      sessionId: hiddenId,
+      questions: [{ id: 'a', header: 'Confirm', question: 'Proceed?', options: [] }],
+    } as unknown as AppQuestionRequest;
+    approvalsStore().questionsBySession = { [hiddenId]: [question] };
+    onQuestionRequested(hiddenId, question);
+
+    approvalsStore().questionsBySession = {};
+    const approval = { approvalId: 'a-hidden', sessionId: hiddenId, toolName: 'Bash' };
+    approvalsStore().approvalsBySession = { [hiddenId]: [approval as never] };
+    onApprovalRequested(hiddenId, approval as never);
+
+    approvalsStore().approvalsBySession = {};
+    onMainTurnEnd(hiddenId, 'idle', { firstTurn: true, promptId: 'p-hidden' });
+
+    expect(sessionViewsStore().unreadBySession[hiddenId]).toBeUndefined();
+    expect(notifyCompletion).not.toHaveBeenCalled();
+    expect(notifyQuestion).not.toHaveBeenCalled();
+    expect(notifyApproval).not.toHaveBeenCalled();
+  });
 });

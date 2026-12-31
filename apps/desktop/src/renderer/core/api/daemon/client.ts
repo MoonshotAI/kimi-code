@@ -620,6 +620,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
       activity: input?.activities,
       workspace_id: input?.workspaceIds ?? input?.workspaceId,
       archived: input?.archived === undefined ? undefined : String(input.archived),
+      visibility: input?.visibility,
       has_prompt: input?.hasPrompt,
       updated_after: input?.updatedAfter,
       updated_before: input?.updatedBefore,
@@ -706,6 +707,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
     workspaceId?: string;
     planMode?: boolean;
     hidden?: boolean;
+    visibility?: AppVisibilityClientKind[];
     tools?: 'none' | 'default';
     worktree?: AppWorktreeSetupRequest;
     agentProfileId?: string;
@@ -719,6 +721,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
     if (input.workspaceId !== undefined) body['workspace_id'] = input.workspaceId;
     if (input.title !== undefined) body['title'] = input.title;
     if (input.hidden !== undefined) body['hidden'] = input.hidden;
+    if (input.visibility !== undefined) body['visibility'] = input.visibility;
     if (input.worktree !== undefined) body['worktree'] = toWireWorktreeSetupRequest(input.worktree);
     const agentConfig: Record<string, unknown> = {};
     if (input.model !== undefined) agentConfig['model'] = input.model;

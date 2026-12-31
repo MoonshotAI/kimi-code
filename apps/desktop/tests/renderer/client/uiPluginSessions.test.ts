@@ -845,4 +845,62 @@ describe('a plugin cleans up a merged worktree', () => {
     });
     expect(diagnosticsOf('board')).toEqual([]);
   });
+
+  it('creates visibility: [] hidden sessions, lists hidden sessions, and opens them without sidebar leakage', async () => {
+    const hiddenSession = sessionRow('sess-bg-1', {
+      title: 'Background child task',
+      visibility: [],
+    });
+    const visibleSession = sessionRow('sess-main', {
+      title: 'Main session',
+      visibility: ['desktop', 'cli'],
+    });
+    const listSessions = vi.fn<KimiWebApi['listSessions']>(async (input) => ({
+      items:
+        input?.visibility === 'hidden'
+          ? [hiddenSession]
+          : input?.visibility === 'all'
+            ? [visibleSession, hiddenSession]
+            : [visibleSession],
+      hasMore: false,
+      nextPageToken: null,
+      total: input?.visibility === 'all' ? 2 : 1,
+    }));
+    const createSession = vi.fn<KimiWebApi['createSession']>(async () => hiddenSession);
+
+    bench({ listSessions, createSession });
+    sessionsStore().setSessions([visibleSession]);
+    sessionsStore().setActiveSessionId(visibleSession.id);
+    configureUiPluginHostDelegates({
+      selectSession: async (id) => {
+        if (!sessionsStore().sessions.some((s) => s.id === id)) {
+          sessionsStore().setSessions([...sessionsStore().sessions, hiddenSession]);
+        }
+        sessionsStore().setActiveSessionId(id);
+      },
+    });
+
+    const ctx = await plugin('workspace:read', 'workspace:sessions');
+    const created = await ctx.workspace.createSession({
+      title: 'Background child task',
+      visibility: [],
+    });
+    expect(createSession).toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'Background child task', visibility: [] }),
+    );
+    expect(created).toMatchObject({ id: 'sess-bg-1', visibility: [] });
+
+    const hiddenItems = await ctx.workspace.listSessions({ visibility: 'hidden' });
+    expect(listSessions).toHaveBeenCalledWith(
+      expect.objectContaining({ visibility: 'hidden' }),
+    );
+    expect(hiddenItems).toEqual([
+      expect.objectContaining({ id: 'sess-bg-1', visibility: [] }),
+    ]);
+
+    await ctx.workspace.openSession('sess-bg-1');
+    expect(sessionsStore().activeSessionId).toBe('sess-bg-1');
+    const { sessionsForView } = useSessionViews();
+    expect(sessionsForView.value.map((s) => s.id)).toEqual(['sess-main']);
+  });
 });

@@ -62,9 +62,13 @@ export function isVisibleToClient(
   visibility: readonly VisibilityClientKind[] | undefined,
   clientKind: VisibilityClientKind | undefined,
 ): boolean {
-  if (visibility === undefined || clientKind === undefined) return true;
+  if (visibility === undefined) return true;
+  if (visibility.length === 0) return false;
+  if (clientKind === undefined) return true;
   return visibility.includes(clientKind);
 }
+
+export const VISIBILITY_NONE_SENTINEL = 1 << 30;
 
 export function visibilityBit(clientKind: VisibilityClientKind): number {
   switch (clientKind) {
@@ -81,6 +85,7 @@ export function visibilityBit(clientKind: VisibilityClientKind): number {
 
 export function visibilityMask(visibility: readonly VisibilityClientKind[] | undefined): number {
   if (visibility === undefined) return 0;
+  if (visibility.length === 0) return VISIBILITY_NONE_SENTINEL;
   let mask = 0;
   for (const kind of visibility) mask |= visibilityBit(kind);
   return mask;
@@ -89,7 +94,9 @@ export function visibilityMask(visibility: readonly VisibilityClientKind[] | und
 export function visibilityFromMask(mask: number): readonly VisibilityClientKind[] | undefined {
   if (mask === 0) return undefined;
   const kinds = VISIBILITY_CLIENT_KINDS.filter((kind) => (mask & visibilityBit(kind)) !== 0);
-  return kinds.length === 0 ? undefined : kinds;
+  if (kinds.length > 0) return kinds;
+  if ((mask & VISIBILITY_NONE_SENTINEL) !== 0) return [];
+  return undefined;
 }
 
 export function isClientKind(value: unknown): value is ClientKind {
@@ -106,6 +113,5 @@ export function parseClientKind(value: unknown): ClientKind | undefined {
 
 export function parseVisibility(value: unknown): readonly VisibilityClientKind[] | undefined {
   if (!Array.isArray(value)) return undefined;
-  const kinds = [...new Set(value.filter(isVisibilityClientKind))];
-  return kinds.length === 0 ? undefined : kinds;
+  return [...new Set(value.filter(isVisibilityClientKind))];
 }

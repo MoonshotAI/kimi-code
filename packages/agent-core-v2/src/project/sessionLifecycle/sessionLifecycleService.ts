@@ -284,9 +284,12 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       .catch(() => undefined);
     const handle = await this.materializeSession({ ...effective, sessionId }, environment, workdir);
     const clientKind = opts.clientKind ?? this.bootstrap.clientKind;
-    const visibility = initialVisibility(clientKind);
+    const visibility =
+      opts.visibility !== undefined ? [...opts.visibility] : initialVisibility(clientKind);
     try {
-      await this.addProjectVisibleClient(clientKind);
+      if (visibility === undefined || visibility.length > 0) {
+        await this.projects.addVisibleClients(this.workspaceId, visibility);
+      }
       if (environment !== undefined) {
         await handle.accessor.get(ISessionMetadata).update(
           environment.environmentId === LOCAL_ENVIRONMENT_ID
@@ -842,6 +845,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       sessionScope,
       cwd: environment?.environmentId === LOCAL_ENVIRONMENT_ID ? environment.cwd : opts.workDir,
       clientKind: opts.clientKind,
+      visibility: opts.visibility,
     });
     const telemetryBinding = bindTelemetryScope(this.telemetry, {
       session_id: opts.sessionId,
@@ -1527,7 +1531,14 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       }
       const hostCwd = sourceHandle?.accessor.get(ISessionContext).cwd ?? sourceMeta?.cwd ?? this.projectContext.cwd;
       const clientKind = opts.clientKind ?? this.bootstrap.clientKind;
-      const visibility = initialVisibility(clientKind);
+      const inheritedHidden =
+        sourceMeta?.visibility !== undefined && sourceMeta.visibility.length === 0
+          ? ([] as const)
+          : undefined;
+      const visibility =
+        opts.visibility !== undefined
+          ? [...opts.visibility]
+          : (inheritedHidden ?? initialVisibility(clientKind));
       const meta: SessionMeta = {
         id: targetId,
         version: SESSION_META_VERSION,
@@ -1554,7 +1565,9 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         'state.json',
         encodeSessionMeta(meta),
       );
-      await this.addProjectVisibleClient(clientKind);
+      if (visibility === undefined || visibility.length > 0) {
+        await this.projects.addVisibleClients(this.workspaceId, visibility);
+      }
       this.indexMirror.record(
         buildSessionSummary({
           id: targetId,

@@ -495,3 +495,150 @@ test('only desktop-host prompts widen CLI sessions, and web/RC creates and forks
     await restartedDesktop.close();
   }
 }, 60_000);
+
+test('first-class visibility: [] sessions preserve creator client_kind, stay hidden across prompts, skills, and :fork, and support ?visibility=hidden|all across restarts', async ({ testHome, model }) => {
+  const homeDir = testHome.dataDir;
+  await model.listen();
+  await writeKimiConfig(homeDir, { ...fakeModelConfig(model), promptPrediction: { enabled: false } });
+  model.script(
+    say('hidden turn 1 reply'),
+    say('hidden skill reply'),
+    say('cli hidden reply'),
+  );
+
+  const workDir = join(testHome.root, 'ws-hidden-first-class');
+  const skillDir = join(workDir, '.agents', 'skills', 'bg-check');
+  await mkdir(skillDir, { recursive: true });
+  await writeFile(
+    join(skillDir, 'SKILL.md'),
+    '---\nname: bg-check\ndescription: Background check skill\n---\nRun background check.\n',
+    'utf8',
+  );
+
+  let explicitHiddenId = '';
+  let sugarHiddenId = '';
+  let forkedHiddenId = '';
+  let visibleSessionId = '';
+
+  const desktop = await startClientServer(homeDir, 'desktop');
+  try {
+    const socket = await desktop.client.connect();
+    desktop.sockets.push(socket);
+
+    const explicitHidden = await desktop.client.rest.post<{
+      id: string;
+      client_kind?: string;
+      visibility?: string[];
+    }>('/api/v1/sessions', {
+      workspace_root: workDir,
+      title: 'Explicit empty visibility',
+      visibility: [],
+    });
+    expect(explicitHidden.client_kind).toBe('desktop');
+    expect(explicitHidden.visibility).toEqual([]);
+    explicitHiddenId = explicitHidden.id;
+
+    const sugarHidden = await desktop.client.rest.post<{
+      id: string;
+      client_kind?: string;
+      visibility?: string[];
+    }>('/api/v1/sessions', {
+      workspace_root: workDir,
+      title: 'Sugar hidden true',
+      hidden: true,
+    });
+    expect(sugarHidden.client_kind).toBe('desktop');
+    expect(sugarHidden.visibility).toEqual([]);
+    sugarHiddenId = sugarHidden.id;
+
+    const initialWorkspaces = await desktop.client.rest.get<{ items: { root: string }[] }>('/api/v1/workspaces');
+    expect(initialWorkspaces.items.find((w) => w.root === slashPathOf(workDir))).toBeUndefined();
+    expect(await listSessionIds(desktop.client)).toEqual([]);
+
+    await desktop.client.prompt(explicitHiddenId, 'run background task');
+    await desktop.client.waitIdle(explicitHiddenId);
+    expect((await desktop.client.session(explicitHiddenId))['visibility']).toEqual([]);
+
+    await desktop.client.rest.post(`/api/v1/sessions/${encodeURIComponent(explicitHiddenId)}/skills/bg-check:activate`, {
+      args: 'check status',
+    });
+    await desktop.client.waitIdle(explicitHiddenId);
+    expect((await desktop.client.session(explicitHiddenId))['visibility']).toEqual([]);
+
+    const forkedHidden = await desktop.client.rest.post<{
+      id: string;
+      client_kind?: string;
+      visibility?: string[];
+    }>(`/api/v1/sessions/${encodeURIComponent(explicitHiddenId)}:fork`, {});
+    expect(forkedHidden.client_kind).toBe('desktop');
+    expect(forkedHidden.visibility).toEqual([]);
+    forkedHiddenId = forkedHidden.id;
+
+    const visibleSession = await desktop.client.createSession({ cwd: workDir, title: 'Normal visible' });
+    visibleSessionId = visibleSession.id;
+
+    expect(await listSessionIds(desktop.client)).toEqual([visibleSessionId]);
+    expect(await listSessionIds(desktop.client, { visibility: 'visible' })).toEqual([visibleSessionId]);
+    expect(await listSessionIds(desktop.client, { visibility: 'hidden' })).toEqual(
+      [explicitHiddenId, sugarHiddenId, forkedHiddenId].toSorted(),
+    );
+    expect(await listSessionIds(desktop.client, { visibility: 'all' })).toEqual(
+      [visibleSessionId, explicitHiddenId, sugarHiddenId, forkedHiddenId].toSorted(),
+    );
+    expect(await listSessionIds(desktop.client, { include_hidden: 'true' })).toEqual(
+      [visibleSessionId, explicitHiddenId, sugarHiddenId, forkedHiddenId].toSorted(),
+    );
+
+    await socket.waitFor(
+      (frame) =>
+        frame.type === 'session' &&
+        (frame['session'] as { id?: string } | undefined)?.id === visibleSessionId,
+    );
+    expect(
+      socket.frames.some(
+        (f) =>
+          f.type === 'session' &&
+          [explicitHiddenId, sugarHiddenId, forkedHiddenId].includes(
+            (f['session'] as { id?: string } | undefined)?.id ?? '',
+          ),
+      ),
+    ).toBe(false);
+  } finally {
+    await desktop.close();
+  }
+
+  const cli = await startClientServer(homeDir, 'cli');
+  let cliHiddenId = '';
+  try {
+    const cliHidden = await cli.client.rest.post<{ id: string; client_kind?: string; visibility?: string[] }>(
+      '/api/v1/sessions',
+      { workspace_root: workDir, title: 'CLI hidden background', visibility: [] },
+    );
+    expect(cliHidden.client_kind).toBe('cli/web');
+    expect(cliHidden.visibility).toEqual([]);
+    cliHiddenId = cliHidden.id;
+    await cli.client.prompt(cliHiddenId, 'cli background prompt');
+    await cli.client.waitIdle(cliHiddenId);
+  } finally {
+    await cli.close();
+  }
+
+  const restarted = await startClientServer(homeDir, 'desktop');
+  try {
+    expect(await listSessionIds(restarted.client)).toEqual([visibleSessionId]);
+    expect(await listSessionIds(restarted.client, { visibility: 'hidden' })).toEqual(
+      [explicitHiddenId, sugarHiddenId, forkedHiddenId, cliHiddenId].toSorted(),
+    );
+    expect(await listSessionIds(restarted.client, { visibility: 'all' })).toEqual(
+      [visibleSessionId, explicitHiddenId, sugarHiddenId, forkedHiddenId, cliHiddenId].toSorted(),
+    );
+
+    const importable = await restarted.client.rest.get<{ total: number }>(
+      '/api/v1/sessions:importable',
+      { target: 'desktop' },
+    );
+    expect(importable.total).toBe(0);
+  } finally {
+    await restarted.close();
+  }
+}, 60_000);

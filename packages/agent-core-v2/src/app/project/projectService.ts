@@ -86,7 +86,11 @@ export class ProjectService implements IProjectService {
     });
   }
 
-  resolveImplicit(dir: string, clientKind?: ClientKind): Promise<Project> {
+  resolveImplicit(
+    dir: string,
+    clientKind?: ClientKind,
+    visibility?: readonly VisibilityClientKind[],
+  ): Promise<Project> {
     return this.runExclusive(async () => {
       if (await isNonDirectory(this.hostFs, dir)) {
         throw new Error2(ErrorCodes.FS_PATH_NOT_FOUND, `workspace root ${dir} is not a directory`);
@@ -110,7 +114,7 @@ export class ProjectService implements IProjectService {
                 decision.root,
                 now,
                 effectiveClientKind,
-                initialVisibility(effectiveClientKind),
+                visibility ?? initialVisibility(effectiveClientKind),
               );
         byId.set(ws.id, ws);
         deletedIds.delete(ws.id);

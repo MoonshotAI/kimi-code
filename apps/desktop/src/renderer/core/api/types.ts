@@ -504,6 +504,7 @@ export interface ListSessionsInput extends PageRequest {
   updatedAfter?: string;
   updatedBefore?: string;
   archived?: boolean | 'all';
+  visibility?: 'visible' | 'hidden' | 'all';
   hasPrompt?: boolean;
   query?: string;
   localOnly?: boolean;
@@ -2317,7 +2318,7 @@ export interface KimiWebApi {
   listSessions(input?: ListSessionsInput, options?: ReadRequestOptions): Promise<SessionsPage>;
   listSessionIds(input?: ListSessionIdsInput): Promise<SessionIdsPage>;
   listSessionGroups(input?: ListSessionGroupsInput, options?: ReadRequestOptions): Promise<SessionGroupsPage>;
-  createSession(input: { waitForPromptOnRecovery?: boolean; title?: string; cwd?: string; model?: string; workspaceId?: string; planMode?: boolean; hidden?: boolean; tools?: 'none' | 'default'; worktree?: AppWorktreeSetupRequest; agentProfileId?: string }): Promise<AppSession>;
+  createSession(input: { waitForPromptOnRecovery?: boolean; title?: string; cwd?: string; model?: string; workspaceId?: string; planMode?: boolean; hidden?: boolean; visibility?: AppVisibilityClientKind[]; tools?: 'none' | 'default'; worktree?: AppWorktreeSetupRequest; agentProfileId?: string }): Promise<AppSession>;
   getSession(sessionId: string, options?: ReadRequestOptions): Promise<AppSession>;
   updateSession(sessionId: string, input: UpdateSessionInput): Promise<AppSessionProfileUpdate>;
   evaluateSessionRating(sessionId: string, turnId: string): Promise<AppSessionRatingOffer | null>;

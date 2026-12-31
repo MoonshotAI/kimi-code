@@ -8,7 +8,7 @@ import type { BindAgentInput } from '#/features/agentProfile/agent/profile';
 import type { McpServerConfig } from '#/mcpCore/config-schema';
 import type { AdditionalDirsMode } from '#/session/additionalDirs/additionalDirs';
 import type { SessionMeta } from '#/session/sessionMetadata/sessionMetadata';
-import type { ClientKind } from '#/app/clientKind/clientKind';
+import type { ClientKind, VisibilityClientKind } from '#/app/clientKind/clientKind';
 
 export function createSessionId(): string {
   return `session_${randomUUID()}`;
@@ -33,6 +33,7 @@ export interface CreateSessionOptions {
   readonly mcpServers?: Readonly<Record<string, McpServerConfig>>;
   readonly disabledMcpSources?: readonly string[];
   readonly clientKind?: ClientKind;
+  readonly visibility?: readonly VisibilityClientKind[];
   readonly prepare?: (session: ISessionScopeHandle) => Promise<void>;
 }
 
@@ -44,6 +45,7 @@ export interface ForkSessionOptions {
   readonly turnIndex?: number;
   readonly additionalDirs?: readonly string[];
   readonly clientKind?: ClientKind;
+  readonly visibility?: readonly VisibilityClientKind[];
 }
 
 export interface ResumeSessionOptions {

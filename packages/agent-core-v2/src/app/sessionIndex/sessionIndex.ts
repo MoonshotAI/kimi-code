@@ -28,6 +28,8 @@ export interface SessionSummary {
   readonly visibility?: readonly VisibilityClientKind[];
 }
 
+export type SessionVisibilityMode = 'visible' | 'hidden' | 'all';
+
 export interface SessionListQuery {
   readonly projectIds?: readonly string[];
   readonly sessionId?: string;
@@ -37,12 +39,14 @@ export interface SessionListQuery {
   readonly before?: string;
   readonly after?: string;
   readonly visibility?: VisibilityClientKind;
+  readonly visibilityMode?: SessionVisibilityMode;
 }
 
 export interface SessionCountQuery {
   readonly projectIds?: readonly string[];
   readonly includeArchived?: boolean;
   readonly visibility?: VisibilityClientKind;
+  readonly visibilityMode?: SessionVisibilityMode;
 }
 
 export interface SessionDirectoryQuery {
