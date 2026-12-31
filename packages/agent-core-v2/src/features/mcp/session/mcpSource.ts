@@ -4,7 +4,7 @@ import type { Event } from '#/_base/event';
 import {
   MANAGED_MCP_SOURCE_ID,
   MANAGED_PLUGIN_MCP_SOURCE_ID,
-} from '#/app/managedPolicy/managedPolicy';
+} from '#/features/managedPolicy/managedPolicy';
 import type { McpConnectionView } from '#/mcpCore/connection-manager';
 import type { McpServerConfig } from '#/mcpCore/config-schema';
 import { isMcpServerConfig, type McpServerConfigEntry } from '#/mcpCore/config-override';

@@ -9,6 +9,7 @@ import {
 } from '@moonshot-ai/testkit/fixtures';
 
 import type { ToolDescription as KosongTool } from '#human/message';
+import type { McpServerEntry } from '#/mcpCore/connection-manager';
 import type { McpOAuthStore } from '#/mcpCore/oauth/store';
 import type {
   McpOAuthScheduledTask,
@@ -185,6 +186,26 @@ export class ManualMcpOAuthScheduler implements McpOAuthScheduler {
       await next[1].task();
     }
   }
+}
+
+export const TEST_STARTUP_TIMEOUT_MS = 15_000;
+
+export function nextConnectOutcome(
+  view: { onStatusChange(listener: (entry: McpServerEntry) => void): () => void },
+  name: string,
+): Promise<string> {
+  return new Promise((resolve) => {
+    let connecting = false;
+    const unsubscribe = view.onStatusChange((entry) => {
+      if (entry.name !== name) return;
+      if (entry.status === 'pending') {
+        connecting = true;
+      } else if (connecting) {
+        unsubscribe();
+        resolve(entry.error === undefined ? entry.status : `${entry.status}: ${entry.error}`);
+      }
+    });
+  });
 }
 
 export function fakeMcpClient(

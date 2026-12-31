@@ -23,7 +23,7 @@ import {
   type TestAgentOptions,
 } from '../../../harness';
 import { recordingTelemetry } from '../../../app/telemetry/stubs';
-import { stubToolResultTruncationService } from '../../../agent/toolResultTruncation/stubs';
+import type { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 import { stubSkill } from './stubs';
 
 function makeSkill(name: string, metadata: SkillDefinition['metadata'] = {}): SkillDefinition {
@@ -233,6 +233,7 @@ describe('SkillTool nested variants', () => {
       activate: vi.fn(),
       promptWithSkills: vi.fn(),
       recordModelToolActivation: vi.fn(),
+      recordInvocationFailure: vi.fn(),
       modelToolContext: () => ({}),
     };
 
@@ -241,7 +242,7 @@ describe('SkillTool nested variants', () => {
       sessionCatalog,
       skillService,
       { remind: (...entries: unknown[]) => reminders.push(...entries) } as unknown as IAgentLoopService,
-      stubToolResultTruncationService(),
+      {} as IAgentTaskOutputService,
       { skill: 'parent.child' },
       'session-1',
       'call_skill',
@@ -250,6 +251,41 @@ describe('SkillTool nested variants', () => {
 
     expect(JSON.stringify(reminders)).toContain('from B');
     expect(JSON.stringify(reminders)).toContain('/work/B/parent/child/SKILL.md');
+  });
+
+  it('records a failed skill_invoked when the model requests a missing skill', async () => {
+    const catalog = new InMemorySkillCatalog();
+    const sessionCatalog: Parameters<typeof executeModelSkill>[0] = {
+      _serviceBrand: undefined,
+      catalog,
+      ready: Promise.resolve(),
+      onDidChange: () => ({ dispose: () => {} }),
+      load: async () => {},
+      reload: async () => {},
+      list: async () => [],
+    };
+    const skillService: Parameters<typeof executeModelSkill>[1] = {
+      _serviceBrand: undefined,
+      activate: vi.fn(),
+      promptWithSkills: vi.fn(),
+      recordModelToolActivation: vi.fn(),
+      recordInvocationFailure: vi.fn(),
+      modelToolContext: () => ({}),
+    };
+
+    const result = await executeModelSkill(
+      sessionCatalog,
+      skillService,
+      { remind: vi.fn() } as unknown as IAgentLoopService,
+      {} as IAgentTaskOutputService,
+      { skill: 'missing' },
+      'session-1',
+      'call_missing',
+    );
+
+    expect(result.outcome).toBe('failed');
+    expect(skillService.recordInvocationFailure).toHaveBeenCalledWith('missing', 'model-tool');
+    expect(skillService.recordModelToolActivation).not.toHaveBeenCalled();
   });
 });
 
@@ -324,15 +360,17 @@ describe('ToolManager SkillTool wire behavior', () => {
       },
     ]);
     expect(persistence.records.some((record) => record.type === 'skill.activate')).toBe(false);
-    expect(context.history().at(-1)).toMatchObject({
+    expect(context.messages().at(-1)).toMatchObject({
       role: 'assistant',
-      content: [{ type: 'text', text: 'Review skill loaded.' }],
+      content: [{ type: 'think' }, { type: 'text', text: 'Review skill loaded.' }],
     });
-    expect(context.history().at(-2)).toMatchObject({
+    expect(context.messages().at(-2)).toMatchObject({
       role: 'user',
-      origin: {
-        kind: 'skill_activation',
-        skillName: 'review',
+      attributes: {
+        origin: {
+          kind: 'skill_activation',
+          skillName: 'review',
+        },
       },
     });
   });
@@ -545,7 +583,7 @@ describe('ToolManager SkillTool restore behavior', () => {
       expect.objectContaining({ type: '[rpc]', event: 'skill.activated' }),
     );
     expect(track).not.toHaveBeenCalledWith('skill_invoked', expect.anything());
-    expect(context.history()).toMatchObject([message]);
+    expect(context.messages()).toMatchObject([{ role: message.role, content: message.content, attributes: { origin } }]);
   });
 });
 

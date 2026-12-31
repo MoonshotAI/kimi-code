@@ -1,0 +1,56 @@
+name: Build an interaction reference
+description: Build the selected revision with its own dependencies, reusing only its compiled assets.
+inputs:
+  commit:
+    description: Full commit of the reference
+    required: true
+  directory:
+    description: Independent checkout under the workspace
+    required: true
+  desktop:
+    description: Also build the Electron app
+    default: 'false'
+outputs:
+  entry:
+    description: Absolute path to this checkout's CLI
+    value: ${{ steps.build.outputs.entry }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v6
+      with:
+        ref: ${{ inputs.commit }}
+        sparse-checkout-cone-mode: false
+        sparse-checkout: |
+          /*
+          !/packages/testkit/corpus/
+        path: ${{ inputs.directory }}
+        persist-credentials: false
+    - uses: actions/cache@v5
+      id: reference
+      with:
+        key: interaction-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.desktop }}-${{ inputs.commit }}-${{ hashFiles('.nvmrc') }}
+        path: |
+          ${{ inputs.directory }}/apps/kimi-code/dist
+          ${{ inputs.directory }}/apps/kimi-code/web-dist
+          ${{ inputs.directory }}/apps/kimi-code/native
+          ${{ inputs.directory }}/apps/desktop/out
+          ${{ inputs.directory }}/apps/desktop/desktop-dist
+    - id: build
+      shell: bash
+      working-directory: ${{ inputs.directory }}
+      env:
+        EXPECTED_COMMIT: ${{ inputs.commit }}
+        DESKTOP: ${{ inputs.desktop }}
+        REUSED: ${{ steps.reference.outputs.cache-hit }}
+        NODE_OPTIONS: ${{ runner.os == 'macOS' && '--max-old-space-size=4096' || '' }}
+      run: |
+        test "$(git rev-parse HEAD)" = "$EXPECTED_COMMIT"
+        pnpm install --frozen-lockfile
+        if [[ "$REUSED" != true ]]; then
+          pnpm --filter @moonshot-ai/kimi-code run build
+          if [[ "$DESKTOP" == true ]]; then pnpm --filter kimi-code-app run build; fi
+        fi
+        test -s apps/kimi-code/dist/main.mjs
+        test -s apps/kimi-code/web-dist/index.html
+        node -p "'entry='+require('node:path').resolve('apps/kimi-code/dist/main.mjs')" >> "$GITHUB_OUTPUT"

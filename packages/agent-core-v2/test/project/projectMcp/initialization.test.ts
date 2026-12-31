@@ -15,6 +15,7 @@ import { IMcpOAuthService } from '#/features/mcp/app/mcpConfig/oauthService';
 import { IMcpConfigStore, type McpConfigWriteEvent } from '#/features/mcp/app/mcpConfig/configStore';
 import { McpOAuthService } from '#/mcpCore/oauth/service';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { ICapabilityService } from '#/app/capability/capability';
 import { IConfigService } from '#/app/config/config';
 import { IPluginService } from '#/features/plugin/app/plugin';
 import type { PluginReloadEvent } from '#/features/plugin/app/types';
@@ -26,7 +27,7 @@ import { IProjectContext } from '#/project/projectContext/projectContext';
 import { IProjectDirs } from '#/project/projectDirs/projectDirs';
 import { IEnvironmentService, type EnvironmentResolver } from '#/app/environment/environment';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
-import { IProjectTrust } from '#/project/projectTrust/projectTrust';
+import { IProjectTrust } from '#/features/managedPolicy/trust/projectTrust';
 import { IProjectMcpConfigService } from '#/project/projectMcpConfig/projectMcpConfig';
 import { ProjectMcpConfigService } from '#/project/projectMcpConfig/projectMcpConfigService';
 import { IProjectMcpService } from '#/project/projectMcp/projectMcp';
@@ -35,7 +36,7 @@ import { SessionMcpService } from '#/features/mcp/session/sessionMcpService';
 import { makeSessionContext } from '#/session/sessionContext/sessionContext';
 
 import { stubLog } from '../../_base/log/stubs';
-import { registerAgentIdentityStub, stubAgentIdentity } from '../../app/agentIdentity/stubs';
+import { registerAgentIdentityStub, stubAgentIdentity } from '../../features/agentProfile/identity/stubs';
 import {
   createMemoryMcpOAuthStore,
   hostPathClass,
@@ -83,7 +84,6 @@ describe('Workspace MCP initialization', () => {
           ready: Promise.resolve(),
           primary: cwd,
           additionalDirs: [],
-          sharedAdditionalDirs: [],
           primaryByWorkspace: {},
           onDidChange: Event.None as Event<void>,
         });
@@ -92,6 +92,10 @@ describe('Workspace MCP initialization', () => {
           enabledManagedMcpServers: async () => ({}),
           mcpServerEntries: async () => [],
           onDidReload: Event.None as Event<PluginReloadEvent>,
+        });
+        reg.definePartialInstance(ICapabilityService, {
+          onDidChangeInstall: Event.None as ICapabilityService['onDidChangeInstall'],
+          describeCapabilities: () => [],
         });
         oauthService = new McpOAuthService({ store: createMemoryMcpOAuthStore() });
         reg.definePartialInstance(IMcpOAuthService, oauthService);

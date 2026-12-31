@@ -7,6 +7,7 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     name: pr-title-checker
     steps:
       - uses: thehanimo/pr-title-checker@v1.4.3

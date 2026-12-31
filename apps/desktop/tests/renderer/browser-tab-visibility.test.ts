@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { createApp, nextTick, ref } from 'vue';
 import { expect, it, vi } from 'vitest';
-import { panelDraftContextKey, usePanelTabs } from '@moonshot-ai/app-client/composables';
-import type { BrowserTabPayload } from '@moonshot-ai/app-client/panel';
-import { initClientApi } from '@moonshot-ai/app-client/client';
-import { createFakeKimiWebApi, showOnlyWorkspace } from '@moonshot-ai/app-client/testing';
+import { panelDraftContextKey, usePanelTabs } from '../../src/renderer/client/composables';
+import type { BrowserTabPayload } from '../../src/renderer/client/panel';
+import { initClientApi } from '../../src/renderer/client/client';
+import { createFakeKimiWebApi, showOnlyWorkspace } from '../../src/renderer/client/testing';
 import { showBrowserTab, openBrowserLinkTab } from '../../src/renderer/lib/browserTabVisibility';
 
 function panel() {

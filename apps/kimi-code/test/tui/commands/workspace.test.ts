@@ -664,6 +664,122 @@ describe('handleWorkspaceCommand', () => {
     );
   });
 
+  it('says why the workspaces could not be loaded', async () => {
+    const { host } = createHostStub({ listWorkspacesResult: { kind: 'error', message: 'Could not reach the server.' } });
+
+    await handleWorkspaceCommand(host);
+
+    expect(host.showError).toHaveBeenCalledExactlyOnceWith('Could not reach the server.');
+    expect(host.mountEditorReplacement).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { name: 'leaves the list', keys: [ESC], said: undefined },
+    { name: 'picks the workspace in use', keys: ['\r'], said: 'Already in Alice · Personal workspace.' },
+  ])('stays in the workspace when the user $name', async ({ keys, said }) => {
+    const { host } = createHostStub({
+      onPanelMounted: (panel) => {
+        for (const key of keys) panel.handleInput?.(key);
+      },
+    });
+
+    await handleWorkspaceCommand(host);
+
+    expect(host.restoreEditor).toHaveBeenCalledOnce();
+    expect(host.authFlow.switchWorkspace).not.toHaveBeenCalled();
+    expect(host.showStatus.mock.calls).toEqual(said === undefined ? [] : [[said]]);
+  });
+
+  it('waits for the user to answer an open question first', async () => {
+    const { host } = createHostStub({});
+    Object.assign(host, {
+      state: {
+        appState: { streamingPhase: 'idle', isCompacting: false },
+        editorReplacementMounted: false,
+        activeDialog: null,
+        livePane: { pendingApproval: null, pendingQuestion: { id: 'question-1' } },
+      },
+    });
+
+    await handleWorkspaceCommand(host);
+
+    expect(host.showStatus).toHaveBeenCalledExactlyOnceWith(
+      'Finish or dismiss the active prompt before switching workspaces.',
+      'warning',
+    );
+    expect(host.harness.auth.listWorkspaces).not.toHaveBeenCalled();
+  });
+
+  it('does not switch when a turn started while the workspaces were loading or on screen', async () => {
+    const busy = {
+      appState: { streamingPhase: 'idle', isCompacting: false },
+      editorReplacementMounted: false,
+      activeDialog: null,
+      livePane: { pendingApproval: null, pendingQuestion: null },
+    };
+    const start = () => { busy.appState.streamingPhase = 'streaming'; };
+    for (const during of ['loading', 'on screen'] as const) {
+      busy.appState.streamingPhase = 'idle';
+      const { host } = createHostStub({
+        onPanelMounted: (panel) => {
+          start();
+          panel.handleInput?.(DOWN);
+          panel.handleInput?.('\r');
+        },
+      });
+      Object.assign(host, { state: busy });
+      if (during === 'loading') {
+        host.harness.auth.listWorkspaces = async () => {
+          start();
+          return { kind: 'ok', workspaces: makeWorkspaces() };
+        };
+      }
+
+      await handleWorkspaceCommand(host);
+
+      expect(host.showError).toHaveBeenCalledExactlyOnceWith(
+        'Cannot switch workspaces while streaming — press Esc or Ctrl-C first.',
+      );
+      expect(host.mountEditorReplacement).toHaveBeenCalledTimes(during === 'loading' ? 0 : 1);
+      expect(host.authFlow.switchWorkspace).not.toHaveBeenCalled();
+    }
+  });
+
+  it.each([
+    {
+      name: 'passes on a warning about the switch',
+      outcome: async () => ({ displayName: 'Moonshot Enterprise', warning: 'the model list is out of date' }),
+      ended: { ok: true, label: 'Switched to Moonshot Enterprise. Usage will be billed accordingly.' },
+      statuses: [['Warning: the model list is out of date', 'warning']],
+      errors: [],
+    },
+    {
+      name: 'says why the switch failed',
+      outcome: async () => { throw new Error('not reachable'); },
+      ended: { ok: false, label: 'Workspace switch failed.' },
+      statuses: [],
+      errors: [['Failed to switch workspace: not reachable']],
+    },
+  ])('$name', async ({ outcome, ended, statuses, errors }) => {
+    const { host, stopSpinner } = createHostStub({
+      onPanelMounted: (panel) => {
+        panel.handleInput?.(DOWN);
+        panel.handleInput?.('\r');
+      },
+    });
+    const release = vi.fn();
+    host.beginAuthBlock = () => release;
+    host.authFlow.switchWorkspace = vi.fn(outcome);
+
+    await handleWorkspaceCommand(host);
+
+    expect(stopSpinner).toHaveBeenCalledExactlyOnceWith(ended);
+    expect(host.showStatus.mock.calls).toEqual(statuses);
+    expect(host.showError.mock.calls).toEqual(errors);
+    expect(host.authFlow.handleBusinessMembershipRevoked).not.toHaveBeenCalled();
+    expect(release).toHaveBeenCalledOnce();
+  });
+
   it('defers mounting the selector when a tool approval arrives while workspaces are loading', async () => {
     const state = {
       editorReplacementMounted: false,

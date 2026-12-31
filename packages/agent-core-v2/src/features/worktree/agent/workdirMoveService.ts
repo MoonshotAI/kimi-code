@@ -2,9 +2,10 @@ import { normalize } from 'pathe';
 
 import { Disposable } from '#/_base/di/lifecycle';
 import { sameDir } from '#/_base/utils/workdir-slug';
-import { IAgentChangeNotifierService } from '#/agent/changeNotifier/changeNotifier';
-import { changeNotifierSnapshotKey } from '#/agent/changeNotifier/changeNotifierOps';
+import { IAgentChangeNotifierService } from '#/features/agentProfile/changeNotifier/changeNotifier';
+import { changeNotifierSnapshotKey } from '#/features/agentProfile/changeNotifier/changeNotifierOps';
 import { isCompactionSummaryMessage } from '#/agent/contextMemory/compactionHandoff';
+import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import type { WorkdirMoveBaseline } from '#/agent/environmentBinding/environmentBindingOps';
@@ -14,8 +15,8 @@ import {
   findProjectRoot,
   loadAgentsMdForRoots,
   splitAgentsMdFiles,
-} from '#/agent/profile/context';
-import type { ProfileData } from '#/agent/profile/profile';
+} from '#/features/agentProfile/agent/context';
+import type { ProfileData } from '#/features/agentProfile/agent/profile';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
@@ -190,7 +191,7 @@ export class AgentWorkdirMoveService extends Disposable implements IAgentWorkdir
       projectAgentsMd: this.promptProjectBeliefs(profileData, originCheckoutRoot, globals),
     };
 
-    const hasCompactionSummary = this.loop.history().some(isCompactionSummaryMessage);
+    const hasCompactionSummary = this.loop.messages().some(isCompactionSummaryMessage);
     const baseline = selectWorkdirMoveBaseline({
       state,
       lastDisclosure: context.lastDisclosure,
@@ -238,9 +239,9 @@ export class AgentWorkdirMoveService extends Disposable implements IAgentWorkdir
   }
 
   private latestDisclosure(): WorkdirMovedDisclosure | undefined {
-    const history = this.loop.history();
+    const history = this.loop.messages();
     for (let index = history.length - 1; index >= 0; index -= 1) {
-      const origin = history[index]?.origin;
+      const origin = history[index]?.attributes?.origin as PromptOrigin | undefined;
       if (origin?.kind === 'injection' && origin.variant === WORKDIR_MOVED_REMINDER_VARIANT) {
         return origin.disclosure as WorkdirMovedDisclosure | undefined;
       }

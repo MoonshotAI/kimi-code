@@ -40,7 +40,7 @@ pnpm install
 - `pnpm dev:cli` — 开发模式运行 CLI
 - `pnpm test` — 运行测试（vitest）
 - `pnpm typecheck` — TypeScript 检查（注意：会先构建各包）
-- `pnpm lint` — 注释检查、oxlint、agent-core-v2 的 import 边界检查、lint 守卫，以及冻结存量问题的基线检查
+- `pnpm lint` — oxlint 和其他仓库检查。所有检查都会跑完，最后列出失败的项
 - `pnpm lint:fix` — 应用 oxlint 的自动修复；其中一些会改变行为（例如删掉一个 `await`，后面代码的执行时机就变了），改完要看 diff
 - `pnpm build` — 构建全部包
 
@@ -60,27 +60,28 @@ pnpm install
 | build    | 构建系统 / 产物变更                      | build(native): add win32-arm64 target  |
 | perf     | 性能优化                                 | perf(session): batch event flushes     |
 | style    | 仅格式化（无逻辑变更）                   | style(tui): fix indentation in the footer |
+| revert   | 撤销之前的提交                           | revert: remove experimental auto review   |
 
-PR 标题由 `pr-title-checker` 工作流强制校验——不合规的标题会阻止合并。
+PR 标题由 `pr-title-checker` 工作流检查，不合规会失败。
 
 ## Changesets
 
 本仓库使用 [changesets](https://github.com/changesets/changesets) 管理版本与发布。
 
-- 每个影响发布产物（代码、行为、公开 API）的 PR **必须**包含 changeset。
-- 仅文档、仅测试或仅 CI 的 PR 可以不加。
+- CLI/TUI、桌面端、`kimi web` 或 VS Code 扩展的用户能感觉到的改动，**必须**写产品 changeset，并从用户的角度写。改动在 `packages/` 里时也一样。
+- 用户感觉不到的改动不用写产品 changeset。`packages/` 下各个库的 changeset 可写可不写。
 - 用 `pnpm changeset` 生成并按提示操作（涉及哪些包、什么 bump 级别）。
-- 包选择与版本升级级别见 [changeset 技能](contributing/skills/gen-changesets/SKILL.md)。在会话中使用[贡献者技能](contributing/skills/)时，给出对应的 `SKILL.md` 路径。
+- 包选择、版本升级级别和措辞见 [changeset 技能](contributing/skills/gen-changesets/SKILL.md)。在会话中使用[贡献者技能](contributing/skills/)时，给出对应的 `SKILL.md` 路径。
 
 ## Pull Requests
 
-PR 会自动套用 [PR 模板](.github/pull_request_template.md)。PR 标题必须遵循 [Conventional Commits](#提交规范)；每个 PR 的 CI 会运行 `pnpm lint`、`pnpm typecheck` 和 `pnpm test`。行为变更时请同步更新 `docs/` 下的用户文档——使用编程 agent 时使用 [gen-docs 技能](contributing/skills/gen-docs/SKILL.md)。
+PR 会自动套用 [PR 模板](.github/pull_request_template.md)。每个非草稿 PR 的 CI 会运行 `pnpm lint`、类型检查，以及改动影响到的包的测试。部分慢测试合入后才跑，除非 PR 改到了它们守护的代码。测试写在哪一层见[测试说明](tests/AGENTS.md)。行为变更时请同步更新 `docs/` 下的用户文档——使用编程 agent 时使用 [gen-docs 技能](contributing/skills/gen-docs/SKILL.md)。
 
 ## 代码风格
 
 - 全仓库 TypeScript。
 - 使用 `oxlint`（配置见 `.oxlintrc.json`）。
-- 仓库目前没有强制的格式化工具。`pnpm lint:fix` 应用的是 oxlint 的自动修复，不是格式化，其中一些会改变行为，改完要看 diff。
+- 仓库目前没有强制的格式化工具。
 - lint 规则未覆盖的风格选择，跟随周边现有写法。
 
 ## 报告安全问题

@@ -22,6 +22,18 @@ selfTest('searchSession', {
         expect(back?.texts('user').some((text) => text.includes('Ask about the meadow.'))).toBe(false);
       },
     },
+    'opens the result the user moves to with the arrow keys': {
+      run: async ({ product, model }) => {
+        model.script(say('The harbor answer.'), say('The meadow answer.'), say('The summit answer.'));
+        for (const place of ['harbor', 'meadow', 'summit']) {
+          if (place !== 'harbor') await product.newSession();
+          await product.send(`Ask about the ${place}.`);
+          await product.waitIdle();
+        }
+        await product.searchSession('Ask about', 'Ask about the harbor.', 'keyboard');
+        await product.expectReply('The harbor answer.');
+      },
+    },
   },
   negative: {
     'fails when the search does not list the session, and for the session already open': {

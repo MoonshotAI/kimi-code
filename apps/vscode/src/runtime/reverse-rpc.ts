@@ -8,11 +8,16 @@ import type {
   QuestionResult,
 } from "@moonshot-ai/kimi-code-sdk";
 
-import type { ApprovalResponse, QuestionRequest as LegacyQuestionRequest } from "../../shared/legacy-sdk";
+import type {
+  ApprovalResponse,
+  ApprovalResponseDetail,
+  QuestionRequest as LegacyQuestionRequest,
+} from "../../shared/legacy-sdk";
 import { describeToolDisplay, toLegacyDisplay } from "./tool-display";
 
 export type ReverseRpcEvent =
   | { type: "ApprovalRequest"; payload: ReturnType<typeof approvalPayload> }
+  | { type: "ApprovalWithdrawn"; payload: { id: string } }
   | { type: "QuestionRequest"; payload: LegacyQuestionRequest };
 
 export class ReverseRpcController {
@@ -22,9 +27,16 @@ export class ReverseRpcController {
   constructor(private readonly emit: (event: ReverseRpcEvent) => void) {}
 
   requestApproval(request: ApprovalRequest): Promise<CoreApprovalResponse> {
+    const { signal } = request;
+    if (signal?.aborted) return Promise.resolve(signal.reason as CoreApprovalResponse);
     const id = randomUUID();
     return new Promise((resolve) => {
       this.approvals.set(id, resolve);
+      signal?.addEventListener("abort", () => {
+        if (!this.approvals.delete(id)) return;
+        resolve(signal.reason as CoreApprovalResponse);
+        this.emit({ type: "ApprovalWithdrawn", payload: { id } });
+      }, { once: true });
       this.emit({ type: "ApprovalRequest", payload: approvalPayload(id, request) });
     });
   }
@@ -52,16 +64,20 @@ export class ReverseRpcController {
     });
   }
 
-  respondApproval(id: string, response: ApprovalResponse): boolean {
+  respondApproval(id: string, response: ApprovalResponse, detail: ApprovalResponseDetail = {}): boolean {
     const resolve = this.approvals.get(id);
     if (!resolve) return false;
     this.approvals.delete(id);
+    const selected = detail.selectedLabel === undefined || detail.selectedLabel.length === 0
+      ? {}
+      : { selectedLabel: detail.selectedLabel };
     if (response === "approve_for_session") {
       resolve({ decision: "approved", scope: "session" });
     } else if (response === "approve") {
-      resolve({ decision: "approved" });
+      resolve({ decision: "approved", ...selected });
     } else {
-      resolve({ decision: "rejected" });
+      const feedback = detail.feedback?.trim() ?? "";
+      resolve({ decision: "rejected", ...selected, ...(feedback.length > 0 ? { feedback } : {}) });
     }
     return true;
   }

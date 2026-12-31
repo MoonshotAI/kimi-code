@@ -8,7 +8,7 @@ Kimi Code CLI 可以使用内置配色，也可以使用自定义 JSON 主题文
 
 | Token | `dark` | `light` | 控制什么 |
 | --- | --- | --- | --- |
-| `primary` | `#4FA8FF` | `#1565C0` | 最常用色。链接、行内代码、对话框选中项、聚焦边框、徽章、spinner |
+| `primary` | `#4FA8FF` | `#1565C0` | 最常用色。链接、行内代码、对话框选中项、聚焦边框、徽章、spinner、输入框里的命令、技能和占位符 |
 | `accent` | `#5BC0BE` | `#00838F` | 次级强调。审批 `▶` 前缀、设备码框、图片占位、面板、注册表导入 |
 | `text` | `#E0E0E0` | `#1A1A1A` | 正文。对话框正文、todo 标题、footer 模型名、Markdown 标题、列表符号 |
 | `textStrong` | `#F5F5F5` | `#1A1A1A` | 加粗强调文字。输入类对话框、状态消息 |
@@ -17,14 +17,14 @@ Kimi Code CLI 可以使用内置配色，也可以使用自定义 JSON 主题文
 | `border` | `#5A5A5A` | `#737373` | 面板与编辑器的普通边框、Markdown 分隔线 |
 | `borderFocus` | `#E8A838` | `#92660A` | 聚焦/注意边框，目前仅审批面板使用 |
 | `success` | `#4EC87E` | `#0E7A38` | 成功态。`✓`、已启用、完成 |
-| `warning` | `#E8A838` | `#92660A` | 警告态。auto/yolo 徽章、过期标记、Plan 模式提示 |
+| `warning` | `#E8A838` | `#92660A` | 警告态。auto/yolo 徽章、过期标记、计划模式提示 |
 | `error` | `#E85454` | `#B91C1C` | 错误态。错误信息、失败的工具输出 |
-| `diffAdded` | `#4EC87E` | `#0E7A38` | diff 新增行 |
-| `diffRemoved` | `#E85454` | `#B91C1C` | diff 删除行 |
-| `diffAddedStrong` | `#7AD99B` | `#0E7A38` | diff 行内改动的新增词（加粗高亮） |
-| `diffRemovedStrong` | `#F08585` | `#B91C1C` | diff 行内改动的删除词（加粗高亮） |
-| `diffGutter` | `#6B6B6B` | `#737373` | diff 行号槽 |
-| `diffMeta` | `#888888` | `#5F5F5F` | diff 元信息 / hunk 头 |
+| `diffAdded` | `#4EC87E` | `#0E7A38` | 差异新增行 |
+| `diffRemoved` | `#E85454` | `#B91C1C` | 差异删除行 |
+| `diffAddedStrong` | `#7AD99B` | `#0E7A38` | 差异行内改动的新增词（加粗高亮） |
+| `diffRemovedStrong` | `#F08585` | `#B91C1C` | 差异行内改动的删除词（加粗高亮） |
+| `diffGutter` | `#6B6B6B` | `#737373` | 差异行号槽 |
+| `diffMeta` | `#888888` | `#5F5F5F` | 差异元信息 / hunk 头 |
 | `roleUser` | `#FFCB6B` | `#9A4A00` | 用户消息的子弹头与文字、技能激活名 |
 | `shellMode` | `#BD93F9` | `#7C3AED` | Shell 模式（`!`）的提示符、编辑器边框、回显的命令行 |
 
@@ -85,7 +85,7 @@ Kimi Code CLI 可以使用内置配色，也可以使用自定义 JSON 主题文
 两种方式：
 
 1. **`/theme` 命令**（推荐）：打开主题选择器，自定义主题会以 `Custom: <文件名>` 出现。选择器每次打开都会重新扫描主题目录，新加的主题文件无需重启就能看到。
-2. **[`tui.toml`](../configuration/config-files.md#tuitoml)**：把 `theme` 设成你的主题名：
+2. **[`tui.toml`](../configuration/config-files.md#tui-toml)**：把 `theme` 设成你的主题名：
 
    ```toml
    # ~/.kimi-code/tui.toml
@@ -94,7 +94,7 @@ Kimi Code CLI 可以使用内置配色，也可以使用自定义 JSON 主题文
 
 ## 出错时会怎样
 
-自定义主题的设计原则是 "尽量别打断你"：
+自定义主题的设计原则是“尽量别打断你”：
 
 - **某个色值不合法**（不是 `#` 加 6 位十六进制）：静默跳过这一项，并回退到所选基准调色板，其余颜色照常生效。
 - **写了无法识别的 token**：忽略，不影响其它颜色。
@@ -108,9 +108,9 @@ Kimi Code CLI 可以使用内置配色，也可以使用自定义 JSON 主题文
 - 或者在 `/theme` 里先切到另一个主题，再切回来。
 
 ::: warning 注意
-在 `/theme` 里重新选中同一个主题不会触发重载，只会提示 "Theme unchanged"。要重载已激活主题的改动，用上面两种办法之一。
+在 `/theme` 里重新选中同一个主题不会触发重载，只会提示“Theme unchanged”。要重载已激活主题的改动，用上面两种办法之一。
 :::
 
 ## 下一步
 
-- [配置文件](../configuration/config-files.md#tuitoml) — `tui.toml` 的完整字段说明，包括 `theme` 配置项
+- [配置文件](../configuration/config-files.md#tui-toml) — `tui.toml` 的完整字段说明，包括 `theme` 配置项

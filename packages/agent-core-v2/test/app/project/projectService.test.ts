@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 
+import { useFileWatching } from '@moonshot-ai/testkit/vitest/preset';
 import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -34,7 +35,7 @@ import { FileProjectLocalConfigService } from '#/persistence/backends/node-fs/pr
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
-import { IProjectTrustStore, ProjectTrustStore } from '#/project/projectTrust/projectTrustStore';
+import { IProjectTrustStore, ProjectTrustStore } from '#/features/managedPolicy/trust/projectTrustStore';
 import { promises as fsp, mkdirSync, realpathSync } from 'node:fs';
 import os from 'node:os';
 import { join } from 'node:path';
@@ -49,6 +50,8 @@ import {
     mainCheckout,
     type LayoutLab,
 } from '../git/checkoutLayouts';
+
+useFileWatching();
 const scopedTestServices: ScopedTestServices = {
   app: (add) => {
     add(IProjectPersistence, FileProjectPersistence, ScopeActivation.OnDemand, 'workspace');

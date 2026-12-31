@@ -57,6 +57,7 @@ describe('transcript display selectors', () => {
       });
       const firstPage = strip(picker.render(100).join('\n'));
       picker.handleInput('\u001B[C');
+      picker.handleInput('\u001B[B');
       return `${firstPage}\n${strip(picker.render(100).join('\n'))}`;
     };
 

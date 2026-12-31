@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onUnmounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon } from '@moonshot-ai/app-ui';
+import { Icon } from '../../ui';
 import { useNativeTerminal } from '../../composables/useNativeTerminal';
 import { bottomPanelDropTargets, pointInsideElement } from '../../lib/terminalTabDropTarget';
 

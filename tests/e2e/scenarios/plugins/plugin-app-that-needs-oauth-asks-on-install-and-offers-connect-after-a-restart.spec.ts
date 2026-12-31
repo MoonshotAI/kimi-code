@@ -1,4 +1,4 @@
-import { call, say } from '@moonshot-ai/testkit/model';
+import { call, say, selectTools } from '@moonshot-ai/testkit/model';
 
 import { expect, publishPlugin, scenario } from '../../support/scenario';
 
@@ -16,10 +16,10 @@ scenario(
   },
   async ({ product, model, kimi, mcp }) => {
     kimi.pluginMarketplace({ plugins: [publishPlugin(kimi, { id: 'tracker-kit', displayName: 'Tracker Kit', apps: { tracker: mcp('tracker') } })] });
-    model.script(call(PING_TOOL, {}), say('The tracker answered.'));
+    model.script(selectTools(PING_TOOL), call(PING_TOOL, {}), say('The tracker answered.'));
 
     await product.signIn();
-    await product.installPlugin('Tracker Kit');
+    await product.installPlugin('Tracker Kit', { asksToAuthorize: 'tracker' });
     await product.closeAuthorizationPage('tracker');
     await product.restart();
     await product.connectPluginApp('Tracker Kit', 'tracker');
@@ -30,8 +30,8 @@ scenario(
     await product.expectReply('The tracker answered.');
 
     const requests = model.requests('main');
-    expect(requests, '调用插件应用的工具、再回复：两个请求').toHaveLength(2);
-    expect(requests[0]?.tools.filter((tool) => tool.includes('tracker')), '连上之后，新会话里模型拿到插件应用真正的工具').toEqual([PING_TOOL]);
-    expect(requests[1]?.texts('tool').join('\n'), '模型收到插件应用的回答').toContain('pong from the issue tracker');
+    expect(requests, '加载插件应用的工具、调用、再回复：三个请求').toHaveLength(3);
+    expect(requests[1]?.loadedTools, '连上之后，新会话里模型拿到插件应用真正的工具').toEqual([PING_TOOL]);
+    expect(requests[2]?.texts('tool').at(-1), '模型收到插件应用的回答').toContain('pong from the issue tracker');
   },
 );

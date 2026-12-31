@@ -155,6 +155,7 @@ export class AnsiRule extends CellCanvas {
 		super();
 		this.lineAt = lineAt;
 		this.style.userSelect = "none";
+		this.style.pointerEvents = "none";
 	}
 
 	/** Paints the line of `fresh` from now on. */
@@ -407,6 +408,7 @@ export class MarkdownTable extends Box {
 function fenceBlock(): TextBlock {
 	const block = new TextBlock();
 	block.style.userSelect = "none";
+	block.style.pointerEvents = "none";
 	return block;
 }
 
@@ -434,6 +436,7 @@ export class CodeBlockElement extends Box {
 			if (margin !== "") {
 				const span = new Span();
 				span.style.userSelect = "none";
+				span.style.pointerEvents = "none";
 				span.append(...spansFromAnsi(margin));
 				nodes.push(span);
 			}

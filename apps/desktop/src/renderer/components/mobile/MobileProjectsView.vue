@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { WorkspaceGroup } from '../../types';
-import { Icon } from '@moonshot-ai/app-ui';
+import { Icon } from '../../ui';
 
 const props = defineProps<{
   groups: WorkspaceGroup[];

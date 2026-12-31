@@ -24,7 +24,6 @@ scenario(
   {
     except: { tui: 'The terminal UI has no file picker: it attaches only an image pasted from the clipboard, which pasted-image-reaches-the-model covers.' },
     workspace: { 'shots/dot.png': DOT },
-    provider: { capabilities: ['image_in'] },
   },
   async ({ product, model }) => {
     const question = 'What is in this picture?';

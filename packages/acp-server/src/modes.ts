@@ -5,12 +5,14 @@ export const ACP_MODES = [
   {
     id: 'default',
     name: 'Default',
-    description: 'Manual approvals; tools execute normally.',
+    description: process.platform === 'win32'
+      ? 'Reads run automatically; everything else asks first.'
+      : 'Reads run automatically, as do file edits in a Git repository; everything else asks first.',
   },
   {
     id: 'plan',
     name: 'Plan',
-    description: 'Read-only planning; no tool execution.',
+    description: 'Write a plan first and carry it out after you approve it. Commands and MCP tools can still run while planning.',
   },
   {
     id: 'auto',

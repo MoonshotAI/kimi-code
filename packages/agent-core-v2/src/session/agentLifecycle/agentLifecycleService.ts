@@ -6,14 +6,14 @@ import { Disposable } from '#/_base/di/lifecycle';
 import { Emitter } from '#/_base/event';
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { ILogService } from '#/_base/log/log';
-import { Error2, ErrorCodes } from '#/errors';
+import { Error2, ErrorCodes, isError2 } from '#/errors';
 import { LifecycleScope } from '#/app/scopes';
 import {
   createScopedChildHandle,
   type IAgentScopeHandle
 } from '#/_base/di/scope';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { ISessionEventBus } from '#/app/event/eventBus';
+import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 import { IKosongConfigService } from '#/features/providerCatalog/config/kosongConfig';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionWorkdir } from '#/session/workdir/workdir';
@@ -25,23 +25,23 @@ import {
   makeAgentScopeContext,
 } from '#/agent/scopeContext/scopeContext';
 import { IEnvironmentService } from '#/app/environment/environment';
-import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopSeed, IAgentLoopService } from '#/agent/loop/loop';
 import {
   attachInteractionAgent,
-  cancelInteractionsForTurn,
   detachInteractionAgent,
+  purgeInteractionSession,
 } from '#/features/interaction/interactionWiring';
-import { interactions } from '#/human/interaction/facade';
 import {
   IAgentProfileService,
+  ProfileError,
   type ProfileBindingSnapshot,
-} from '#/agent/profile/profile';
+} from '#/features/agentProfile/agent/profile';
+import { ProfileErrors } from '#/features/agentProfile/agent/errors';
+import { DEFAULT_AGENT_PROFILE_NAME } from '#/features/agentProfile/catalog/agentProfileCatalog';
 import { abortError, isAbortError } from '#/_base/utils/abort';
 import { timeoutOutcome } from '#/_base/utils/promise';
-import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
+import { IAgentPermissionModeService } from '#/features/permission/agent/permissionMode/permissionMode';
 
-import { historyFromContextPreservingToolNotes } from '#/agent/loop/history';
 import { closeTrailingOpenToolExchange } from '#/agent/contextMemory/openToolExchange';
 import { IAgentEnvironmentBindingSeed, IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import { EnvironmentSetBinding } from '#/agent/environmentBinding/environmentBindingOps';
@@ -53,7 +53,7 @@ import { WireService } from '#/wire/wireService';
 import { IAgentBlobService } from '#/agent/blob/agentBlobService';
 import { AgentBlobServiceImpl } from '#/agent/blob/agentBlobServiceImpl';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
-import { ISessionLockService } from '#/persistence/interface/sessionLock';
+import { ISessionLockService, type SessionLockLease } from '#/persistence/interface/sessionLock';
 import { IBlobStore } from '#/persistence/interface/blobStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { IEventDispatcher } from '#/state/eventDispatcher';
@@ -68,11 +68,31 @@ import {
   type CreateAgentOptions,
   type ForkAgentOptions,
   IAgentLifecycleService,
+  MAIN_AGENT_ID,
 } from './agentLifecycle';
 
 let nextAgentId = 0;
 
 const REMOVE_PROMPT_QUIESCE_TIMEOUT_MS = 3_000;
+
+async function bindDefaultMainProfile(
+  profile: IAgentProfileService,
+): Promise<ProfileBindingSnapshot | undefined> {
+  try {
+    return await profile.bind({ profile: DEFAULT_AGENT_PROFILE_NAME });
+  } catch (error) {
+    if (error instanceof ProfileError && error.code === ProfileErrors.codes.MODEL_NOT_CONFIGURED) {
+      return undefined;
+    }
+    if (
+      isError2(error) &&
+      (error.code === ErrorCodes.CONFIG_INVALID || error.code === ProfileErrors.codes.MODEL_CONFIG_INVALID)
+    ) {
+      return undefined;
+    }
+    throw error;
+  }
+}
 
 export class AgentLifecycleService extends Disposable implements IAgentLifecycleService {
   declare readonly _serviceBrand: undefined;
@@ -107,7 +127,6 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
     @ISessionMetadata private readonly sessionMetadata: ISessionMetadata,
     @IBootstrapService private readonly bootstrap: IBootstrapService,
     @ITelemetryService private readonly telemetry: ITelemetryService,
-    @ISessionEventBus bus: ISessionEventBus,
     @IAppendLogStore private readonly appendLogStore: IAppendLogStore,
     @ISessionLockService private readonly sessionLocks: ISessionLockService,
     @IBlobStore private readonly blobStore: IBlobStore,
@@ -117,20 +136,13 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
   ) {
     super();
     this._register(
-      onCoreTurnLifecycle(bus, {
-        onEnded: (event, envelope) => {
-          cancelInteractionsForTurn(envelope.agentId, this.ctx.sessionId, event.turnId);
-        },
-      }),
-    );
-    this._register(
       this.onDidClose((context) => {
         detachInteractionAgent(context.agentId, this.ctx.sessionId);
       }),
     );
     this._register({
       dispose: () => {
-        interactions.purgeSession(this.ctx.sessionId);
+        purgeInteractionSession(this.ctx.sessionId);
       },
     });
   }
@@ -226,11 +238,15 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
     let containerRef: InstantiationService | undefined;
     let createdHandle: IAgentScopeHandle | undefined;
     let wireView: WireService | undefined;
+    let lease: SessionLockLease | undefined;
     const telemetryBinding = bindTelemetryScope(this.telemetry, {
       agent_id: agentId,
       mode: 'agent',
     });
     try {
+      if (this.sessionLocks.tryHold(this.ctx.sessionId)) {
+        lease = this.sessionLocks.lease(this.ctx.sessionId);
+      }
       const blobView = new AgentBlobServiceImpl(this.blobStore, scopeContext);
       const wire = new WireService(
         scopeContext,
@@ -244,8 +260,12 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       );
       wireView = wire;
       stage = 'seal';
-      await wire.seal();
-      await wire.open();
+      if (lease === undefined) {
+        await wire.openReadOnly();
+      } else {
+        await wire.seal();
+        await wire.open();
+      }
       stage = 'scope';
       const handle = createScopedChildHandle(
         this.instantiation,
@@ -307,7 +327,7 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
         throw abortError(`Agent "${agentId}" was closed while starting`);
       }
       stage = 'register';
-      await this.sessionMetadata.registerAgent(agentId, meta);
+      if (lease !== undefined) await this.sessionMetadata.registerAgent(agentId, meta);
       if (this.cancelledAgentIds.has(agentId)) {
         await this.sessionMetadata.unregisterAgent(agentId).catch(() => {});
         throw abortError(`Agent "${agentId}" was closed while starting`);
@@ -332,7 +352,7 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       if (binding.current.environmentId.startsWith('acp:') && this.environments.current(binding.current.environmentId) === undefined) {
         binding.bind(this.workdir.environmentId, binding.current.cwd ?? this.workdir.cwd);
       }
-      attachInteractionAgent(agentId, this.ctx.sessionId, handle.accessor.get(IEventDispatcher));
+      attachInteractionAgent(agentId, this.ctx.sessionId, handle.accessor.get(IEventBus), handle.accessor.get(IEventDispatcher));
       stage = 'bootstrap';
       const shouldStartImmediately =
         loop.hasPersistedState || opts.initialProfile !== undefined || opts.initialTools !== undefined;
@@ -341,7 +361,11 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       stage = 'toolActivation';
       await handle.accessor.get(IAgentToolActivationService).activate();
       stage = 'start';
-      if (shouldStartImmediately) await loop.ready();
+      if (shouldStartImmediately) {
+        await loop.ready();
+      } else {
+        void loop.ready().catch(() => loop.close().catch(() => undefined));
+      }
       return agent;
     } catch (error) {
       this.telemetry.track2('agent_create_failed', {
@@ -368,6 +392,8 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       if (!finalizerArmed) eventBus?.deactivateAgent(agent);
       if (didCreate) this.onDidCloseEmitter.fire(agent);
       throw error;
+    } finally {
+      lease?.release();
     }
   }
 
@@ -381,6 +407,8 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       initialProfile = await profile.bind(opts.binding);
     } else if (opts.initialProfile !== undefined) {
       initialProfile = profile.applyBindingSnapshot(opts.initialProfile);
+    } else if (handle.id === MAIN_AGENT_ID && !handle.accessor.get(IAgentLoopService).hasPersistedState) {
+      initialProfile = await bindDefaultMainProfile(profile);
     }
     handle.accessor.get(IAgentPermissionModeService).applyStartupDefault();
     return initialProfile;
@@ -428,11 +456,11 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       if (override.thinking !== undefined) childLoop.setThinking(override.thinking);
     }
 
-    const sourceMessages = sourceLoop.history();
+    const sourceMessages = sourceLoop.previewRequestContent().messages;
     if (sourceMessages.length > 0) {
       await child.accessor
         .get(IAgentLoopService)
-        .initializeHistory(historyFromContextPreservingToolNotes(closeTrailingOpenToolExchange(sourceMessages)));
+        .initializeHistory(closeTrailingOpenToolExchange(sourceMessages));
     }
     return childContext;
   }
@@ -484,7 +512,7 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       this.rosterAdopt(scopeHandle);
       this.onDidCreateEmitter.fire(agent);
       this.onDidCreateScopeEmitter.fire({ context: agent, handle: scopeHandle });
-      attachInteractionAgent(agent.agentId, this.ctx.sessionId, handle.accessor.get(IEventDispatcher));
+      attachInteractionAgent(agent.agentId, this.ctx.sessionId, handle.accessor.get(IEventBus), handle.accessor.get(IEventDispatcher));
     } catch (error) {
       const managed = this.roster.get(agent.agentId);
       if (managed !== undefined && managed.context === agent) {

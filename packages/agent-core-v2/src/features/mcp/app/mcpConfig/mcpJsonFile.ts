@@ -9,6 +9,7 @@ export type McpJsonWriteEvent = IWaitUntil;
 export interface McpJsonFileIo {
   read(): Promise<Uint8Array | undefined>;
   write(bytes: Uint8Array): Promise<void>;
+  remove?(): Promise<void>;
 }
 
 export interface McpJsonFormat {
@@ -22,6 +23,11 @@ export interface McpJsonDocument {
   readonly raw: Record<string, unknown>;
   readonly rawServers: Record<string, unknown>;
   readonly format: McpJsonFormat;
+}
+
+export interface McpJsonSnapshot {
+  readonly bytes: Uint8Array | undefined;
+  readonly document: McpJsonDocument;
 }
 
 const DEFAULT_FORMAT: McpJsonFormat = { eol: '\n', indent: '  ', finalNewline: true };
@@ -58,6 +64,10 @@ export class McpJsonFile extends Disposable {
   }
 
   async read(): Promise<McpJsonDocument> {
+    return (await this.readSnapshot()).document;
+  }
+
+  async readSnapshot(): Promise<McpJsonSnapshot> {
     let bytes: Uint8Array | undefined;
     try {
       bytes = await this.io.read();
@@ -65,13 +75,13 @@ export class McpJsonFile extends Disposable {
       throw configError(`Failed to read ${this.path}: ${describeError(error)}`, error);
     }
     if (bytes === undefined) {
-      return { text: '', raw: {}, rawServers: {}, format: DEFAULT_FORMAT };
+      return { bytes, document: { text: '', raw: {}, rawServers: {}, format: DEFAULT_FORMAT } };
     }
 
     const text = textDecoder.decode(bytes);
     const format = detectFormat(text);
     if (text.trim().length === 0) {
-      return { text, raw: {}, rawServers: {}, format };
+      return { bytes, document: { text, raw: {}, rawServers: {}, format } };
     }
 
     let parsed: unknown;
@@ -87,7 +97,13 @@ export class McpJsonFile extends Disposable {
     if (rawServersValue !== undefined && !isRecord(rawServersValue)) {
       throw configError(`Invalid MCP config in ${this.path}: "mcpServers" must be an object`);
     }
-    return { text, raw: parsed, rawServers: rawServersValue ?? {}, format };
+    return { bytes, document: { text, raw: parsed, rawServers: rawServersValue ?? {}, format } };
+  }
+
+  async restore(snapshot: McpJsonSnapshot): Promise<void> {
+    if (snapshot.bytes === undefined) await this.io.remove?.();
+    else await this.io.write(snapshot.bytes);
+    this.writePending = false;
   }
 
   async write(document: McpJsonDocument, rawServers: Record<string, unknown>): Promise<void> {

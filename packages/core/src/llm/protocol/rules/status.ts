@@ -1,34 +1,16 @@
+import { summarizeUnparsedErrorBody } from '#/llm/protocol/errors';
+import { headersToRecord, parseRetryAfterMs } from '#/llm/protocol/kit/http';
 import type { LlmRemoteErrorMessage, LlmStatusErrorInfo } from '#/llm/response';
 
 const NETWORK_RE = /network|connection|connect|disconnect|terminated/i;
 const TIMEOUT_RE = /timed?\s*out|timeout|deadline/i;
-const UNREACHABLE_CONNECTION = new Set(['ECONNREFUSED', 'ENOTFOUND']);
-
-export function isUnreachableConnection(error: unknown): boolean {
-  const seen = new Set<unknown>();
-  let current = error;
-  while (typeof current === 'object' && current !== null && !seen.has(current)) {
-    seen.add(current);
-    const record = current as { code?: unknown; message?: unknown; cause?: unknown };
-    if (typeof record.code === 'string' && UNREACHABLE_CONNECTION.has(record.code)) return true;
-    if (typeof record.message === 'string' && /\b(?:ECONNREFUSED|ENOTFOUND)\b/.test(record.message)) {
-      return true;
-    }
-    current = record.cause;
-  }
-  return false;
-}
 
 export function toLlmTransportErrorMessage(message: string): LlmRemoteErrorMessage {
   if (TIMEOUT_RE.test(message)) {
     return { kind: 'timeout', message, retryable: true };
   }
   if (NETWORK_RE.test(message)) {
-    return {
-      kind: 'connection',
-      message,
-      retryable: !/\b(?:ECONNREFUSED|ENOTFOUND)\b/.test(message),
-    };
+    return { kind: 'connection', message, retryable: true };
   }
   return { kind: 'provider', message: `Error: ${message}`, retryable: true };
 }
@@ -237,4 +219,23 @@ export function toLlmStatusErrorMessage(input: LlmStatusErrorInput): LlmRemoteEr
     }
   }
   return { kind: 'status', message: input.message, ...info };
+}
+
+export function toLlmUnparsedStatusErrorMessage(error: {
+  readonly status?: number;
+  readonly message: string;
+  readonly error?: unknown;
+  readonly requestID?: string | null;
+  readonly headers?: unknown;
+}): LlmRemoteErrorMessage | undefined {
+  if (error.status === undefined || error.error !== undefined) return undefined;
+  const classified = toLlmStatusErrorMessage({
+    statusCode: error.status,
+    message: error.status === 413 ? error.message : '',
+    retryable: isTransientHttpStatus(error.status),
+    requestId: error.requestID ?? null,
+    retryAfterMs: parseRetryAfterMs(error.headers),
+    headers: headersToRecord(error.headers),
+  });
+  return { ...classified, message: summarizeUnparsedErrorBody(error.message) };
 }

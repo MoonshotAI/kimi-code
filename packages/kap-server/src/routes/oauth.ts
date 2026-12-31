@@ -27,6 +27,13 @@ import {
   oauthLogoutRequestSchema,
   oauthLogoutResponseSchema,
   oauthManagedWorkspacesResultSchema,
+  oauthQuotaResetCardActionQuerySchema,
+  oauthQuotaResetCardEligibilityResultSchema,
+  oauthQuotaResetCardParamsSchema,
+  oauthQuotaResetCardsQuerySchema,
+  oauthQuotaResetCardsResultSchema,
+  oauthQuotaResetCardUseRequestSchema,
+  oauthQuotaResetCardUseResultSchema,
   oauthRegionResultSchema,
   oauthWorkspaceSwitchRequestSchema,
   oauthWorkspaceSwitchResponseSchema,
@@ -42,7 +49,7 @@ interface RouteHost {
     path: string,
     options: { preHandler?: unknown[]; schema?: Record<string, unknown> },
     handler: (
-      req: { id: string; query: unknown },
+      req: { id: string; query: unknown; params: unknown },
       reply: { send(payload: unknown): void },
     ) => Promise<void> | void,
   ): unknown;
@@ -50,7 +57,7 @@ interface RouteHost {
     path: string,
     options: { preHandler?: unknown[]; schema?: Record<string, unknown> },
     handler: (
-      req: { id: string; body: unknown },
+      req: { id: string; body: unknown; params: unknown },
       reply: { send(payload: unknown): void },
     ) => Promise<void> | void,
   ): unknown;
@@ -395,5 +402,92 @@ export function registerOAuthRoutes(
     regionRoute.path,
     regionRoute.options,
     regionRoute.handler as Parameters<RouteHost['get']>[2],
+  );
+
+  const quotaResetCardsRoute = defineRoute(
+    {
+      method: 'GET',
+      path: '/oauth/quota-reset-cards',
+      querystring: oauthQuotaResetCardsQuerySchema,
+      success: { data: oauthQuotaResetCardsResultSchema },
+      errors: { [ErrorCode.VALIDATION_FAILED]: {} },
+      description: 'List available and recent 90-day historical quota reset cards',
+      tags: ['auth'],
+    },
+    async (req, reply) => {
+      const result = await core.accessor.get(IOAuthService).listQuotaResetCards({
+        provider: req.query.provider,
+        language: req.query.language,
+        pageSize: req.query.page_size,
+        pageToken: req.query.page_token,
+      });
+      reply.send(okEnvelope(result, req.id));
+    },
+  );
+  app.get(
+    quotaResetCardsRoute.path,
+    quotaResetCardsRoute.options,
+    quotaResetCardsRoute.handler as Parameters<RouteHost['get']>[2],
+  );
+
+  const quotaResetCardEligibilityRoute = defineRoute(
+    {
+      method: 'GET',
+      path: '/oauth/quota-reset-cards/{card_id}/eligibility',
+      params: oauthQuotaResetCardParamsSchema,
+      querystring: oauthQuotaResetCardActionQuerySchema,
+      success: { data: oauthQuotaResetCardEligibilityResultSchema },
+      errors: { [ErrorCode.VALIDATION_FAILED]: {} },
+      description: 'Check eligibility before using a quota reset card',
+      tags: ['auth'],
+    },
+    async (req, reply) => {
+      const result = await core.accessor
+        .get(IOAuthService)
+        .getQuotaResetCardEligibility(req.params.card_id, {
+          provider: req.query.provider,
+          language: req.query.language,
+        });
+      reply.send(okEnvelope(result, req.id));
+    },
+  );
+  app.get(
+    quotaResetCardEligibilityRoute.path,
+    quotaResetCardEligibilityRoute.options,
+    quotaResetCardEligibilityRoute.handler as Parameters<RouteHost['get']>[2],
+  );
+
+  const quotaResetCardUseRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/oauth/quota-reset-cards/{card_id}/use',
+      params: oauthQuotaResetCardParamsSchema,
+      body: oauthQuotaResetCardUseRequestSchema,
+      success: { data: oauthQuotaResetCardUseResultSchema },
+      errors: { [ErrorCode.VALIDATION_FAILED]: {} },
+      description: 'Redeem a quota reset card',
+      tags: ['auth'],
+    },
+    async (req, reply) => {
+      const result = await core.accessor
+        .get(IOAuthService)
+        .useQuotaResetCard(req.params.card_id, {
+          provider: req.body.provider,
+          language: req.body.language,
+        });
+      requestLog(req)?.info(
+        {
+          cardId: req.params.card_id,
+          ok: result.kind === 'ok',
+        },
+        'oauth use quota reset card',
+      );
+      reply.send(okEnvelope(result, req.id));
+    },
+  );
+  app.post(
+    quotaResetCardUseRoute.path,
+    quotaResetCardUseRoute.options,
+    quotaResetCardUseRoute.handler as Parameters<RouteHost['post']>[2],
   );
 }

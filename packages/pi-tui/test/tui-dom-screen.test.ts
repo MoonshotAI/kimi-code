@@ -65,6 +65,9 @@ class LifecycleTerminal extends VirtualTerminal {
 	}
 }
 
+const isMouseTrackingWrite = (data: string): boolean => data.startsWith("\x1b[?1000h");
+const frameWrites = (writes: readonly string[]): readonly string[] => writes.filter((data) => !isMouseTrackingWrite(data));
+
 function lifecycleOutput(create: (terminal: Terminal) => TuiBase): string[][] {
 	const terminal = new LifecycleTerminal(20, 3);
 	const tui = create(terminal);
@@ -142,7 +145,13 @@ describe("TuiDomScreen lifecycle", () => {
 			);
 			const [start, stop] = dom;
 			assert.ok(start?.[0]?.startsWith("\x1b[?1049h\x1b[?7l"));
-			assert.strictEqual(start?.[0]?.includes("\x1b[?1003h"), environment.TMUX === undefined);
+			assert.ok(!start?.[0]?.includes("\x1b[?1000h"));
+			const startEventIndex = start?.indexOf("<start>") ?? -1;
+			const mouseSequence = environment.TMUX === undefined ? "\x1b[?1003h" : "\x1b[?1002h";
+			const mouseEventIndex = start?.findIndex((event) => event.includes(mouseSequence)) ?? -1;
+			assert.ok(startEventIndex >= 0);
+			assert.ok(mouseEventIndex > startEventIndex);
+			if (environment.TMUX !== undefined) assert.ok(!start?.join("").includes("\x1b[?1003h"));
 			assert.ok(stop?.at(-1)?.includes("\r\x1b[2K\x1b[1mthird\x1b[22m"));
 		});
 	}
@@ -204,18 +213,18 @@ describe("TuiDomScreen frames", () => {
 		let label = "hello";
 		tui.document.root.append(new LinesCanvas(() => [label]));
 		await tui.start();
-		const firstFrame = tui.writes.at(-1) ?? "";
+		const firstFrame = frameWrites(tui.writes).at(-1) ?? "";
 		assert.ok(firstFrame.startsWith(BEGIN_FRAME) && firstFrame.endsWith(END_FRAME));
 		assert.ok(firstFrame.includes(CLEAR_SCREEN));
 		assert.strictEqual(tui.host.fullRedraws, 1);
 		assert.deepStrictEqual(tui.screen(), ["hello", "", ""]);
 
-		const writes = tui.writes.length;
+		const writes = frameWrites(tui.writes).length;
 		label = "world";
 		tui.host.requestRender();
 		await tui.flush();
-		assert.strictEqual(tui.writes.length, writes + 1);
-		const frame = tui.writes.at(-1) ?? "";
+		assert.strictEqual(frameWrites(tui.writes).length, writes + 1);
+		const frame = frameWrites(tui.writes).at(-1) ?? "";
 		assert.ok(frame.startsWith(BEGIN_FRAME) && frame.endsWith(END_FRAME));
 		assert.ok(!frame.includes(CLEAR_SCREEN));
 		assert.strictEqual(tui.host.fullRedraws, 1);
@@ -223,7 +232,7 @@ describe("TuiDomScreen frames", () => {
 
 		tui.host.requestRender(true);
 		await tui.flush();
-		assert.ok(tui.writes.at(-1)?.includes(CLEAR_SCREEN));
+		assert.ok(frameWrites(tui.writes).at(-1)?.includes(CLEAR_SCREEN));
 		assert.strictEqual(tui.host.fullRedraws, 2);
 		tui.stop();
 	});
@@ -237,7 +246,7 @@ describe("TuiDomScreen frames", () => {
 		assert.deepStrictEqual(tui.screen(), ["12x3", "", ""]);
 
 		await tui.resize(9, 4);
-		assert.ok(tui.writes.at(-1)?.includes(CLEAR_SCREEN));
+		assert.ok(frameWrites(tui.writes).at(-1)?.includes(CLEAR_SCREEN));
 		assert.strictEqual(tui.host.fullRedraws, 2);
 		assert.deepStrictEqual(tui.screen(), ["9x4", "", "", ""]);
 		tui.stop();
@@ -301,7 +310,7 @@ describe("TuiDomScreen layout effects", () => {
 		tui.document.root.append(new LinesCanvas(() => ["text"]));
 		await tui.start();
 		const redraws = tui.host.fullRedraws;
-		const writes = tui.writes.length;
+		const writes = frameWrites(tui.writes).length;
 		let force = true;
 		tui.host.addLayoutEffect(() => {
 			if (!force) return;
@@ -311,8 +320,8 @@ describe("TuiDomScreen layout effects", () => {
 		tui.host.requestRender();
 		await tui.flush();
 		assert.strictEqual(tui.host.fullRedraws, redraws + 1);
-		assert.strictEqual(tui.writes.length, writes + 1);
-		assert.ok(tui.writes.at(-1)?.includes(CLEAR_SCREEN));
+		assert.strictEqual(frameWrites(tui.writes).length, writes + 1);
+		assert.ok(frameWrites(tui.writes).at(-1)?.includes(CLEAR_SCREEN));
 		tui.stop();
 	});
 

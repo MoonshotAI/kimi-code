@@ -1,14 +1,18 @@
+import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 
 import {
-  CoreLoopEvent,
+  AgentLoopEvent,
   IAgentCronService,
+  IAgentFileHistoryService,
   IAgentGoalService,
   IAgentLifecycleService,
   IAgentLoopService,
+  ISessionAdditionalDirs,
   IAgentPermissionModeService,
   IAgentPlanService,
   IAgentTaskService,
+  IAppendLogStore,
   IAuthSummaryService,
   IBootstrapService,
   IConfigService,
@@ -18,6 +22,7 @@ import {
   IOAuthToolkit,
   IProjectAliases,
   IProjectService,
+  ISessionContext,
   ISessionIndex,
   ISessionManager,
   ISessionRunGate,
@@ -25,6 +30,7 @@ import {
   IProjectSessions,
   PRINT_MAX_TURNS_DEFAULT,
   PRINT_WAIT_CEILING_S_DEFAULT,
+  SessionClosedError,
   applyPrintModeConfigDefaults,
   createCloudAppender,
   ensureMainAgent,
@@ -40,16 +46,22 @@ import {
   resolveKimiHome,
   resolvePrintBackgroundMode,
   setClampedTimeout,
-  subscribeLegacyTurnEvents,
   type Error2,
   type Event2,
   type IAgentScopeHandle,
   type ISessionScopeHandle,
   type LoopRunResult,
   type PrintBackgroundMode,
-  type ProjectedTurnEvent,
   type ServicesAccessor,
 } from '@moonshot-ai/agent-core-v2';
+import {
+  retryErrorFields,
+  toKimiErrorPayload,
+  turnOutcomeReason,
+  turnStartingBlockedError,
+  type LoopEmitted,
+  type TurnEndReason,
+} from '@moonshot-ai/kimi-code-sdk/v2-host';
 import {
   createKimiDeviceId,
   KIMI_CODE_PROVIDER_NAME,
@@ -64,8 +76,7 @@ import {
   shutdownTelemetry,
 } from '@moonshot-ai/kimi-telemetry';
 import type { GoalUpdated } from '@moonshot-ai/agent-core-v2/features/goal/goalOps';
-import type { PermissionMode } from '@moonshot-ai/agent-core-v2/agent/permissionPolicy/types';
-import type { WarningIssued } from '@moonshot-ai/agent-core-v2/agent/profile/profileOps';
+import type { WarningIssued } from '@moonshot-ai/agent-core-v2/features/agentProfile/agent/profileOps';
 import type { HookResult } from '@moonshot-ai/agent-core-v2/features/externalHooks/agent/agentExternalHooksService';
 import type {
   ToolCallStarted,
@@ -80,8 +91,13 @@ import {
   CLI_SHUTDOWN_TIMEOUT_MS,
   CLI_USER_AGENT_PRODUCT,
   PROMPT_CLEANUP_TIMEOUT_MS,
+  PROMPT_FILE_HISTORY_TIMEOUT_MS,
+  PROMPT_READER_CHECK_TIMEOUT_MS,
 } from '#/constant/app';
+import { drainStdio, readerGone, tolerateClosedReader } from '#/cli/headless-exit';
 import { WORKTREE_LISTED_FILES, WORKTREE_SHORT_SHA_LENGTH } from '#/constant/worktree';
+import { DEFAULT_LOCALE, setLocale } from '#/tui/i18n';
+import { formatSessionWarning } from '#/tui/utils/session-warning';
 import { currentKimiProfile, currentKimiRegionResolution } from '#/utils/region';
 import { isDirectory, resumeElsewhereHint } from '#/utils/session-directory';
 
@@ -124,6 +140,8 @@ export async function runV2Print(
   io: PromptRunIO = {},
 ): Promise<void> {
   const startedAt = Date.now();
+  tolerateClosedReader(process.stdout);
+  tolerateClosedReader(process.stderr);
   const stdout = io.stdout ?? process.stdout;
   const stderr = io.stderr ?? process.stderr;
   const promptProcess = io.process ?? process;
@@ -168,7 +186,10 @@ export async function runV2Print(
   let restorePermission = async (): Promise<void> => {};
   let quiesceAgents = async (): Promise<void> => {};
   let releaseQuiescence: (() => void) | undefined;
+  let settleFileHistory = async (): Promise<void> => {};
   let flushWires = async (): Promise<void> => {};
+  let sessionJournalScope = '';
+  let journalFlushFailed = false;
   let removeTerminationCleanup: (() => void) | undefined;
   let cleanupPromise: Promise<void> | undefined;
   let telemetryService: ITelemetryService | undefined;
@@ -181,13 +202,25 @@ export async function runV2Print(
       } finally {
         try {
           await Promise.all([
-            raceWithTimeout(flushWires(), CLI_SHUTDOWN_TIMEOUT_MS).catch(() => {}),
+            raceWithTimeout(settleFileHistory(), PROMPT_FILE_HISTORY_TIMEOUT_MS)
+              .then(() => raceWithTimeout(flushWires(), CLI_SHUTDOWN_TIMEOUT_MS))
+              .catch(() => {
+                journalFlushFailed = true;
+              }),
             telemetryService !== undefined
               ? raceWithTimeout(telemetryService.shutdown(), CLI_SHUTDOWN_TIMEOUT_MS)
               : Promise.resolve(),
             shutdownTelemetry({ timeoutMs: CLI_SHUTDOWN_TIMEOUT_MS }).catch(() => {}),
           ]);
+          const appendLogs = services.get(IAppendLogStore);
           await client.close();
+          const unsavedCount = sessionJournalScope === '' ? 0 : appendLogs.unflushedCount(sessionJournalScope);
+          if (journalFlushFailed || unsavedCount > 0) {
+            stderr.write(
+              'Error: Session history was not fully saved. Some journal records could not be written to disk.\n',
+            );
+            if (!process.exitCode) process.exitCode = 1;
+          }
         } finally {
           releaseQuiescence?.();
         }
@@ -206,7 +239,7 @@ export async function runV2Print(
     telemetryService = services.get(ITelemetryService);
     if (telemetryEnabled) {
       const oauth = services.get(IOAuthService);
-      const getIdentity = () => oauth.getTelemetryIdentity();
+      const getIdentity = () => oauth.resolveIdentity();
       const appender = createCloudAppender(services, {
         deviceId,
         appName: CLI_USER_AGENT_PRODUCT,
@@ -264,16 +297,19 @@ export async function runV2Print(
       defaultModel,
       stderr,
     );
-    const { previousPermissionMode } = resolved;
-    if (previousPermissionMode !== undefined) {
-      restorePermission = async () => {
-        resolved.agent.accessor.get(IAgentPermissionModeService).setMode(previousPermissionMode);
-      };
-    }
     quiesceAgents = async () => {
       releaseQuiescence = await quiesceSessionAgents(resolved.session, resolved.agent);
     };
+    settleFileHistory = () => settleSessionFileHistory(resolved.session, resolved.agent);
     flushWires = () => flushSessionWires(resolved.session, resolved.agent);
+    sessionJournalScope = `${resolved.session.accessor.get(ISessionContext).scope('agents')}/`;
+
+    const { missingWarning } = resolved.session.accessor.get(ISessionAdditionalDirs);
+    if (missingWarning !== undefined) {
+      const { readTuiConfigFile } = await import('#/tui/config');
+      setLocale((await readTuiConfigFile())?.language ?? DEFAULT_LOCALE);
+      stderr.write(`${formatSessionWarning(missingWarning)}\n`);
+    }
 
     telemetryService.setContext({ session_id: resolved.session.id, model: resolved.telemetryModel });
     setTelemetryContext({ sessionId: resolved.session.id });
@@ -306,6 +342,13 @@ export async function runV2Print(
         resolved.session.id,
         async () => {
           resolved.session.accessor.get(ISessionRunGate).begin();
+          if (resolved.resumed && opts.model !== undefined) {
+            await resolved.agent.accessor.get(IAgentLoopService).setModel(opts.model);
+          }
+          const permission = resolved.agent.accessor.get(IAgentPermissionModeService);
+          const previous = permission.mode;
+          permission.setMode('auto');
+          if (resolved.resumed) restorePermission = async () => permission.setMode(previous);
           await runTurnOnce();
         },
         {
@@ -313,9 +356,8 @@ export async function runV2Print(
             stderr.write(`Session "${session.id}" was updated by another client; reloaded it.\n`);
             const agentContext = await ensureMainAgent(session);
             const agent = session.accessor.get(IAgentLifecycleService).handleOf(agentContext.agentId)!;
-            if (opts.model !== undefined) await agent.accessor.get(IAgentLoopService).setModel(opts.model);
-            agent.accessor.get(IAgentPermissionModeService).setMode('auto');
-            resolved = { ...resolved, session, agent };
+            restorePermission = async () => {};
+            resolved = { ...resolved, session, agent, resumed: true };
           },
         },
       );
@@ -398,7 +440,7 @@ async function canResumeAcrossDirs(
 interface ResolvedNativeSession {
   readonly session: ISessionScopeHandle;
   readonly agent: IAgentScopeHandle;
-  readonly previousPermissionMode?: PermissionMode;
+  readonly resumed: boolean;
   readonly telemetryModel: string | undefined;
   readonly goalModel: string | undefined;
 }
@@ -444,15 +486,10 @@ async function resolveNativeSession(
     }
   }
 
-  const applyModelOverride = async (
-    profile: IAgentLoopService,
-    model: string | undefined,
-  ): Promise<void> => {
-    if (model !== undefined) await profile.setModel(model);
-  };
-
   const resumeById = async (id: string): Promise<ISessionScopeHandle> => {
-    const session = await resumeSessionById(services, id);
+    const session = await resumeSessionById(services, id, {
+      additionalDirs: resolveAdditionalDirs(opts.addDirs, workDir),
+    });
     if (session === undefined) {
       throw new Error(`Session "${id}" not found.`);
     }
@@ -467,11 +504,19 @@ async function resolveNativeSession(
     );
   };
 
-  const forceAuto = (agent: IAgentScopeHandle): PermissionMode => {
-    const permissionMode = agent.accessor.get(IAgentPermissionModeService);
-    const previous = permissionMode.mode;
-    permissionMode.setMode('auto');
-    return previous;
+  const resume = async (sessionId: string): Promise<ResolvedNativeSession> => {
+    const session = await resumeById(sessionId);
+    const agentContext = await ensureMainAgent(session);
+    const agent = session.accessor.get(IAgentLifecycleService).handleOf(agentContext.agentId)!;
+    await notePlanMode(agent, sessionId);
+    const currentModel = opts.model ?? agent.accessor.get(IAgentLoopService).getModel();
+    return {
+      session,
+      agent,
+      resumed: true,
+      telemetryModel: configuredModel(opts.model, currentModel, defaultModel),
+      goalModel: configuredModel(opts.model, currentModel),
+    };
   };
 
   if (opts.session !== undefined) {
@@ -492,21 +537,7 @@ async function resolveNativeSession(
         throw new Error(hint.summary);
       }
     }
-    const session = await resumeById(opts.session);
-    const agentContext = await ensureMainAgent(session);
-    const agent = session.accessor.get(IAgentLifecycleService).handleOf(agentContext.agentId)!;
-    await notePlanMode(agent, opts.session);
-    const profile = agent.accessor.get(IAgentLoopService);
-    await applyModelOverride(profile, opts.model);
-    const currentModel = profile.getModel();
-    const previousPermissionMode = forceAuto(agent);
-    return {
-      session,
-      agent,
-      previousPermissionMode,
-      telemetryModel: configuredModel(opts.model, currentModel, defaultModel),
-      goalModel: configuredModel(opts.model, currentModel),
-    };
+    return resume(opts.session);
   }
 
   if (opts.continue) {
@@ -519,23 +550,7 @@ async function resolveNativeSession(
       if (previous !== undefined || page.nextCursor === undefined) break;
       before = page.nextCursor;
     }
-    if (previous !== undefined) {
-      const session = await resumeById(previous.id);
-      const agentContext = await ensureMainAgent(session);
-      const agent = session.accessor.get(IAgentLifecycleService).handleOf(agentContext.agentId)!;
-      await notePlanMode(agent, previous.id);
-      const profile = agent.accessor.get(IAgentLoopService);
-      await applyModelOverride(profile, opts.model);
-      const currentModel = profile.getModel();
-      const previousPermissionMode = forceAuto(agent);
-      return {
-        session,
-        agent,
-        previousPermissionMode,
-        telemetryModel: configuredModel(opts.model, currentModel, defaultModel),
-        goalModel: configuredModel(opts.model, currentModel),
-      };
-    }
+    if (previous !== undefined) return resume(previous.id);
     stderr.write(`No sessions to continue under "${workDir}"; starting a fresh session.\n`);
   }
 
@@ -557,10 +572,10 @@ async function resolveNativeSession(
     plan.cancel();
     stderr.write('default_plan_mode is not applied in print mode, because Plan mode waits for your review.\n');
   }
-  agent.accessor.get(IAgentPermissionModeService).setMode('auto');
   return {
     session,
     agent,
+    resumed: false,
     telemetryModel: model,
     goalModel: model,
   };
@@ -628,19 +643,10 @@ async function runNativeTurn(
   const toolStatuses = new Map<string, string>();
   const bus = agent.accessor.get(IEventBus);
   const loop = agent.accessor.get(IAgentLoopService);
-  const projectedSubscription = subscribeLegacyTurnEvents(bus, {
-    agentId: agent.id,
-    isTurnEnding: () => loop.snapshot().turn?.ending === true,
-    snapshot: () => loop.snapshot(),
-    onEvent: (event) => {
-      dispatchProjectedPrintEvent(writer, event);
-      if (event.type === 'turn.ended') turnEndings.push(event);
-    },
-  });
   const subscription = bus.subscribe((event: Event2<any>) => {
     dispatchNativeEvent(writer, event, stderr, toolStatuses);
   });
-  let promptId: string | undefined;
+  const promptId = randomUUID();
   let turnId: number | undefined;
   let sawOutputStep = false;
   let finishTurnOutcome!: (outcome: LoopRunResult) => void;
@@ -649,11 +655,19 @@ async function runNativeTurn(
     finishTurnOutcome = resolve;
     failTurnOutcome = reject;
   });
-  const promptSubscription = bus.subscribe(CoreLoopEvent, (envelope) => {
-    if (envelope.agentId !== agent.id || promptId === undefined) return;
+  const promptSubscription = bus.subscribe(AgentLoopEvent, (envelope) => {
+    if (envelope.agentId !== agent.id) return;
     const { event } = envelope;
+    dispatchCanonicalLoopPrintEvent(writer, event);
+    if (event.type === 'turn.ended' && shouldRecordPrintTurnEnding(envelope)) {
+      turnEndings.push(toPrintTurnEnding(event));
+    }
     if (event.type === 'turn.started') {
-      if (event.promptId === promptId || event.promptIds.includes(promptId)) turnId = event.turnId;
+      if (event.promptIds.includes(promptId)) turnId = event.turnId;
+      return;
+    }
+    if (event.type === 'message.appended' && (event.source === 'normal' || event.source === 'notify')) {
+      if (event.promptId === promptId && turnId === undefined) turnId = event.turnId;
       return;
     }
     if (event.type === 'step.started' && turnId !== undefined && event.turnId === turnId) {
@@ -663,8 +677,19 @@ async function runNativeTurn(
     if (event.type === 'turn.ended') {
       const mine = turnId !== undefined
         ? event.turnId === turnId
-        : event.promptId === promptId || event.promptIds.includes(promptId);
+        : (envelope.turn?.promptIds.includes(promptId) ?? false);
       if (!mine) return;
+      if (
+        event.turnId === turnId &&
+        envelope.turn !== undefined &&
+        !envelope.turn.gatePassed &&
+        !envelope.turn.startBlocked &&
+        !envelope.turn.promptIds.includes(promptId) &&
+        loop.promptSnapshot(promptId)?.state === 'pending'
+      ) {
+        turnId = undefined;
+        return;
+      }
       if (event.outcome.type === 'blocked' && event.outcome.at === 'turn.starting') {
         failTurnOutcome(new Error(
           event.outcome.cause.reason === 'blocked'
@@ -685,7 +710,7 @@ async function runNativeTurn(
         finishTurnOutcome({
           type: 'failed',
           steps: 0,
-          error: envelope.committed?.error ?? event.outcome.error,
+          error: toKimiErrorPayload(event.outcome.error ?? new Error('Turn failed')),
         });
       } else {
         finishTurnOutcome({
@@ -696,16 +721,17 @@ async function runNativeTurn(
       }
       return;
     }
-    if (event.type === 'prompt.canceled' && event.canceled && turnId === undefined && event.promptId === promptId) {
+    if (event.type === 'prompt.canceled' && event.canceled && !sawOutputStep && event.promptId === promptId) {
       finishTurnOutcome({ type: 'cancelled', steps: 0, reason: undefined });
     }
   });
   try {
-    ({ id: promptId } = loop.submit({
+    await loop.ready();
+    loop.submit({
       role: 'user',
       content: [{ type: 'text', text: prompt }],
-      attributes: { origin: { kind: 'user' } },
-    }));
+      attributes: { promptId, origin: { kind: 'user' } },
+    });
     const result = await turnOutcome;
 
     writer.flushAssistant();
@@ -724,6 +750,10 @@ async function runNativeTurn(
           ceilingS: taskConfig?.printWaitCeilingS ?? PRINT_WAIT_CEILING_S_DEFAULT,
           maxTurns: taskConfig?.printMaxTurns ?? PRINT_MAX_TURNS_DEFAULT,
           countPending: () => countPendingBackgroundTasks(session),
+          suppressTaskNotifications: (options) => {
+            const active = agent.accessor.get(IAgentTaskService).list(true);
+            loop.suppressTaskNotifications(active.map((task) => task.taskId), options);
+          },
           drain: () => drainBackgroundTasks(session, taskConfig?.printWaitCeilingS),
           turnEndings,
           skipTurnId,
@@ -732,6 +762,7 @@ async function runNativeTurn(
           goalActive: () => goalService.getGoal().goal?.status === 'active',
           cronNextFireAt: () => cronService.getNextFireTime(),
           turnActive: () => loop.snapshot().state === 'running',
+          readerGone: () => outputLostItsReader(stdout),
         });
       } catch (error) {
         if (error instanceof PrintSteeredTurnFailedError) {
@@ -754,9 +785,14 @@ async function runNativeTurn(
     throw error instanceof Error ? error : new Error(String(error));
   } finally {
     promptSubscription.dispose();
-    projectedSubscription.dispose();
     subscription.dispose();
   }
+}
+
+async function outputLostItsReader(output: PromptOutput): Promise<boolean> {
+  if (output !== process.stdout) return false;
+  await drainStdio([process.stdout], PROMPT_READER_CHECK_TIMEOUT_MS);
+  return readerGone(process.stdout);
 }
 
 const PRINT_EXIT_SESSION_OCCUPIED = 4;
@@ -827,39 +863,91 @@ async function runNativeGoalTurn(
       } else {
         stderr.write(`${formatGoalSummaryText(snapshot)}\n`);
       }
-      if (snapshot !== null && snapshot.status !== 'complete') {
+      const failedWhileActive = turnError !== undefined && snapshot?.status === 'active';
+      if (snapshot !== null && snapshot.status !== 'complete' && !failedWhileActive) {
         process.exitCode = goalExitCode(snapshot.status);
       }
     }
   }
 }
 
-function dispatchProjectedPrintEvent(writer: PromptTurnWriter, event: ProjectedTurnEvent): void {
+function dispatchCanonicalLoopPrintEvent(writer: PromptTurnWriter, event: LoopEmitted): void {
   switch (event.type) {
-    case 'turn.step.started':
-    case 'turn.step.interrupted':
+    case 'step.started':
       writer.flushAssistant();
       return;
-    case 'turn.step.retrying':
+    case 'step.ended':
+      if (event.outcome.type !== 'done' || event.outcome.cause?.reason === 'steered') {
+        writer.flushAssistant();
+      }
+      return;
+    case 'llm.retry':
       writer.discardAssistant();
-      writer.writeRetrying(event);
+      writer.flushAssistant();
+      if (event.reason !== 'recovery') {
+        writer.writeRetrying({ ...event, ...retryErrorFields(event.error) });
+      }
       return;
-    case 'assistant.delta':
-      writer.writeAssistantDelta(event.delta);
+    case 'llm.delta.part': {
+      const { part } = event;
+      if (part.type === 'text') {
+        writer.writeAssistantDelta(part.text);
+      } else if (part.type === 'think') {
+        if (part.hidden !== true) writer.writeThinkingDelta(part.think);
+      } else if (part.type === 'function') {
+        writer.writeToolCallDelta(part.id, part.name, part.arguments ?? undefined);
+      } else if (part.type === 'tool_call_part' && part.toolCallId !== undefined) {
+        writer.writeToolCallDelta(part.toolCallId, undefined, part.argumentsPart ?? undefined);
+      }
       return;
-    case 'thinking.delta':
-      writer.writeThinkingDelta(event.delta);
-      return;
-    case 'tool.call.delta':
-      writer.writeToolCallDelta(event.toolCallId, event.name, event.argumentsPart);
-      return;
-    case 'turn.prompt':
-    case 'turn.started':
+    }
+    case 'context.rejected':
+    case 'context.settled':
+    case 'hook.failed':
+    case 'llm.delta.finish':
+    case 'llm.delta.message_id':
+    case 'llm.delta.request_id':
+    case 'llm.delta.response_header':
+    case 'llm.delta.timing':
+    case 'llm.delta.tool_call_end':
+    case 'llm.delta.usage':
+    case 'llm.ended':
+    case 'llm.notice':
+    case 'llm.requested':
+    case 'llm.started':
+    case 'message.appended':
+    case 'prompt.canceled':
+    case 'prompt.notified':
+    case 'prompt.reminded':
+    case 'prompt.steered':
+    case 'prompt.submitted':
+    case 'system_prompt.settled':
+    case 'tool.async_ended':
+    case 'tool.delta':
+    case 'tool.ended':
+    case 'tool.started':
+    case 'tools.settled':
     case 'turn.ended':
-    case 'turn.step.completed':
-    case 'turn.step.stream_reset':
+    case 'turn.resumed':
+    case 'turn.started':
       return;
   }
+}
+
+function toPrintTurnEnding(event: Extract<LoopEmitted, { type: 'turn.ended' }>): PrintTurnEnding {
+  const { outcome } = event;
+  const reason = turnOutcomeReason(outcome);
+  const failure = outcome.type === 'failed'
+    ? (outcome.error ?? new Error('Turn failed'))
+    : outcome.type === 'blocked'
+      ? turnStartingBlockedError(outcome.cause)
+      : undefined;
+  return {
+    type: 'turn.ended',
+    turnId: event.turnId,
+    reason,
+    ...(failure === undefined ? {} : { error: toKimiErrorPayload(failure) }),
+  };
 }
 
 function dispatchNativeEvent(
@@ -913,7 +1001,19 @@ function dispatchNativeEvent(
   }
 }
 
-export type PrintTurnEnding = Extract<ProjectedTurnEvent, { type: 'turn.ended' }>;
+export interface PrintTurnEnding {
+  readonly type: 'turn.ended';
+  readonly turnId: number;
+  readonly reason: TurnEndReason;
+  readonly error?: { readonly code: string; readonly message: string };
+}
+
+export function shouldRecordPrintTurnEnding(
+  envelope: Pick<AgentLoopEvent, 'event' | 'turn'>,
+): envelope is Pick<AgentLoopEvent, 'turn'> & { readonly event: Extract<LoopEmitted, { type: 'turn.ended' }> } {
+  if (envelope.event.type !== 'turn.ended') return false;
+  return envelope.turn === undefined || envelope.turn.startBlocked || envelope.turn.gatePassed;
+}
 
 export interface PrintTurnEndings {
   next(remainingMs: number, skipTurnId: number): Promise<PrintTurnEnding | null>;
@@ -975,6 +1075,7 @@ export interface PrintBackgroundPolicyInput {
   readonly ceilingS: number;
   readonly maxTurns: number;
   readonly countPending: () => number;
+  readonly suppressTaskNotifications?: (options: { readonly onRestore: boolean }) => void;
   readonly drain: () => Promise<void>;
   readonly turnEndings: PrintTurnEndings;
   readonly skipTurnId: number;
@@ -983,6 +1084,7 @@ export interface PrintBackgroundPolicyInput {
   readonly goalActive?: () => boolean;
   readonly cronNextFireAt?: () => number | null;
   readonly turnActive?: () => boolean;
+  readonly readerGone?: () => Promise<boolean>;
 }
 
 export async function applyPrintBackgroundPolicy(
@@ -992,7 +1094,12 @@ export async function applyPrintBackgroundPolicy(
   let turns = 0;
   let lastPastFireAt: number | undefined;
   let cronWedged = false;
+  let turnEnded = true;
   for (;;) {
+    if ((turnEnded || input.turnActive?.() !== true) && (await input.readerGone?.()) === true) {
+      input.suppressTaskNotifications?.({ onRestore: false });
+      return;
+    }
     if (input.turnActive?.() === true) {
       const ended = await input.turnEndings.next(deadline - input.now(), input.skipTurnId);
       if (ended !== null && ended.reason !== 'completed') {
@@ -1002,6 +1109,7 @@ export async function applyPrintBackgroundPolicy(
         input.warn(`print turn wait ceiling reached (${input.ceilingS}s), finishing`);
         return;
       }
+      turnEnded = true;
       continue;
     }
 
@@ -1012,6 +1120,10 @@ export async function applyPrintBackgroundPolicy(
       );
       if (ended === null && input.now() >= deadline) {
         input.warn(`print goal wait ceiling reached (${input.ceilingS}s), finishing`);
+        return;
+      }
+      if (ended !== null && (await input.readerGone?.()) === true) {
+        input.suppressTaskNotifications?.({ onRestore: false });
         return;
       }
     }
@@ -1033,14 +1145,15 @@ export async function applyPrintBackgroundPolicy(
           if (ended !== null && ended.reason !== 'completed') {
             throw new PrintSteeredTurnFailedError(formatTurnEndingFailure(ended));
           }
+          turnEnded = ended !== null;
           continue;
         }
       }
     }
 
-    if (input.mode === 'exit') return;
-    if (input.mode === 'drain') {
-      await input.drain();
+    if (input.mode !== 'steer') {
+      input.suppressTaskNotifications?.({ onRestore: true });
+      if (input.mode === 'drain') await input.drain();
       return;
     }
 
@@ -1059,6 +1172,7 @@ export async function applyPrintBackgroundPolicy(
     if (ended.reason !== 'completed') {
       throw new PrintSteeredTurnFailedError(formatTurnEndingFailure(ended));
     }
+    turnEnded = true;
   }
 }
 
@@ -1113,7 +1227,7 @@ async function quiesceSessionAgents(
     handles.flatMap((handle) => {
       try {
         const tasks = handle.accessor.get(IAgentTaskService);
-        return tasks.list(true).map((task) => tasks.stop(task.taskId, 'Session closed'));
+        return tasks.list(true).map((task) => tasks.stop(task.taskId, new SessionClosedError()));
       } catch {
         return [];
       }
@@ -1162,15 +1276,29 @@ async function quiesceSessionAgents(
   }
 }
 
-async function flushSessionWires(
+async function settleSessionFileHistory(
   session: ISessionScopeHandle,
   mainAgent: IAgentScopeHandle,
 ): Promise<void> {
   await Promise.allSettled(
+    collectSessionAgentHandles(session, mainAgent).map(async (handle) =>
+      handle.accessor.get(IAgentFileHistoryService).settled(),
+    ),
+  );
+}
+
+async function flushSessionWires(
+  session: ISessionScopeHandle,
+  mainAgent: IAgentScopeHandle,
+): Promise<void> {
+  const results = await Promise.allSettled(
     collectSessionAgentHandles(session, mainAgent).map((handle) =>
       handle.accessor.get(IEventDispatcher).flush(),
     ),
   );
+  for (const result of results) {
+    if (result.status === 'rejected') throw result.reason;
+  }
 }
 
 async function drainBackgroundTasks(

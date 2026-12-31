@@ -1,7 +1,6 @@
 import {
   SelectList,
   visibleWidth,
-  type Component,
   type SelectItem,
   type SelectListTheme,
   type TuiDomScreen,
@@ -10,20 +9,19 @@ import {
   Box,
   Popover,
   ScrollView,
-  spansFromAnsi,
   TextBlock,
+  type Element,
   type TextBlockStyle,
 } from '@moonshot-ai/pi-tui/dom';
 
-import { currentTheme } from '#/tui/theme';
-
-import { editorFrame } from './editor-frame';
+import { COMPOSER_COLORS } from './composer-view';
 
 export const COMPLETION_MENU_ROWS = 8;
 
 export class CompletionList extends SelectList {
   readonly prefix: string;
   readonly suggestions: readonly SelectItem[];
+  pickedByUser = false;
 
   constructor(prefix: string, items: SelectItem[], theme: SelectListTheme) {
     super(items, COMPLETION_MENU_ROWS, theme);
@@ -44,7 +42,6 @@ export class CompletionList extends SelectList {
 
 export interface CompletionMenuEditor {
   readonly focused: boolean;
-  setFloatingAutocomplete(floating: boolean): void;
   getAutocompleteList(): CompletionList | undefined;
   closeAutocomplete(): void;
 }
@@ -55,7 +52,9 @@ interface MenuRow {
   readonly name: TextBlock;
 }
 
-type CharStyle = Pick<TextBlockStyle, 'color' | 'bold'>;
+const NAME_STYLE = { color: COMPOSER_COLORS.text, bold: false };
+const SELECTED_STYLE = { color: COMPOSER_COLORS.primary, bold: true };
+const DIM_STYLE = { color: COMPOSER_COLORS.textDim };
 
 export class CompletionMenu {
   private readonly host: TuiDomScreen;
@@ -68,18 +67,17 @@ export class CompletionMenu {
   private selected = -1;
   private followPointer = false;
   private scrolledByPointer = false;
-  private palette = currentTheme.palette;
-  private styles = menuStyles();
 
-  constructor(host: TuiDomScreen, editor: CompletionMenuEditor, anchor: Component) {
+  constructor(host: TuiDomScreen, editor: CompletionMenuEditor, anchor: Element) {
     this.host = host;
     this.editor = editor;
-    this.popover.anchor = { getBoundingClientRect: () => editorFrame(host, anchor) };
+    this.popover.anchor = anchor;
     this.popover.placement = 'top-start';
     this.popover.matchAnchorWidth = true;
     this.popover.closeOnOutsideClick = true;
     Object.assign(this.popover.style, {
       borderStyle: 'rounded',
+      borderColor: COMPOSER_COLORS.primary,
       paddingRight: 1,
       maxHeight: COMPLETION_MENU_ROWS + 2,
     });
@@ -94,7 +92,6 @@ export class CompletionMenu {
       this.scrolledByPointer = true;
     });
     host.document.root.append(this.popover);
-    editor.setFloatingAutocomplete(true);
     this.disposeEffect = host.addLayoutEffect(() => {
       if (this.sync()) host.requestRender();
     });
@@ -103,7 +100,6 @@ export class CompletionMenu {
   dispose(): void {
     this.disposeEffect();
     this.popover.remove();
-    this.editor.setFloatingAutocomplete(false);
   }
 
   private sync(): boolean {
@@ -116,7 +112,7 @@ export class CompletionMenu {
     }
     let changed = false;
     const index = list.getSelectedIndex();
-    if (list !== this.list || this.palette !== currentTheme.palette) {
+    if (list !== this.list) {
       if (this.list?.prefix !== list.prefix) {
         this.scrolledByPointer = false;
         this.view.scrollTop = 0;
@@ -141,9 +137,6 @@ export class CompletionMenu {
   }
 
   private build(list: CompletionList): void {
-    this.palette = currentTheme.palette;
-    this.styles = menuStyles();
-    this.popover.style.borderColor = this.styles.border.color;
     const labels = list.suggestions.map((item) => labelOf(item, list.prefix));
     const widest = labels.reduce((max, label) => Math.max(max, visibleWidth(label)), 0);
     const nameWidth = Math.min(list.prefix.startsWith('@') ? 32 : 28, Math.max(10, widest));
@@ -161,7 +154,7 @@ export class CompletionMenu {
     const marker = new TextBlock('  ');
     Object.assign(marker.style, { width: 2, flexShrink: 0 });
     const name = new TextBlock(label);
-    Object.assign(name.style, singleLine(), { width: nameWidth, flexShrink: 1 }, this.styles.name);
+    Object.assign(name.style, singleLine(), { width: nameWidth, flexShrink: 1 }, NAME_STYLE);
     box.append(marker, name);
     const description = describe(item, label);
     const filler = new TextBlock(description === '' ? '' : `  ${description}`);
@@ -169,13 +162,13 @@ export class CompletionMenu {
       filler.style,
       singleLine(),
       { flexGrow: 1, flexShrink: 1, flexBasis: 0 },
-      this.styles.dim,
+      DIM_STYLE,
     );
     box.append(filler);
     const source = item.data?.['workspaceLabel'];
     if (typeof source === 'string' && source !== '') {
       const block = new TextBlock(`  ${source}`);
-      Object.assign(block.style, singleLine(), { maxWidth: 26, flexShrink: 0 }, this.styles.dim);
+      Object.assign(block.style, singleLine(), { maxWidth: 26, flexShrink: 0 }, DIM_STYLE);
       box.append(block);
     }
     box.addEventListener('pointermove', () => this.hover(index));
@@ -206,14 +199,14 @@ export class CompletionMenu {
     const previous = this.rows[this.selected];
     if (previous !== undefined) {
       previous.marker.textContent = '  ';
-      Object.assign(previous.name.style, this.styles.name);
+      Object.assign(previous.name.style, NAME_STYLE);
     }
     this.selected = index;
     const current = this.rows[index];
     if (current === undefined) return;
     current.marker.textContent = '→ ';
-    Object.assign(current.marker.style, this.styles.selected);
-    Object.assign(current.name.style, this.styles.selected);
+    Object.assign(current.marker.style, SELECTED_STYLE);
+    Object.assign(current.name.style, SELECTED_STYLE);
   }
 }
 
@@ -230,19 +223,4 @@ function describe(item: SelectItem, label: string): string {
 
 function singleLine(): Pick<TextBlockStyle, 'textWrap' | 'textOverflow'> {
   return { textWrap: 'nowrap', textOverflow: 'ellipsis' };
-}
-
-function menuStyles() {
-  return {
-    border: charStyle(currentTheme.fg('primary', 'x')),
-    selected: { ...charStyle(currentTheme.boldFg('primary', 'x')), bold: true },
-    name: { ...charStyle(currentTheme.fg('text', 'x')), bold: false },
-    dim: charStyle(currentTheme.fg('textDim', 'x')),
-  };
-}
-
-function charStyle(ansi: string): CharStyle {
-  const [node] = spansFromAnsi(ansi);
-  if (node === undefined || typeof node === 'string') return {};
-  return { color: node.style.color, bold: node.style.bold };
 }

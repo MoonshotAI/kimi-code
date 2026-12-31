@@ -10,6 +10,19 @@ export type {
   AgentTaskStatus,
 } from './types';
 
+export const PARTIAL_OUTPUT_NOTICE =
+  '[partial output] The subagent did not finish this run. Below is the text it wrote before it ended; it is incomplete and unverified.';
+
+export const SESSION_CLOSED_REASON = 'Session closed';
+
+/** Stop reason for a host that ends its tasks because it is closing the session. */
+export class SessionClosedError extends Error {
+  constructor() {
+    super(SESSION_CLOSED_REASON);
+    this.name = 'SessionClosedError';
+  }
+}
+
 export interface AgentTaskOutputSnapshot {
   readonly outputPath?: string;
   readonly outputSizeBytes: number;
@@ -28,6 +41,22 @@ export interface AgentTaskOutputChunk {
 export interface AgentTaskOutputTail {
   readonly offset: number;
   readonly data: Uint8Array;
+}
+
+export interface AgentTaskIncrementalOutput {
+  readonly outputPath?: string;
+  readonly outputSizeBytes: number;
+  readonly previousCursorBytes?: number;
+  readonly oldEndBytes: number;
+  readonly newStartBytes: number;
+  readonly cursorBytes: number;
+  readonly firstContext?: { readonly startBytes: number; readonly text: string };
+  readonly oldOutput: string;
+  readonly newOutput: string;
+  readonly newOutputBytes: number;
+  readonly omittedBytes: number;
+  readonly truncated: boolean;
+  readonly fullOutputAvailable: boolean;
 }
 
 export interface AgentTaskNotificationContext {
@@ -51,8 +80,14 @@ export interface IAgentTaskService {
   ): Promise<AgentTaskOutputSnapshot>;
   readOutput(taskId: string, tail?: number): Promise<string>;
   readOutputTail(taskId: string, maxBytes: number): Promise<AgentTaskOutputTail>;
+  outputSizeBytes(taskId: string): number | undefined;
+  readIncrementalOutput(
+    taskId: string,
+    maxNewBytes?: number,
+    oldLines?: number,
+  ): Promise<AgentTaskIncrementalOutput | undefined>;
   detach(taskId: string, text?: string): AgentTaskInfo | undefined;
-  stop(taskId: string, reason?: string): Promise<AgentTaskInfo | undefined>;
+  stop(taskId: string, reason?: string | SessionClosedError): Promise<AgentTaskInfo | undefined>;
   stopByUser(taskId: string): Promise<AgentTaskInfo | undefined>;
   wait(
     taskId: string,

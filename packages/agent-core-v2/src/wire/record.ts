@@ -2,6 +2,7 @@ import type { Message } from '#/wire/message';
 import type { ContextMessageTiming, PromptOrigin } from '#/agent/contextMemory/types';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
+import { basename, normalize } from 'pathe';
 
 import {
   assertWireReaderVersion,
@@ -22,6 +23,11 @@ export type PersistentContextMessage = Message & {
 };
 
 export const AGENT_WIRE_RECORD_KEY = 'wire.jsonl';
+
+export function isWireJournalPath(path: string, sessionsDir: string): boolean {
+  const normalized = normalize(path);
+  return normalized.startsWith(`${normalize(sessionsDir)}/`) && basename(normalized) === AGENT_WIRE_RECORD_KEY;
+}
 
 export type SyncPartsTransformer = (parts: readonly unknown[]) => readonly unknown[];
 
@@ -86,18 +92,4 @@ export function assertWireRecordsReaderVersion(records: readonly WireRecord[]): 
   assertWireReaderVersion(first.min_protocol_version);
 }
 
-export function extractLegacyPlanRevisionKey(path: string, agentId: string): string | undefined {
-  if (path.includes('\\')) return undefined;
-  const segments = path.split('/');
-  if (
-    segments.length < 8 ||
-    segments[0] !== 'sessions' ||
-    segments[3] !== 'agents' ||
-    segments[4] !== agentId ||
-    segments.slice(1, 3).some((segment) => segment.length === 0 || segment === '.' || segment === '..')
-  ) {
-    return undefined;
-  }
-  const key = segments.slice(5).join('/');
-  return /^plan\/[^/]+\/v[0-9]+\.md$/.test(key) ? key : undefined;
-}
+export { extractLegacyPlanRevisionKey } from './v1x/legacyPlanRevision';

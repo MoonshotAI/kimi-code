@@ -15,7 +15,7 @@ import {
 import { TestInstantiationService, createScopedTestHost, type ScopedTestServices } from '#/_base/di/test';
 import { ILogService } from '#/_base/log/log';
 import { AgentToolContribution } from '#/agent/toolRegistry/toolContribution';
-import { AgentProfileContribution } from '#/app/agentProfileCatalog/agentProfileContribution';
+import { AgentProfileContribution } from '#/features/agentProfile/catalog/agentProfileContribution';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigRegistry, IConfigService } from '#/app/config/config';
 import { ConfigRegistry } from '#/app/config/configService';

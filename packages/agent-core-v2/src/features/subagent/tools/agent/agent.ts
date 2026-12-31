@@ -33,7 +33,7 @@ export const SubagentToolInputSchema = z.preprocess(
       .string()
       .optional()
       .describe(
-        'One of the available agent types (see "Available agent types" in this tool description). Defaults to "coder" when omitted.',
+        'One of the available agent types listed in the latest <system-reminder>. Defaults to "coder" when omitted.',
       ),
     resume: z
       .string()
@@ -72,8 +72,6 @@ export const SubagentToolOutputSchema = z.object({
 
 export type SubagentToolOutput = z.infer<typeof SubagentToolOutputSchema>;
 
-export const BACKGROUND_AGENT_UNAVAILABLE =
-  'Background agent execution is not available for this agent because TaskList, TaskOutput, and TaskStop are not enabled.';
 export const RESUME_WITH_TYPE_UNAVAILABLE =
   'Cannot set subagent_type when resuming an existing agent. Resume by agent id only.';
 export const RESUME_WITH_MODEL_UNAVAILABLE =
@@ -84,7 +82,6 @@ export const SUBAGENT_STOPPED_MESSAGE = 'The subagent was stopped before it fini
 
 export interface ISubagentTool extends NativeAgentTool<SubagentToolInput, SubagentPrepared> {
   readonly _serviceBrand: undefined;
-  invalidateProfileDescriptions(): void;
 }
 
 export const ISubagentTool = createDecorator<ISubagentTool>('subagentTool');

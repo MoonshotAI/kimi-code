@@ -8,6 +8,7 @@ for (const mode of ['unset', 'auto'] as const) {
       ? 'waits for approval before the first edit when no default permission mode is configured'
       : 'applies the first edit without asking when auto is configured before startup',
     {
+      outsideGit: 'The first edit has to ask, to tell the two modes apart.',
       workspace: { 'notes.txt': 'one\ntwo\n' },
       config: mode === 'auto' ? { defaultPermissionMode: mode } : {},
     },

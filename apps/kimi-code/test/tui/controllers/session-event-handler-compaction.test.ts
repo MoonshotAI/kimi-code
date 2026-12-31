@@ -30,6 +30,7 @@ function makeHost() {
       clearNotifyPanel: vi.fn(),
       markNotifyPanelEnded: vi.fn(),
       finalizeTurn: vi.fn(),
+      resumeContinuation: vi.fn(),
       hasActiveTurn: vi.fn(() => false),
       hasThinkingDraft: vi.fn(() => false),
       flushThinkingToTranscript: vi.fn(),

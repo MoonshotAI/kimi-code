@@ -12,7 +12,7 @@ import {
 } from '@moonshot-ai/agent-core-v2';
 
 import { displayBlockToAcpContent } from './convert';
-import { acpToolCallId, toolCallLocations } from './events-map';
+import { acpToolCallId, inferToolKind, stringifyArgs, toolCallLocations } from './events-map';
 
 export const APPROVE_ONCE_OPTION_ID = 'approve_once';
 export const APPROVE_ALWAYS_OPTION_ID = 'approve_always';
@@ -111,9 +111,17 @@ function mapPlanReviewOptionId(
   return { decision: 'error', error: 'invalid_option' };
 }
 
-export function buildPermissionToolCallUpdate(req: ApprovalRequest): ToolCallUpdate {
+function inputThatWillRun(display: ApprovalRequest['display'], requested: unknown): unknown {
+  if (display.kind === 'generic') return display.detail ?? requested;
+  if (display.kind !== 'command') return requested;
+  const { command, cwd } = display;
+  return { ...(typeof requested === 'object' ? requested : undefined), command, ...(cwd === undefined ? undefined : { cwd }) };
+}
+
+export function buildPermissionToolCallUpdate(req: ApprovalRequest, subagentName?: string, args?: unknown): ToolCallUpdate {
   const rawId = req.toolCallId ?? req.toolName;
-  const toolCallId = req.turnId !== undefined ? acpToolCallId(req.turnId, rawId) : rawId;
+  const turnCallId = req.turnId !== undefined ? acpToolCallId(req.turnId, rawId) : rawId;
+  const toolCallId = subagentName === undefined || req.agentId === undefined ? turnCallId : `${req.agentId}:${turnCallId}`;
   const { display } = req;
   const content: ToolCallContent[] = [];
   const headlineEntry = displayBlockToAcpContent(display);
@@ -126,6 +134,15 @@ export function buildPermissionToolCallUpdate(req: ApprovalRequest): ToolCallUpd
       content.push({ type: 'content', content: { type: 'text', text: `Working directory\n${display.cwd}` } });
     }
   }
+  if (display.kind === 'file_io' && display.operation === 'write' && headlineEntry === null && display.content !== undefined) {
+    content.push({ type: 'content', content: { type: 'text', text: display.content } });
+  }
+  if (display.kind === 'generic' && display.detail !== undefined) {
+    content.push({ type: 'content', content: { type: 'text', text: stringifyArgs(display.detail, 2) } });
+  }
+  if (subagentName !== undefined) {
+    content.push({ type: 'content', content: { type: 'text', text: `sub agent · ${subagentName}` } });
+  }
   const review = req.approvalDetail;
   const prompt = review === undefined
     ? `Requesting approval to ${req.action}`
@@ -135,10 +152,13 @@ export function buildPermissionToolCallUpdate(req: ApprovalRequest): ToolCallUpd
     content: { type: 'text', text: prompt },
   });
   const locations = toolCallLocations(req.toolName, undefined, display);
+  const rawInput = inputThatWillRun(display, args);
   return {
     toolCallId,
     title: req.toolName,
+    kind: inferToolKind(req.toolName),
     content,
+    ...(rawInput === undefined ? {} : { rawInput }),
     ...(locations === undefined ? {} : { locations }),
   };
 }

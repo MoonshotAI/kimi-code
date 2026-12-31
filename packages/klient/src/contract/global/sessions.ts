@@ -7,6 +7,7 @@ export const sessionSummarySchema = z.object({
   id: z.string(),
   projectId: z.string(),
   cwd: z.string().optional(),
+  additionalDirs: z.array(z.string()).optional(),
   title: z.string().optional(),
   lastPrompt: z.string().optional(),
   createdAt: z.number(),

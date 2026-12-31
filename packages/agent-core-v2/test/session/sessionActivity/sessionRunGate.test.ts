@@ -22,6 +22,7 @@ import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageSe
 import { SessionLockService } from '#/persistence/backends/node-fs/sessionLockService';
 import { SessionAdmissionService } from '#/app/sessionAdmission/sessionAdmissionService';
 import { SessionRunGateService } from '#/session/sessionActivity/sessionRunGateService';
+import { resetUnexpectedErrorHandler, setUnexpectedErrorHandler } from '#/_base/errors/unexpectedError';
 import { registerAppendLogStore } from '../../persistence/appendLog';
 import { noopLogger } from '../../wire/stubs';
 
@@ -99,6 +100,8 @@ describe('SessionRunGateService', () => {
       handleOf: (agentId: string) => ({
         accessor: {
           get: () => ({
+            readOnly: false,
+            flush: async () => {},
             externallyModified: () =>
               log.externallyModified(sessionContextStub.scope(`agents/${agentId}`), KEY),
           }),
@@ -328,6 +331,82 @@ describe('SessionRunGateService', () => {
       lease.release();
       expect(serviceA.held(SID)).toBe(false);
     } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('blocks lock leases and turns with session.occupied during a lock-lease suspension without latching read-only', async () => {
+    await readAll();
+    const runGate = gate();
+    const suspension = admission.suspend([SID], 'session-takeover', { blockLockLease: true });
+
+    expect(admission.isLockLeaseSuspended(SID)).toBe(true);
+    expect(() => runGate.acquire()).toThrow(expect.objectContaining({ code: 'session.occupied' }));
+    expect(() => runGate.begin()).toThrow(expect.objectContaining({ code: 'session.occupied' }));
+    expect(runGate.tryAcquire()).toBeUndefined();
+    expect(serviceA.held(SID)).toBe(false);
+
+    suspension.dispose();
+    expect(admission.isLockLeaseSuspended(SID)).toBe(false);
+    const lease = runGate.tryAcquire();
+    expect(lease).toBeDefined();
+    lease?.release();
+    serviceA.release(SID);
+  });
+
+  it('keeps ordinary suspensions from blocking lock leases', async () => {
+    await readAll();
+    const runGate = gate();
+    const suspension = admission.suspend([SID], 'worktree is being removed');
+    expect(admission.isLockLeaseSuspended(SID)).toBe(false);
+    expect(() => admission.assertLockLeaseAdmitted(SID)).not.toThrow();
+    expect(() => runGate.acquire()).not.toThrow();
+    suspension.dispose();
+    serviceA.release(SID);
+  });
+
+  it('counts in-flight acquire leases until each is released once', async () => {
+    await readAll();
+    const runGate = gate();
+    expect(runGate.inFlightCount()).toBe(0);
+    const a = runGate.acquire();
+    const b = runGate.tryAcquire();
+    expect(runGate.inFlightCount()).toBe(2);
+    a.release();
+    a.release();
+    expect(runGate.inFlightCount()).toBe(1);
+    b?.release();
+    expect(runGate.inFlightCount()).toBe(0);
+    serviceA.release(SID);
+  });
+
+  it('keeps the lock and reports when idle wire or append-log flush fails, then releases once healthy', async () => {
+    vi.useFakeTimers();
+    const unexpected: unknown[] = [];
+    const flush = vi.fn<() => Promise<void>>(async () => {});
+    const wire = { readOnly: false, flush, externallyModified: () => false };
+    const agents = {
+      list: () => [{ agentId: 'main' }],
+      handleOf: () => ({ accessor: { get: () => wire } }),
+    } as unknown as IAgentLifecycleService;
+    gate(agents);
+    setUnexpectedErrorHandler((error) => unexpected.push(error));
+    try {
+      serviceA.hold(SID);
+      activity.setBusy(true);
+      flush.mockRejectedValueOnce(new Error('disk full'));
+      activity.setBusy(false);
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(flush).toHaveBeenCalled();
+      expect(serviceA.held(SID)).toBe(true);
+      expect(unexpected).toHaveLength(1);
+
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(serviceA.held(SID)).toBe(false);
+      expect(unexpected).toHaveLength(1);
+    } finally {
+      resetUnexpectedErrorHandler();
+      serviceA.release(SID);
       vi.useRealTimers();
     }
   });

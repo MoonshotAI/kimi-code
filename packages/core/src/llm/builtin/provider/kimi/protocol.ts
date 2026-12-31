@@ -24,7 +24,7 @@ import {
   openAIResponsesProtocol,
 } from '#/llm/builtin/protocol/openai-responses/index';
 
-import { classifyKimiQuotaError } from './errors';
+import { classifyKimiQuotaError, withKimiContextLimit } from './errors';
 import { normalizeKimiToolSchema } from './schema';
 
 export const KIMI_DEFAULT_BASE_URL = 'https://api.moonshot.ai/v1';
@@ -65,13 +65,10 @@ function convertKimiTool(tool: ToolDescription): Record<string, unknown> {
   };
 }
 
-function fillKimiMaxOutputTokens(
-  model: LlmModelSpec,
-  usedTokens: number | undefined,
-): number | undefined {
+function fillKimiMaxOutputTokens(model: LlmModelSpec): number | undefined {
   const window = model.maxContextSize;
-  if (window === undefined || window <= 0 || usedTokens === undefined) return undefined;
-  return Math.max(1, window - usedTokens);
+  if (window === undefined || window <= 0) return undefined;
+  return window;
 }
 
 function kimiOpenAIThinkingParams(thinking: ThinkingRequestOptions): Record<string, unknown> {
@@ -131,7 +128,7 @@ function withKimiErrors(base: {
   return (error: unknown, source?: 'stream') =>
     source === 'stream'
       ? base.decodeError(error, source)
-      : (classifyKimiQuotaError(error) ?? base.decodeError(error, source));
+      : (classifyKimiQuotaError(error) ?? withKimiContextLimit(base.decodeError(error, source)));
 }
 
 function diagnoseKimiError({ error, headers }: LlmErrorDiagnosticsInput) {
@@ -146,6 +143,7 @@ export const kimiOpenAIProtocol = openAIProtocol.with((base) => ({
   diagnoseError: diagnoseKimiError,
   legality: {
     ...openAIModelLegality,
+    clampToRemainingWindow: false,
     fillMaxOutputTokens: fillKimiMaxOutputTokens,
   },
   patterns: (module) => openAIMediaConversionPatterns(module.options?.toolMessageConversion ?? 'keep_parts'),
@@ -182,6 +180,11 @@ export const kimiOpenAIProtocol = openAIProtocol.with((base) => ({
 export const kimiAnthropicProtocol = anthropicProtocol.with((base) => ({
   requestId: requestIdFromHeader('x-trace-id'),
   diagnoseError: diagnoseKimiError,
+  legality: {
+    ...base.legality,
+    clampToRemainingWindow: false,
+    fillMaxOutputTokens: fillKimiMaxOutputTokens,
+  },
   thinking: (thinking) =>
     thinking === undefined
       ? undefined
@@ -201,6 +204,8 @@ export const kimiResponsesProtocol = openAIResponsesProtocol.with((base) => ({
   diagnoseError: diagnoseKimiError,
   legality: {
     ...openAIResponsesModelLegality,
+    minOutputTokens: undefined,
+    clampToRemainingWindow: false,
     fillMaxOutputTokens: fillKimiMaxOutputTokens,
   },
   finalize: (native) => native,

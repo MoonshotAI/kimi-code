@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   downloadTimeLeftMs,
-  downloadTimeLeftParts,
   formatDownloadBytes,
 } from '../../../src/shared/browser-download-status';
 
@@ -17,17 +16,6 @@ describe('download time left', () => {
     expect(downloadTimeLeftMs(25, 125, undefined)).toBeUndefined();
     expect(downloadTimeLeftMs(25, 125, Number.NaN)).toBeUndefined();
     expect(downloadTimeLeftMs(200, 125, 50)).toBeUndefined();
-  });
-
-  it('rounds to the largest whole unit the way Chrome words time left', () => {
-    expect(downloadTimeLeftParts(400)).toEqual({ unit: 'seconds', count: 0 });
-    expect(downloadTimeLeftParts(53_400)).toEqual({ unit: 'seconds', count: 53 });
-    expect(downloadTimeLeftParts(59_600)).toEqual({ unit: 'minutes', count: 1 });
-    expect(downloadTimeLeftParts(150_000)).toEqual({ unit: 'minutes', count: 3 });
-    expect(downloadTimeLeftParts(59.6 * 60_000)).toEqual({ unit: 'hours', count: 1 });
-    expect(downloadTimeLeftParts(5 * 3_600_000)).toEqual({ unit: 'hours', count: 5 });
-    expect(downloadTimeLeftParts(23.6 * 3_600_000)).toEqual({ unit: 'days', count: 1 });
-    expect(downloadTimeLeftParts(-5)).toEqual({ unit: 'seconds', count: 0 });
   });
 });
 

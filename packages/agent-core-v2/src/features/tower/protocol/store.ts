@@ -1888,14 +1888,20 @@ export class TowerStore {
   }
 
   async hasIncomingUnread(): Promise<boolean> {
+    return (await this.incomingUnreadIds()).length > 0;
+  }
+
+  async incomingUnreadIds(): Promise<readonly string[]> {
     const state = await this.load();
     const reader = this.inboxReader(state, TOWER_NAME);
-    return (await this.listInboxItems()).some(
-      (item) =>
-        item.from !== TOWER_NAME &&
-        (item.to === TOWER_NAME || item.to === BROADCAST_NAME) &&
-        this.isInboxItemUnread(reader, item),
-    );
+    return (await this.listInboxItems())
+      .filter(
+        (item) =>
+          item.from !== TOWER_NAME &&
+          (item.to === TOWER_NAME || item.to === BROADCAST_NAME) &&
+          this.isInboxItemUnread(reader, item),
+      )
+      .map((item) => item.messageId);
   }
 
   async inboxCounts(

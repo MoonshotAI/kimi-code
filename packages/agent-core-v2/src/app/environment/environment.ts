@@ -6,7 +6,7 @@ export interface EnvironmentResolver extends Pick<EnvironmentRegistry, 'inspect'
   readonly _serviceBrand: undefined;
 }
 
-export interface IEnvironmentService extends EnvironmentResolver, Pick<EnvironmentRegistry, 'onDidChange' | 'snapshot' | 'current' | 'register' | 'drainSession' | 'killTrackedProcessesSync'> {
+export interface IEnvironmentService extends EnvironmentResolver, Pick<EnvironmentRegistry, 'onDidChange' | 'snapshot' | 'current' | 'register' | 'drainSession' | 'killTrackedProcessesSync' | 'trackedProcesses' | 'onDidChangeTrackedProcesses'> {
   readonly ready: Promise<void>;
   addProvider(factory: EnvironmentProviderFactory): Promise<{ dispose(): Promise<void> }>;
 }

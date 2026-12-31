@@ -9,8 +9,8 @@ import { verifyModelOnce, type ModelFixtures } from '@moonshot-ai/testkit/vitest
 import { afterEach, describe, expect, test as base, vi } from 'vitest';
 
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { IAgentShellCommandService } from '#/agent/shellCommand/shellCommand';
-import { PermissionApprovalRequested } from '#/agent/toolApproval/toolApprovalService';
+import { IAgentShellCommandService } from '#/features/bash/shellCommand/shellCommand';
+import { PermissionApprovalRequested } from '#/features/permission/agent/toolApproval/toolApprovalService';
 import { IEventBus } from '#/app/event/eventBus';
 import { IFlagService } from '#/app/flag/flag';
 import { TOOL_CALL_DISABLED_MESSAGE } from '#/features/btw/btw';
@@ -174,7 +174,7 @@ describe('tool admission vetoes x authorization bypass', () => {
 
     expect(approvals).toHaveLength(0);
     expect(model.requests('main')).toHaveLength(2);
-    const historyText = JSON.stringify(agent.get(IAgentLoopService).history());
+    const historyText = JSON.stringify(agent.get(IAgentLoopService).messages());
     expect(historyText).toContain('Goal budget exhausted; tool calls are rejected. Write your final message.');
     expect(existsSync(planPath)).toBe(false);
   });

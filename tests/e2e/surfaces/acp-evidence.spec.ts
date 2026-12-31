@@ -1,6 +1,19 @@
 import { expect, test } from '@playwright/test';
 
-import { editorServedFile, type WireEvent } from './acp-evidence';
+import { editorServedFile, openCards, type WireEvent } from './acp-evidence';
+
+test('starting a background command finishes its arguments, but only its own result finishes its card', () => {
+  const events: WireEvent[] = [
+    { tool: 'build', stage: 'arguments' },
+    { tool: 'build', stage: 'background' },
+    { tool: 'check', stage: 'background' },
+    { tool: 'check', settled: true },
+    { tool: 'build' },
+  ];
+  expect(openCards(events, 'arguments')).toEqual([]);
+  expect(openCards(events, 'background')).toEqual(['build']);
+  expect(openCards([...events, { tool: 'build', settled: true }], 'background')).toEqual([]);
+});
 
 const A_TXT = '/home/workspace/a.txt';
 const B_TXT = '/home/workspace/b.txt';

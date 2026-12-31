@@ -1,12 +1,9 @@
-import {
-  isManagedKimiCodeBaseUrl,
-  KIMI_CODE_PLATFORM_ID,
-  KIMI_CODE_PROVIDER_NAME,
-} from '@moonshot-ai/kimi-code-account';
+import { isManagedKimiCodeBaseUrl, KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-account';
+import { KIMI_CODE_PLATFORM_ID } from '#/features/providerCatalog/config/managedModels';
 import { z } from 'zod';
 
 import { Service } from '#/_base/di/service';
-import { sliceOnCodePointBoundary } from '#/_base/text/code-points';
+import { sliceOnCodePointBoundary } from '@moonshot-ai/core/utils/code-points';
 import { createDeadlineAbortSignal, type DeadlineAbortSignal } from '#/_base/utils/abort';
 import { sleepForRetry } from '#/_base/utils/retry';
 import { IConfigService } from '#/app/config/config';
@@ -16,7 +13,7 @@ import {
   IManagedPolicyService,
   modelPolicyViolation,
   withManagedInstructions,
-} from '#/app/managedPolicy/managedPolicy';
+} from '#/features/managedPolicy/managedPolicy';
 import { DEFAULT_MODEL_SECTION } from '#/features/providerCatalog/config/configSection';
 import { Error2, ErrorCodes } from '#/errors';
 import { classifyApiError, llmMessageFromError } from '#/features/providerCatalog/catalog/errors';

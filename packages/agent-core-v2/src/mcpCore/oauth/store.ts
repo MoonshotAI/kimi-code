@@ -37,4 +37,5 @@ export interface McpOAuthStore {
   write(key: string, data: unknown): Promise<void>;
   remove(key: string): Promise<void>;
   list(prefix?: string): Promise<readonly string[]>;
+  acquireLock?(key: string): Promise<() => Promise<void>>;
 }

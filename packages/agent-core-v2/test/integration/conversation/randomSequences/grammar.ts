@@ -8,7 +8,7 @@ import { batch, call, disconnect, held, read, say, streamError, think, thinkSign
 import { toolResultProblems } from './compactedTools';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentPlanService } from '#/features/plan/plan';
-import type { PermissionMode } from '#/agent/permissionPolicy/types';
+import type { PermissionMode } from '#/features/permission/agent/permissionPolicy/types';
 
 import { STEER_MISSES_RETRIED_TOOL_CALLS, UNDO_KEEPS_TURN_REMINDERS } from './knownBugs';
 import {
@@ -19,15 +19,14 @@ import {
   EXIT_PLAN_TOOL,
   GUARDED_TOOL,
   LARGE_SHAPES,
-  MAIN_MODEL,
   MCP_SEARCH,
   mcpTool,
   mcpToolName,
-  OTHER_MODEL,
   QUESTION_TOOL,
   questionArgs,
   remindersAfterPrompt,
   REWRITTEN_SHAPE,
+  sequenceModels,
   SHAPE_TOOL,
   THINKING_LEVEL,
   TIMED_TOOL,
@@ -140,7 +139,7 @@ export function initialState(config: SequenceConfig): SequenceState {
     shellCommands: 0,
     swarm: false,
     thinking: config.thinking ? THINKING_LEVEL : 'off',
-    model: MAIN_MODEL,
+    model: sequenceModels(config).main,
     mcpTools: [MCP_SEARCH],
     mcpChanges: 0,
     backgroundTasks: 0,
@@ -755,7 +754,8 @@ export class ModelCommand implements SequenceCommand {
   }
 
   run(state: SequenceState, conversation: Conversation): Promise<void> {
-    state.model = state.model === MAIN_MODEL ? OTHER_MODEL : MAIN_MODEL;
+    const { main, other } = sequenceModels(state.config);
+    state.model = state.model === main ? other : main;
     const loop = conversation.agent.get(IAgentLoopService);
     loop.update({ modelAlias: state.model });
     const model = loop.getModel();

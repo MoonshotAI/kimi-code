@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, inject } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon } from '@moonshot-ai/app-ui';
-import { panelRegistry } from '@moonshot-ai/app-client/panel';
-import type { PanelTab } from '@moonshot-ai/app-client/composables';
-import type { PanelLauncherType } from '@moonshot-ai/app-client/panel';
+import { Favicon, Icon } from '../../ui';
+import { ICONS, type IconName } from '../../ui/icons/icons';
+import { panelApiKey, panelRegistry, type PanelLauncherType } from '../../client/panel';
+import type { PanelTab } from '../../client/composables';
+import { useUiPlugins, type UiPluginPanelEntry } from '../../client/plugins';
 import type { PanelLauncherItem } from '../../lib/panelLauncher';
+import { resolvePluginIcon, useFailedIconUrls } from '../../composables/usePluginIcons';
 
 const props = withDefaults(defineProps<{
   tabs: PanelTab[];
@@ -22,10 +24,33 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
+const panelApi = inject(panelApiKey, undefined);
+const { panels: pluginPanels } = useUiPlugins();
 const visibleTabs = computed(() => props.tabs.slice(0, 5));
 const availableItems = computed(() => props.available.filter(item =>
   props.browserOnly ? item.type === 'browser' : item.type !== 'diff' && item.type !== 'inspector',
 ));
+const availablePluginPanels = computed(() => (props.browserOnly ? [] : pluginPanels.value));
+const { hasValidIconUrl, markIconUrlFailed } = useFailedIconUrls();
+
+function resolveOpenedTabIcon(tab: PanelTab): IconName {
+  const presIcon = tab.presentation?.icon;
+  if (presIcon && presIcon in ICONS && Object.hasOwn(ICONS, presIcon)) {
+    return presIcon as IconName;
+  }
+  return panelRegistry[tab.type].icon as IconName;
+}
+
+function openPlugin(entry: UiPluginPanelEntry): void {
+  panelApi?.openPluginPanel?.({
+    pluginId: entry.pluginId,
+    panelId: entry.id,
+    title: entry.title,
+    icon: entry.icon,
+    iconUrl: entry.iconUrl,
+    expandable: entry.expandable,
+  });
+}
 </script>
 
 <template>
@@ -39,7 +64,14 @@ const availableItems = computed(() => props.available.filter(item =>
         class="sit-link sit-opened"
         @click="emit('activate', tab.id)"
       >
-        <Icon :name="panelRegistry[tab.type].icon" size="md" />
+        <Favicon
+          v-if="hasValidIconUrl(`tab:${tab.id}`, tab.presentation?.favicon)"
+          class="sit-custom-icon"
+          :src="tab.presentation!.favicon!"
+          draggable="false"
+          @error="markIconUrlFailed(`tab:${tab.id}`, tab.presentation?.favicon)"
+        />
+        <Icon v-else :name="resolveOpenedTabIcon(tab)" size="md" />
         <span class="sit-name">{{ tab.presentation?.title ?? tab.title }}</span>
       </button>
       <button
@@ -52,7 +84,7 @@ const availableItems = computed(() => props.available.filter(item =>
       </button>
     </section>
 
-    <section v-if="availableItems.length > 0" class="sit-section">
+    <section v-if="availableItems.length > 0 || availablePluginPanels.length > 0" class="sit-section">
       <div class="sit-label">{{ t('header.sessionInfoAvailableTabs') }}</div>
       <button
         v-for="item in availableItems"
@@ -64,6 +96,24 @@ const availableItems = computed(() => props.available.filter(item =>
       >
         <Icon :name="item.icon" size="md" />
         <span class="sit-name">{{ item.label }}</span>
+      </button>
+      <button
+        v-for="pluginPanel in availablePluginPanels"
+        :key="`plugin:${pluginPanel.key}`"
+        type="button"
+        class="sit-link sit-available"
+        :data-plugin-panel-open="pluginPanel.key"
+        @click="openPlugin(pluginPanel)"
+      >
+        <Favicon
+          v-if="hasValidIconUrl(`avail:${pluginPanel.key}`, pluginPanel.iconUrl)"
+          class="sit-custom-icon"
+          :src="pluginPanel.iconUrl"
+          draggable="false"
+          @error="markIconUrlFailed(`avail:${pluginPanel.key}`, pluginPanel.iconUrl)"
+        />
+        <Icon v-else :name="resolvePluginIcon(pluginPanel.icon, pluginPanel.iconName)" size="md" />
+        <span class="sit-name">{{ pluginPanel.title }}</span>
       </button>
     </section>
   </div>
@@ -95,6 +145,7 @@ const availableItems = computed(() => props.available.filter(item =>
 .sit-link:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
 .sit-link:disabled { color: var(--color-text-faint); cursor: default; }
 .sit-link > .kw-icon { flex: none; color: var(--color-text-faint); }
+.sit-custom-icon { width: var(--p-ic-md); height: var(--p-ic-md); flex: none; object-fit: contain; border-radius: 3px; }
 .sit-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sit-more { color: var(--color-text-faint); font-size: var(--text-xs); }
 </style>

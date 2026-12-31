@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon, IconButton } from '@moonshot-ai/app-ui';
+import { Icon, IconButton } from '../../ui';
 import { shortcutTooltip } from '../../composables/useShortcuts';
 
 const emit = defineEmits<{ navigate: [direction: 'back' | 'forward'] }>();

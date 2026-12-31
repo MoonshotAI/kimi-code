@@ -4,11 +4,15 @@ import { test } from 'node:test';
 import {
   assetPattern,
   canaryVersion,
+  explorerLaunch,
+  inspectorUrl,
   installerKind,
   launchArgs,
   launchProblems,
   newestCanary,
+  pauseCheck,
   quitProblems,
+  readyAt,
   serverPort,
   startupSteps,
 } from './desktop.mjs';
@@ -56,13 +60,36 @@ await test('assetPattern and installerKind match the assets a canary release car
   }
 });
 
-await test('launchArgs turns off the sandbox and the GPU on Linux only', () => {
-  assert.deepEqual(launchArgs('linux'), ['--no-sandbox', '--disable-gpu']);
-  assert.deepEqual(launchArgs('darwin'), []);
-  assert.deepEqual(launchArgs('win32'), []);
+await test('launchArgs opens the main process inspector everywhere and turns off the sandbox and the GPU on Linux only', () => {
+  const inspect = '--inspect=127.0.0.1:0';
+  assert.deepEqual(launchArgs('linux'), [inspect, '--no-sandbox', '--disable-gpu']);
+  assert.deepEqual(launchArgs('darwin'), [inspect]);
+  assert.deepEqual(launchArgs('win32'), [inspect]);
 });
 
-await test('startupSteps and serverPort read only the lines of the launched main process', () => {
+await test('inspectorUrl finds the address the main process prints, among other output', () => {
+  const url = 'ws://127.0.0.1:56447/f5d7fabe-2e13-4a50-99ef-7919ada0f3ed';
+  assert.equal(inspectorUrl(`\r\nDebugger listening on ${url}\r\nFor help, see: https://nodejs.org/learn/getting-started/debugging\r\n`), url);
+  assert.equal(inspectorUrl('[1:2] DevTools listening on ws://127.0.0.1:9222/devtools/browser/1'), undefined);
+  assert.equal(inspectorUrl(''), undefined);
+});
+
+await test('pauseCheck fails a long pause of the main process once the interface is ready, and a launch it could not watch', () => {
+  const ready = 3000;
+  const check = (...pauses) => pauseCheck({ ticks: 500, pauses }, ready);
+  const passed = { passed: true, note: '' };
+  assert.deepEqual(check(), passed);
+  assert.deepEqual(check({ at: 1000, ms: 900 }, { at: 3008, ms: 389 }, { at: 6010, ms: 99 }), passed);
+  assert.deepEqual(check({ at: 4000, ms: 260 }, { at: 6011, ms: 537 }, { at: 7000, ms: 80 }), {
+    passed: false,
+    note: 'it answered nothing for 537 ms, 3011 ms after ui-ready, so clicks and typing waited too',
+  });
+  for (const [watch, at] of [[undefined, ready], [{ ticks: 0, pauses: [] }, ready], [{ ticks: 500, pauses: [] }, undefined]]) {
+    assert.deepEqual(pauseCheck(watch, at), { passed: false, note: 'cannot tell: the main process was not watched' });
+  }
+});
+
+await test('startupSteps, readyAt and serverPort read only the lines of the launched main process', () => {
   const log = [
     '2026-12-08T14:39:04.001Z INFO [m4242] [startup] app-ready at=+100ms',
     '2026-12-08T14:39:04.002Z INFO [m42] [startup] other-process at=+101ms',
@@ -74,11 +101,31 @@ await test('startupSteps and serverPort read only the lines of the launched main
   ].join('\r\n');
   assert.deepEqual(startupSteps(log, 4242), ['app-ready', 'ui-ready']);
   assert.deepEqual(startupSteps(log, 9999), []);
+  assert.equal(readyAt(log, 4242), 3120);
+  assert.equal(readyAt(log, 42), undefined);
   assert.equal(serverPort(log, 4242), 53211);
   assert.equal(serverPort(log, 42), 12345);
   assert.equal(serverPort(log, 9999), undefined);
   assert.equal(serverPort('[m4242] [kimi-desktop] embedded server listening on http://127.0.0.1:65536', 4242), undefined);
   assert.equal(serverPort('[m4242] [kimi-desktop] embedded server listening on http://0.0.0.0:53211', 4242), undefined);
+});
+
+await test('explorerLaunch finds the process in the log and fails a launch that ends before the interface is ready', () => {
+  const started = [
+    '2026-12-26T03:27:20.001Z INFO [m4242] [startup] app-ready at=+100ms',
+    '2026-12-26T03:27:20.301Z INFO [m4242] [startup] server-start at=+302ms',
+  ].join('\r\n');
+  const ready = `${started}\r\n2026-12-26T03:27:22.001Z INFO [m4242] [startup] ui-ready at=+2002ms`;
+  const running = (pid) => pid === 4242;
+  const gone = () => false;
+  const none = { pid: undefined, ok: false, exit: null, note: 'no startup step was logged' };
+  assert.deepEqual(explorerLaunch('', running), none);
+  assert.deepEqual(explorerLaunch('2026-12-26T03:27:20.000Z INFO [m4242] [kimi-desktop] starting', running), none);
+  const waiting = { pid: 4242, ok: false, exit: null, note: 'the last startup step was server-start' };
+  assert.deepEqual(explorerLaunch(started, running), waiting);
+  assert.deepEqual(explorerLaunch(started, gone), { ...waiting, exit: 'exited; the last startup step was server-start' });
+  assert.equal(explorerLaunch(ready, running).ok, true);
+  assert.equal(explorerLaunch(ready, gone).ok, false);
 });
 
 await test('launchProblems and quitProblems name every unhealthy field of the launch record', () => {

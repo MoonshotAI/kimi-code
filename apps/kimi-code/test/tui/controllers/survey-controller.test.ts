@@ -7,6 +7,7 @@ import {
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { GutterContainer } from '#/tui/components/chrome/gutter-container';
+import { SurveyPanelComponent } from '#/tui/components/panes/survey-panel';
 import {
   SurveyController,
   type SurveyControllerDeps,
@@ -780,6 +781,54 @@ describe('SurveyController interaction', () => {
     expect(harness.controller.handlePreInput(CSI_LEFT)).toBe(false);
     expect(harness.controller.handleSubmit('')).toBe(false);
     expect(harness.track).toHaveBeenCalledTimes(1);
+  });
+
+  it('rates and undoes from clicks on the panel behind the same guards as the keys', async () => {
+    const harness = createHarness();
+    await harness.flush();
+    harness.clock.mono += 600_000;
+    harness.runTurns(5);
+    await harness.elapse(2000);
+    harness.track.mockClear();
+    const panel = (): SurveyPanelComponent =>
+      harness.container.children.find((child) => child instanceof SurveyPanelComponent)!;
+
+    panel()['actions']?.choose(1);
+    expect(harness.renderSurvey()).toContain('How is Kimi doing this session? (optional)');
+
+    harness.clock.mono += 600;
+    panel()['actions']?.choose(1);
+    expect(harness.renderSurvey()).toContain('Feedback: Fine · [escape: undo]');
+    panel()['actions']?.choose(2);
+    expect(harness.renderSurvey()).toContain('Feedback: Fine · [escape: undo]');
+    panel()['actions']?.undo();
+    expect(harness.renderSurvey()).toContain('How is Kimi doing this session? (optional)');
+    await harness.elapse(3000);
+    expect(harness.track).not.toHaveBeenCalled();
+
+    panel()['actions']?.choose(3);
+    expect(harness.container.children).toHaveLength(0);
+    expect(harness.track).toHaveBeenCalledWith(
+      'feedback_survey',
+      expect.objectContaining({ event_type: 'responded', response: 'dismissed' }),
+    );
+  });
+
+  it('ignores clicks on the options once the terminal is too narrow or too short', async () => {
+    for (const shrink of [{ width: 13, height: 24 }, { width: 120, height: 7 }]) {
+      const size = { width: 120, height: 24 };
+      const harness = createHarness({ terminalWidth: () => size.width, terminalHeight: () => size.height });
+      await harness.flush();
+      await harness.appear();
+      Object.assign(size, shrink);
+      const panel = harness.container.children.find((child) => child instanceof SurveyPanelComponent)!;
+      panel['actions']?.choose(0);
+      expect(harness.renderSurvey()).toContain('How is Kimi doing');
+      expect(harness.renderSurvey()).not.toContain('Feedback:');
+      Object.assign(size, { width: 120, height: 24 });
+      panel['actions']?.choose(0);
+      expect(harness.renderSurvey()).toContain('Feedback: Bad · [escape: undo]');
+    }
   });
 
   it('clears the hover when the survey closes so a later appearance starts clean', async () => {

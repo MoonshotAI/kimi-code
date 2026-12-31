@@ -12,10 +12,10 @@ import type { WireRecord } from '#/wire/record';
 import { call, say, type FakeModel } from '@moonshot-ai/testkit/model';
 import type { TestAgentContext } from '../../harness';
 import { IAgentToolExecutorService, type AgentToolContext, type AgentToolHook } from '#/agent/toolExecutor/toolExecutor';
-import { IAgentPermissionGate } from '#/agent/permissionGate/permissionGate';
+import { IAgentPermissionGate } from '#/features/permission/agent/permissionGate/permissionGate';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import type { BashInput } from '#/agent/tools/os/bash/bash';
+import type { BashInput } from '#/features/bash/tools/bash';
 import type { SubagentToolInput } from '#/features/subagent/tools/agent/agent';
 import { toolExecutorHook } from '../../harness/toolHooks';
 import { memoryOutputStore } from '@moonshot-ai/core/tool/output-store';
@@ -33,7 +33,7 @@ import {
 
 let bashTaskSequence = 0;
 let agentTaskSequence = 0;
-const TASK_TOOLS = ['TaskList', 'TaskOutput', 'TaskStop', 'WaitFor'];
+const TASK_TOOLS = ['TaskList', 'TaskOutput', 'TaskStop'];
 
 function ensureActiveTools(ctx: TestAgentContext, names: readonly string[]): void {
   const active = ctx.get(IAgentLoopService).data().activeToolNames;
@@ -255,6 +255,13 @@ export function createTaskChannel(
       output.append(chunk);
       await output.flush();
     },
+    writeTaskOutput: async (taskId, text) => {
+      if (persistence !== undefined) return persistence.writeTaskOutput(taskId, text);
+      const output = store.open(taskId);
+      output.append(text);
+      await output.flush();
+      return `/tmp/${taskId}/output.log`;
+    },
     readTaskOutputSnapshot: async (taskId, maxPreviewBytes) => {
       if (persistence !== undefined) return persistence.readTaskOutputSnapshot(taskId, maxPreviewBytes);
       const output = handlers.get(taskId)?.output(maxPreviewBytes);
@@ -275,6 +282,7 @@ export function createTaskChannel(
       return { offset: output.totalBytes - data.byteLength, data };
     },
     followTaskOutput: (taskId, startOffset, listener) => {
+      if (persistence !== undefined) return persistence.followTaskOutput(taskId, startOffset, listener);
       const output = store.open(taskId);
       if (output.follow !== undefined) return output.follow(startOffset, listener);
       return output.onAppend?.((chunk, offset) => {

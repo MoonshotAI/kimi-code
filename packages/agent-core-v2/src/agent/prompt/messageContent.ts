@@ -1,6 +1,6 @@
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
 
-import { daemonFileRefFromPart } from '#/agent/media/mediaRef';
+import { daemonFileRefFromPart } from '#/features/media/mediaRef';
 import { fromCorePart } from '#/human/message';
 
 export type MessageRole = 'user' | 'assistant' | 'tool' | 'system';

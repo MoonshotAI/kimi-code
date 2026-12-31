@@ -165,7 +165,6 @@ export class OAuthManager {
   }
 
   private resolveLockTarget(): string | undefined {
-    if (process.platform === 'win32') return undefined;
     if (process.env['KIMI_DISABLE_OAUTH_LOCK'] === '1') return undefined;
     if (this.configDir === undefined) return undefined;
     return `${this.configDir}/oauth/${this.config.name}`;
@@ -191,6 +190,7 @@ export class OAuthManager {
         retries: { retries: 120, factor: 1, minTimeout: 500, maxTimeout: 1_000 },
         stale: 5_000,
         realpath: false,
+        onCompromised: () => {},
       });
       return async () => {
         try {
@@ -208,6 +208,10 @@ export class OAuthManager {
 
   async hasToken(): Promise<boolean> {
     return (await this.loadState()).kind === 'valid';
+  }
+
+  async tokenStateKind(): Promise<TokenState['kind']> {
+    return (await this.loadState()).kind;
   }
 
   async getCachedAccessToken(): Promise<string | undefined> {
@@ -272,6 +276,7 @@ export class OAuthManager {
     }
     return new OAuthUnauthorizedError(
       `Stored token for "${this.config.name}" was rejected; re-login required.`,
+      { reason: 'revoked' },
     );
   }
 
@@ -283,6 +288,7 @@ export class OAuthManager {
         case 'missing':
           throw new OAuthUnauthorizedError(
             `No token for "${this.config.name}". Run /login to authenticate.`,
+            { reason: 'missing' },
           );
         case 'revoked':
           throw this.revokedStateError(state.reasonCode);
@@ -292,6 +298,7 @@ export class OAuthManager {
       if (state.token.refreshToken.length === 0) {
         throw new OAuthUnauthorizedError(
           `Token for "${this.config.name}" has no refresh_token; re-login required.`,
+          { reason: 'no_refresh_token' },
         );
       }
       const switched = await this.switchImpl(this.config, state.token.refreshToken, target);
@@ -321,6 +328,7 @@ export class OAuthManager {
       case 'missing':
         throw new OAuthUnauthorizedError(
           `No token for "${this.config.name}". Run /login to authenticate.`,
+          { reason: 'missing' },
         );
       case 'revoked':
         throw this.revokedStateError(initial.reasonCode);
@@ -367,6 +375,7 @@ export class OAuthManager {
       if (activeToken.refreshToken.length === 0) {
         throw new OAuthUnauthorizedError(
           `Token for "${this.config.name}" has no refresh_token; re-login required.`,
+          { reason: 'no_refresh_token' },
         );
       }
 
@@ -387,10 +396,21 @@ export class OAuthManager {
             this.notifyRefresh({ success: true });
             return recovery.token.accessToken;
           }
-          const revokedReason =
-            error instanceof BusinessMembershipRevokedError ? error.reasonCode : undefined;
-          await this.storage.save(this.config.name, revokedTombstone(activeToken, revokedReason));
-          this.notifyRefresh({ success: false, reason: 'unauthorized' });
+          if (
+            error.httpStatus === 403 &&
+            error.oauthErrorCode !== 'invalid_grant' &&
+            !isBusinessMembershipRevokedCode(error.oauthErrorCode)
+          ) {
+            this.notifyRefresh({ success: false, reason: 'network_or_other' });
+          } else {
+            const oauthReason = isBusinessMembershipRevokedCode(error.oauthErrorCode)
+              ? error.oauthErrorCode
+              : undefined;
+            const revokedReason =
+              error instanceof BusinessMembershipRevokedError ? error.reasonCode : oauthReason;
+            await this.storage.save(this.config.name, revokedTombstone(activeToken, revokedReason));
+            this.notifyRefresh({ success: false, reason: 'unauthorized' });
+          }
         } else {
           this.notifyRefresh({ success: false, reason: 'network_or_other' });
         }

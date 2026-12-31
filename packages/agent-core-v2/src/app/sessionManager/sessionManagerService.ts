@@ -19,8 +19,11 @@ import { locateCheckout } from '#/app/git/workTree';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { normalizeDir, sameDir, toAbsoluteDir } from '#/_base/utils/workdir-slug';
 import {
+  type CloseSessionOptions,
   type CreateChildSessionOptions,
   type ForkSessionOptions,
+  changesOpenSession,
+  createSessionId,
   type ResumeSessionOptions,
   type SessionArchivedEvent,
   type SessionClosedEvent,
@@ -57,6 +60,7 @@ export class SessionManager implements ISessionManager {
   private readonly pendingResumes = new Map<string, Promise<ISessionScopeHandle | undefined>>();
   private readonly resumeFailures = new Map<string, Error>();
   private readonly reclaimed = new Set<string>();
+  private readonly pendingPublications = new Map<string, { saved: boolean; publish: () => void }>();
   private readonly lifecycleChains = new Map<string, Promise<void>>();
   private readonly controllers = new Map<string, SessionControllerEntry>();
   private readonly controllerEntries = new Set<SessionControllerEntry>();
@@ -99,8 +103,10 @@ export class SessionManager implements ISessionManager {
   async create(options: CreateManagedSessionOptions): Promise<ISessionScopeHandle> {
     const opened = await this.openCreation(options);
     try {
+      const sessionId = options.sessionId ?? createSessionId();
       const effective = {
         ...options,
+        sessionId,
         workDir: opened.workDir,
         environmentId: opened.environmentId,
         environmentCwd: opened.environmentCwd,
@@ -110,8 +116,27 @@ export class SessionManager implements ISessionManager {
         const entry = await this.controllerForWorkspace({ workspaceId: opened.workspaceId });
         return this.runControllerOperation(entry, (controller) => controller.create(effective));
       };
-      if (options.sessionId === undefined) return await create();
-      return await this.serializeLifecycle(options.sessionId, create);
+      if (options.sessionId !== undefined) return await this.serializeLifecycle(sessionId, create);
+
+      let release!: () => void;
+      const published = new Promise<void>(resolve => { release = resolve; });
+      const publication = {
+        saved: false,
+        publish() {
+          this.saved = true;
+          release();
+        },
+      };
+      this.pendingPublications.set(sessionId, publication);
+      try {
+        return await this.serializeLifecycle(sessionId, async () => {
+          const session = await create();
+          publication.publish();
+          return session;
+        }, published);
+      } finally {
+        this.pendingPublications.delete(sessionId);
+      }
     } finally {
       opened.lease.dispose();
     }
@@ -260,9 +285,13 @@ export class SessionManager implements ISessionManager {
 
   async resume(sessionId: string, options?: ResumeSessionOptions): Promise<ISessionScopeHandle | undefined> {
     const inflight = this.pendingResumes.get(sessionId);
-    if (inflight !== undefined) return inflight;
+    if (inflight !== undefined) {
+      return changesOpenSession(options) ? inflight.then(() => this.resume(sessionId, options)) : inflight;
+    }
     this.resumeFailures.delete(sessionId);
+    const publication = this.pendingPublications.get(sessionId);
     const promise = this.serializeLifecycle(sessionId, async () => {
+      if (publication && !publication.saved) return undefined;
       const entry = await this.controllerForSession(sessionId);
       if (entry === undefined) return undefined;
       return this.runControllerOperation(entry, (controller) => controller.resume(
@@ -293,13 +322,14 @@ export class SessionManager implements ISessionManager {
     await this.owners.get(sessionId)?.controller.whenResumeSettled(sessionId);
   }
 
-  private serializeLifecycle<T>(sessionId: string, work: () => Promise<T>): Promise<T> {
+  private serializeLifecycle<T>(sessionId: string, work: () => Promise<T>, published?: Promise<void>): Promise<T> {
     const prev = this.lifecycleChains.get(sessionId) ?? Promise.resolve();
     const run = prev.then(work, work);
-    const next = run.then(
+    const settled = run.then(
       () => undefined,
       () => undefined,
     );
+    const next = published === undefined ? settled : Promise.race([published, settled]);
     this.lifecycleChains.set(sessionId, next);
     void next.finally(() => {
       if (this.lifecycleChains.get(sessionId) === next) this.lifecycleChains.delete(sessionId);
@@ -325,6 +355,7 @@ export class SessionManager implements ISessionManager {
       work({
         archive: () => this.archiveInner(sessionId),
         restore: () => this.restoreInner(sessionId),
+        closeForHandoff: () => this.closeForHandoffInner(sessionId),
       }),
     );
   }
@@ -333,13 +364,13 @@ export class SessionManager implements ISessionManager {
     return [...this.sessions.values()];
   }
 
-  async close(sessionId: string): Promise<void> {
+  async close(sessionId: string, options?: CloseSessionOptions): Promise<void> {
     await this.serializeLifecycle(sessionId, async () => {
       const entry = this.owners.get(sessionId);
       if (entry === undefined) return;
       await this.runControllerOperation(
         this.retainController(entry),
-        (controller) => controller.close(sessionId),
+        (controller) => controller.close(sessionId, 'exit', options),
       );
     });
   }
@@ -386,6 +417,14 @@ export class SessionManager implements ISessionManager {
       await this.runControllerOperation(entry, (controller) => controller.archive(sessionId));
     }
     this.reclaimed.delete(sessionId);
+  }
+
+  private async closeForHandoffInner(sessionId: string): Promise<void> {
+    const entry = this.owners.get(sessionId);
+    if (entry === undefined) return;
+    await this.runControllerOperation(this.retainController(entry), (controller) =>
+      controller.closeForHandoff(sessionId),
+    );
   }
 
   async archive(sessionId: string): Promise<void> {
@@ -511,6 +550,7 @@ export class SessionManager implements ISessionManager {
         this.reclaimed.delete(event.sessionId);
         this.sessions.set(event.sessionId, event.handle);
         this.owners.set(event.sessionId, entry);
+        this.pendingPublications.get(event.sessionId)?.publish();
         this.didCreateEmitter.fire(event);
       }));
       subscriptions.add(controller.onWillCloseSession((event) => this.willCloseEmitter.fire(event)));

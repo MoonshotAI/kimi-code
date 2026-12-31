@@ -24,8 +24,8 @@
     "*.generated.ts"
   ],
   "jsPlugins": [
-    "./apps/desktop/scripts/e2e-lint-plugin.mjs",
-    "./scripts/no-crypto-random-uuid-lint-plugin.mjs"
+    "./scripts/no-crypto-random-uuid-lint-plugin.mjs",
+    "./scripts/tui-text-lint-plugin.mjs"
   ],
   "options": {
     "typeAware": true
@@ -34,59 +34,14 @@
     {
       "env": null,
       "files": [
-        "apps/desktop/e2e/*.spec.ts",
-        "apps/desktop/test/e2e/**/*.spec.ts"
+        "apps/kimi-code/src/tui/**",
+        "apps/kimi-code/src/early-input/**",
+        "apps/kimi-code/src/session-import/screen.ts"
       ],
       "globals": null,
       "plugins": null,
       "rules": {
-        "kimi-e2e/user-visible-only": "deny",
-        "no-restricted-globals": [
-          "deny",
-          "localStorage",
-          "sessionStorage"
-        ],
-        "no-restricted-imports": [
-          "deny",
-          {
-            "patterns": [
-              "../src/*",
-              "../src/**",
-              "**/known-bug"
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "env": null,
-      "files": [
-        "apps/desktop/e2e/fixtures/*.ts"
-      ],
-      "globals": null,
-      "plugins": null,
-      "rules": {
-        "kimi-e2e/user-visible-only": "deny",
-        "no-restricted-imports": [
-          "deny",
-          {
-            "patterns": [
-              "**/known-bug"
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "env": null,
-      "files": [
-        "apps/desktop/e2e/turn-reconnect.spec.ts",
-        "apps/desktop/e2e/fixtures/lifecycle.ts"
-      ],
-      "globals": null,
-      "plugins": null,
-      "rules": {
-        "kimi-e2e/user-visible-only": "allow"
+        "kimi-tui/no-untranslated-text": "deny"
       }
     },
     {
@@ -154,7 +109,21 @@
         "**/*.spec.ts",
         "**/*.spec.tsx",
         "**/test/**/*.ts",
-        "**/test/**/*.tsx"
+        "**/test/**/*.tsx",
+        "apps/desktop/tests/renderer/features/**/*.ts",
+        "apps/desktop/tests/renderer/features/**/*.tsx",
+        "apps/desktop/tests/renderer/client/**/*.ts",
+        "apps/desktop/tests/renderer/client/**/*.tsx",
+        "apps/desktop/tests/renderer/markdown/**/*.ts",
+        "apps/desktop/tests/renderer/markdown/**/*.tsx",
+        "apps/desktop/tests/renderer/editor/**/*.ts",
+        "apps/desktop/tests/renderer/editor/**/*.tsx",
+        "apps/desktop/tests/renderer/ui/**/*.ts",
+        "apps/desktop/tests/renderer/ui/**/*.tsx",
+        "apps/desktop/tests/renderer/i18n/**/*.ts",
+        "apps/desktop/tests/renderer/i18n/**/*.tsx",
+        "apps/desktop/tests/renderer/core/**/*.ts",
+        "apps/desktop/tests/renderer/core/**/*.tsx"
       ],
       "globals": null,
       "plugins": [
@@ -216,7 +185,6 @@
       "env": null,
       "files": [
         "apps/desktop/**/*",
-        "packages/app-*/**/*",
         "scripts/**/*.mjs"
       ],
       "globals": null,
@@ -287,6 +255,7 @@
     "import/no-duplicates": "deny",
     "import/no-empty-named-blocks": "deny",
     "import/no-self-import": "deny",
+    "kimi-tui/no-module-level-t": "deny",
     "kimi/no-crypto-random-uuid": "deny",
     "no-array-constructor": "deny",
     "no-async-promise-executor": "deny",

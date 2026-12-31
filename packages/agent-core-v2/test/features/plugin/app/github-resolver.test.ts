@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { ErrorCodes } from '#/errors';
 import { resolveGithubCommitSha, resolveGithubSource } from '#/features/plugin/app/github-resolver';
 
 describe('resolveGithubSource', () => {
@@ -133,5 +134,47 @@ describe('resolveGithubSource', () => {
     await expect(
       resolveGithubSource({ kind: 'github', owner: 'obra', repo: 'superpowers' }),
     ).rejects.toThrow(/\/tree\/<branch\|tag\|sha>/);
+  });
+
+  it.each([
+    {
+      label: 'the repository is private or gone',
+      probe: { status: 404, statusText: 'Not Found' },
+      message: 'Repository `acme/plugins` not found or not accessible.',
+    },
+    {
+      label: 'GitHub is down',
+      probe: { status: 503, statusText: 'Service Unavailable' },
+      message: 'Could not access `acme/plugins`: HTTP 503 Service Unavailable.',
+    },
+  ])('says why a repository without releases cannot be installed when $label', async ({ probe, message }) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init?: RequestInit) =>
+        init?.method === 'HEAD' ? new Response(null, probe) : new Response(null, { status: 404 })),
+    );
+
+    await expect(resolveGithubSource({ kind: 'github', owner: 'acme', repo: 'plugins' })).rejects.toThrow(
+      expect.objectContaining({ code: ErrorCodes.PLUGIN_LOAD_FAILED, message }),
+    );
+  });
+
+  it.each([
+    {
+      label: 'does not exist',
+      response: () => new Response(null, { status: 404, statusText: 'Not Found' }),
+      message: 'Could not resolve acme/plugins@release/2: HTTP 404 Not Found.',
+    },
+    {
+      label: 'has no commits',
+      response: () => new Response('<feed></feed>'),
+      message: 'Could not resolve acme/plugins@release/2 to a commit SHA.',
+    },
+  ])('names the ref that $label', async ({ response, message }) => {
+    vi.stubGlobal('fetch', vi.fn(async () => response()));
+
+    await expect(resolveGithubCommitSha('acme', 'plugins', 'release/2')).rejects.toThrow(
+      expect.objectContaining({ code: ErrorCodes.PLUGIN_LOAD_FAILED, message }),
+    );
   });
 });

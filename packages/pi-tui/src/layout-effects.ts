@@ -15,6 +15,10 @@ export class LayoutEffects {
 	private contentChanged = false;
 	private forceRequested = false;
 
+	get active(): boolean {
+		return this.running;
+	}
+
 	add(effect: LayoutEffect): () => void {
 		this.effects.add(effect);
 		return () => {

@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import { envelopeSchema } from '../../protocol/envelope';
 import { ErrorCode } from '../../protocol/error-codes';
+import { allowMissing } from '../../protocol/primitives';
 import { feedbackSessionArchiveResponseSchema } from '../../protocol/rest-feedback';
 import { HOST_RPC_MAX_BODY_BYTES } from '../../transport/jsonlRpcStream';
 import type { HostHttpResponse, HostSession } from '../hosts/hostSession';
@@ -10,7 +11,7 @@ import { FeedbackError } from './feedbackService';
 
 export const FEEDBACK_ARCHIVE_LIMIT = 500 * 1024 * 1024;
 
-const archiveEnvelope = envelopeSchema(feedbackSessionArchiveResponseSchema.extend({ size: z.unknown() }));
+const archiveEnvelope = envelopeSchema(feedbackSessionArchiveResponseSchema.extend({ size: allowMissing(z.unknown()) }));
 const archiveErrors = [
   ErrorCode.AUTH_TOKEN_MISSING, ErrorCode.AUTH_TOKEN_UNAUTHORIZED, ErrorCode.FEEDBACK_REJECTED,
   ErrorCode.VALIDATION_FAILED, ErrorCode.SESSION_NOT_FOUND, ErrorCode.FILE_TOO_LARGE,

@@ -2,6 +2,7 @@ import type { IFlagService } from '#/app/flag/flag';
 import type { SkillDefinition } from '#/features/skill/catalog/types';
 
 import { CHECK_KIMI_CODE_DOCS_SKILL } from './check-kimi-code-docs';
+import { CREATE_KIMI_PLUGIN_SKILL } from './create-kimi-plugin';
 import { CUSTOM_THEME_SKILL } from './custom-theme';
 import { IMPORT_FROM_CC_CODEX_SKILL } from './import-from-cc-codex';
 import { MCP_CONFIG_SKILL } from './mcp-config';
@@ -21,6 +22,7 @@ export const BUILTIN_SKILLS: readonly SkillDefinition[] = [
   CUSTOM_THEME_SKILL,
   WRITE_GOAL_SKILL,
   CHECK_KIMI_CODE_DOCS_SKILL,
+  CREATE_KIMI_PLUGIN_SKILL,
   SUB_SKILL_PARENT,
   SUB_SKILL_REVIEW,
   SUB_SKILL_CONSOLIDATE,
@@ -42,6 +44,7 @@ export function visibleBuiltinSkills(
 
 export {
   CHECK_KIMI_CODE_DOCS_SKILL,
+  CREATE_KIMI_PLUGIN_SKILL,
   CUSTOM_THEME_SKILL,
   IMPORT_FROM_CC_CODEX_SKILL,
   MCP_CONFIG_SKILL,

@@ -1,16 +1,17 @@
 import { IInstantiationService, ref, type LiveRef } from '#/_base/di/instantiation';
 import { Emitter } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
-import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
-import { IBuiltinAgentProfileLoader } from '#/app/agentProfileCatalog/builtinAgentProfileLoader';
-import { IAgentProfileRegistry } from '#/app/agentProfileCatalog/agentProfileRegistry';
+import { IAgentIdentity } from '#/features/agentProfile/identity/agentIdentity';
+import { IBuiltinAgentProfileLoader } from '#/features/agentProfile/catalog/builtinAgentProfileLoader';
+import { IAgentProfileRegistry } from '#/features/agentProfile/catalog/agentProfileRegistry';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { ICapabilityService } from '#/app/capability/capability';
 import type { ClientKind } from '#/app/clientKind/clientKind';
 import { IConfigService } from '#/app/config/config';
 import { IEventService } from '#/app/event/event';
 import { IFlagService } from '#/app/flag/flag';
 import { IGitService } from '#/app/git/git';
-import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
+import { IManagedPolicyService } from '#/features/managedPolicy/managedPolicy';
 import { IMcpOAuthService } from '#/features/mcp/app/mcpConfig/oauthService';
 import type { McpOAuthService } from '#/mcpCore/oauth/service';
 import { IMcpConfigStore } from '#/features/mcp/app/mcpConfig/configStore';
@@ -18,7 +19,7 @@ import { IPluginService } from '#/features/plugin/app/plugin';
 import { ISessionIndex, ISessionIndexMirror } from '#/app/sessionIndex/sessionIndex';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { IBuiltinSkillSource } from '#/features/skill/catalog/builtinSkillSource';
-import { IBusinessSystemPromptService } from '#/app/businessSystemPrompt/businessSystemPrompt';
+import { IBusinessSystemPromptService } from '#/features/systemPrompt/business/businessSystemPrompt';
 import { IUserFileSkillSource } from '#/features/skill/catalog/userFileSkillSource';
 import { IAppStateService } from '#/app/state/appState';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
@@ -35,7 +36,7 @@ import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { IEnvironmentService } from '#/app/environment/environment';
 import { canonicalProjectRoot } from '#/_base/utils/paths';
 import { SessionLifecycleService } from '#/project/sessionLifecycle/sessionLifecycleService';
-import { IProjectTrustStore } from '#/project/projectTrust/projectTrustStore';
+import { IProjectTrustStore } from '#/features/managedPolicy/trust/projectTrustStore';
 
 import { ProjectInstance } from './projectInstance';
 import { IProjectInstanceManager, type ProjectInstanceLease, type ProjectInstanceRef } from './projectInstanceManager';
@@ -88,6 +89,7 @@ export class ProjectInstanceManager implements IProjectInstanceManager {
     @IProjectTrustStore private readonly trustStore: IProjectTrustStore,
     @IManagedPolicyService private readonly managedPolicy?: IManagedPolicyService,
     @IBusinessSystemPromptService private readonly businessSystemPrompt?: IBusinessSystemPromptService,
+    @ICapabilityService private readonly capabilities?: ICapabilityService,
   ) {
     this.workspaceStoreSubscription = this.projectStore.onDidChange(() => {
       for (const instance of this.instances.values()) {
@@ -262,6 +264,7 @@ export class ProjectInstanceManager implements IProjectInstanceManager {
         oauth: this.oauth,
         configStore: this.configStore,
         plugins: this.plugins,
+        capabilities: this.capabilities,
         sessionManager: this.sessionManager,
         agentProfiles: this.agentProfiles,
         builtinAgentProfiles: this.builtinAgentProfiles,

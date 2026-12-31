@@ -13,6 +13,10 @@ await test('accepts a README that lists every scenario of its directory once', (
   assert.deepEqual(directoryProblems(DIRECTORY, ['retry', 'stop'], readme([row('retry'), row('stop', '修 bug #5460（TUI）')])), []);
 });
 
+await test('lets the source stay empty or name no pull request', () => {
+  assert.deepEqual(readCaseTable(readme([row('retry', ''), row('stop', '第一期')])).problems, []);
+});
+
 await test('reads only the rows of the case table', () => {
   assert.deepEqual(
     readCaseTable(readme([row('retry')])).rows.map((each) => each.name),
@@ -34,18 +38,16 @@ await test('reports a scenario missing from the table, a listed scenario without
   ]);
 });
 
-await test('requires the case section, its columns, a file name in the first cell, every cell filled and a pull request as the source', () => {
+await test('requires the case section, its columns, a file name in the first cell and every other cell filled', () => {
   assert.deepEqual(readCaseTable('# 出错与重试\n').problems, ['has no "## 用例" section']);
   assert.deepEqual(readCaseTable('## 用例\n\n没有表格\n').problems, ['the "## 用例" section has no table']);
   assert.deepEqual(readCaseTable(readme([row('retry')], '| 用例 | 说明 | 改动须知 | 备注 |')).problems, [
     'the first column of the case table must be "场景", got "用例"',
     'the case table needs a "保障什么" column',
-    'the case table needs a "来源" column',
   ]);
-  assert.deepEqual(readCaseTable(readme(['| retry.spec.ts | 保障 | #1 | 契约 |', '| `retry` | 保障 |  | 契约 |', row('stop', '第一期')])).problems, [
+  assert.deepEqual(readCaseTable(readme(['| retry.spec.ts | 保障 | #1 | 契约 |', '| `retry` |  | #1 | 契约 |'])).problems, [
     'the first cell must be a scenario file name without .spec.ts in backticks: | retry.spec.ts | 保障 | #1 | 契约 |',
-    'retry: every column needs a value',
-    'stop: 来源 must name the GitHub pull request or issue (#number) the scenario came from',
+    'retry: every column except 来源 needs a value',
   ]);
 });
 

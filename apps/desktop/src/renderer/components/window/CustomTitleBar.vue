@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon, IconButton } from '@moonshot-ai/app-ui';
-import { useCanaryChannel } from '@moonshot-ai/app-client/composables';
-import { useSessionMentions } from '@moonshot-ai/app-core/composables';
+import { Icon, IconButton } from '../../ui';
+import { useCanaryChannel } from '../../client/composables';
+import { useSessionMentions } from '../../core/composables';
 import { shortcutTooltip } from '../../composables/useShortcuts';
 import { focusLeavesMenu, StandaloneAltTracker } from '../../lib/menuAccess';
 import BrandLogo from '../onboarding/BrandLogo.vue';

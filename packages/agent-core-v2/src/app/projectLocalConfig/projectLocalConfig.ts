@@ -1,9 +1,12 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 
+export type DirectoryReadPolicy = 'strict' | 'skipUnavailable';
+
 export interface ProjectAdditionalDirsLoadResult {
   readonly projectRoot: string;
   readonly configPath: string;
   readonly additionalDirs: readonly string[];
+  readonly skippedDirs: readonly string[];
 }
 
 export interface ProjectPermissionRulesLoadResult {
@@ -15,7 +18,7 @@ export interface ProjectPermissionRulesLoadResult {
 export interface IProjectLocalConfigService {
   readonly _serviceBrand: undefined;
 
-  readAdditionalDirs(workDir: string): Promise<ProjectAdditionalDirsLoadResult>;
+  readAdditionalDirs(workDir: string, policy?: DirectoryReadPolicy): Promise<ProjectAdditionalDirsLoadResult>;
   resolveAdditionalDirs(baseDir: string, additionalDirs: readonly string[]): Promise<string[]>;
   readPermissionRules(workDir: string): Promise<ProjectPermissionRulesLoadResult>;
   appendPermissionRules(

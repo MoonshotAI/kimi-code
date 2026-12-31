@@ -4,7 +4,7 @@ import { retryBackoffDelays, sleepForRetry } from '#/_base/utils/retry';
 
 import { type ConfigSectionChangedEvent, IConfigService } from '#/app/config/config';
 import { describeUnknownError } from '#/app/config/configPure';
-import { deepEqual } from '#/app/config/sectionDiff';
+import { deepEqual } from '#/features/providerCatalog/catalog/record-diff';
 import { type ModelsSection } from '#/features/providerCatalog/catalog/model/model';
 import {
   type ProviderRegistriesSection,
@@ -84,6 +84,7 @@ export class KosongConfigService extends Disposable implements IKosongConfigServ
     );
     this._register(
       this.providerCatalog.onDidChangeDefaultModel((e) => {
+        if (e.id !== undefined && this.providerCatalog.isRuntimeModel(e.id)) return;
         if (this.config.get<string>(DEFAULT_MODEL_SECTION) === e.id) return;
         e.waitUntil(this.enqueuePersistDefaultPointer(DEFAULT_MODEL_SECTION, e.id));
       }),

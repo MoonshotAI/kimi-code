@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
-import { Button, Dialog, Link } from '@moonshot-ai/app-ui';
+import { Button, Dialog, Link } from '../../ui';
 import type { ScreenshotGuidance, ScreenshotGuidanceAction, ScreenshotGuidanceBridge } from '../../../shared/screenshot-guidance';
 import { screenshotGuidanceCopy } from './screenshot-guidance-copy';
 

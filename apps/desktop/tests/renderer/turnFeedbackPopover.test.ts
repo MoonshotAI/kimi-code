@@ -1,15 +1,15 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, effectScope, h, nextTick, provide, ref, shallowRef, type App, type EffectScope } from 'vue';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { DaemonApiError, DaemonNetworkError } from '@moonshot-ai/app-core/api';
-import { AppToasts } from '@moonshot-ai/app-components';
+import { createKimiI18n } from '../../src/renderer/i18n';
+import { DaemonApiError, DaemonNetworkError } from '../../src/renderer/core/api';
+import { AppToasts } from '../../src/renderer/features';
 
 import TurnFeedbackActions from '../../src/renderer/components/feedback/TurnFeedbackActions.vue';
 import TurnFeedbackPopover from '../../src/renderer/components/feedback/TurnFeedbackPopover.vue';
 import { DesktopFeedbackKey, FEEDBACK_DESCRIPTION_LIMIT, useDesktopFeedback, type FeedbackForm, type TurnFeedbackTarget } from '../../src/renderer/composables/useDesktopFeedback';
 import { rendererTrackEventSchema } from '../../src/shared/track-events';
-import { i18n } from '../../src/renderer/i18n';
+import { i18n } from '../../src/renderer/locale';
 
 const { api, getClientConfig, track } = vi.hoisted(() => ({
   api: {
@@ -23,8 +23,8 @@ const { api, getClientConfig, track } = vi.hoisted(() => ({
 }));
 vi.mock('../../src/renderer/api', () => ({ getKimiWebApi: () => api }));
 vi.mock('../../src/renderer/lib/track', () => ({ track }));
-vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/client')>();
+vi.mock('../../src/renderer/client/client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/client/client')>();
   return {
     ...actual,
     getDeviceApi: (hostId?: string) => ({

@@ -1,11 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, effectScope, h, nextTick, provide, shallowRef, watch, type App, type EffectScope } from 'vue';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { DaemonApiError } from '@moonshot-ai/app-core/api';
+import { createKimiI18n } from '../../src/renderer/i18n';
+import { DaemonApiError } from '../../src/renderer/core/api';
 
 import GlobalFeedbackDialog from '../../src/renderer/components/feedback/GlobalFeedbackDialog.vue';
-import appSource from '../../src/renderer/App.vue?raw';
 import { DesktopFeedbackKey, FEEDBACK_DESCRIPTION_LIMIT, useDesktopFeedback, type GlobalFeedbackTarget } from '../../src/renderer/composables/useDesktopFeedback';
 import { rendererTrackEventSchema } from '../../src/shared/track-events';
 
@@ -22,8 +21,8 @@ const { api, getClientConfig, track } = vi.hoisted(() => ({
 }));
 vi.mock('../../src/renderer/api', () => ({ getKimiWebApi: () => api }));
 vi.mock('../../src/renderer/lib/track', () => ({ track }));
-vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/client')>();
+vi.mock('../../src/renderer/client/client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/client/client')>();
   return {
     ...actual,
     getDeviceApi: (hostId?: string) => ({
@@ -457,17 +456,6 @@ describe('global_feedback_dialog telemetry', () => {
     expect(dialogEvents('blocked')).toEqual([
       { action: 'blocked', source: 'command', host_kind: 'none' },
     ]);
-  });
-
-  it('wires all three App.vue entries to distinct sources and closes the reply popover with explicit reasons', () => {
-    expect(appSource).toContain(`@open-feedback="openGlobalFeedback('user_menu')"`);
-    expect(appSource).not.toContain(`openGlobalFeedback('sidebar')`);
-    expect(appSource).toContain(`openGlobalFeedback('command')`);
-    expect(appSource).toContain(`track('action_invoked', { action: 'open-feedback', source: 'menu' });`);
-    expect(appSource).toContain(`openGlobalFeedback('menu');`);
-    expect(appSource).toContain(`track('global_feedback_dialog', { action: 'blocked', source, host_kind: 'none' });`);
-    expect(appSource).toContain(`desktopFeedback.closePopover(undefined, 'opened_dialog');`);
-    expect(appSource).toContain(`anyOverlayOpen.value ? 'opened_dialog' : mainView.value !== 'chat' ? 'left_chat' : 'switched_session'`);
   });
 
   it('validates optional email contact, trims and forwards it, preserves draft, and never logs it in telemetry', async () => {

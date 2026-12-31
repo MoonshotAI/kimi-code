@@ -1,14 +1,19 @@
 import { visibleWidth } from '@moonshot-ai/pi-tui';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import { SwarmModeMarkerComponent } from '#/tui/components/messages/swarm-markers';
 import { buildGoalMarker, GoalMarkerComponent } from '#/tui/components/messages/goal-markers';
+import { setLocale } from '#/tui/i18n';
 import type { GoalChange } from '@moonshot-ai/kimi-code-sdk';
 
 const ANSI_SGR = /\[[0-9;]*m/g;
 function strip(lines: string[]): string {
   return lines.join('\n').replaceAll(ANSI_SGR, '');
 }
+
+afterEach(() => {
+  setLocale('en');
+});
 
 describe('buildGoalMarker', () => {
   it('builds lifecycle markers for paused / resumed / blocked', () => {
@@ -47,6 +52,21 @@ describe('buildGoalMarker', () => {
     );
 
     expect(strip(marker!.render(80))).toBe('\n● Goal paused after runtime error: socket hang up');
+  });
+
+  it('introduces a runtime pause reason once in Chinese', () => {
+    setLocale('zh');
+    const marker = buildGoalMarker(
+      {
+        kind: 'lifecycle',
+        status: 'paused',
+        reason: 'Paused after runtime error: socket hang up',
+      } as GoalChange,
+      false,
+      'runtime',
+    );
+
+    expect(strip(marker!.render(80))).toBe('\n● 目标已暂停：runtime error: socket hang up');
   });
 
   it('keeps long provider pause markers within the terminal width', () => {
@@ -100,6 +120,17 @@ describe('GoalMarkerComponent', () => {
     const expanded = strip(marker.render(80));
     expect(expanded).toContain('still spinning');
     expect(expanded).not.toContain('(ctrl+o)');
+  });
+
+  it('shows the whole expanded reason when it is Chinese text without spaces', () => {
+    const reason =
+      '缺少部署所需的凭据，已经尝试了三种办法都无法继续，需要你在控制台中创建一个新的访问密钥后再继续这个目标。';
+    const marker = new GoalMarkerComponent('目标已阻塞', reason, 'warning');
+    marker.setExpanded(true);
+
+    const [, ...detail] = marker.render(40);
+    expect(detail.map((line) => strip([line]).trim()).join('')).toBe(reason);
+    for (const line of detail) expect(visibleWidth(line)).toBeLessThanOrEqual(40);
   });
 
   it('renders a single line when there is no reason', () => {

@@ -5,6 +5,7 @@ import path from 'node:path';
 
 import { Readable, Writable } from 'node:stream';
 
+import { createWebbridge } from '@moonshot-ai/testkit/services';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import type { InstallPluginInput, IPluginService } from '#/features/plugin/app/plugin';
@@ -21,7 +22,6 @@ import {
 import type { CapabilityEntryContext } from '#/app/capability/entries/context';
 import { CapabilityErrors } from '#/app/capability/errors';
 
-const DAEMON_BASE = 'http://127.0.0.1:10086';
 
 function fakeProc(code: number, stdout = '', stderr = ''): IHostProcess {
   return {
@@ -183,33 +183,6 @@ function fakePlugins(
   return { service, installs, installOptions, enabledCalls };
 }
 
-function fakeFetch(opts: {
-  statusSequence?: Array<object | 'error'>;
-  binary?: Uint8Array;
-  binaryError?: string;
-}): { fetchImpl: typeof fetch } {
-  let statusCalls = 0;
-  const fetchImpl = (async (url: string | URL): Promise<Response> => {
-    const u = String(url);
-    if (u === `${DAEMON_BASE}/status`) {
-      const step = opts.statusSequence?.[Math.min(statusCalls, (opts.statusSequence?.length ?? 1) - 1)];
-      statusCalls += 1;
-      if (step === 'error' || step === undefined) throw new Error('connection refused');
-      return new Response(JSON.stringify(step), { status: 200 });
-    }
-    if (u.includes('cdn.kimi.com/webbridge/')) {
-      if (opts.binaryError !== undefined) throw new Error(opts.binaryError);
-      const bytes = opts.binary ?? new Uint8Array([1, 2, 3, 4]);
-      return new Response(bytes, {
-        status: 200,
-        headers: { 'content-length': String(bytes.length) },
-      });
-    }
-    throw new Error(`unexpected fetch: ${u}`);
-  }) as unknown as typeof fetch;
-  return { fetchImpl };
-}
-
 describe('kimi-webbridge entry', () => {
   let root: string;
 
@@ -273,7 +246,7 @@ describe('kimi-webbridge entry', () => {
     await writeFile(binPath, 'bin');
     await chmod(binPath, 0o755);
     const plugins = fakePlugins([{ id: 'kimi-browser-extension', enabled: true, state: 'ok', version: '1.11.3' }]);
-    const { fetchImpl } = fakeFetch({
+    const { fetch: fetchImpl } = createWebbridge({
       statusSequence: [{ running: true, version: 'v1.11.3', extension_connected: false }],
     });
     const entry = createKimiWebbridgeEntry(makeCtx({ plugins: plugins.service, fetchImpl }));
@@ -296,7 +269,7 @@ describe('kimi-webbridge entry', () => {
     await mkdir(path.join(userHome, '.agents', 'skills', 'kimi-webbridge'), { recursive: true });
     await writeFile(path.join(userHome, '.agents', 'skills', 'kimi-webbridge', 'SKILL.md'), 'old');
     const plugins = fakePlugins([{ id: 'kimi-browser-extension', enabled: true, state: 'ok' }]);
-    const { fetchImpl } = fakeFetch({
+    const { fetch: fetchImpl } = createWebbridge({
       statusSequence: [{ running: true, version: 'v1.11.3', extension_connected: true }],
     });
     const entry = createKimiWebbridgeEntry(makeCtx({ plugins: plugins.service, fetchImpl }));
@@ -338,7 +311,7 @@ describe('kimi-webbridge entry', () => {
   it('installs end-to-end: download, start-if-down, and plugin wiring', async () => {
     const plugins = fakePlugins([]);
     const host = fakeHostProcess();
-    const { fetchImpl } = fakeFetch({
+    const { fetch: fetchImpl } = createWebbridge({
       statusSequence: [
         { running: false },
         { running: false },
@@ -370,7 +343,7 @@ describe('kimi-webbridge entry', () => {
   it('uses the marketplace version for canonical plugin installation', async () => {
     const plugins = fakePlugins([]);
     const host = fakeHostProcess();
-    const { fetchImpl } = fakeFetch({
+    const { fetch: fetchImpl } = createWebbridge({
       statusSequence: [{ running: true, version: 'v1.11.3', extension_connected: true }],
     });
     const entry = createKimiWebbridgeEntry(
@@ -396,7 +369,7 @@ describe('kimi-webbridge entry', () => {
   it('uses the fixed official CDN when the marketplace catalog is unavailable', async () => {
     const plugins = fakePlugins([]);
     const host = fakeHostProcess();
-    const { fetchImpl } = fakeFetch({
+    const { fetch: fetchImpl } = createWebbridge({
       statusSequence: [{ running: true, version: 'v1.11.3', extension_connected: true }],
     });
     const marketplace = fakeMarketplace();
@@ -425,7 +398,7 @@ describe('kimi-webbridge entry', () => {
   it('uses the fixed official CDN when a custom catalog lacks the capability entry', async () => {
     const plugins = fakePlugins([]);
     const host = fakeHostProcess();
-    const { fetchImpl } = fakeFetch({
+    const { fetch: fetchImpl } = createWebbridge({
       statusSequence: [{ running: true, version: 'v1.11.3', extension_connected: true }],
     });
     const marketplace = fakeMarketplace();
@@ -453,7 +426,7 @@ describe('kimi-webbridge entry', () => {
   it('never starts the daemon when one is already running (coexistence)', async () => {
     const plugins = fakePlugins([]);
     const host = fakeHostProcess();
-    const { fetchImpl } = fakeFetch({
+    const { fetch: fetchImpl } = createWebbridge({
       statusSequence: [{ running: true, version: 'v1.11.3', extension_connected: true }],
     });
     const entry = createKimiWebbridgeEntry(
@@ -473,7 +446,7 @@ describe('kimi-webbridge entry', () => {
     await chmod(binPath, 0o755);
     const plugins = fakePlugins([{ id: 'kimi-browser-extension', enabled: true, state: 'ok', version: '1.11.3' }]);
     const host = fakeHostProcess();
-    const { fetchImpl } = fakeFetch({
+    const { fetch: fetchImpl } = createWebbridge({
       statusSequence: [{ running: true, version: 'v1.11.3', extension_connected: true }],
       binary: new TextEncoder().encode('latest-bin'),
     });
@@ -506,7 +479,7 @@ describe('kimi-webbridge entry', () => {
       { id: 'kimi-browser-extension', enabled: true, state: 'ok', version: '1.11.3' },
     ]);
     const host = fakeHostProcess();
-    const { fetchImpl } = fakeFetch({
+    const { fetch: fetchImpl } = createWebbridge({
       statusSequence: [{ running: true, version: 'v1.11.3', extension_connected: true }],
     });
     const entry = createKimiWebbridgeEntry(
@@ -529,7 +502,7 @@ describe('kimi-webbridge entry', () => {
       { id: 'kimi-browser-extension', enabled: true, state: 'ok', version: '1.11.3' },
     ]);
     const host = fakeHostProcess();
-    const { fetchImpl } = fakeFetch({
+    const { fetch: fetchImpl } = createWebbridge({
       statusSequence: [
         'error',
         { running: false },
@@ -558,7 +531,7 @@ describe('kimi-webbridge entry', () => {
       { id: 'kimi-browser-extension', enabled: true, state: 'ok', version: '1.11.3' },
     ]);
     const host = fakeHostProcess();
-    const { fetchImpl } = fakeFetch({
+    const { fetch: fetchImpl } = createWebbridge({
       statusSequence: [
         { running: true, version: 'v1.11.3', extension_connected: true },
         { running: true, version: 'v1.11.3', extension_connected: true },
@@ -584,7 +557,7 @@ describe('kimi-webbridge entry', () => {
       { id: 'kimi-browser-extension', enabled: true, state: 'ok', version: '1.11.3' },
     ]);
     const host = fakeHostProcess();
-    const { fetchImpl } = fakeFetch({
+    const { fetch: fetchImpl } = createWebbridge({
       statusSequence: [
         { running: true, version: 'v1.11.3', extension_connected: true },
         'error',
@@ -620,7 +593,7 @@ describe('kimi-webbridge entry', () => {
       { id: 'kimi-browser-extension', enabled: true, state: 'ok', version: '1.11.3' },
     ]);
     const host = fakeHostProcess();
-    const { fetchImpl } = fakeFetch({
+    const { fetch: fetchImpl } = createWebbridge({
       statusSequence: [
         { running: true, version: 'v1.11.3', extension_connected: true },
         'error',
@@ -656,7 +629,7 @@ describe('kimi-webbridge entry', () => {
       { id: 'kimi-browser-extension', enabled: true, state: 'ok', version: '1.11.3' },
     ]);
     const host = fakeHostProcess();
-    const { fetchImpl } = fakeFetch({
+    const { fetch: fetchImpl } = createWebbridge({
       statusSequence: [{ running: true, version: 'v1.11.3', extension_connected: true }],
       binaryError: 'CDN unavailable',
     });
@@ -681,7 +654,7 @@ describe('kimi-webbridge entry', () => {
       { id: 'kimi-browser-extension', enabled: true, state: 'ok', version: '1.11.3' },
     ]);
     const host = fakeHostProcess();
-    const { fetchImpl } = fakeFetch({
+    const { fetch: fetchImpl } = createWebbridge({
       statusSequence: [
         { running: true, version: 'v1.11.3', extension_connected: true },
         'error',
@@ -716,7 +689,7 @@ describe('kimi-webbridge entry', () => {
       { id: 'kimi-browser-extension', enabled: true, state: 'ok', version: '1.11.3' },
     ]);
     const host = fakeHostProcess([{ match: ' start', code: 1, stderr: 'broken binary' }]);
-    const { fetchImpl } = fakeFetch({
+    const { fetch: fetchImpl } = createWebbridge({
       statusSequence: [
         { running: true, version: 'v1.11.3', extension_connected: true },
         'error',
@@ -749,7 +722,7 @@ describe('kimi-webbridge entry', () => {
     await writeFile(binPath, 'bin');
     const plugins = fakePlugins([]);
     const host = fakeHostProcess();
-    const { fetchImpl } = fakeFetch({
+    const { fetch: fetchImpl } = createWebbridge({
       statusSequence: [{ running: true, version: 'v1.11.3', extension_connected: true }],
     });
     const entry = createKimiWebbridgeEntry(
@@ -770,7 +743,7 @@ describe('kimi-webbridge entry', () => {
     await chmod(binPath, 0o755);
     const plugins = fakePlugins([]);
     const host = fakeHostProcess();
-    const { fetchImpl } = fakeFetch({
+    const { fetch: fetchImpl } = createWebbridge({
       statusSequence: [{ running: true, version: 'v1.11.3', extension_connected: true }],
     });
     const entry = createKimiWebbridgeEntry(
@@ -795,7 +768,7 @@ describe('kimi-webbridge entry', () => {
       { id: 'kimi-browser-extension', enabled: true, state: 'ok', version: '1.11.3' },
     ]);
     const host = fakeHostProcess();
-    const { fetchImpl } = fakeFetch({
+    const { fetch: fetchImpl } = createWebbridge({
       statusSequence: [
         { running: false },
         { running: false },
@@ -836,7 +809,7 @@ describe('kimi-webbridge entry', () => {
     await chmod(binPath, 0o644);
     const plugins = fakePlugins([]);
     const host = fakeHostProcess();
-    const { fetchImpl } = fakeFetch({
+    const { fetch: fetchImpl } = createWebbridge({
       statusSequence: [{ running: true, version: 'v1.11.3', extension_connected: true }],
     });
     const entry = createKimiWebbridgeEntry(
@@ -858,7 +831,7 @@ describe('kimi-webbridge entry', () => {
     const plugins = fakePlugins([
       { id: 'kimi-browser-extension', enabled: false, state: 'ok', version: '1.11.3' },
     ]);
-    const { fetchImpl } = fakeFetch({
+    const { fetch: fetchImpl } = createWebbridge({
       statusSequence: [{ running: true, version: 'v1.11.3', extension_connected: true }],
     });
     const entry = createKimiWebbridgeEntry(makeCtx({ plugins: plugins.service, fetchImpl }));
@@ -874,7 +847,7 @@ describe('kimi-webbridge entry', () => {
   });
 
   it('detects legacy wiring and prefers the canonical plugin when both exist', async () => {
-    const { fetchImpl } = fakeFetch({
+    const { fetch: fetchImpl } = createWebbridge({
       statusSequence: [{ running: true, version: 'v1.11.3', extension_connected: true }],
     });
     const legacyPlugins = fakePlugins([
@@ -911,7 +884,7 @@ describe('kimi-webbridge entry', () => {
     const plugins = fakePlugins([
       { id: 'kimi-webbridge', enabled: true, state: 'ok', version: '1.0.0' },
     ]);
-    const { fetchImpl } = fakeFetch({
+    const { fetch: fetchImpl } = createWebbridge({
       statusSequence: [{ running: true, version: 'v1.11.3', extension_connected: true }],
     });
     const entry = createKimiWebbridgeEntry(makeCtx({ plugins: plugins.service, fetchImpl }));
@@ -943,7 +916,7 @@ describe('kimi-webbridge entry', () => {
       { id: 'kimi-webbridge', enabled: false, state: 'ok', version: '1.0.0' },
       { id: 'kimi-browser-extension', enabled: true, state: 'ok', version: '1.11.2' },
     ]);
-    const { fetchImpl } = fakeFetch({
+    const { fetch: fetchImpl } = createWebbridge({
       statusSequence: [{ running: true, version: 'v1.11.3', extension_connected: true }],
     });
     const entry = createKimiWebbridgeEntry(makeCtx({ plugins: plugins.service, fetchImpl }));
@@ -967,7 +940,7 @@ describe('kimi-webbridge entry', () => {
       { id: 'kimi-webbridge', enabled: true, state: 'ok', version: '1.0.0' },
     ]);
     const host = fakeHostProcess();
-    const { fetchImpl } = fakeFetch({
+    const { fetch: fetchImpl } = createWebbridge({
       statusSequence: [{ running: true, version: 'v1.11.3', extension_connected: true }],
     });
     const entry = createKimiWebbridgeEntry(
@@ -995,7 +968,7 @@ describe('kimi-webbridge entry', () => {
   it('fails without runtime side effects when the canonical marketplace entry has no version', async () => {
     const plugins = fakePlugins([]);
     const host = fakeHostProcess();
-    const { fetchImpl } = fakeFetch({
+    const { fetch: fetchImpl } = createWebbridge({
       statusSequence: [{ running: true, version: 'v1.11.3', extension_connected: true }],
     });
     const entry = createKimiWebbridgeEntry(
@@ -1023,7 +996,7 @@ describe('kimi-webbridge entry', () => {
     ]);
     const host = fakeHostProcess();
     const marketplace = fakeMarketplace();
-    const { fetchImpl } = fakeFetch({
+    const { fetch: fetchImpl } = createWebbridge({
       statusSequence: [{ running: false }, { running: false }],
     });
     const entry = createKimiWebbridgeEntry(

@@ -58,11 +58,17 @@ function mergeSecondaryModelEntries(
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
+export function hasSecondaryModelPool(section: SecondaryModelConfig | undefined): boolean {
+  return Object.keys(section?.models ?? {}).length > 0 || (section?.providers?.length ?? 0) > 0;
+}
+
 export function mergeSecondaryModelPatch(
-  base: SecondaryModelConfig | undefined,
+  local: SecondaryModelConfig | undefined,
   patch: unknown,
+  fallback?: SecondaryModelConfig,
 ): SecondaryModelConfig | undefined {
   if (patch === null) return undefined;
+  const base = fallback ?? local;
   if (!isPlainObject(patch)) return (patch ?? base) as SecondaryModelConfig | undefined;
   const out: Record<string, unknown> = isPlainObject(base) ? { ...base } : {};
   for (const [key, value] of Object.entries(patch)) {
@@ -83,7 +89,11 @@ export function mergeSecondaryModelPatch(
       out[key] = next;
     }
   }
-  return out as SecondaryModelConfig;
+  if (fallback === undefined) return out as SecondaryModelConfig;
+  const edited = SecondaryModelConfigSchema.parse(out);
+  if (hasSecondaryModelPool(edited)) return edited;
+  const rule = edited.rule?.trim();
+  return rule && rule !== fallback.rule ? edited : undefined;
 }
 
 const KNOWN_SECONDARY_MODEL_TOML_KEYS = [
@@ -138,9 +148,8 @@ function keepsRawDefaultModel(section: SecondaryModelConfig, rawSnake: unknown):
 function hasConfiguredSecondaryModelKeys(section: SecondaryModelConfig): boolean {
   return (
     section.followMain === true ||
-    (section.providers !== undefined && section.providers.length > 0) ||
-    (section.rule !== undefined && section.rule.trim().length > 0) ||
-    (section.models !== undefined && Object.keys(section.models).length > 0)
+    hasSecondaryModelPool(section) ||
+    (section.rule !== undefined && section.rule.trim().length > 0)
   );
 }
 

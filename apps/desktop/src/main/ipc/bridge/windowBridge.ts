@@ -1,6 +1,7 @@
 import { ipcRenderer } from 'electron';
 import { asQuitConfirmDetails, type QuitBlockReason, type QuitConfirmDetails } from '../../../shared/quit-confirm';
 import { asGlobalShortcutResult, type GlobalShortcutResult } from '../../../shared/global-shortcut';
+import type { LaunchActionPayload } from '../../../shared/launch-action';
 
 export type LinuxNativeTitleBarResult = { status: 'relaunching' | 'cancelled' | 'unavailable' | 'error' };
 
@@ -120,11 +121,8 @@ function asJumpListWorkspaces(value: unknown): value is JumpListWorkspace[] {
   );
 }
 
-export type LaunchActionPayload =
-  | { action: 'new-chat' }
-  | { action: 'open-workspace'; root: string; newChat?: boolean }
-  | { action: 'open-session'; sessionId: string }
-  | { action: 'pr-preview'; pr: number };
+const LAUNCH_PLUGIN_CATALOG_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const LAUNCH_PLUGIN_SOURCE = /^(?:https?:\/\/[^/?#\s\\]|git@[A-Za-z0-9.-]+:)[^\0\r\n]{0,2040}$/i;
 
 function asLaunchActionPayload(value: unknown): LaunchActionPayload | null {
   if (typeof value !== 'object' || value === null) {
@@ -136,6 +134,9 @@ function asLaunchActionPayload(value: unknown): LaunchActionPayload | null {
     newChat?: unknown;
     sessionId?: unknown;
     pr?: unknown;
+    url?: unknown;
+    source?: unknown;
+    catalogId?: unknown;
   };
   if (candidate.action === 'new-chat') {
     return { action: 'new-chat' };
@@ -154,6 +155,24 @@ function asLaunchActionPayload(value: unknown): LaunchActionPayload | null {
     candidate.pr > 0
   ) {
     return { action: 'pr-preview', pr: candidate.pr };
+  }
+  if (
+    candidate.action === 'plugin-deep-link' &&
+    typeof candidate.url === 'string' &&
+    (candidate.url.toLowerCase().startsWith('kimi-code://plugins/') ||
+      candidate.url.toLowerCase().startsWith('kimi-code-canary://plugins/')) &&
+    !candidate.url.includes('\0')
+  ) {
+    return { action: 'plugin-deep-link', url: candidate.url };
+  }
+  if (candidate.action === 'plugin-install') {
+    if (candidate.source !== undefined && candidate.catalogId !== undefined) return null;
+    if (typeof candidate.source === 'string' && LAUNCH_PLUGIN_SOURCE.test(candidate.source)) {
+      return { action: 'plugin-install', source: candidate.source };
+    }
+    if (typeof candidate.catalogId === 'string' && LAUNCH_PLUGIN_CATALOG_ID.test(candidate.catalogId)) {
+      return { action: 'plugin-install', catalogId: candidate.catalogId };
+    }
   }
   return null;
 }
@@ -198,6 +217,11 @@ export type WindowBridge = {
   setVibrancy: (enabled: boolean) => void;
   getVibrancy: () => Promise<boolean>;
   setLinuxNativeTitleBar: (enabled: boolean) => Promise<LinuxNativeTitleBarResult>;
+  openPluginDebugWindow: (payload: {
+    pluginId: string;
+    pluginName?: string;
+  }) => Promise<{ opened: boolean; reused?: boolean }>;
+  togglePluginDebugDevTools: () => Promise<{ opened: boolean }>;
 };
 
 export const windowBridge: WindowBridge = {
@@ -347,5 +371,34 @@ export const windowBridge: WindowBridge = {
     return ipcRenderer
       .invoke('kimi:linux-native-titlebar', enabled)
       .then((result) => asLinuxNativeTitleBarResult(result) ?? { status: 'unavailable' as const });
+  },
+  openPluginDebugWindow: async (payload) => {
+    if (typeof payload !== 'object' || payload === null) {
+      return { opened: false };
+    }
+    const rawId = (payload as { pluginId?: unknown }).pluginId;
+    if (typeof rawId !== 'string' || rawId.trim() === '') {
+      return { opened: false };
+    }
+    const rawName = (payload as { pluginName?: unknown }).pluginName;
+    const result: unknown = await ipcRenderer.invoke('kimi:plugin-debug-open-window', {
+      pluginId: rawId.trim(),
+      ...(typeof rawName === 'string' && rawName.trim() !== '' ? { pluginName: rawName.trim() } : {}),
+    });
+    if (typeof result !== 'object' || result === null) {
+      return { opened: false };
+    }
+    const candidate = result as { opened?: unknown; reused?: unknown };
+    return {
+      opened: candidate.opened === true,
+      ...(typeof candidate.reused === 'boolean' ? { reused: candidate.reused } : {}),
+    };
+  },
+  togglePluginDebugDevTools: async () => {
+    const result: unknown = await ipcRenderer.invoke('kimi:plugin-debug-toggle-devtools');
+    if (typeof result !== 'object' || result === null) {
+      return { opened: false };
+    }
+    return { opened: (result as { opened?: unknown }).opened === true };
   },
 };

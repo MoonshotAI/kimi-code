@@ -1,6 +1,8 @@
 /// <reference types="vite/client" />
+/// <reference lib="es2025.intl" />
 
 import '@moonshot-ai/vite-preset/icons';
+import 'unplugin-icons/types/vue';
 import '@moonshot-ai/vite-preset/worker';
 
 declare global {

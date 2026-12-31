@@ -5,6 +5,9 @@ import { describe, expect, it } from 'vitest';
 
 import { loadCommand, saveCommand, sequenceSetup, ToolResultCommand, type SavedCommand, type SequenceState } from './grammar';
 import { nightlyProblems, REPLAYS, writeNightlyOutcome, type NightlyFailure, type NightlyOutcome, type Replays } from './nightlyReport';
+import { requiredSeeds, runRequiredSeeds, type SeedCoverage, type SeedRange } from './nightlySeeds';
+import { MAX_RECOVERY_POINTS, sampleRecoveryPoints, type RecoveryPoint } from './recovery';
+import { checkRecoverySequences, reportRecoveryPoints } from './recoverySequences';
 import { checkSeed, replaySequence, runSeed, type FailedSequence, type SeedCheck, type SequenceConfig, type SequenceProvider, type SequenceSetup } from './runner';
 
 export const MAX_COMMANDS = 20;
@@ -14,6 +17,7 @@ const DEFAULT_MINUTES = 20;
 const NIGHTLY_SEEDS_PER_RUN = 10_000;
 const NIGHTLY_SEEDS_PER_FIXED_SEED = 100;
 const RUN_ENV = 'RANDOM_SEQUENCES_RUN';
+const DAY_ENV = 'RANDOM_SEQUENCES_DAY';
 const MINUTES_ENV = 'RANDOM_SEQUENCES_MINUTES';
 const RESULTS_ENV = 'RANDOM_SEQUENCES_RESULTS';
 const REPLAY_ENV = 'RANDOM_SEQUENCES_REPLAY';
@@ -32,6 +36,7 @@ interface Exploration {
   readonly minutes: number;
   readonly testFile: string;
   readonly notes: string[];
+  readonly recovery?: RecoveryPoint[];
 }
 
 interface FoundAt {
@@ -52,11 +57,23 @@ function describeMode(providers: Providers, suite: string, first: number, last: 
   const replay = process.env[REPLAY_ENV] ?? '';
   const run = process.env[RUN_ENV] ?? '';
   if (replay !== '') describeReplay(replay);
-  else if (run !== '') describeNightly(providers, suite, nightlyFirstSeed(run, first));
+  else if (run !== '') {
+    const day = process.env[DAY_ENV];
+    const ranges = day === undefined ? [] : requiredSeeds(day.trim() ? Number(day) : NaN, first, last);
+    describeNightly(providers, suite, nightlyFirstSeed(run, first), ranges);
+  }
   else describeFixedSeeds(providers, first, last);
 }
 
+function describeRecovery(): void {
+  it('replays interrupted sequences with undo, fork and steer', async () => {
+    const sampled = await checkRecoverySequences(MAX_COMMANDS);
+    expect(sampled, 'no interrupted conversation to replay').toBeGreaterThan(0);
+  }, SEED_TIMEOUT_MS);
+}
+
 function describeFixedSeeds(providers: Providers, first: number, last: number): void {
+  if (providers.includes('kimi')) describeRecovery();
   const seeds = Array.from({ length: last - first + 1 }, (_, index) => first + index);
   it.each(seeds)(
     'seed %i',
@@ -87,16 +104,25 @@ function nightlyMinutes(): number {
   return minutes;
 }
 
-function describeNightly(providers: Providers, suite: string, firstSeed: number): void {
+function describeNightly(providers: Providers, suite: string, firstSeed: number, ranges: SeedRange[]): void {
   const minutes = nightlyMinutes();
   const places = { resultsDir: process.env[RESULTS_ENV] || undefined, summaryFile: process.env[SUMMARY_ENV] || undefined };
   it(
     `explore sequences from seed ${String(firstSeed)} for ${String(minutes)} minutes`,
     async ({ task }) => {
-      const exploration: Exploration = { firstSeed, minutes, testFile: relative(process.cwd(), task.file.filepath), notes: [] };
-      let outcome: NightlyOutcome = { suite, firstSeed, sequences: 0, minutes, errors: [], notes: exploration.notes };
+      const exploration: Exploration = {
+        firstSeed, minutes, testFile: relative(process.cwd(), task.file.filepath), notes: [],
+        ...(providers.includes('kimi') ? { recovery: [] } : {}),
+      };
+      const coverage: SeedCoverage[] = [];
+      let outcome: NightlyOutcome = { suite, firstSeed, sequences: 0, minutes, errors: [], notes: exploration.notes, coverage };
       try {
-        outcome = { ...outcome, ...(await explore(sequenceSetup(MAX_COMMANDS, providers, 'nightly'), exploration)) };
+        outcome = { ...outcome, ...(await explore(providers, exploration, ranges, coverage)) };
+        if (exploration.recovery && !outcome.failure && !outcome.errors.length) {
+          const report = await reportRecoveryPoints(exploration.recovery, exploration.testFile, places.resultsDir);
+          exploration.notes.push(...report.notes);
+          outcome = { ...outcome, recoveryFailures: report.errors };
+        }
       } catch (error) {
         outcome = { ...outcome, errors: [error instanceof Error ? (error.stack ?? error.message) : String(error)] };
         throw error;
@@ -109,20 +135,34 @@ function describeNightly(providers: Providers, suite: string, firstSeed: number)
   );
 }
 
-async function explore(setup: NightlySetup, exploration: Exploration): Promise<Pick<NightlyOutcome, 'sequences' | 'failure' | 'errors'>> {
+async function explore(providers: Providers, exploration: Exploration, ranges: SeedRange[], coverage: SeedCoverage[]): Promise<Pick<NightlyOutcome, 'sequences' | 'failure' | 'errors'>> {
   const started = Date.now();
   const deadline = started + exploration.minutes * MINUTE_MS;
-  for (let seed = exploration.firstSeed; ; seed += 1) {
-    const found = await checkSeed(seed, setup, { endOnFailure: true, plugins: [fc.timeout(SEED_TIMEOUT_MS)] });
+  const setups = { pr: sequenceSetup(MAX_COMMANDS, providers), nightly: sequenceSetup(MAX_COMMANDS, providers, 'nightly') };
+  let first: { at: FoundAt; setup: NightlySetup; found: SeedCheck<SequenceState> } | undefined;
+  async function check(seed: number, setup: NightlySetup, points?: RecoveryPoint[]) {
+    const found = await checkSeed(
+      seed, setup, { endOnFailure: true, plugins: [fc.timeout(SEED_TIMEOUT_MS)] },
+      points && points.length < MAX_RECOVERY_POINTS ? (records, reminders) => sampleRecoveryPoints(points, seed, records, reminders) : undefined,
+    );
     exploration.notes.push(...found.notes);
-    const sequences = seed - exploration.firstSeed + 1;
-    if (found.details.failed) {
-      if (found.failure === undefined) return { sequences, errors: [`seed ${String(seed)} failed without a sequence to report: ${String(found.details.errorInstance)}`] };
-      const foundAfterSeconds = Math.round((Date.now() - started) / 1000);
-      return { sequences, failure: await shrinkAndReplay(setup, { seed, foundAfterSeconds }, found, found.failure, exploration), errors: [] };
+    if (found.details.failed && !first) {
+      first = { at: { seed, foundAfterSeconds: Math.round((Date.now() - started) / 1000) }, setup, found };
     }
-    if (Date.now() >= deadline) return { sequences, errors: [] };
+    return !found.details.failed;
   }
+  await runRequiredSeeds(ranges, coverage, (seed, ops) => check(seed, setups[ops]));
+  // Sample recovery from fresh histories. Fixed PR prefixes would otherwise
+  // occupy the same four slots every night.
+  let sequences = 0;
+  while (!first && Date.now() < deadline) {
+    await check(exploration.firstSeed + sequences, setups.nightly, exploration.recovery);
+    sequences++;
+  }
+  if (!first) return { sequences, errors: sequences ? [] : ['Required seeds exhausted the budget for fresh exploration'] };
+  const { at, setup, found } = first;
+  if (!found.failure) return { sequences, errors: [`seed ${at.seed} failed without a sequence to report: ${String(found.details.errorInstance)}`] };
+  return { sequences, failure: await shrinkAndReplay(setup, at, found, found.failure, exploration), errors: [] };
 }
 
 async function shrinkAndReplay(setup: NightlySetup, at: FoundAt, found: SeedCheck<SequenceState>, first: FailedSequence<SequenceState>, exploration: Exploration): Promise<NightlyFailure> {

@@ -1,7 +1,8 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { createTestHome } from '@moonshot-ai/testkit/fixtures';
 import { createFakeModel, say } from '@moonshot-ai/testkit/model';
 import { expect, test, vi, type TestContext } from 'vitest';
 
@@ -11,7 +12,7 @@ import { IConfigService } from '#/app/config/config';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 import type { WireRecord } from '#/wire/record';
 
-import { InMemoryWireRecordPersistence, wireRecordPersistenceServices, type AgentTestContext } from './agent';
+import { hostEnvironmentServices, InMemoryWireRecordPersistence, wireRecordPersistenceServices, type AgentTestContext } from './agent';
 import { testkitAgentFixtures } from './testkit';
 import { shapeTool, toolResultCombinations } from './toolResultShapes';
 
@@ -130,6 +131,36 @@ test('needs a reason to opt out of the resume check or to expect a break', async
   });
 });
 
+for (const route of ['resume', 'fork'] as const) {
+  test.for([true, false])(`${route} keeps the test's project instruction reminders set to %s`, async (enableSpContextReminders, context) => {
+    const home = await createTestHome('project-instructions');
+    context.onTestFinished(() => home.remove());
+    const fixtures = testkitAgentFixtures({ cwd: home.workspace, enableSpContextReminders }, hostEnvironmentServices(home.home));
+    const rule = 'Include a circuit diagram with every change.';
+
+    await fixtures.model(context, async (model) => {
+      await fixtures.agent({ model }, async (source) => {
+        model.script(say(REPLY), say('Updated.'));
+        await source.rpc.prompt({ input: [{ type: 'text', text: PROMPT }] });
+        await source.untilTurnEnd();
+        expect(model.requests('main')[0]!.rawBody).not.toContain(rule);
+
+        await writeFile(join(home.workspace, 'AGENTS.md'), rule);
+        const next = route === 'resume' ? await source.resumeFromWire() : await source.forkFromWire({ model });
+        try {
+          await next.rpc.prompt({ input: [{ type: 'text', text: 'Update the notes.' }] });
+          await next.untilTurnEnd();
+          const requests = model.requests('main');
+          expect(requests).toHaveLength(2);
+          expect(requests[1]!.remindersSinceReply.some(text => text.includes(rule))).toBe(enableSpContextReminders);
+        } finally {
+          await next.dispose();
+        }
+      });
+    });
+  });
+}
+
 test('keeps the tools a test registered when the agent resumes from the wire a second time', async (context) => {
   const tool = shapeTool('Shape', toolResultCombinations());
   await closeAfterOneTurn(context, async (agent) => {
@@ -163,7 +194,7 @@ test('forks at the requested turn from its own copy of the wire when the test su
       forkModel.script(say('Third.'));
       const fork = await agent.forkFromWire({ model: forkModel, turnIndex: 0 });
       try {
-        expect(JSON.stringify(fork.get(IAgentLoopService).history())).not.toContain('second question');
+        expect(JSON.stringify(fork.get(IAgentLoopService).messages())).not.toContain('second question');
         await fork.rpc.prompt({ input: [{ type: 'text', text: 'third question' }] });
         await fork.untilTurnEnd();
         expect(fork.snapshots.entries.some((entry) => entry.type === '[wire]' && entry.event === 'turn.ended')).toBe(true);

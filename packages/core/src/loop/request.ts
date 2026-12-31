@@ -83,15 +83,22 @@ export function normalizeLlmOutcome(value: unknown, request?: LlmRequest): LlmOu
   const current = value.message;
   if (current === undefined || current === null) return value;
   const existing = current.attributes?.usage ?? value.usage;
-  if (existing !== undefined && grandTotal(existing) > 0 && current.attributes?.usage !== undefined) {
-    return value;
-  }
-  const usage = completeOutcomeUsage(request, current, existing);
+  const settledUsage = existing !== undefined && grandTotal(existing) > 0 && current.attributes?.usage !== undefined
+    ? current.attributes.usage
+    : undefined;
+  const salvaged = value.type !== 'done' &&
+    (current.attributes?.partial !== undefined || current.attributes?.source === 'salvaged');
+  if (settledUsage !== undefined && !salvaged) return value;
+  const { partial: _partial, ...currentAttributes } = current.attributes ?? {};
   const message: SettledAssistantMessage = {
     ...current,
-    attributes: { ...current.attributes, usage },
+    attributes: {
+      ...currentAttributes,
+      ...(salvaged ? { source: 'llm' } : {}),
+      usage: settledUsage ?? completeOutcomeUsage(request, current, existing),
+    },
   };
-  if (value.type === 'done') return { ...value, message, usage };
+  if (value.type === 'done') return { ...value, message, usage: message.attributes.usage };
   return { ...value, message };
 }
 

@@ -10,9 +10,12 @@ import { AgentToolActivationService } from '#/agent/toolActivation/toolActivatio
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { stubLoopWithHooks } from '../../../../agent/loop/stubs';
 import { AgentToolContribution, type AgentToolContribution as AgentToolContributionRecord } from '#/agent/toolRegistry/toolContribution';
+import { IAgentPermissionRulesService } from '#/features/permission/agent/permissionRules/permissionRules';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
-import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
+import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import { stubToolExecutorEvents } from '../../../../agent/toolExecutor/stubs';
+import { IAgentToolPolicyService } from '#/features/permission/agent/toolPolicy/toolPolicy';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';
 import { IEventBus } from '#/app/event/eventBus';
@@ -26,6 +29,7 @@ import {
 import type { ExecutableTool as CoreExecutableTool } from '@moonshot-ai/core/tool/types';
 import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
 import {
+  prepareNativeTool,
   runNativeTool,
   type NativeToolRunResult,
   type TestNativeToolContext,
@@ -34,15 +38,15 @@ import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import { IHostFileSystem, type HostFileStat } from '#/os/interface/hostFileSystem';
 import { IHostProcessService, type IHostProcess } from '#/os/interface/hostProcess';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
-import { ISessionToolPolicyGate } from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
+import { ISessionToolPolicyGate } from '#/features/permission/session/sessionToolPolicyGate/sessionToolPolicyGate';
 import { Event } from '#/_base/event';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import {
   type GrepInput,
   GrepInputSchema,
   IGrepTool,
-} from '#/agent/tools/os/grep/grep';
-import { GrepTool as ProductionGrepTool } from '#/agent/tools/os/grep/grepTool';
+} from '#/features/files/tools/grep/grep';
+import { GrepTool as ProductionGrepTool } from '#/features/files/tools/grep/grepTool';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import { ensureRgPath } from '#/os/backends/node-local/tools/rgLocator';
@@ -69,23 +73,10 @@ class TestContributionAssembly extends Service {
 }
 const workspace: WorkspaceConfig = { workspaceDir: '/workspace', additionalDirs: ['/extra'] };
 const MAX_COLUMNS_RG_ARGS = ['--max-columns', '500'] as const;
-const COMMON_RG_ARGS = [
-  '--null',
-  '--glob',
-  '!.git',
-  '--glob',
-  '!.svn',
-  '--glob',
-  '!.hg',
-  '--glob',
-  '!.bzr',
-  '--glob',
-  '!.jj',
-  '--glob',
-  '!.sl',
-] as const;
-const DEFAULT_RG_ARGS = ['--hidden', ...MAX_COLUMNS_RG_ARGS, ...COMMON_RG_ARGS] as const;
-const CONTENT_RG_ARGS = ['--hidden', ...COMMON_RG_ARGS] as const;
+const DEFAULT_RG_ARGS = ['--crlf', ...MAX_COLUMNS_RG_ARGS, '--null'] as const;
+const CONTENT_RG_ARGS = ['--crlf', '--null'] as const;
+const WALK_RG_ARGS = ['--no-config', '--hidden', '--no-require-git'] as const;
+const VCS_RG_ARGS = ['.git', '.svn', '.hg', '.bzr', '.jj', '.sl'].flatMap((name) => ['--glob', `!${name}`]);
 const SENSITIVE_KEY_BASENAMES = ['id_rsa', 'id_ed25519', 'id_ecdsa'] as const;
 const SENSITIVE_KEY_RG_ARGS = SENSITIVE_KEY_BASENAMES.flatMap((basename) => [
   '--glob',
@@ -97,7 +88,8 @@ const SENSITIVE_KEY_RG_ARGS = SENSITIVE_KEY_BASENAMES.flatMap((basename) => [
     `!**/${basename}${suffix}`,
   ]),
 ]);
-const SENSITIVE_RG_ARGS = [
+const EXCLUDE_RG_ARGS = [
+  ...VCS_RG_ARGS,
   '--glob',
   '!**/.env',
   ...SENSITIVE_KEY_RG_ARGS,
@@ -116,6 +108,7 @@ interface FakeKaos {
   gethome(): string;
   stat(path: string): Promise<HostFileStat>;
   exec(...args: string[]): Promise<IHostProcess>;
+  listAllowedFiles(): Promise<IHostProcess>;
 }
 
 function notImplemented(method: string): never {
@@ -128,6 +121,7 @@ function createFakeKaos(overrides: Partial<FakeKaos> = {}): FakeKaos {
     gethome: () => '/home/test',
     stat: () => notImplemented('stat'),
     exec: () => notImplemented('exec'),
+    listAllowedFiles: async () => processWithOutput('', '', 2),
     ...overrides,
   };
 }
@@ -167,10 +161,16 @@ function createTestFs(kaos: FakeKaos): IHostFileSystem {
   };
 }
 
+// What the search asks ripgrep about the ignore rules. It fails here, so every result of the main search is kept.
+function listsAllowedFiles(args: readonly string[]): boolean {
+  return args.includes('--files') && (args.includes('--null') || args.includes('--quiet'));
+}
+
 function createTestProcessService(kaos: FakeKaos): IHostProcessService {
   return {
     _serviceBrand: undefined,
-    spawn: (command, args = []) => kaos.exec(command, ...args),
+    spawn: async (command, args = []) =>
+      listsAllowedFiles(args) ? kaos.listAllowedFiles() : kaos.exec(command, ...args),
   };
 }
 
@@ -179,6 +179,7 @@ class GrepTool extends ProductionGrepTool {
     kaos: FakeKaos,
     workspaceConfig: WorkspaceConfig,
     telemetry: ITelemetryService = noopTelemetryService,
+    permissionRules?: IAgentPermissionRulesService,
   ) {
     const environment = createTestEnv(kaos);
     const backend = Object.assign(
@@ -200,6 +201,9 @@ class GrepTool extends ProductionGrepTool {
       environmentService,
       stubWorkspaceContext(workspaceConfig.workspaceDir, workspaceConfig.additionalDirs),
       telemetry,
+      undefined,
+      undefined,
+      permissionRules,
     );
   }
 }
@@ -230,6 +234,10 @@ function statResult(mtime: number): HostFileStat {
     size: 0,
     mtimeMs: mtime * 1000,
   };
+}
+
+function onlyFile(file: string): FakeKaos['stat'] {
+  return async (path) => (path === file ? statResult(1) : notImplemented('stat'));
 }
 
 function processThatExitsOnKill(stdout: string, stderr = '', exitCode = 143): IHostProcess {
@@ -320,6 +328,7 @@ describe('GrepTool', () => {
           reg.defineInstance(IAgentEnvironmentService, stubAgentEnvironment(backend));
           reg.defineInstance(ISessionWorkspaceContext, stubWorkspaceContext('/workspace'));
           reg.defineInstance(ITelemetryService, noopTelemetryService);
+          reg.definePartialInstance(IAgentPermissionRulesService, { rules: [] });
           reg.definePartialInstance(IOAuthService, {
             getRegion: () => 'mainland-cn',
             getRegionAsync: async () => 'mainland-cn',
@@ -335,6 +344,7 @@ describe('GrepTool', () => {
             isToolActiveForDisclosure: () => true,
           });
           reg.define(IAgentToolRegistryService, AgentToolRegistryService);
+          reg.defineInstance(IAgentToolExecutorService, stubToolExecutorEvents().executor);
           reg.define(IAgentToolActivationService, AgentToolActivationService);
           reg.defineInstance(ISessionToolPolicyGate, {
             _serviceBrand: undefined,
@@ -442,10 +452,11 @@ describe('GrepTool', () => {
       '/mock/rg',
       ...DEFAULT_RG_ARGS,
       '-l',
-      ...SENSITIVE_RG_ARGS,
+      ...WALK_RG_ARGS,
+      ...EXCLUDE_RG_ARGS,
       '--',
       'hit',
-      '/workspace',
+      '.',
     );
     expect(result.output).toBe('src/a.ts');
   });
@@ -460,10 +471,11 @@ describe('GrepTool', () => {
       '/mock/rg',
       ...DEFAULT_RG_ARGS,
       '-l',
-      ...SENSITIVE_RG_ARGS,
+      ...WALK_RG_ARGS,
+      ...EXCLUDE_RG_ARGS,
       '--',
       'hit',
-      '/extra',
+      '.',
     );
     expect(result.output).toBe('/extra/pkg/b.ts');
   });
@@ -486,6 +498,44 @@ describe('GrepTool', () => {
     expect(toolContentString(countResult)).toBe(
       ['Found 2 total occurrences across 1 file.', '/extra/pkg/b.ts:2'].join('\n'),
     );
+  });
+
+  it('applies a permission rule to the pattern that the model searches for', async () => {
+    const tool = new GrepTool(createFakeKaos(), workspace);
+    const preparation = await prepareNativeTool(tool, { pattern: 'TODO: later' });
+    if (preparation === undefined) throw new TypeError('expected runnable preparation');
+
+    expect(preparation.prepared.matchesRule?.('TODO*')).toBe(true);
+    expect(preparation.prepared.matchesRule?.('FIXME*')).toBe(false);
+  });
+
+  describe('next to files that a Read rule denies', () => {
+    const notice = 'WARNING: stopped searching binary file after match (found "\\0" byte around offset 70000)';
+    const search = async (output: string) => {
+      const kaos = createFakeKaos({ exec: async () => processWithOutput(output), stat: async () => notImplemented('stat') });
+      const rules = { rules: [{ decision: 'deny', scope: 'user', pattern: 'Read(secrets/**)' }] } as unknown as IAgentPermissionRulesService;
+      return (await executeTool(new GrepTool(kaos, workspace, undefined, rules), context({ pattern: 'hit', output_mode: 'content' }))).output;
+    };
+    const denied = `${nullRecord('secrets/key', '1:hidden hit')}\n`;
+
+    it.each(['open.bin', 'src/first\nopen.bin'])('keeps the notice about the binary file %j and drops the denied file after it', async (name) => {
+      const result = await search(`${nullRecord(name, '1:hit')}\n${name}: ${notice}\n${denied}`);
+      expect(result).toContain(`open.bin: ${notice}`);
+      expect(result).not.toMatch(/secrets|hidden/);
+    });
+
+    it('does not show any part of the name of a denied binary file with a line break', async () => {
+      const name = 'secrets/first\nsecond.bin';
+      const result = await search(`${nullRecord(name, '1:hidden hit')}\n${name}: ${notice}\n${nullRecord('src/open.ts', '1:hit')}\n`);
+      expect(result).toContain('src/open.ts:1:hit');
+      expect(result).not.toMatch(/secrets|first|second|hidden/);
+    });
+
+    it('drops a denied name that contains a line that looks like a separator', async () => {
+      const result = await search(`${nullRecord('secrets/first\n--\nsecond', '1:hidden hit')}\n${nullRecord('src/open.ts', '1:hit')}\n`);
+      expect(result).toContain('src/open.ts:1:hit');
+      expect(result).not.toMatch(/secrets|second|hidden/);
+    });
   });
 
   it('returns an explicit non-sensitive message when ripgrep finds no matches', async () => {
@@ -520,7 +570,8 @@ describe('GrepTool', () => {
         'Results truncated to 1 lines (total: 2). Use offset=1 to see more.',
       ].join('\n'),
     );
-    expect(stat).toHaveBeenCalledTimes(2);
+    expect(stat.mock.calls.filter(([path]) => path.startsWith('/workspace/src/'))).toHaveLength(2);
+    expect(stat).not.toHaveBeenCalledWith('/workspace/.env');
     expect(stat).toHaveBeenCalledWith('/workspace/src/old.ts');
     expect(stat).toHaveBeenCalledWith('/workspace/src/new.ts');
   });
@@ -579,7 +630,7 @@ describe('GrepTool', () => {
     const result = await executeTool(tool, context({ pattern: 'hit', head_limit: 0 }));
     const lines = toolContentString(result).split('\n');
 
-    expect(stat).toHaveBeenCalledTimes(filePaths.length);
+    expect(stat.mock.calls.filter(([path]) => filePaths.includes(path))).toHaveLength(filePaths.length);
     expect(maxActiveStats).toBeLessThanOrEqual(32);
     expect(lines.at(0)).toBe('src/file-39.ts');
     expect(lines.at(-1)).toBe('src/file-00.ts');
@@ -651,11 +702,22 @@ describe('GrepTool', () => {
       ...DEFAULT_RG_ARGS,
       '--count-matches',
       '--with-filename',
-      ...SENSITIVE_RG_ARGS,
+      ...WALK_RG_ARGS,
+      ...EXCLUDE_RG_ARGS,
       '--',
       'hit',
-      '/workspace',
+      '.',
     );
+  });
+
+  it('reports a Windows search that ran out of memory as failed instead of partial', async () => {
+    const exec = vi.fn().mockResolvedValue(
+      processWithOutput('/workspace/src/a.ts\n', 'rg: ./src/b.ts: The paging file is too small for this operation to complete. (os error 1455)\n', 2),
+    );
+
+    const result = await executeTool(new GrepTool(createFakeKaos({ exec }), workspace), context({ pattern: 'hit' }));
+
+    expect(result.isError).toBe(true);
   });
 
   it('retries EAGAIN ripgrep failures with a single-threaded search', async () => {
@@ -679,11 +741,47 @@ describe('GrepTool', () => {
       '1',
       ...DEFAULT_RG_ARGS,
       '-l',
-      ...SENSITIVE_RG_ARGS,
+      ...WALK_RG_ARGS,
+      ...EXCLUDE_RG_ARGS,
       '--',
       'hit',
-      '/workspace',
+      '.',
     );
+  });
+
+  it('fails when ripgrep runs out of file descriptors, because any result may be missing', async () => {
+    const exec = vi
+      .fn()
+      .mockResolvedValue(processWithOutput('/workspace/src/a.ts\n', 'rg: ./src: Too many open files (os error 24)\n', 2));
+    const tool = new GrepTool(createFakeKaos({ exec }), workspace);
+
+    const result = await executeTool(tool, context({ pattern: 'hit' }));
+
+    expect(result).toMatchObject({ isError: true });
+    expect(result.output).toContain('Too many open files');
+  });
+
+  it('keeps the results when the listing of allowed files cannot start', async () => {
+    const tool = new GrepTool(createFakeKaos({
+      exec: async () => processWithOutput(nullRecord('/workspace/src/a.ts')),
+      listAllowedFiles: async () => { throw new Error('spawn EMFILE'); },
+    }), workspace);
+
+    const result = await executeTool(tool, context({ pattern: 'hit', glob: '*.ts' }));
+
+    expect(result.isError).toBeFalsy();
+    expect(result.output).toBe('src/a.ts');
+  });
+
+  it('keeps the results when the listing of allowed files is cut short', async () => {
+    const tool = new GrepTool(createFakeKaos({
+      exec: async () => processWithOutput(nullRecord('/workspace/src/a.ts')),
+      listAllowedFiles: async () => processWithOutput('/workspace/other.ts\0/workspace/sr'),
+    }), workspace);
+
+    const result = await executeTool(tool, context({ pattern: 'hit', glob: '*.ts' }));
+
+    expect(result.output).toBe('src/a.ts');
   });
 
   it('passes public ripgrep flags through argv', async () => {
@@ -709,11 +807,13 @@ describe('GrepTool', () => {
       'ts',
       '-U',
       '--multiline-dotall',
+      '--no-config',
+      '--hidden',
       '--no-ignore',
-      ...SENSITIVE_RG_ARGS,
+      ...EXCLUDE_RG_ARGS,
       '--',
       'hit',
-      '/workspace',
+      '.',
     );
   });
 
@@ -732,10 +832,11 @@ describe('GrepTool', () => {
       '-n',
       '-C',
       '4',
-      ...SENSITIVE_RG_ARGS,
+      ...WALK_RG_ARGS,
+      ...EXCLUDE_RG_ARGS,
       '--',
       'hit',
-      '/workspace',
+      '.',
     );
   });
 
@@ -795,12 +896,13 @@ describe('GrepTool', () => {
       '/mock/rg',
       ...DEFAULT_RG_ARGS,
       '-l',
+      ...WALK_RG_ARGS,
       '--glob',
       '**/.env',
-      ...SENSITIVE_RG_ARGS,
+      ...EXCLUDE_RG_ARGS,
       '--',
       'hit',
-      '/workspace',
+      '.',
     );
     expect(toolContentString(result)).toBe('src/main.ts');
   });
@@ -843,10 +945,11 @@ describe('GrepTool', () => {
       ...CONTENT_RG_ARGS,
       '--with-filename',
       '-n',
-      ...SENSITIVE_RG_ARGS,
+      ...WALK_RG_ARGS,
+      ...EXCLUDE_RG_ARGS,
       '--',
       'hit',
-      '/workspace',
+      '.',
     );
     expect(result.output).toContain('src/main.ts:10:hit');
     expect(result.output).not.toContain('SECRET=hit');
@@ -920,10 +1023,11 @@ describe('GrepTool', () => {
       '-n',
       '-C',
       '1',
-      ...SENSITIVE_RG_ARGS,
+      ...WALK_RG_ARGS,
+      ...EXCLUDE_RG_ARGS,
       '--',
       'hit',
-      '/workspace',
+      '.',
     );
     expect(toolContentString(result)).toBe(
       [
@@ -962,10 +1066,11 @@ describe('GrepTool', () => {
       ...CONTENT_RG_ARGS,
       '--with-filename',
       '-n',
-      ...SENSITIVE_RG_ARGS,
+      ...WALK_RG_ARGS,
+      ...EXCLUDE_RG_ARGS,
       '--',
       'workspace',
-      '/workspace',
+      '.',
     );
     expect(result.output).toBe('/workspace/not-a-path');
   });
@@ -1011,10 +1116,11 @@ describe('GrepTool', () => {
       '--with-filename',
       '--field-context-separator',
       ':',
-      ...SENSITIVE_RG_ARGS,
+      ...WALK_RG_ARGS,
+      ...EXCLUDE_RG_ARGS,
       '--',
       'hit',
-      'C:\\workspace',
+      '.',
     );
     expect(toolContentString(result)).toBe(
       ['src/main.ts:hit', 'Filtered 1 sensitive file(s): .aws/credentials'].join('\n'),
@@ -1066,10 +1172,11 @@ describe('GrepTool', () => {
       ':',
       '-C',
       '1',
-      ...SENSITIVE_RG_ARGS,
+      ...WALK_RG_ARGS,
+      ...EXCLUDE_RG_ARGS,
       '--',
       'hit',
-      '/workspace',
+      '.',
     );
     expect(toolContentString(result)).toBe(
       [
@@ -1110,10 +1217,11 @@ describe('GrepTool', () => {
       ':',
       '-C',
       '1',
-      ...SENSITIVE_RG_ARGS,
+      ...WALK_RG_ARGS,
+      ...EXCLUDE_RG_ARGS,
       '--',
       'hit',
-      'C:\\workspace',
+      '.',
     );
     expect(toolContentString(result)).toBe(
       [
@@ -1188,6 +1296,78 @@ describe('GrepTool', () => {
     expect(result.output).toContain('c.ts:3:hit');
     expect(result.output).not.toContain('a.ts:1:hit');
     expect(result.output).toContain('Use offset=3 to see more');
+  });
+
+  it.each(['files_with_matches', 'content', 'count_matches'] as const)(
+    'pages through every file exactly once in %s mode when ripgrep changes its output order',
+    async (output_mode) => {
+      const files = Array.from({ length: 12 }, (_, index) => `/workspace/src/f${String(index)}.ts`);
+      const orders = [files, files.toReversed(), [...files.slice(5), ...files.slice(0, 5)]];
+      const render = (path: string): string =>
+        output_mode === 'files_with_matches'
+          ? nullRecord(path)
+          : output_mode === 'count_matches'
+            ? `${nullRecord(path, '2')}\n`
+            : `${nullRecord(path, '3:hit')}\n${nullRecord(path, '9:hit')}\n`;
+      const exec = vi.fn();
+      for (const order of orders) {
+        exec.mockResolvedValueOnce(processWithOutput(order.map(render).join('')));
+      }
+      const tool = new GrepTool(createFakeKaos({ exec, stat: async () => statResult(1) }), {
+        workspaceDir: '/workspace',
+        additionalDirs: [],
+      });
+
+      const pageSize = output_mode === 'content' ? 8 : 4;
+      const seen: string[] = [];
+      for (const page of [0, 1, 2]) {
+        const result = await executeTool(
+          tool,
+          context({ pattern: 'hit', output_mode, head_limit: pageSize, offset: page * pageSize }),
+        );
+        seen.push(...toolContentString(result).split('\n').filter((line) => line.startsWith('src/')));
+      }
+
+      const expected = files.map((path) => path.slice('/workspace/'.length));
+      expect(seen).toEqual(
+        output_mode === 'files_with_matches'
+          ? expected
+          : output_mode === 'count_matches'
+            ? expected.map((path) => `${path}:2`)
+            : expected.flatMap((path) => [`${path}:3:hit`, `${path}:9:hit`]),
+      );
+    },
+  );
+
+  it('keeps context groups with their file when it orders content by path', async () => {
+    const stdout = [
+      nullRecord('/workspace/src/b.ts', '1:hit'),
+      nullRecord('/workspace/src/b.ts', '2-after'),
+      '--',
+      nullRecord('/workspace/src/b.ts', '8:hit'),
+      '--',
+      nullRecord('/workspace/src/a.ts', '4-before'),
+      nullRecord('/workspace/src/a.ts', '5:hit'),
+      '',
+    ].join('\n');
+    const tool = new GrepTool(
+      createFakeKaos({ exec: vi.fn().mockResolvedValue(processWithOutput(stdout)) }),
+      { workspaceDir: '/workspace', additionalDirs: [] },
+    );
+
+    const result = await executeTool(tool, context({ pattern: 'hit', output_mode: 'content', '-C': 1 }));
+
+    expect(toolContentString(result)).toBe(
+      [
+        'src/a.ts-4-before',
+        'src/a.ts:5:hit',
+        '--',
+        'src/b.ts:1:hit',
+        'src/b.ts-2-after',
+        '--',
+        'src/b.ts:8:hit',
+      ].join('\n'),
+    );
   });
 
   it('limits grep output to 250 lines by default', async () => {
@@ -1495,7 +1675,7 @@ describe('GrepTool', () => {
   it('forces filename in count_matches argv so single-file searches stay consistent', async () => {
     const stdout = `${nullRecord('/workspace/src/only.ts', '25850')}\n`;
     const exec = vi.fn().mockResolvedValue(processWithOutput(stdout));
-    const tool = new GrepTool(createFakeKaos({ exec }), workspace);
+    const tool = new GrepTool(createFakeKaos({ exec, stat: onlyFile('/workspace/src/only.ts') }), workspace);
 
     const result = await executeTool(tool,
       context({
@@ -1510,10 +1690,11 @@ describe('GrepTool', () => {
       ...DEFAULT_RG_ARGS,
       '--count-matches',
       '--with-filename',
-      ...SENSITIVE_RG_ARGS,
+      ...WALK_RG_ARGS,
+      ...EXCLUDE_RG_ARGS,
       '--',
       'yyyy',
-      '/workspace/src/only.ts',
+      './only.ts',
     );
     expect(toolContentString(result)).toBe(
       ['Found 25850 total occurrences across 1 file.', 'src/only.ts:25850'].join('\n'),
@@ -1660,10 +1841,11 @@ describe('GrepTool', () => {
       '-n',
       '-B',
       '2',
-      ...SENSITIVE_RG_ARGS,
+      ...WALK_RG_ARGS,
+      ...EXCLUDE_RG_ARGS,
       '--',
       'TestClass',
-      '/workspace',
+      '.',
     );
     expect(toolContentString(result)).toContain('TestClass');
     expect(toolContentString(result)).toContain('pre1');
@@ -1691,10 +1873,11 @@ describe('GrepTool', () => {
       '-n',
       '-A',
       '2',
-      ...SENSITIVE_RG_ARGS,
+      ...WALK_RG_ARGS,
+      ...EXCLUDE_RG_ARGS,
       '--',
       'TestClass',
-      '/workspace',
+      '.',
     );
     expect(toolContentString(result)).toContain('post1');
     expect(toolContentString(result)).toContain('post2');
@@ -1761,10 +1944,11 @@ describe('GrepTool', () => {
       '-n',
       '-U',
       '--multiline-dotall',
-      ...SENSITIVE_RG_ARGS,
+      ...WALK_RG_ARGS,
+      ...EXCLUDE_RG_ARGS,
       '--',
       String.raw`This is a\n    multiline`,
-      '/workspace',
+      '.',
     );
     expect(toolContentString(result)).toContain('This is a');
     expect(toolContentString(result)).toContain('multiline');
@@ -1788,7 +1972,7 @@ describe('GrepTool', () => {
     const exec = vi
       .fn()
       .mockResolvedValue(processWithOutput('/workspace/target.py:1:hello world\n'));
-    const tool = new GrepTool(createFakeKaos({ exec }), workspace);
+    const tool = new GrepTool(createFakeKaos({ exec, stat: onlyFile('/workspace/target.py') }), workspace);
 
     const result = await executeTool(tool,
       context({ pattern: 'hello', path: '/workspace/target.py', output_mode: 'content' }),
@@ -1799,10 +1983,11 @@ describe('GrepTool', () => {
       ...CONTENT_RG_ARGS,
       '--with-filename',
       '-n',
-      ...SENSITIVE_RG_ARGS,
+      ...WALK_RG_ARGS,
+      ...EXCLUDE_RG_ARGS,
       '--',
       'hello',
-      '/workspace/target.py',
+      './target.py',
     );
     expect(toolContentString(result)).toContain('hello');
     expect(toolContentString(result).trim().length).toBeGreaterThan(0);
@@ -1880,16 +2065,16 @@ describe('GrepTool', () => {
     expect(flags).toContain('py');
     const ddIdx = flags.indexOf('--');
     expect(flags[ddIdx + 1]).toBe('test');
-    expect(flags[ddIdx + 2]).toBe('/workspace');
+    expect(flags[ddIdx + 2]).toBe('.');
 
+    const stat = vi.fn(async (): Promise<HostFileStat> => ({ isFile: false, isDirectory: true, size: 0 }));
     const homeTool = new GrepTool(
-      createFakeKaos({ exec, gethome: () => '/home/test' }),
+      createFakeKaos({ exec, stat, gethome: () => '/home/test' }),
       { workspaceDir: '/home/test', additionalDirs: [] },
     );
     exec.mockClear();
     await executeTool(homeTool, context({ pattern: 'x', path: '~/foo' }));
-    const expanded = exec.mock.calls[0] as string[];
-    expect(expanded.at(-1)).toBe('/home/test/foo');
+    expect(stat).toHaveBeenCalledWith('/home/test/foo');
   });
 
   it('preserves the sensitive-filter warning when every match is sensitive', async () => {

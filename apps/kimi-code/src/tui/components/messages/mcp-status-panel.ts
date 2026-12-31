@@ -1,6 +1,11 @@
+import { visibleWidth } from '@moonshot-ai/pi-tui';
 import type { McpServerInfo } from '@moonshot-ai/kimi-code-sdk';
 
-import { currentTheme, type ColorToken } from '#/tui/theme';
+import { t, type LocalizedText } from '#/tui/i18n';
+import type { ColorToken } from '#/tui/theme';
+import { padEndToWidth } from '#/tui/utils/text-width';
+
+import type { PanelPart } from './usage-panel';
 
 export interface McpStatusReportOptions {
   readonly servers: readonly McpServerInfo[];
@@ -15,13 +20,13 @@ const STATUS_PRIORITY: Record<McpServerInfo['status'], number> = {
   removed: 5,
 };
 
-export const MCP_STATUS_LABEL: Record<McpServerInfo['status'], string> = {
-  connected: 'connected',
-  pending: 'pending',
-  'needs-auth': 'needs auth',
-  failed: 'failed',
-  disabled: 'disabled',
-  removed: 'removed',
+export const MCP_STATUS_LABEL: Record<McpServerInfo['status'], LocalizedText> = {
+  connected: { en: 'connected', zh: '已连接' },
+  pending: { en: 'pending', zh: '连接中' },
+  'needs-auth': { en: 'needs auth', zh: '需要授权' },
+  failed: { en: 'failed', zh: '失败' },
+  disabled: { en: 'disabled', zh: '已停用' },
+  removed: { en: 'removed', zh: '已移除' },
 };
 
 const SUMMARY_ORDER: readonly McpServerInfo['status'][] = [
@@ -48,17 +53,16 @@ export function mcpStatusTone(status: McpServerInfo['status']): ColorToken {
   }
 }
 
-function statusPainter(status: McpServerInfo['status']): (text: string) => string {
-  return (text) => currentTheme.fg(mcpStatusTone(status), text);
-}
-
 export function formatToolCount(server: McpServerInfo): string {
   if (server.status === 'disabled' || server.status === 'removed') return '—';
-  return `${server.toolCount} tool${server.toolCount === 1 ? '' : 's'}`;
+  return t({
+    en: `${server.toolCount} tool${server.toolCount === 1 ? '' : 's'}`,
+    zh: `${server.toolCount} 个工具`,
+  });
 }
 
 export function formatToolsAvailable(count: number): string {
-  return `${count} tool${count === 1 ? '' : 's'} available`;
+  return t({ en: `${count} tool${count === 1 ? '' : 's'} available`, zh: `${count} 个工具可用` });
 }
 
 export function formatErrorLine(error: string): string {
@@ -83,67 +87,102 @@ export function buildSummary(servers: readonly McpServerInfo[]): string {
   for (const status of SUMMARY_ORDER) {
     const n = counts[status];
     if (n === undefined || n === 0) continue;
-    parts.push(`${n} ${MCP_STATUS_LABEL[status]}`);
+    const label = t(MCP_STATUS_LABEL[status]);
+    parts.push(t({ en: `${n} ${label}`, zh: `${label} ${n} 个` }));
   }
   parts.push(formatToolsAvailable(toolsAvailable));
   return parts.join(' · ');
 }
 
-export function buildMcpStatusReportLines(options: McpStatusReportOptions): string[] {
+export function mcpStatusReportParts(options: McpStatusReportOptions): PanelPart[][] {
   const servers = sortedServers(options.servers);
-  const accent = (text: string) => currentTheme.boldFg('primary', text);
-  const muted = (text: string) => currentTheme.fg('textDim', text);
-  const value = (text: string) => currentTheme.fg('text', text);
-  const error = (text: string) => currentTheme.fg('error', text);
+  const accent = (text: string): PanelPart => ({ text, tone: 'primary', bold: true });
+  const muted = (text: string): PanelPart => ({ text, tone: 'textDim' });
+  const value = (text: string): PanelPart => ({ text, tone: 'text' });
+  const error = (text: string): PanelPart => ({ text, tone: 'error' });
 
-  const lines: string[] = [accent('Servers')];
+  const lines: PanelPart[][] = [[accent(t({ en: 'Servers', zh: 'MCP 服务器' }))]];
 
   if (servers.length === 0) {
-    lines.push(muted('  No MCP servers configured. Run /mcp-config to add one.'));
+    lines.push([
+      muted(
+        t({
+          en: '  No MCP servers configured. Run /mcp-config to add one.',
+          zh: '  还没有配置 MCP 服务器。运行 /mcp-config 添加。',
+        }),
+      ),
+    ]);
     return lines;
   }
 
-  const nameWidth = Math.max('Name'.length, ...servers.map((server) => server.name.length));
-  const statusWidth = Math.max(
-    'Status'.length,
-    ...servers.map((server) => MCP_STATUS_LABEL[server.status].length),
-  );
-  const transportWidth = Math.max(
-    'Transport'.length,
-    ...servers.map((server) => server.transport.length),
-  );
+  const nameTitle = t({ en: 'Name', zh: '名称' });
+  const statusTitle = t({ en: 'Status', zh: '状态' });
+  const transportTitle = t({ en: 'Transport', zh: '传输方式' });
+  const nameWidth = widest([nameTitle, ...servers.map((server) => server.name)]);
+  const statusWidth = widest([
+    statusTitle,
+    ...servers.map((server) => t(MCP_STATUS_LABEL[server.status])),
+  ]);
+  const transportWidth = widest([transportTitle, ...servers.map((server) => server.transport)]);
 
-  lines.push(
-    `  ${muted('Name'.padEnd(nameWidth))}  ${muted('Status'.padEnd(statusWidth))}  ${muted(
-      'Transport'.padEnd(transportWidth),
-    )}  ${muted('Tools')}`,
-  );
+  lines.push([
+    '  ',
+    muted(padEndToWidth(nameTitle, nameWidth)),
+    '  ',
+    muted(padEndToWidth(statusTitle, statusWidth)),
+    '  ',
+    muted(padEndToWidth(transportTitle, transportWidth)),
+    '  ',
+    muted(t({ en: 'Tools', zh: '工具' })),
+  ]);
 
   for (const server of servers) {
-    const status = statusPainter(
-      server.status,
-    )(MCP_STATUS_LABEL[server.status].padEnd(statusWidth));
-    lines.push(
-      `  ${value(server.name.padEnd(nameWidth))}  ${status}  ${muted(
-        server.transport.padEnd(transportWidth),
-      )}  ${value(formatToolCount(server))}`,
-    );
+    lines.push([
+      '  ',
+      value(padEndToWidth(server.name, nameWidth)),
+      '  ',
+      {
+        text: padEndToWidth(t(MCP_STATUS_LABEL[server.status]), statusWidth),
+        tone: mcpStatusTone(server.status),
+      },
+      '  ',
+      muted(padEndToWidth(server.transport, transportWidth)),
+      '  ',
+      value(formatToolCount(server)),
+    ]);
 
     if (
       server.status === 'failed' &&
       server.error !== undefined &&
       server.error.trim().length > 0
     ) {
-      lines.push(`    ${muted('error:')} ${error(formatErrorLine(server.error))}`);
+      lines.push([
+        '    ',
+        muted(t({ en: 'error: ', zh: '错误：' })),
+        error(formatErrorLine(server.error)),
+      ]);
     }
     if (server.status === 'needs-auth') {
-      lines.push(`    ${muted('action:')} ${value(`run /mcp-config login ${server.name}`)}`);
+      lines.push([
+        '    ',
+        muted(t({ en: 'action: ', zh: '操作：' })),
+        value(
+          t({
+            en: `run /mcp-config login ${server.name}`,
+            zh: `运行 /mcp-config login ${server.name}`,
+          }),
+        ),
+      ]);
     }
   }
 
-  lines.push('');
-  lines.push(`  ${value(buildSummary(servers))}`);
-  lines.push(`  ${muted('Configure with')} ${value('/mcp-config')}`);
+  lines.push([]);
+  lines.push(['  ', value(buildSummary(servers))]);
+  lines.push(['  ', muted(t({ en: 'Configure with ', zh: '配置命令：' })), value('/mcp-config')]);
 
   return lines;
+}
+
+function widest(texts: readonly string[]): number {
+  return Math.max(...texts.map((text) => visibleWidth(text)));
 }

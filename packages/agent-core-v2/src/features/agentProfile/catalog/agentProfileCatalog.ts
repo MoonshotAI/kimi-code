@@ -1,0 +1,70 @@
+export const DEFAULT_AGENT_PROFILE_NAME = 'agent';
+
+export interface AgentProfileContext {
+  readonly cwd?: string;
+  readonly productName?: string;
+  readonly replyRendering?: string;
+  readonly builtinInstructions?: string;
+  readonly organizationInstructions?: string;
+}
+
+export interface EnvironmentDisclosureSnapshot {
+  readonly cwd: string;
+}
+
+export interface SystemPromptRenderResult {
+  readonly text: string;
+  readonly environment: EnvironmentDisclosureSnapshot;
+  readonly builtinInstructionsApplied?: boolean;
+}
+
+export interface AgentProfile {
+  readonly name: string;
+  readonly description?: string;
+  readonly whenToUse?: string;
+  readonly override?: boolean;
+  readonly tools?: readonly string[];
+  readonly disallowedTools?: readonly string[];
+  readonly subagents?: readonly string[];
+  readonly systemPrompt: (context: AgentProfileContext) => string;
+  readonly renderSystemPrompt: (context: AgentProfileContext) => SystemPromptRenderResult;
+}
+
+export type AgentProfileInput = Omit<AgentProfile, 'systemPrompt' | 'renderSystemPrompt'> &
+  (
+    | {
+        readonly systemPrompt: (context: AgentProfileContext) => string;
+        readonly renderSystemPrompt?: (
+          context: AgentProfileContext,
+        ) => SystemPromptRenderResult;
+      }
+    | {
+        readonly systemPrompt?: (context: AgentProfileContext) => string;
+        readonly renderSystemPrompt: (context: AgentProfileContext) => SystemPromptRenderResult;
+      }
+  );
+
+export function normalizeAgentProfile(input: AgentProfileInput): AgentProfile {
+  if (input.renderSystemPrompt !== undefined) {
+    const render = input.renderSystemPrompt.bind(input);
+    return {
+      ...input,
+      renderSystemPrompt: render,
+      systemPrompt: (context) => render(context).text,
+    };
+  }
+  if (input.systemPrompt !== undefined) {
+    const systemPrompt = input.systemPrompt.bind(input);
+    return {
+      ...input,
+      systemPrompt,
+      renderSystemPrompt: (context) => ({
+        text: systemPrompt(context),
+        environment: { cwd: context.cwd ?? '' },
+      }),
+    };
+  }
+  throw new Error(
+    `Agent profile "${input.name}" must define systemPrompt or renderSystemPrompt.`,
+  );
+}

@@ -2,14 +2,17 @@ import {
   IAgentFullCompactionService,
   IAgentGoalService,
   IAgentPermissionModeService,
+  IAgentPluginDevService,
   IAgentLoopService,
   IAgentStateService,
   IAgentSwarmService,
   IAgentTodoService,
   IAgentTowerService,
+  IFlagService,
   MAIN_AGENT_ID,
   missingConfiguredModelAlias,
   planKey,
+  UI_PLUGINS_FLAG_ID,
   type IAgentScopeHandle,
   type PromptOrigin,
   type ServiceIdentifier,
@@ -48,6 +51,8 @@ export function readAgentState(handle: IAgentScopeHandle | undefined, running: b
   const isMain = handle.id === MAIN_AGENT_ID;
   const missingModel = isMain && model !== '' ? missingConfiguredModelAlias(handle) : undefined;
   if (missingModel !== undefined) model = '';
+  const uiPluginsEnabled = optionalService(handle, IFlagService)?.enabled(UI_PLUGINS_FLAG_ID) === true;
+  const pluginDevActive = optionalService(handle, IAgentPluginDevService)?.isActive === true;
   const settings = {
     model: text(model),
     missing_model: missingModel,
@@ -56,6 +61,7 @@ export function readAgentState(handle: IAgentScopeHandle | undefined, running: b
     plan_mode: planActive(handle),
     swarm_mode: optionalService(handle, IAgentSwarmService)?.isActive === true,
     tower_mode: optionalService(handle, IAgentTowerService)?.isActive === true,
+    ...(uiPluginsEnabled || pluginDevActive ? { plugin_dev_mode: pluginDevActive } : {}),
   };
   const compaction = optionalService(handle, IAgentFullCompactionService);
   const compacting = compaction?.compacting ?? null;
@@ -106,7 +112,8 @@ export function readTodoItems(handle: IAgentScopeHandle): TodoItemState[] {
 }
 
 export function readQueueItems(handle: IAgentScopeHandle): QueuedInput[] {
-  const loop = optionalService(handle, IAgentLoopService)?.loop;
+  const service = optionalService(handle, IAgentLoopService);
+  const loop = service?.loop;
   if (loop === undefined) return [];
   return loop.state.inbox.normal.flatMap((message): QueuedInput[] => {
     const promptId = text(message.attributes?.promptId);
@@ -121,6 +128,7 @@ export function readQueueItems(handle: IAgentScopeHandle): QueuedInput[] {
     const clientMetadata = user?.clientMetadata?.[0];
     const userMessageId = text(typeof message.attributes?.userMessageId === 'string' ? message.attributes.userMessageId : undefined);
     const createdAt = text(typeof message.attributes?.createdAt === 'string' ? message.attributes.createdAt : undefined);
+    const steer = service?.queuedSteerState?.(promptId);
     return [{
       prompt_id: promptId,
       user_message_id: userMessageId ?? promptId,
@@ -128,6 +136,7 @@ export function readQueueItems(handle: IAgentScopeHandle): QueuedInput[] {
       ...(skills === undefined || skills.length === 0 ? {} : { skills }),
       ...(clientMetadata === undefined ? {} : { client_metadata: clientMetadata }),
       created_at: createdAt ?? new Date().toISOString(),
+      ...(steer === undefined ? {} : { steer }),
     }];
   });
 }

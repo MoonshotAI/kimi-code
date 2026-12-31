@@ -135,6 +135,37 @@ describe('server-v2 /api/v1/config', () => {
     expect(cfg.auto_session_title).toBeUndefined();
   });
 
+  it('defaults prompt_prediction.enabled to true and persists enabled=false under [prompt_prediction]', async () => {
+    await boot('');
+    expect((await getConfig()).prompt_prediction).toEqual({ enabled: true });
+
+    const disabled = await patchConfig({ prompt_prediction: { enabled: false } });
+    expect(disabled.prompt_prediction).toEqual({ enabled: false });
+    expect(await readFile(join(home as string, 'config.toml'), 'utf8')).toContain('[prompt_prediction]');
+    expect(await readFile(join(home as string, 'config.toml'), 'utf8')).toContain('enabled = false');
+    expect((await getConfig()).prompt_prediction).toEqual({ enabled: false });
+
+    await boot('[prompt_prediction]\nenabled = false\n');
+    expect((await getConfig()).prompt_prediction).toEqual({ enabled: false });
+
+    const enabled = await patchConfig({ prompt_prediction: { enabled: true } });
+    expect(enabled.prompt_prediction).toEqual({ enabled: true });
+    expect((await getConfig()).prompt_prediction).toEqual({ enabled: true });
+  });
+
+  it('rejects non-boolean prompt_prediction.enabled with an error and keeps default', async () => {
+    await boot('');
+    const res = await authedFetch(server as RunningServer, base, '/api/v1/config', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ prompt_prediction: { enabled: 'yes-please' } }),
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { code: number };
+    expect(body.code).not.toBe(0);
+    expect((await getConfig()).prompt_prediction).toEqual({ enabled: true });
+  });
+
   it('POST { disable_feedback_survey: true } persists and GET echoes it', async () => {
     await boot();
     const cfg = await patchConfig({ disable_feedback_survey: true });
@@ -384,6 +415,21 @@ describe('server-v2 /api/v1/config', () => {
     expect((await getConfig()).providers['corp-openai']).toMatchObject({ has_api_key: false });
   });
 
+  it('GET reports no key for a registry provider whose registry has no credential', async () => {
+    await boot(
+      [
+        '[provider_registries.corp]',
+        'url = "https://corp.example.test/api.json"',
+        '',
+        '[providers.corp-openai]',
+        'type = "openai"',
+        'registry = "corp"',
+        '',
+      ].join('\n'),
+    );
+    expect((await getConfig()).providers['corp-openai']).toEqual({ type: 'openai', has_api_key: false });
+  });
+
   it('session create with a broken subagent model pool still succeeds', async () => {
     await boot('[secondary_model.models]\n"provider/fast" = "fast and cheap"\n');
     const res = await authedFetch(server as RunningServer, base, '/api/v1/sessions', {
@@ -484,11 +530,12 @@ describe('server-v2 config changed WS notifications', () => {
 
     await patchConfig({ yolo: true });
 
-    await vi.waitFor(() => expect(frames.length).toBeGreaterThanOrEqual(1));
-    const last = frames.at(-1) as ConfigChangedFrame;
-    expect(last.config['default_permission_mode']).toBe('yolo');
-    expect(last.config['yolo']).toBe(true);
-    expect(last.config).toHaveProperty('providers');
+    await vi.waitFor(() => {
+      const last = frames.at(-1);
+      expect(last?.config['default_permission_mode']).toBe('yolo');
+      expect(last?.config['yolo']).toBe(true);
+      expect(last?.config).toHaveProperty('providers');
+    });
   });
 
   it('publishes a flat config frame on the engine write path used by OAuth refreshes', async () => {
@@ -499,9 +546,9 @@ describe('server-v2 config changed WS notifications', () => {
     await config.ready;
     await config.replace('defaultModel', 'k2');
 
-    await vi.waitFor(() => expect(frames.length).toBeGreaterThanOrEqual(1));
-    const last = frames.at(-1) as ConfigChangedFrame;
-    expect(last.config['default_model']).toBe('k2');
+    await vi.waitFor(() => {
+      expect(frames.at(-1)?.config['default_model']).toBe('k2');
+    });
   });
 
   it('publishes change and error diagnostic events when config.toml is edited outside the process and reloaded', async () => {
@@ -524,9 +571,10 @@ describe('server-v2 config changed WS notifications', () => {
     await config.ready;
     await config.reload();
 
-    await vi.waitFor(() => expect(frames.length).toBeGreaterThanOrEqual(1), { timeout: 10000 });
-    const last = frames.at(-1) as ConfigChangedFrame;
-    expect(last.config['default_permission_mode']).toBe('yolo');
+    await vi.waitFor(
+      () => expect(frames.at(-1)?.config['default_permission_mode']).toBe('yolo'),
+      { timeout: 10000 },
+    );
 
     await writeFile(join(home as string, 'config.toml'), '= broken =', 'utf-8');
     await config.reload();
@@ -558,8 +606,8 @@ describe('server-v2 config changed WS notifications', () => {
 
     await patchConfig({ yolo: true });
 
-    await vi.waitFor(() => expect(frames.length).toBeGreaterThanOrEqual(1));
-    expect(frames.filter((frame) => frame.warnings !== undefined)).toEqual([]);
+    await vi.waitFor(() => expect(frames.at(-1)?.config['default_permission_mode']).toBe('yolo'));
+    expect(frames.flatMap((frame) => frame.warnings ?? [])).toEqual([]);
   });
 
   it('returns startup managed diagnostics in GET /config for clients that connect after startup', async () => {

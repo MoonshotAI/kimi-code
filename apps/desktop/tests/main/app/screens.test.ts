@@ -14,6 +14,7 @@ vi.mock('electron', () => ({
 import {
   SCREEN_BACKGROUND,
   errorHtml,
+  rendererCrashHtml,
   screenActionFromUrl,
   startupHtml,
   startupStageForStep,
@@ -42,6 +43,19 @@ describe('startup failure screens', () => {
       expect(html).not.toContain('→');
       expect(html).toMatch(/\.action \{[^}]*-webkit-app-region: no-drag/);
     }
+  });
+  it('offers reload, export, logs folder and restart on the renderer crash recovery screen', () => {
+    const zhHtml = rendererCrashHtml(['/home/example/.kimi-code/logs']);
+    expect(zhHtml).toContain('<h1>界面异常退出</h1>');
+    expect(zhHtml).toContain('<a class="action" href="kimi-screen-action:reload-renderer">重新加载界面</a>');
+    expect(zhHtml).toContain('<a class="action" href="kimi-screen-action:export-diagnostics">导出诊断信息</a>');
+    expect(zhHtml).toContain('<a class="action" href="kimi-screen-action:open-logs-folder">打开日志文件夹</a>');
+    expect(zhHtml).toContain('<a class="action" href="kimi-screen-action:restart-app">重启应用</a>');
+
+    mocks.locale = 'en-US';
+    const enHtml = rendererCrashHtml(['/logs']);
+    expect(enHtml).toContain('<h1>The interface exited unexpectedly</h1>');
+    expect(enHtml).toContain('<a class="action" href="kimi-screen-action:reload-renderer">Reload interface</a>');
   });
 });
 
@@ -90,6 +104,7 @@ describe('screen theme', () => {
 describe('screenActionFromUrl', () => {
   it('accepts only the known actions behind the screen action prefix', () => {
     expect(screenActionFromUrl('kimi-screen-action:restart-app')).toBe('restart-app');
+    expect(screenActionFromUrl('kimi-screen-action:reload-renderer')).toBe('reload-renderer');
     expect(screenActionFromUrl('kimi-screen-action:export-diagnostics')).toBe('export-diagnostics');
     expect(screenActionFromUrl('kimi-screen-action:rm-rf')).toBeNull();
     expect(screenActionFromUrl('https://example.com/kimi-screen-action:restart-app')).toBeNull();

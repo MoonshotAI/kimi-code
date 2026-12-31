@@ -1,4 +1,7 @@
+import { flushCompileCache } from 'node:module';
+
 import {
+  configureDiagnosticLogs,
   createKimiHarness,
   ErrorCodes,
   flushDiagnosticLogs,
@@ -22,8 +25,9 @@ import { takeProgramResumeToken } from '@moonshot-ai/pi-tui';
 
 import { CLI_CLIENT_KIND, CLI_SHUTDOWN_TIMEOUT_MS, CLI_UI_MODE, PROCESS_NAME } from '#/constant/app';
 import { runHeadlessMigrate, type MigrateCommandOptions } from '#/migration/index';
+import { pruneUnusedCompileCaches } from '#/native/compile-cache';
 import { installNativeModuleHook } from '#/native/module-hook';
-import { cleanupStaleNativeCacheForCurrent } from '#/native/native-assets';
+import { cleanupStaleNativeCacheForCurrent, pruneOtherVersionCachesForCurrent } from '#/native/native-assets';
 import { runNativeAssetSmokeIfRequested } from '#/native/smoke';
 import { startupTrace } from '#/utils/startup-trace';
 
@@ -33,7 +37,6 @@ import { finalizeHeadlessRun } from './headless-exit';
 import type { CLIOptions } from './options';
 import { OptionConflictError, validateOptions } from './options';
 import { resolvePromptInput, runPrompt } from './run-prompt';
-import { runShell } from './run-shell';
 import { formatStartupError } from './startup-error';
 import { runPluginNodeEntry } from './sub/plugin-run-node';
 import { runUpdateDownloadCommand } from './sub/update-download';
@@ -101,6 +104,7 @@ export async function handleMainCommand(
     return { headlessCompleted: true };
   }
 
+  const { runShell } = await import('./run-shell');
   startupTrace('runShell:begin');
   if (programResumeToken === undefined) {
     await runShell(validated.options, version);
@@ -123,6 +127,7 @@ async function handleMigrateCommand(
     process.exitCode = await runHeadlessMigrate({ configOnly: options.configOnly });
     return;
   }
+  const { runShell } = await import('./run-shell');
   await runShell(MIGRATE_CLI_OPTIONS, version, { migrateOnly: true });
 }
 
@@ -178,6 +183,7 @@ const MIGRATE_CLI_OPTIONS: CLIOptions = {
 export function main(): void {
   process.title = PROCESS_NAME;
   installCrashHandlers();
+  void configureDiagnosticLogs(resolveKimiHome());
   void maybeRelaunchWithStagedNativeUpdate({
     exePath: process.execPath,
     argv: process.argv,
@@ -191,6 +197,8 @@ export function main(): void {
     });
 }
 
+const OTHER_VERSION_CACHE_PRUNE_DELAY_MS = 5000;
+
 function bootstrap(): void {
   const programResumeToken = takeProgramResumeToken(process.env);
   installGlobalProxyDispatcher();
@@ -202,6 +210,11 @@ function bootstrap(): void {
       cleanupStaleNativeCacheForCurrent();
     } catch {}
   });
+  setTimeout(() => {
+    void pruneOtherVersionCachesForCurrent().catch(() => {});
+    flushCompileCache();
+    void pruneUnusedCompileCaches(getVersion()).catch(() => {});
+  }, OTHER_VERSION_CACHE_PRUNE_DELAY_MS).unref();
 
   const version = getVersion();
 
@@ -219,7 +232,8 @@ function bootstrap(): void {
           }
         })
         .catch(async (error: unknown) => {
-          process.exitCode = 1;
+          const exitCode = Number(process.exitCode) || 1;
+          process.exitCode = exitCode;
           const operation = opts.print === true || opts.prompt !== undefined ? 'run prompt' : 'start shell';
           await logStartupFailure(operation, error);
           process.stderr.write(
@@ -228,7 +242,7 @@ function bootstrap(): void {
             }),
           );
           process.stderr.write(`See log: ${resolveGlobalLogPath(resolveKimiHome())}\n`);
-          process.exit(1);
+          process.exit(exitCode);
         });
     },
     (migrateOptions) => {

@@ -15,11 +15,11 @@ import type { PluginReloadEvent } from '#/features/plugin/app/types';
 import {
   EMPTY_MANAGED_POLICY,
   type IManagedPolicyService,
-} from '#/app/managedPolicy/managedPolicy';
+} from '#/features/managedPolicy/managedPolicy';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 
 import { stubLog } from '../../_base/log/stubs';
-import { stubManagedPolicyService } from '../../app/managedPolicy/stubs';
+import { stubManagedPolicyService } from '../managedPolicy/stubs';
 import { makeHookRunner } from './runner-stub';
 
 describe('ExternalHooksRunnerService', () => {

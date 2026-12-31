@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createApp, nextTick, type App } from 'vue';
 import { createI18n } from 'vue-i18n';
-import browser from '../../../../packages/app-i18n/src/locales/en/browser';
+import browser from '../../src/renderer/i18n/locales/en/browser';
 import type { BrowserDataSnapshot, BrowserPreferences, BrowserPreferencesPatch } from '../../src/shared/browser-data';
 import type { BrowserUserAgentSavedPreset } from '../../src/shared/browser-user-agent';
 
@@ -22,8 +22,8 @@ vi.mock('../../src/renderer/lib/nativeBrowser', () => ({
 
 vi.mock('../../src/renderer/lib/track', () => ({ track: mocks.track }));
 
-vi.mock('@moonshot-ai/app-core/lib', async (importOriginal) => ({
-  ...await importOriginal<typeof import('@moonshot-ai/app-core/lib')>(),
+vi.mock('../../src/renderer/core/lib', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../src/renderer/core/lib')>(),
   copyTextToClipboard: mocks.copy,
 }));
 
@@ -129,18 +129,17 @@ async function typeName(name: string): Promise<void> {
 }
 
 function dialogError(): string {
-  return document.querySelector('.ui-dialog .ui-field__error')?.textContent?.trim() ?? '';
+  return document.querySelector('.ui-dialog .ui-form-field__error')?.textContent?.trim() ?? '';
 }
 
 it('renders the default user agent as read-only text with a copy action', async () => {
   await mount(snapshot(null));
-  const value = host.querySelector('.bua-readonly')!;
-  expect(value.tagName).toBe('P');
-  expect(value.getAttribute('aria-readonly')).toBe('true');
-  expect(value.textContent).toBe(DEFAULT_UA);
+  const block = host.querySelector('.ui-log-block')!;
+  expect(block.getAttribute('aria-label')).toBe(browser.settings.userAgentDefaultValue);
+  expect(block.querySelector('.ui-log-block__content')?.textContent).toBe(DEFAULT_UA);
   expect(host.querySelector('textarea, input')).toBeNull();
   expect(host.textContent?.trim()).not.toContain('Read-only');
-  const copy = host.querySelector<HTMLButtonElement>('.bua-readonly-block .bua-copy')!;
+  const copy = host.querySelector<HTMLButtonElement>('.ui-log-block .ui-log-block__copy')!;
   expect(copy.getAttribute('aria-label')).toBe('Copy');
   copy.click();
   await settle();
@@ -150,7 +149,7 @@ it('renders the default user agent as read-only text with a copy action', async 
 
 it('shows an editable field in custom mode', async () => {
   await mount(snapshot(CUSTOM_UA));
-  expect(host.querySelector('.bua-readonly')).toBeNull();
+  expect(host.querySelector('.ui-log-block')).toBeNull();
   expect(draft().readOnly).toBe(false);
   expect(draft().value).toBe(CUSTOM_UA);
 });
@@ -161,7 +160,7 @@ it('stays in custom mode with an error when resetting to default fails', async (
   button('Default').click();
   await settle();
   expect(mocks.update).toHaveBeenCalledWith({ customUserAgent: null });
-  expect(host.querySelector('.bua-readonly')).toBeNull();
+  expect(host.querySelector('.ui-log-block')).toBeNull();
   expect(draft().value).toBe(CUSTOM_UA);
   expect(host.querySelector('.bua-error')?.textContent?.trim()).toBe(browser.settings.userAgentSaveFailed);
   expect(mocks.track).not.toHaveBeenCalled();
@@ -173,7 +172,7 @@ it('stays in custom mode with an error when the reset is not persisted', async (
   button('Default').click();
   await settle();
   expect(mocks.update).toHaveBeenCalledWith({ customUserAgent: null });
-  expect(host.querySelector('.bua-readonly')).toBeNull();
+  expect(host.querySelector('.ui-log-block')).toBeNull();
   expect(draft().value).toBe(CUSTOM_UA);
   expect(host.querySelector('.bua-error')?.textContent?.trim()).toBe(browser.settings.userAgentSaveFailed);
   expect(mocks.track).not.toHaveBeenCalled();
@@ -195,10 +194,11 @@ it('tracks applying a custom user agent and resetting to default without the str
   expect(JSON.stringify(mocks.track.mock.calls)).not.toContain('Other/3.0');
 });
 
-it('shows load and save preset buttons side by side instead of a select', async () => {
+it('groups load, save and reset on the left with apply alone on the right instead of a select', async () => {
   await mount(snapshot(CUSTOM_UA));
   const pair = host.querySelector('.bua-preset-actions')!;
-  expect([...pair.children].map(child => child.textContent?.trim())).toEqual(['Load preset…', 'Save as preset…']);
+  expect([...pair.children].map(child => child.textContent?.trim())).toEqual(['Load preset…', 'Save as preset…', 'Reset to default']);
+  expect(host.querySelector('.bua-actions')?.lastElementChild?.textContent?.trim()).toBe('Apply');
   expect(host.querySelector('.ui-select, [role="combobox"]')).toBeNull();
   const load = loadButton();
   const save = button('Save as preset…');

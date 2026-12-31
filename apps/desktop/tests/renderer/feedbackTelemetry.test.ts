@@ -1,4 +1,4 @@
-import { DaemonApiError, DaemonNetworkError } from '@moonshot-ai/app-core/api';
+import { DaemonApiError, DaemonNetworkError } from '../../src/renderer/core/api';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { rendererTrackEventSchema } from '../../src/shared/track-events';
 import { classifyFeedbackClientError, trackFeedbackMediaValidation } from '../../src/renderer/lib/feedbackTelemetry';

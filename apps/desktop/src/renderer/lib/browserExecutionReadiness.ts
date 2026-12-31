@@ -1,4 +1,4 @@
-import type { SessionExecutionState } from '@moonshot-ai/app-client/lib';
+import type { SessionExecutionState } from '../client/lib';
 
 type ExecutionLease = (() => void) & { ready: Promise<void> };
 

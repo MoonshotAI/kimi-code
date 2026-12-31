@@ -1,10 +1,8 @@
-import { collectGitContext } from './gitContext';
-import { registerAgentProfile } from '#/app/agentProfileCatalog/contribution';
+import { registerAgentProfile } from '#/features/agentProfile/catalog/contribution';
 import {
   renderSystemPromptResult,
-  skillActiveFor,
   TASK_AGENT_ROLE_PREFIX,
-} from '#/app/agentProfileCatalog/profile-shared';
+} from '#/features/agentProfile/catalog/profile-shared';
 import { TOWER_MAIN_EXECUTION_TOOL_NAMES } from '#/features/tower/tower';
 
 import EXPLORE_ROLE from './explore-overlay.md?raw';
@@ -19,7 +17,6 @@ const AGENT_TOOLS = [
   'TaskList',
   'TaskOutput',
   'TaskStop',
-  'WaitFor',
   'CronCreate',
   'CronList',
   'CronDelete',
@@ -57,7 +54,6 @@ const CODER_TOOLS = [
   'TaskOutput',
   'TaskStop',
   'TodoList',
-  'WaitFor',
   'WebSearch',
   'FetchURL',
   'Write',
@@ -89,7 +85,7 @@ registerAgentProfile({
   tools: AGENT_TOOLS,
   subagents: ['coder', 'explore', 'plan'],
   renderSystemPrompt: (context) =>
-    renderSystemPromptResult('', context, { skillActive: skillActiveFor(AGENT_TOOLS) }),
+    renderSystemPromptResult('', context, { builtinInstructions: context.builtinInstructions }),
 });
 
 registerAgentProfile({
@@ -100,7 +96,7 @@ registerAgentProfile({
     'Use this agent for non-trivial software engineering work that may require reading files, editing code, running commands, and returning a compact but technically complete summary to the parent agent.',
   tools: CODER_TOOLS,
   renderSystemPrompt: (context) =>
-    renderSystemPromptResult(CODER_ROLE, context, { skillActive: skillActiveFor(CODER_TOOLS) }),
+    renderSystemPromptResult(CODER_ROLE, context, { subagent: true }),
 });
 
 registerAgentProfile({
@@ -111,14 +107,7 @@ registerAgentProfile({
   tools: EXPLORE_TOOLS,
   renderSystemPrompt: (context) =>
     renderSystemPromptResult(`${TASK_AGENT_ROLE_PREFIX}\n\n${EXPLORE_ROLE.trim()}`, context, {
-      skillActive: skillActiveFor(EXPLORE_TOOLS),
       readOnly: true,
+      subagent: true,
     }),
-  promptPrefix: async ({ cwd, process, log }) => {
-    try {
-      return await collectGitContext(process, cwd, log);
-    } catch {
-      return '';
-    }
-  },
 });

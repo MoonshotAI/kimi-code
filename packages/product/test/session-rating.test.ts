@@ -1966,20 +1966,4 @@ describe('session rating copilot stats', () => {
       swarm_run_count: 0,
     });
   });
-
-  it('ignores session-init agents at runtime', async () => {
-    const harness = createHarness();
-    await harness.flush();
-    harness.clock.mono += 600_000;
-    harness.runTurns(5);
-    harness.host.subagentSpawned({
-      parentToolCallId: 'generate-agents-md',
-      model: 'k2',
-    });
-    await harness.elapse(2000);
-
-    const appeared = trackedEvent(harness, 'appeared');
-    expect(appeared).toMatchObject({ subagent_count: 0, swarm_run_count: 0 });
-    expect(appeared['subagent_models']).toBeUndefined();
-  });
 });

@@ -29,12 +29,19 @@ export interface CapabilityDetectResult {
   readonly steps: readonly CapabilityStep[];
 }
 
+export type CapabilityUnsupportedReason =
+  | { readonly code: 'macos' }
+  | { readonly code: 'macos-version'; readonly minVersion: string }
+  | { readonly code: 'windows-x64' }
+  | { readonly code: 'platform' };
+
 export interface CapabilityStatus {
   readonly id: CapabilityId;
   readonly pluginId?: string;
   readonly displayName: string;
   readonly description: string;
   readonly supported: boolean;
+  readonly unsupportedReason?: CapabilityUnsupportedReason;
   readonly state: CapabilityReadiness;
   readonly version?: string;
   readonly steps: readonly CapabilityStep[];
@@ -49,6 +56,7 @@ export interface CapabilityDescriptor {
   readonly displayName: string;
   readonly description: string;
   readonly supported: boolean;
+  readonly unsupportedReason?: CapabilityUnsupportedReason;
 }
 
 export interface CapabilityInstallChange {
@@ -62,6 +70,7 @@ export interface CapabilityEntry {
   readonly displayName: string;
   readonly description: string;
   readonly supported: boolean;
+  readonly unsupportedReason?: CapabilityUnsupportedReason;
   detect(): Promise<CapabilityDetectResult>;
   install(report: CapabilityInstallReporter, options?: CapabilityInstallOptions): Promise<string | undefined>;
   requestPermissions?(): Promise<void>;

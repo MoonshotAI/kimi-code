@@ -1,9 +1,11 @@
+import type { MissingDirectoryDetails } from '#/session/additionalDirs/sessionWarnings';
 import type { SessionPendingInteraction, SessionTurnOutcome } from '#/session/sessionActivity/sessionActivity';
 
 export interface SessionWarning {
   code: string;
   message: string;
   severity: 'info' | 'warning' | 'error';
+  details?: MissingDirectoryDetails;
 }
 
 export interface SessionWarningsResponse {
@@ -28,6 +30,7 @@ export interface SessionAgentConfig {
   swarm_mode?: boolean;
   tower_mode?: boolean;
   tower_base?: string;
+  plugin_dev_mode?: boolean;
   goal_objective?: string;
   goal_control?: 'pause' | 'resume' | 'cancel' | 'edit';
 }

@@ -15,6 +15,7 @@ const DEFINED_AT = 'defined at';
 const EXCLUSIONS = { surface: 'not run on surface', platform: 'not run on platform', variant: 'not run on variant' };
 const PROJECT_LINE = /\{\s*name: '([\w-]+)'.*\buse: \{([^}]*)\}/;
 const USE_FIELD = /\b(surface|variant): '([\w-]+)'/g;
+const ACTION_CALL = /\bproduct\.(\w+)\(/g;
 
 export function readCaseCatalog(path) {
   if (path === undefined) return undefined;
@@ -39,7 +40,7 @@ export function projectsOf(config) {
   });
 }
 
-function kindOf(file) {
+export function kindOf(file) {
   if (file.startsWith('scenarios/')) return 'scenario';
   if (file.startsWith('self-test/')) return 'self-test';
   return 'driver-test';
@@ -86,7 +87,11 @@ function journeysOf(file, journeys) {
   return journeys.filter((journey) => [...(journey.golden ?? []), ...(journey.dimensions ?? []).flatMap((dimension) => dimension.scenarios ?? [])].includes(short)).map((journey) => journey.id);
 }
 
-export function buildCatalog({ list, projects, rowsOf, scenarioFeatures, journeys, commit, generatedAt }) {
+export function actionsIn(source) {
+  return [...new Set([...source.matchAll(ACTION_CALL)].map(([, action]) => action))].toSorted((left, right) => left.localeCompare(right));
+}
+
+export function buildCatalog({ list, projects, rowsOf, actionsOf = () => [], scenarioFeatures, journeys, commit, generatedAt }) {
   const byProject = new Map(projects.map((project) => [project.name, project]));
   const cases = new Map();
   const problems = (list.errors ?? []).map((error) => `playwright --list: ${(error.message ?? '').split('\n')[0]}`);
@@ -111,6 +116,7 @@ export function buildCatalog({ list, projects, rowsOf, scenarioFeatures, journey
             notes: row?.notes ?? null,
             features: file.startsWith('scenarios/') ? (scenarioFeatures.get(file.slice('scenarios/'.length)) ?? []) : [],
             journeys: file.startsWith('scenarios/') ? journeysOf(file, journeys) : [],
+            ...(file.startsWith('scenarios/') && { actions: actionsOf(file) }),
             projects: [],
             platforms: Object.fromEntries(exclusions.platform),
             exclusions,
@@ -182,6 +188,7 @@ export function main(args) {
     list,
     projects: projectsOf(readFileSync(join(E2E, 'playwright.config.ts'), 'utf8')),
     rowsOf: readmeRows(),
+    actionsOf: (file) => actionsIn(readFileSync(join(E2E, file), 'utf8')),
     scenarioFeatures: new Map(featureMap.scenarios.map((scenario) => [scenario.file, scenario.features])),
     journeys: JSON.parse(readFileSync(join(E2E, 'feature-map/journeys.json'), 'utf8')).journeys,
     commit: process.env.E2E_COMMIT ?? process.env.GITHUB_SHA ?? gitCommit(),
@@ -189,7 +196,9 @@ export function main(args) {
   });
   catalog.problems.push(...scenarioInventoryProblems(catalog.cases, featureMap.scenarios));
   if (process.env.GITHUB_RUN_ID) catalog.runId = process.env.GITHUB_RUN_ID;
-  catalog.reports = reportPlan({ macos: process.env.E2E_RUN_MACOS !== 'false' });
+  const scenarioPush = reportPlan({ macos: false, selfTests: false }).filter((report) => report.push !== undefined);
+  catalog.reports = reportPlan({ macos: process.env.E2E_RUN_MACOS !== 'false', selfTests: process.env.E2E_SCENARIOS_ONLY !== '1' });
+  catalog.scenarioPush = scenarioPush;
   if (process.env.E2E_REPEAT_DAY) catalog.repeat = repeatPlan(Number(process.env.E2E_REPEAT_DAY));
   mkdirSync(dirname(resolve(values.out)), { recursive: true });
   writeFileSync(values.out, `${JSON.stringify(catalog)}\n`);
