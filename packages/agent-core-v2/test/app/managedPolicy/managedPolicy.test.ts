@@ -21,7 +21,7 @@ import type { HookDefConfig } from '#/features/externalHooks/hookConfig';
 import {
   BROWSER_SECTION,
   type BrowserConfig,
-} from '#/app/browserPolicy/configSection';
+} from '#/features/browserPolicy/configSection';
 import {
   EMPTY_MANAGED_POLICY,
   MANAGED_INSTRUCTIONS_HEADER,

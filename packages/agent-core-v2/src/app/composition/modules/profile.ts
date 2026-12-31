@@ -13,8 +13,6 @@ import { IAgentProfileRegistry } from '#/app/agentProfileCatalog/agentProfileReg
 import { AgentProfileRegistryService } from '#/app/agentProfileCatalog/agentProfileRegistryService';
 import { IBuiltinAgentProfileLoader } from '#/app/agentProfileCatalog/builtinAgentProfileLoader';
 import { BuiltinAgentProfileLoaderService } from '#/app/agentProfileCatalog/builtinAgentProfileLoaderService';
-import { ICloudBrowserPolicyService } from '#/app/browserPolicy/cloudBrowserPolicy';
-import { CloudBrowserPolicyService } from '#/app/browserPolicy/cloudBrowserPolicyService';
 import { IBusinessSystemPromptService } from '#/app/businessSystemPrompt/businessSystemPrompt';
 import { BusinessSystemPromptService } from '#/app/businessSystemPrompt/businessSystemPromptService';
 import type { CompositionModule } from '#/app/composition/module';
@@ -38,7 +36,6 @@ export function profileModule(): CompositionModule {
       add(IBuiltinAgentProfileLoader, BuiltinAgentProfileLoaderService, ScopeActivation.OnScopeCreated, 'agentProfileCatalog');
       add(IKimiCodeClientConfigService, KimiCodeClientConfigService, ScopeActivation.OnScopeCreated, 'kimiCodeClientConfig');
       add(IBusinessSystemPromptService, BusinessSystemPromptService, ScopeActivation.OnScopeCreated, 'businessSystemPrompt');
-      add(ICloudBrowserPolicyService, CloudBrowserPolicyService, ScopeActivation.OnScopeCreated, 'cloudBrowserPolicy');
       add(IModelSystemPromptService, ModelSystemPromptService, ScopeActivation.OnScopeCreated, 'modelSystemPrompt');
       add(IFileService, FileServiceImpl, ScopeActivation.OnScopeCreated, 'file');
       add(IFileEditService, FileEditService, ScopeActivation.OnScopeCreated, 'edit');

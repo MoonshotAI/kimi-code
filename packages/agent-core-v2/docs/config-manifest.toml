@@ -11,7 +11,7 @@
 # Index (39 sections · 2 overlay(s))
 #   autoReview               src/features/autoReview/configSection.ts
 #   background               src/features/task/agent/configSection.ts
-#   browser                  src/app/browserPolicy/configSection.ts
+#   browser                  src/features/browserPolicy/configSection.ts
 #   builtinProductSkills     src/features/skill/catalog/configSection.ts
 #   cloudInstructions        src/app/modelSystemPrompt/configSection.ts
 #   cron                     src/features/cron/configSection.ts
@@ -85,7 +85,7 @@
 
 # ##########################################################################
 # browser
-#   owner: src/app/browserPolicy/configSection.ts
+#   owner: src/features/browserPolicy/configSection.ts
 #   scope: core
 # ##########################################################################
 

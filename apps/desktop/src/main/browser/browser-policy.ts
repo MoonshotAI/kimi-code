@@ -1,8 +1,8 @@
 import type { IDisposable } from '@moonshot-ai/agent-core-v2/_base/di/lifecycle';
 import type { Scope } from '@moonshot-ai/agent-core-v2/_base/di/scope';
 import { Emitter, type Event } from '@moonshot-ai/agent-core-v2/_base/event';
-import type { CloudBrowserPolicy } from '@moonshot-ai/agent-core-v2/app/browserPolicy/browserPolicy';
-import type { BrowserConfig } from '@moonshot-ai/agent-core-v2/app/browserPolicy/configSection';
+import type { CloudBrowserPolicy } from '@moonshot-ai/agent-core-v2/features/browserPolicy/browserPolicy';
+import type { BrowserConfig } from '@moonshot-ai/agent-core-v2/features/browserPolicy/configSection';
 import {
   observeCoreBrowserPolicy,
   type CoreBrowserPolicyInputs,

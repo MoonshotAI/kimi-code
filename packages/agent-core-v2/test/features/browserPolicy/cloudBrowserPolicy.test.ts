@@ -14,7 +14,8 @@ import {
 } from '@moonshot-ai/kimi-code-account';
 import { createKimiServices, serviceError, type KimiServices } from '@moonshot-ai/testkit/services';
 
-import { DisposableStore } from '#/_base/di/lifecycle';
+import { fromFunctionRecipe } from '#/_base/di/functionService';
+import { DisposableStore, type IDisposable } from '#/_base/di/lifecycle';
 import { createServices } from '#/_base/di/test';
 import { Emitter } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
@@ -23,8 +24,9 @@ import {
   BUSINESS_BROWSER_SETTINGS_CONFIG_NAME,
   cloudBrowserSettingsConfigSchema,
   DEFAULT_CLOUD_BROWSER_REFRESH_INTERVAL_HOURS,
-} from '#/app/browserPolicy/cloudBrowserPolicy';
-import { CloudBrowserPolicyService } from '#/app/browserPolicy/cloudBrowserPolicyService';
+  type ICloudBrowserPolicyService,
+} from '#/features/browserPolicy/cloudBrowserPolicy';
+import { cloudBrowserPolicyService } from '#/features/browserPolicy/cloudBrowserPolicyService';
 import { IConfigService } from '#/app/config/config';
 import { IKimiCodeClientConfigService } from '#/app/kimiCodeClientConfig/kimiCodeClientConfig';
 import { KimiCodeClientConfigService } from '#/app/kimiCodeClientConfig/kimiCodeClientConfigService';
@@ -112,7 +114,7 @@ describe('CloudBrowserPolicyService', () => {
     rmSync(homeDir, { recursive: true, force: true });
   });
 
-  function createService(userId: string): CloudBrowserPolicyService {
+  function createService(userId: string): ICloudBrowserPolicyService & IDisposable {
     const accessToken = `${Buffer.from(JSON.stringify({ alg: 'ES256', typ: 'JWT' })).toString('base64url')}.${Buffer.from(JSON.stringify({ user_id: userId })).toString('base64url')}.signature`;
     const oauth = { storage: 'file' as const, key: 'cloud-browser-test' };
     const { oauthRef } = resolveKimiCodeRuntimeAuth({
@@ -172,7 +174,11 @@ describe('CloudBrowserPolicyService', () => {
         reg.definePartialInstance(ITelemetryService, { track2: () => {} });
       },
     });
-    return disposables.add(ix.createInstance(CloudBrowserPolicyService));
+    return disposables.add(
+      ix.createInstance(
+        fromFunctionRecipe(cloudBrowserPolicyService) as new () => ICloudBrowserPolicyService & IDisposable,
+      ),
+    );
   }
 
   it('requests business_browser_settings in a business workspace and disables only on explicit false', async () => {

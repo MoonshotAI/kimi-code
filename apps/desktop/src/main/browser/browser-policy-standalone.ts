@@ -6,7 +6,7 @@ import type { IBootstrapService } from '@moonshot-ai/agent-core-v2/app/bootstrap
 import {
   BROWSER_SECTION,
   type BrowserConfig,
-} from '@moonshot-ai/agent-core-v2/app/browserPolicy/configSection';
+} from '@moonshot-ai/agent-core-v2/features/browserPolicy/configSection';
 import { ConfigRegistry } from '@moonshot-ai/agent-core-v2/app/config/configService';
 import {
   ManagedPolicyService,
