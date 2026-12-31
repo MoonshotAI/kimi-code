@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 
 import { createServerLogger, startServer, type RunningServer } from '@moonshot-ai/kap-server';
@@ -13,6 +14,7 @@ import { expect, test as base, vi } from 'vitest';
 import { httpEntry, startInProcessEntry, waitForInteraction, waitIdle, type EntryWatch, type KapEntry } from './support/entries';
 
 const CONFIG: KimiConfig = { defaultPermissionMode: 'yolo' };
+const ENV = { KIMI_CODE_PLUGIN_MARKETPLACE_URL: fileURLToPath(new URL('./support/plugin-marketplace.json', import.meta.url)) };
 const GENERATED_ID = /\b([a-z]+)_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/g;
 const MISSING_WORKSPACE = 'wd_missing_000000000000';
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
@@ -22,9 +24,9 @@ interface ParityFixtures extends KapFixtures<RunningServer> {
 }
 
 const test = base.extend<ParityFixtures>({
-  ...kapFixtures({ startServer, createServerLogger, config: CONFIG }),
+  ...kapFixtures({ startServer, createServerLogger, config: CONFIG, env: ENV }),
   entries: async ({ kap, model }, use) => {
-    const inProcess = await startInProcessEntry(CONFIG);
+    const inProcess = await startInProcessEntry(CONFIG, ENV);
     try {
       await use([httpEntry(kap, model), inProcess]);
       inProcess.model.verify();
@@ -479,6 +481,67 @@ const scenarios: Readonly<Record<string, Scenario>> = {
     record('capability that is not there', await attempt(entry, () => entry.capabilities('absent')));
     record('capability without an action', await attempt(entry, () => entry.capabilities(capability.id, 'run')));
     record('capability with an unknown action', await attempt(entry, () => entry.capabilities(`${capability.id}:nope`, 'run')));
+  },
+  'plugins-and-marketplace': async (entry, record) => {
+    const sourceOf = async (version: string): Promise<string> => {
+      const dir = join(entry.home.home, 'plugin-sources', `demo-${version}`);
+      await mkdir(dir, { recursive: true });
+      await writeFile(
+        join(dir, 'kimi.plugin.json'),
+        JSON.stringify({
+          name: 'demo-plugin',
+          version,
+          description: 'A plugin for the scenario',
+          interface: { shortDescription: 'Short', longDescription: 'Long' },
+        }),
+      );
+      return dir;
+    };
+    type Listed = { readonly plugins: readonly Readonly<Record<string, unknown>>[] };
+    const brief = ({ host_version, asset_token, ...plugin }: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> => ({
+      ...plugin,
+      installed_at: typeof plugin['installed_at'],
+      updated_at: typeof plugin['updated_at'],
+      host_facts: [typeof host_version, typeof asset_token === 'string' ? 'asset token' : 'no asset token'],
+    });
+    const listed = async (): Promise<unknown> => ((await entry.plugins('list')) as Listed).plugins.map((plugin) => brief(plugin));
+
+    record('nothing installed', await listed());
+    record('marketplace before installing', await entry.plugins('marketplace'));
+    const first = await sourceOf('1.0.0');
+    record('preview from a folder', await entry.plugins('preview', undefined, { source: first }));
+    record('still nothing installed', await listed());
+    record('installed', brief((await entry.plugins('install', undefined, { source: first })) as Readonly<Record<string, unknown>>));
+    record('one installed', await listed());
+    record('plugin by id', brief((await entry.plugins('info', 'demo-plugin')) as Readonly<Record<string, unknown>>));
+    record('marketplace after installing', await entry.plugins('marketplace'));
+
+    const second = await sourceOf('2.0.0');
+    record('same plugin again', await attempt(entry, () => entry.plugins('install', undefined, { source: second })));
+    record('replaced on request', brief((await entry.plugins('install', undefined, { source: second, overwrite: true })) as Readonly<Record<string, unknown>>));
+    record('switched off', await entry.plugins('run', 'demo-plugin:disable'));
+    record('listed while off', await listed());
+    record('switched on', await entry.plugins('run', 'demo-plugin:enable'));
+    record('one reloaded', await entry.plugins('run', 'demo-plugin:reload'));
+    record('all reloaded', await entry.plugins('reload'));
+
+    record('plugin that is not there', await attempt(entry, () => entry.plugins('info', 'absent')));
+    record('plugin without an action', await attempt(entry, () => entry.plugins('run', 'demo-plugin')));
+    record('plugin with an unknown action', await attempt(entry, () => entry.plugins('run', 'demo-plugin:explode')));
+    record('removing a plugin that is not there', await attempt(entry, () => entry.plugins('run', 'absent:remove')));
+    record('removing with a malformed body', await attempt(entry, () => entry.plugins('run', 'demo-plugin:remove', { delete_data: 'yes' })));
+    record('installing from nowhere', await attempt(entry, () => entry.plugins('install', undefined, { source: '' })));
+    record('installing from a relative folder', await attempt(entry, () => entry.plugins('install', undefined, { source: 'relative/dir' })));
+    record('installing from a missing folder', await attempt(entry, () => entry.plugins('install', undefined, { source: join(entry.home.home, 'absent') })));
+    record(
+      'installing from two places at once',
+      await attempt(entry, () => entry.plugins('install', undefined, { source: first, marketplace_id: 'demo-plugin' })),
+    );
+    record('previewing nothing', await attempt(entry, () => entry.plugins('preview', undefined, {})));
+    record('previewing an unlisted plugin', await attempt(entry, () => entry.plugins('preview', undefined, { marketplace_id: 'absent' })));
+
+    record('removed', await entry.plugins('run', 'demo-plugin:remove', { delete_data: true }));
+    record('nothing left', await listed());
   },
 };
 

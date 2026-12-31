@@ -21,15 +21,19 @@ import {
   getContextSummary,
   getMcpServer,
   getOAuthLoginFlow,
+  getPluginInfo,
   getProvider,
   getSession,
   getWorkspaceTrust,
+  installPlugin,
   isKapError,
   listCapabilities,
   listContextOutline,
   listMcpEntries,
   listMcpServers,
   listModels,
+  listPluginMarketplace,
+  listPlugins,
   listPrompts,
   listProviders,
   listSessionSkills,
@@ -46,11 +50,14 @@ import {
   listWorkspaces,
   NOTIFY_USER_UI_CAPABILITY,
   parseMcpEntries,
+  previewPlugin,
   readMcpEntry,
   readSkillFile,
+  reloadPlugins,
   removeMcpServer,
   replaceProvider,
   runCapabilityAction,
+  runPluginAction,
   saveMcpEntries,
   respondToInteraction,
   restoreSessions,
@@ -110,6 +117,7 @@ export interface PromptOptions {
 export type SkillListing = 'entries' | 'files' | 'file' | 'workspace' | 'session';
 export type McpEntryAction = 'list' | 'read' | 'parse' | 'save' | 'set-enabled' | 'delete';
 export type McpServerAction = 'list' | 'get' | 'add' | 'update' | 'remove';
+export type PluginAction = 'list' | 'marketplace' | 'info' | 'preview' | 'install' | 'reload' | 'run';
 
 export interface KapEntry {
   readonly name: EntryName;
@@ -165,12 +173,15 @@ export interface KapEntry {
   mcpServers(action: McpServerAction, name?: string, body?: Readonly<Record<string, unknown>>): Promise<unknown>;
   capabilities(target?: string, action?: 'run'): Promise<unknown>;
   tools(sessionId?: string): Promise<unknown>;
+  plugins(action: PluginAction, target?: string, body?: unknown): Promise<unknown>;
   failure(error: unknown): EntryFailure | undefined;
 }
 
 export interface InProcessEntry extends KapEntry {
   close(): Promise<void>;
 }
+
+const PLUGIN_HOST = { serverVersion: '0.0.0', assetTokenFor: (pluginId: string) => `asset-token-${pluginId}` };
 
 const BASE_CONFIG: KimiConfig = {
   promptPrediction: { enabled: false },
@@ -275,6 +286,15 @@ export function httpEntry(kap: KapHarness<RunningServer>, model: FakeModel): Kap
       return action === 'run' ? kap.rest.post(one, {}) : kap.rest.get(one);
     },
     tools: (sessionId) => kap.rest.get('/api/v1/tools', sessionId === undefined ? undefined : { session_id: sessionId }),
+    plugins: (action, target = '', body = {}) => {
+      const one = `/api/v1/plugins/${encodeURIComponent(target)}`;
+      if (action === 'list') return kap.rest.get('/api/v1/plugins');
+      if (action === 'marketplace') return kap.rest.get('/api/v1/plugins/marketplace');
+      if (action === 'info') return kap.rest.get(one);
+      if (action === 'preview') return kap.rest.post('/api/v1/plugins/preview', body);
+      if (action === 'install') return kap.rest.post('/api/v1/plugins', body);
+      return action === 'reload' ? kap.rest.post('/api/v1/plugins:reload', {}) : kap.rest.post(one, body);
+    },
     failure: (error) => {
       if (!(error instanceof KapEnvelopeError)) return undefined;
       const body = error.body as { readonly msg?: unknown; readonly details?: unknown } | null;
@@ -283,13 +303,13 @@ export function httpEntry(kap: KapHarness<RunningServer>, model: FakeModel): Kap
   };
 }
 
-export async function startInProcessEntry(config: KimiConfig): Promise<InProcessEntry> {
+export async function startInProcessEntry(config: KimiConfig, env: Readonly<Record<string, string>> = {}): Promise<InProcessEntry> {
   const home = await createTestHome('testkit-harness');
   const model = createFakeModel();
   try {
     await model.listen();
     await writeKimiConfig(home.dataDir, [BASE_CONFIG, fakeModelConfig(model), config].reduce((merged, next) => mergeKimiConfig(merged, next)));
-    const entry = await openInProcessEntry(home, model);
+    const entry = await openInProcessEntry(home, model, env);
     return {
       ...entry,
       close: async () => {
@@ -308,12 +328,16 @@ export async function startInProcessEntry(config: KimiConfig): Promise<InProcess
   }
 }
 
-export async function openInProcessEntry(home: TestHome, model: FakeModel): Promise<InProcessEntry> {
+export async function openInProcessEntry(
+  home: TestHome,
+  model: FakeModel,
+  env: Readonly<Record<string, string>> = {},
+): Promise<InProcessEntry> {
   const harness = await createHarness({
     homeDir: home.dataDir,
     osHomeDir: home.home,
     cwd: home.workspace,
-    env: testEnv({ set: { HOME: home.home } }),
+    env: testEnv({ set: { HOME: home.home, ...env } }),
     clientIdentity: TESTKIT_HOST_IDENTITY,
     args: { uiCapabilities: [NOTIFY_USER_UI_CAPABILITY], surface: 'web', experimentalProfile: 'cli' },
   });
@@ -412,6 +436,14 @@ export async function openInProcessEntry(home: TestHome, model: FakeModel): Prom
       return action === 'run' ? runCapabilityAction(context, { tail: target }, {}) : getCapability(context, { capability_id: target });
     },
     tools: (sessionId) => listTools(context, sessionId === undefined ? {} : { session_id: sessionId }),
+    plugins: (action, target = '', body = {}) => {
+      if (action === 'list') return listPlugins(context, {}, PLUGIN_HOST);
+      if (action === 'marketplace') return listPluginMarketplace(context);
+      if (action === 'info') return getPluginInfo(context, { tail: target }, {}, PLUGIN_HOST);
+      if (action === 'preview') return previewPlugin(context, body);
+      if (action === 'install') return installPlugin(context, body, PLUGIN_HOST);
+      return action === 'reload' ? reloadPlugins(context) : runPluginAction(context, { tail: target }, body);
+    },
     failure: (error) => (isKapError(error) ? { code: error.code, message: error.message, details: error.details ?? undefined } : undefined),
     close: () => harness.close(),
   };

@@ -3,51 +3,42 @@ import { realpath } from 'node:fs/promises';
 import { promisify } from 'node:util';
 
 import {
-  checkPluginApiVersionCompatibility,
-  computeUpdateStatus,
-  ErrorCodes as DomainErrorCodes,
   executePluginWorkspaceGitStatus,
   executePluginWorkspaceListFiles,
   executePluginWorkspaceReadText,
-  IBootstrapService,
-  ICapabilityService,
+  getPluginInfo,
+  installPlugin,
   IFlagService,
-  IPluginMarketplaceService,
   IPluginService,
   IPluginUiGovernanceService,
   isBlockedLoopbackTargetUrl,
   isError2,
-  isMarketplaceNetworkError,
   isPluginLoopbackHostname,
   isPluginNetworkFetchUrlAllowed,
-  ManagedPolicyErrors,
-  marketplaceEntryVisibleOnHost,
+  kapErrorFromPluginError,
+  listPluginMarketplace,
+  listPlugins,
   normalizePluginId,
   packPluginDirectoryToZip,
-  type PluginBackendInfo,
-  type PluginCapabilities,
-  pluginClientForIdentity,
+  type PluginHostFacts,
   PluginErrors,
   type PluginFsEntry,
   type PluginInfo,
-  type PluginMarketplace,
-  type PluginMarketplaceDistribution,
-  type PluginMarketplaceLocale,
-  type PluginMcpServerInfo,
   type PluginPermissionScope,
-  type PluginSkillInfo,
-  type PluginSummary,
-  type PluginUiGovernanceSnapshot,
-  type PluginUiManifest,
   type PluginUiPermissions,
   PluginWorkspaceSecurityError,
+  previewPlugin,
+  reloadPlugins,
+  runPluginAction,
   type Scope,
+  toUiGovernanceWire,
   UI_PLUGINS_FLAG_ID,
 } from '@moonshot-ai/agent-core-v2';
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
 import { withClientDisconnectSignal } from '../lib/clientDisconnect';
+import { replyWithOperation } from '../lib/kapOperation';
 import { defineRoute, httpErrorSchema } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import {
@@ -58,7 +49,6 @@ import {
   pluginAlreadyInstalledDetailsSchema,
   pluginBackendCallRequestSchema,
   pluginBackendCallResponseSchema,
-  type PluginBackendInfoWire,
   pluginCapabilitiesSchema,
   pluginDiagnosticReportRequestSchema,
   pluginDiagnosticReportResponseSchema,
@@ -106,15 +96,6 @@ import {
   unregisterPluginProviderResponseSchema,
   updatePluginGovernanceRequestSchema,
   updatePluginSettingsRequestSchema,
-  type PluginCapabilitiesWire,
-  type PluginInfoWire,
-  type PluginMarketplaceEntryWire,
-  type PluginMarketplaceLocalizedTextWire,
-  type PluginMcpServerInfoWire,
-  type PluginSkillInfoWire,
-  type PluginSummaryWire,
-  type PluginUiGovernanceWire,
-  type PluginUiManifestWire,
   type PluginUiPermissionsWire,
 } from '../protocol/rest-plugin';
 import {
@@ -128,7 +109,6 @@ import {
   registerPluginRuntimeProvider,
   unregisterPluginRuntimeProvider,
 } from '../services/plugins/pluginProviderOps';
-import { type ActionTable, dispatchAction } from './action-dispatch';
 import { parseActionSuffix } from './action-suffix';
 import { derivePluginAssetToken } from './pluginAssets';
 
@@ -173,71 +153,7 @@ export interface RegisterPluginsRoutesOptions {
   readonly getProtectedLoopbackPorts?: () => ReadonlySet<number>;
 }
 
-const pluginActions: ActionTable<'enable' | 'disable' | 'remove' | 'reload', PluginActionExtra> = {
-  enable: { handle: enablePluginAction },
-  disable: { handle: disablePluginAction },
-  remove: { handle: removePluginAction },
-  reload: { handle: reloadPluginAction },
-};
-
-type PluginActionExtra = {
-  readonly plugins: IPluginService;
-};
-
-type PluginActionCtx = PluginActionExtra & { readonly id: string; readonly body: unknown };
-
-async function enablePluginAction(ctx: PluginActionCtx): Promise<void> {
-  await ctx.plugins.setPluginEnabled({ id: ctx.id, enabled: true });
-}
-
-async function disablePluginAction(ctx: PluginActionCtx): Promise<void> {
-  await ctx.plugins.setPluginEnabled({ id: ctx.id, enabled: false });
-}
-
-async function removePluginAction(ctx: PluginActionCtx): Promise<void> {
-  const deleteData =
-    typeof ctx.body === 'object' &&
-    ctx.body !== null &&
-    (ctx.body as { delete_data?: unknown }).delete_data === true;
-  await ctx.plugins.removePlugin({ id: ctx.id, deleteData });
-}
-
-async function reloadPluginAction(ctx: PluginActionCtx): Promise<void> {
-  if (ctx.plugins.reloadPlugin) {
-    await ctx.plugins.reloadPlugin({ id: ctx.id });
-  } else {
-    await ctx.plugins.reloadPlugins();
-  }
-}
-
-const CAPABILITY_ROW_IDS: Readonly<Record<string, string>> = {
-  'kimi-cu': 'kimi-cu',
-  'kimi-cu-win': 'kimi-cu',
-  'kimi-browser-extension': 'kimi-webbridge',
-};
-
-type MarketplaceCapabilityDescriptor = ReturnType<ICapabilityService['describeCapabilities']>[number];
-
-export function isVisibleMarketplaceCapability(
-  descriptor: MarketplaceCapabilityDescriptor,
-  capabilityId: string | undefined,
-  pluginId: string,
-): boolean {
-  return (
-    descriptor.id === capabilityId &&
-    descriptor.pluginId === pluginId &&
-    (descriptor.supported || descriptor.unsupportedReason?.code === 'macos-version')
-  );
-}
-
-function toUiPermissionsWire(perms: PluginUiPermissions | undefined): PluginUiPermissionsWire {
-  if (perms === undefined) return {};
-  return {
-    network: perms.network === undefined ? undefined : [...perms.network],
-    sandbox: perms.sandbox === undefined ? undefined : [...perms.sandbox],
-    scopes: perms.scopes === undefined ? undefined : [...perms.scopes],
-  };
-}
+export { isVisibleMarketplaceCapability } from '@moonshot-ai/agent-core-v2';
 
 function fromUiPermissionsWire(
   wire: PluginUiPermissionsWire | undefined,
@@ -250,91 +166,6 @@ function fromUiPermissionsWire(
   };
 }
 
-type PluginSettingSource = NonNullable<PluginUiManifest['settings']>[number];
-
-function toUiSettingWire(setting: PluginSettingSource) {
-  return {
-    key: setting.key,
-    title: setting.title,
-    description: setting.description,
-    type: setting.type,
-    default: setting.default,
-    options:
-      setting.options === undefined
-        ? undefined
-        : setting.options.map((o) => ({ label: o.label, value: o.value })),
-  };
-}
-
-function toUiManifestWire(ui: PluginUiManifest | undefined): PluginUiManifestWire | undefined {
-  if (ui === undefined) return undefined;
-  return {
-    api_version: ui.apiVersion,
-    main: ui.main,
-    entry_path: ui.entryPath,
-    display_name: ui.displayName,
-    icon: ui.icon,
-    ...(ui.activationEvents !== undefined
-      ? { activation_events: [...ui.activationEvents] }
-      : {}),
-    pages: ui.pages?.map((p) => ({
-      id: p.id,
-      title: p.title,
-      icon: p.icon,
-      url: p.url,
-    })),
-    panels: ui.panels?.map((p) => ({
-      id: p.id,
-      title: p.title,
-      icon: p.icon,
-      url: p.url,
-      expandable: p.expandable,
-      keep_alive: p.keepAlive,
-    })),
-    session_cards: ui.sessionCards?.map((c) => ({
-      id: c.id,
-      title: c.title,
-      url: c.url,
-      order: c.order,
-      collapsed: c.collapsed,
-    })),
-    selection_actions: ui.selectionActions?.map((a) => ({
-      id: a.id,
-      title: a.title,
-      icon: a.icon,
-    })),
-    marketplaces: ui.marketplaces?.map((m) => ({
-      id: m.id,
-      title: m.title,
-      url: m.url,
-      ...(m.page !== undefined ? { page: m.page } : {}),
-    })),
-    permissions: ui.permissions === undefined ? undefined : toUiPermissionsWire(ui.permissions),
-    settings: ui.settings?.map(toUiSettingWire),
-    trust_level: ui.trustLevel,
-  };
-}
-
-function toUiGovernanceWire(snapshot: PluginUiGovernanceSnapshot): PluginUiGovernanceWire {
-  return {
-    plugin_id: snapshot.pluginId,
-    trust_level: snapshot.trustLevel,
-    local_process_trusted: snapshot.localProcessTrusted,
-    declared_permissions: toUiPermissionsWire(snapshot.declaredPermissions),
-    granted_permissions: toUiPermissionsWire(snapshot.grantedPermissions),
-    pending_permissions: toUiPermissionsWire(snapshot.pendingPermissions),
-    has_pending_permissions: snapshot.hasPendingPermissions,
-    disabled_capabilities: [...snapshot.disabledCapabilities],
-    effective_permissions: toUiPermissionsWire(snapshot.effectivePermissions),
-    scope_mode: snapshot.scopeMode,
-    enabled_workspace_ids: [...snapshot.enabledWorkspaceIds],
-    settings_schema: snapshot.settingsSchema.map(toUiSettingWire),
-    settings: { ...snapshot.settings },
-    secret_set_keys: [...snapshot.secretSetKeys],
-    data_dir_bytes: snapshot.dataDirBytes,
-  };
-}
-
 function toFsEntryWire(entry: PluginFsEntry): PluginFsEntryWire {
   return {
     name: entry.name,
@@ -343,226 +174,6 @@ function toFsEntryWire(entry: PluginFsEntry): PluginFsEntryWire {
     size: entry.size,
     updated_at: entry.updatedAt,
   };
-}
-
-interface SummaryWireContext {
-  readonly serverVersion: string;
-  readonly serverSecret?: string;
-  readonly uiPluginsEnabled: boolean;
-}
-
-function toPluginSummaryWire(
-  summary: PluginSummary,
-  uiGovernance: PluginUiGovernanceSnapshot | undefined,
-  ctx: SummaryWireContext,
-): PluginSummaryWire {
-  const compat = checkPluginApiVersionCompatibility(summary.ui?.apiVersion, ctx.serverVersion);
-  const hasVersionConstraint = summary.ui?.apiVersion !== undefined;
-  const perPluginToken =
-    ctx.uiPluginsEnabled && ctx.serverSecret !== undefined
-      ? derivePluginAssetToken(ctx.serverSecret, summary.id)
-      : undefined;
-
-  return {
-    id: summary.id,
-    display_name: summary.displayName,
-    description: summary.description,
-    short_description: summary.shortDescription,
-    long_description: summary.longDescription,
-    version: summary.version,
-    enabled: summary.enabled,
-    state: summary.state,
-    skill_count: summary.skillCount,
-    mcp_server_count: summary.mcpServerCount,
-    enabled_mcp_server_count: summary.enabledMcpServerCount,
-    hook_count: summary.hookCount,
-    command_count: summary.commandCount,
-    ...(summary.hasBackend === true ? { has_backend: true } : {}),
-    has_errors: summary.hasErrors,
-    diagnostics: summary.diagnostics?.map((diagnostic) => ({
-      severity: diagnostic.severity,
-      message: diagnostic.message,
-    })),
-    managed: summary.managed,
-    source: summary.source,
-    origin: summary.origin,
-    catalog_id: summary.catalogId,
-    installed_at: summary.installedAt,
-    updated_at: summary.updatedAt,
-    locally_modified: summary.locallyModified === true ? true : undefined,
-    original_source: summary.originalSource,
-    github:
-      summary.github === undefined
-        ? undefined
-        : {
-            owner: summary.github.owner,
-            repo: summary.github.repo,
-            ref: { kind: summary.github.ref.kind, value: summary.github.ref.value },
-            installed_sha: summary.github.installedSha,
-          },
-    static_agents:
-      summary.staticAgents === undefined
-        ? undefined
-        : summary.staticAgents.map((a) => ({ name: a.name, description: a.description })),
-    icon: summary.icon ?? summary.ui?.icon,
-    trust_level: summary.trustLevel,
-    engine_compatible: hasVersionConstraint ? compat.compatible : undefined,
-    engine_required: compat.required,
-    host_version: ctx.uiPluginsEnabled ? ctx.serverVersion : undefined,
-    asset_token: perPluginToken,
-    ui: toUiManifestWire(summary.ui),
-    ui_governance: uiGovernance === undefined ? undefined : toUiGovernanceWire(uiGovernance),
-    ...(summary.interfaceLocales !== undefined
-      ? { interface_locales: summary.interfaceLocales }
-      : {}),
-  };
-}
-
-function toPluginSkillInfoWire(skill: PluginSkillInfo): PluginSkillInfoWire {
-  return {
-    name: skill.name,
-    display_name: skill.displayName,
-    description: skill.description,
-  };
-}
-
-function toPluginMcpServerInfoWire(server: PluginMcpServerInfo): PluginMcpServerInfoWire {
-  return {
-    name: server.name,
-    display_name: server.displayName,
-    description: server.description,
-    icon_url: server.iconUrl,
-    runtime_name: server.runtimeName,
-    enabled: server.enabled,
-    transport: server.transport,
-    command: server.command,
-    args: server.args === undefined ? undefined : [...server.args],
-    cwd: server.cwd,
-    url: server.url,
-    env_keys: server.envKeys === undefined ? undefined : [...server.envKeys],
-    header_keys: server.headerKeys === undefined ? undefined : [...server.headerKeys],
-  };
-}
-
-function toPluginBackendInfoWire(backend: PluginBackendInfo): PluginBackendInfoWire {
-  return {
-    entry: backend.entry,
-    enabled: backend.enabled,
-    ...(backend.envKeys !== undefined ? { env_keys: [...backend.envKeys] } : {}),
-  };
-}
-
-function toPluginCapabilitiesWire(capabilities: PluginCapabilities): PluginCapabilitiesWire {
-  return {
-    ...(capabilities.target !== undefined
-      ? {
-          target: {
-            id: capabilities.target.id,
-            display_name: capabilities.target.displayName,
-            version: capabilities.target.version,
-            description: capabilities.target.description,
-            icon: capabilities.target.icon,
-            hook_count: capabilities.target.hookCount,
-            ...(capabilities.target.hasBackend === true ? { has_backend: true } : {}),
-          },
-        }
-      : {}),
-    skills: capabilities.skills.map(toPluginSkillInfoWire),
-    mcp_servers: capabilities.mcpServers.map(toPluginMcpServerInfoWire),
-    ...(capabilities.hooks !== undefined
-      ? {
-          hooks: capabilities.hooks.map((h) => ({
-            event: h.event,
-            matcher: h.matcher,
-            command: h.command,
-            timeout: h.timeout,
-          })),
-        }
-      : {}),
-    ...(capabilities.backend !== undefined
-      ? { backend: toPluginBackendInfoWire(capabilities.backend) }
-      : {}),
-    ...(capabilities.staticAgents !== undefined
-      ? {
-          static_agents: capabilities.staticAgents.map((a) => ({
-            name: a.name,
-            description: a.description,
-          })),
-        }
-      : {}),
-    trust_level: capabilities.trustLevel,
-    ui: toUiManifestWire(capabilities.ui),
-  };
-}
-
-function toPluginInfoWire(
-  info: PluginInfo,
-  uiGovernance: PluginUiGovernanceSnapshot | undefined,
-  ctx: SummaryWireContext,
-): PluginInfoWire {
-  return {
-    ...toPluginSummaryWire(info, uiGovernance, ctx),
-    root: info.root,
-    updated_at: info.updatedAt,
-    manifest_kind: info.manifestKind,
-    manifest_path: info.manifestPath,
-    skills: info.skills.map(toPluginSkillInfoWire),
-    mcp_servers: info.mcpServers.map(toPluginMcpServerInfoWire),
-    ...(info.hooks !== undefined
-      ? {
-          hooks: info.hooks.map((h) => ({
-            event: h.event,
-            matcher: h.matcher,
-            command: h.command,
-            timeout: h.timeout,
-          })),
-        }
-      : {}),
-    ...(info.backend !== undefined ? { backend: toPluginBackendInfoWire(info.backend) } : {}),
-    shadowed_manifest_path: info.shadowedManifestPath,
-    diagnostics: info.diagnostics.map((d) => ({ severity: d.severity, message: d.message })),
-  };
-}
-
-function toMarketplaceLocaleWire(
-  locale: PluginMarketplaceLocale | undefined,
-): Record<string, string | PluginMarketplaceLocalizedTextWire | undefined> | undefined {
-  if (locale === undefined) return undefined;
-  const out: Record<string, string | PluginMarketplaceLocalizedTextWire | undefined> = {};
-  for (const [key, value] of Object.entries(locale)) {
-    if (key === 'defaultLocale') {
-      if (typeof value === 'string') out['default_locale'] = value;
-      continue;
-    }
-    if (typeof value === 'string' || value === undefined) {
-      out[key] = value;
-      continue;
-    }
-    out[key] = {
-      display_name: value.displayName,
-      cli_description: value.cliDescription,
-      long_description: value.longDescription,
-      short_description: value.shortDescription,
-    };
-  }
-  return out;
-}
-
-function toMarketplaceDistributionWire(
-  dist: PluginMarketplaceDistribution | undefined,
-): PluginMarketplaceEntryWire['distribution'] {
-  if (dist === undefined) return undefined;
-  return {
-    category: dist.category,
-    region: dist.region,
-    default_install: dist.defaultInstall,
-    weight: dist.weight,
-    user_level: dist.userLevel,
-  };
-}
-
-function shouldAttachGovernanceSnapshot(summary: PluginSummary): boolean {
-  return summary.ui !== undefined || summary.trustLevel === 'local-process';
 }
 
 async function collectCustomMarketplaceSources(
@@ -611,11 +222,20 @@ export function registerPluginsRoutes(
   const serverVersion = opts.serverVersion ?? '0.0.0';
   const getPluginService = (): IPluginService => core.accessor.get(IPluginService);
 
-  const wireCtx = (): SummaryWireContext => ({
+  const context = { core };
+  const assetToken = opts.assetToken;
+  const host: PluginHostFacts = {
     serverVersion,
-    serverSecret: opts.assetToken,
-    uiPluginsEnabled: core.accessor.get(IFlagService).enabled(UI_PLUGINS_FLAG_ID),
-  });
+    assetTokenFor:
+      assetToken === undefined
+        ? undefined
+        : (pluginId) => derivePluginAssetToken(assetToken, pluginId),
+  };
+  const unexpected =
+    (req: { readonly id: string }, reply: PluginsReply) =>
+    (error: unknown): void => {
+      reply.send(mapPluginError(error, req.id));
+    };
 
   const marketplaceRoute = defineRoute(
     {
@@ -629,96 +249,10 @@ export function registerPluginsRoutes(
       operationId: 'listPluginMarketplace',
     },
     async (req, reply) => {
-      const customMarketplacesPromise = fetchApprovedCustomMarketplaces(core, req.query.locale);
-      let marketplace: PluginMarketplace;
-      try {
-        marketplace = await core.accessor.get(IPluginMarketplaceService).listMarketplace();
-      } catch (error) {
-        reply.send(
-          errEnvelope(
-            ErrorCode.INTERNAL_ERROR,
-            `Plugin marketplace is unavailable: ${error instanceof Error ? error.message : String(error)}`,
-            req.id,
-            isMarketplaceNetworkError(error) ? { reason: 'network' } : undefined,
-          ),
-        );
-        return;
-      }
-      const marketplaceIsDefault = await core
-        .accessor.get(IPluginMarketplaceService)
-        .isDefaultMarketplace();
-      const plugins = core.accessor.get(IPluginService);
-      await plugins.reconcileAvailability(marketplace);
-      const installed = await plugins.listPlugins();
-      const byId = new Map(installed.map((p) => [p.id, p]));
-      const byCatalogId = new Map(
-        installed.filter((p) => p.catalogId !== undefined).map((p) => [p.catalogId, p]),
-      );
-      const capabilities = core.accessor.get(ICapabilityService).describeCapabilities();
-      const bootstrap = core.accessor.get(IBootstrapService);
-      const client = pluginClientForIdentity(
-        bootstrap.clientIdentity.platform,
-        bootstrap.args.surface,
-      );
-      const entries: PluginMarketplaceEntryWire[] = [];
-      for (const entry of marketplace.plugins) {
-        if (entry.id === 'kimi-webbridge') continue;
-        if (!marketplaceEntryVisibleOnHost(entry, client, bootstrap.platform)) continue;
-        const capabilityId = marketplaceIsDefault ? CAPABILITY_ROW_IDS[entry.id] : undefined;
-        const capability = capabilities.find((descriptor) =>
-          isVisibleMarketplaceCapability(descriptor, capabilityId, entry.id),
-        );
-        if (capabilityId !== undefined && capability === undefined) continue;
-
-        const byIdRecord = byId.get(entry.id);
-        const record =
-          capability !== undefined
-            ? capability.id === 'kimi-webbridge'
-              ? (byIdRecord ?? byId.get('kimi-webbridge'))
-              : byIdRecord
-            : (byCatalogId.get(entry.id) ??
-              (byIdRecord?.origin === 'unknown' ? byIdRecord : undefined));
-        const installedInfo =
-          record === undefined ? undefined : { enabled: record.enabled, version: record.version };
-        const updateAvailable =
-          computeUpdateStatus(entry.version, record?.version, record !== undefined).kind ===
-          'update';
-        entries.push({
-          id: entry.id,
-          classification:
-            entry.classification ?? (entry.tier === 'official' ? 'official' : 'third_party'),
-          tier: entry.tier ?? 'third-party',
-          display_name: entry.displayName,
-          description: entry.description,
-          short_description: entry.shortDescription,
-          long_description: entry.longDescription,
-          homepage: entry.homepage,
-          keywords: entry.keywords === undefined ? undefined : [...entry.keywords],
-          version: entry.version,
-          source: entry.source,
-          icon_url: entry.iconUrl,
-          sha256sum: entry.sha256sum,
-          filename: entry.filename,
-          cli_description: entry.cliDescription,
-          locale: toMarketplaceLocaleWire(entry.locale),
-          default_locale: entry.locale?.defaultLocale,
-          platforms: entry.platforms === undefined ? undefined : [...entry.platforms],
-          distribution: toMarketplaceDistributionWire(entry.distribution),
-          billing: entry.billing,
-          installed: installedInfo,
-          update_available: updateAvailable ? true : undefined,
-          capability_id: capability?.id,
-        });
-      }
-      const customMarketplaces = await customMarketplacesPromise;
-      reply.send(
-        okEnvelope(
-          {
-            entries,
-            ...(customMarketplaces.length > 0 ? { custom_marketplaces: customMarketplaces } : {}),
-          },
-          req.id,
-        ),
+      await replyWithOperation(req, reply, () =>
+        listPluginMarketplace(context, req.query, {
+          customMarketplaces: (locale) => fetchApprovedCustomMarketplaces(core, locale),
+        }),
       );
     },
   );
@@ -763,33 +297,7 @@ export function registerPluginsRoutes(
       operationId: 'listPlugins',
     },
     async (req, reply) => {
-      const plugins = await core.accessor
-        .get(IPluginService)
-        .listPlugins(req.query.locale !== undefined ? { locale: req.query.locale } : undefined);
-      const governance = core.accessor.get(IPluginUiGovernanceService);
-      const ctx = wireCtx();
-      const wires = await Promise.all(
-        plugins.map(async (plugin) => {
-          const snap = shouldAttachGovernanceSnapshot(plugin)
-            ? await governance.getSnapshot(plugin.id, plugin.ui, plugin.trustLevel)
-            : undefined;
-          return toPluginSummaryWire(plugin, snap, ctx);
-        }),
-      );
-      reply.send(
-        okEnvelope(
-          {
-            plugins: wires,
-            ...(ctx.uiPluginsEnabled
-              ? {
-                  ui_plugins_enabled: true,
-                  host_version: serverVersion,
-                }
-              : {}),
-          },
-          req.id,
-        ),
-      );
+      await replyWithOperation(req, reply, () => listPlugins(context, req.query, host));
     },
   );
   app.get(
@@ -1732,20 +1240,12 @@ export function registerPluginsRoutes(
       operationId: 'getPluginInfo',
     },
     async (req, reply) => {
-      try {
-        const info = await core.accessor.get(IPluginService).getPluginInfo({
-          id: req.params.tail,
-          locale: req.query.locale,
-        });
-        const snap = shouldAttachGovernanceSnapshot(info)
-          ? await core.accessor
-              .get(IPluginUiGovernanceService)
-              .getSnapshot(info.id, info.manifest?.ui, info.trustLevel)
-          : undefined;
-        reply.send(okEnvelope(toPluginInfoWire(info, snap, wireCtx()), req.id));
-      } catch (error) {
-        reply.send(mapPluginError(error, req.id));
-      }
+      await replyWithOperation(
+        req,
+        reply,
+        () => getPluginInfo(context, req.params, req.query, host),
+        unexpected(req, reply),
+      );
     },
   );
   app.get(
@@ -1770,24 +1270,12 @@ export function registerPluginsRoutes(
       operationId: 'previewPlugin',
     },
     async (req, reply) => {
-      try {
-        const capabilities = await core.accessor.get(IPluginService).previewPlugin(
-          'source' in req.body
-            ? {
-                source: req.body.source,
-                locale: req.body.locale,
-              }
-            : {
-                marketplaceId: req.body.marketplace_id,
-                expectedVersion: req.body.expected_version,
-                expectedSha256: req.body.expected_sha256,
-                locale: req.body.locale,
-              },
-        );
-        reply.send(okEnvelope(toPluginCapabilitiesWire(capabilities), req.id));
-      } catch (error) {
-        reply.send(mapPluginError(error, req.id));
-      }
+      await replyWithOperation(
+        req,
+        reply,
+        () => previewPlugin(context, req.body),
+        unexpected(req, reply),
+      );
     },
   );
   app.post(
@@ -1815,45 +1303,12 @@ export function registerPluginsRoutes(
       operationId: 'installPlugin',
     },
     async (req, reply) => {
-      try {
-        const uiEnabled = wireCtx().uiPluginsEnabled;
-        const input =
-          'source' in req.body
-            ? {
-                source: req.body.source,
-                rejectIfInstalled: req.body.overwrite !== true,
-                grantPermissions: req.body.grant_permissions,
-                trustLocalProcess: req.body.trust_local_process,
-              }
-            : {
-                marketplaceId: req.body.marketplace_id,
-                expectedVersion: req.body.expected_version,
-                expectedSha256: req.body.expected_sha256,
-                rejectIfInstalled: req.body.overwrite !== true,
-                grantPermissions: req.body.grant_permissions,
-                trustLocalProcess: req.body.trust_local_process,
-              };
-        const plugin = await core.accessor.get(IPluginService).installPlugin(input);
-        const governance = core.accessor.get(IPluginUiGovernanceService);
-        if (
-          uiEnabled &&
-          plugin.trustLevel === 'local-process' &&
-          req.body.grant_permissions === undefined &&
-          req.body.trust_local_process === undefined
-        ) {
-          await governance.recordInstall(plugin.id, plugin.ui, {
-            trustLevel: plugin.trustLevel,
-            enforceExplicitRecord: true,
-          });
-          await governance.warmCache();
-        }
-        const snap = shouldAttachGovernanceSnapshot(plugin)
-          ? await governance.getSnapshot(plugin.id, plugin.ui, plugin.trustLevel)
-          : undefined;
-        reply.send(okEnvelope(toPluginSummaryWire(plugin, snap, wireCtx()), req.id));
-      } catch (error) {
-        reply.send(mapPluginError(error, req.id));
-      }
+      await replyWithOperation(
+        req,
+        reply,
+        () => installPlugin(context, req.body, host),
+        unexpected(req, reply),
+      );
     },
   );
   app.post(
@@ -1873,12 +1328,7 @@ export function registerPluginsRoutes(
       operationId: 'reloadPlugins',
     },
     async (req, reply) => {
-      try {
-        await getPluginService().reloadPlugins();
-        reply.send(okEnvelope({ ok: true as const }, req.id));
-      } catch (error) {
-        reply.send(mapPluginError(error, req.id));
-      }
+      await replyWithOperation(req, reply, () => reloadPlugins(context), unexpected(req, reply));
     },
   );
   app.post(
@@ -1903,24 +1353,12 @@ export function registerPluginsRoutes(
       operationId: 'pluginAction',
     },
     async (req, reply) => {
-      const plugins = core.accessor.get(IPluginService);
-      try {
-        const handled = await dispatchAction({
-          tail: req.params.tail,
-          actions: pluginActions,
-          resourceLabel: 'plugin',
-          body: req.body,
-          extra: { plugins },
-          onUnsupported: (message) => {
-            reply.send(errEnvelope(ErrorCode.VALIDATION_FAILED, message, req.id));
-          },
-        });
-        if (handled) {
-          reply.send(okEnvelope({ ok: true as const }, req.id));
-        }
-      } catch (error) {
-        reply.send(mapPluginError(error, req.id));
-      }
+      await replyWithOperation(
+        req,
+        reply,
+        () => runPluginAction(context, req.params, req.body),
+        unexpected(req, reply),
+      );
     },
   );
   app.post(
@@ -2625,62 +2063,10 @@ async function assertEnabledUiPluginId(core: Scope, rawPluginId: string): Promis
   return info.id;
 }
 
-const PLUGIN_ERROR_MAP: Readonly<Record<string, ErrorCode>> = {
-  [PluginErrors.codes.PLUGIN_NOT_FOUND]: ErrorCode.PLUGIN_NOT_FOUND,
-  [PluginErrors.codes.PLUGIN_LOAD_FAILED]: ErrorCode.VALIDATION_FAILED,
-  [PluginErrors.codes.PLUGIN_CATALOG_CHANGED]: ErrorCode.PLUGIN_CATALOG_CHANGED,
-  [PluginErrors.codes.PLUGIN_ALREADY_INSTALLED]: ErrorCode.PLUGIN_ALREADY_INSTALLED,
-  [ManagedPolicyErrors.codes.MANAGED_POLICY_BLOCKED]: ErrorCode.VALIDATION_FAILED,
-  [DomainErrorCodes.VALIDATION_FAILED]: ErrorCode.VALIDATION_FAILED,
-  [DomainErrorCodes.FS_PATH_NOT_FOUND]: ErrorCode.FS_PATH_NOT_FOUND,
-  [DomainErrorCodes.FS_DIRECTORY_NOT_FOUND]: ErrorCode.FS_DIRECTORY_NOT_FOUND,
-  [DomainErrorCodes.FS_IS_DIRECTORY]: ErrorCode.FS_IS_DIRECTORY,
-  [DomainErrorCodes.FS_IS_BINARY]: ErrorCode.FS_IS_BINARY,
-  [DomainErrorCodes.FS_TOO_LARGE]: ErrorCode.FILE_TOO_LARGE,
-  [DomainErrorCodes.FS_GIT_UNAVAILABLE]: ErrorCode.FS_GIT_UNAVAILABLE,
-  [DomainErrorCodes.MCP_SERVER_NOT_FOUND]: ErrorCode.MCP_SERVER_NOT_FOUND,
-};
-
-function alreadyInstalledDetails(details: unknown): {
-  plugin_id: string;
-  display_name: string;
-  incoming_display_name?: string;
-  incoming_version?: string;
-} | undefined {
-  if (typeof details !== 'object' || details === null) return undefined;
-  const { pluginId, displayName, incomingDisplayName, incomingVersion } = details as {
-    pluginId?: unknown;
-    displayName?: unknown;
-    incomingDisplayName?: unknown;
-    incomingVersion?: unknown;
-  };
-  if (typeof pluginId !== 'string') return undefined;
-  return {
-    plugin_id: pluginId,
-    display_name: typeof displayName === 'string' ? displayName : pluginId,
-    ...(typeof incomingDisplayName === 'string' ? { incoming_display_name: incomingDisplayName } : {}),
-    ...(typeof incomingVersion === 'string' ? { incoming_version: incomingVersion } : {}),
-  };
-}
-
 function mapPluginError(error: unknown, requestId: string) {
-  if (error instanceof Error && error.message === 'UI_PLUGINS_DISABLED') {
-    return errEnvelope(
-      ErrorCode.VALIDATION_FAILED,
-      'UI plugins experimental flag "ui_plugins" is disabled',
-      requestId,
-    );
-  }
-  if (error instanceof Error && error.message.startsWith('PLUGIN_DISABLED:')) {
-    const id = error.message.slice('PLUGIN_DISABLED:'.length);
-    return errEnvelope(ErrorCode.VALIDATION_FAILED, `Plugin "${id}" is not enabled`, requestId);
-  }
-  const mapped = isError2(error) ? PLUGIN_ERROR_MAP[error.code] : undefined;
-  if (mapped !== undefined && isError2(error)) {
-    if (mapped === ErrorCode.PLUGIN_ALREADY_INSTALLED) {
-      return errEnvelope(mapped, error.message, requestId, alreadyInstalledDetails(error.details));
-    }
-    return errEnvelope(mapped, error.message, requestId);
+  const mapped = kapErrorFromPluginError(error);
+  if (mapped !== undefined) {
+    return errEnvelope(mapped.code, mapped.message, requestId, mapped.details);
   }
   return errEnvelope(
     ErrorCode.INTERNAL_ERROR,
