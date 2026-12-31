@@ -36,11 +36,11 @@ import {
   type WriteTextFileRequest,
 } from '@agentclientprotocol/sdk';
 import { killProcessTree, kimiCliCommand, kimiCliEnv, TestProcess, TIMEOUTS, until, type TestHome } from '@moonshot-ai/testkit/fixtures';
-import { FAKE_PROVIDER_DEFAULTS } from '@moonshot-ai/testkit/model';
+import { FAKE_PROVIDER_DEFAULTS, type ModelRequest } from '@moonshot-ai/testkit/model';
 
 import type { DriverEvidence } from '../support/record-data';
 import { recordMode, REPLAY_TYPES, WireRecorder, type Recording } from '../support/replay';
-import { turnsProblem, type ShownConversation, type ShownEntry, type ShownMessage, type ShownTurn } from '../support/shown-turns';
+import { turnsProblem, type Said, type ShownConversation, type ShownEntry, type ShownMessage, type ShownTurn } from '../support/shown-turns';
 import { quote, TOOL_STATUS_WORDS } from '../support/steps';
 import {
   APPROVAL_PENDING,
@@ -353,6 +353,48 @@ const ACP_WAIT_STATUS: { readonly [O in WaitOutcome]: string } = { finished: 'co
 
 export function repliesOf(updates: readonly SessionUpdate[]): string[] {
   return entriesOf(updates).flatMap((entry) => (entry.kind === 'reply' ? [entry.text] : []));
+}
+
+type TaskEvidence = Pick<ModelRequest, 'view' | 'userTextsSinceReply'>;
+
+function startedTask(text: string): string | undefined {
+  return /^status: running$/m.test(text) ? /^task_id: (\S+)$/m.exec(text)?.[1] : undefined;
+}
+
+// A live background command card follows the process to its end. Loading the
+// session replays the launch receipt. Require independent evidence of both.
+function backgroundTasks(requests: readonly TaskEvidence[]) {
+  const launches = new Map<string, string | null>();
+  const outcomes = new Map<string, 'done' | 'failed'>();
+  for (const { view, userTextsSinceReply } of requests) {
+    for (const text of userTextsSinceReply) {
+      const [, id, outcome] = /^<notification id="task:([^"]+):(completed|killed)" /m.exec(text) ?? [];
+      if (id && text.includes('source_kind="background_task"') && text.includes(`source_id="${id}"`)) outcomes.set(id, outcome === 'completed' ? 'done' : 'failed');
+    }
+    for (const result of view.messages) {
+      if (result.role !== 'tool' || !result.callId) continue;
+      const id = startedTask(result.text);
+      if (!id) continue;
+      const [call, duplicate] = view.messages.flatMap((message) => message.calls).filter((candidate) => candidate.id === result.callId);
+      if (call?.name !== 'Bash' || duplicate) continue;
+      let input: unknown;
+      try {
+        input = JSON.parse(call.arguments);
+      } catch {
+        continue;
+      }
+      const command = property(input, 'command');
+      if (typeof command !== 'string' || property(input, 'run_in_background') !== true) continue;
+      const known = launches.get(command);
+      launches.set(command, known === undefined || known === id ? id : null);
+    }
+  }
+  return (tool: ToolView, live: boolean): string | undefined => {
+    const id = tool.command && launches.get(tool.command);
+    if (!id || !outcomes.has(id)) return undefined;
+    if (live) return tool.status === outcomes.get(id) ? id : undefined;
+    return tool.status === 'done' && startedTask(tool.shownText) === id ? id : undefined;
+  };
 }
 
 function hasToolInput(update: SessionUpdate): boolean {
@@ -1085,7 +1127,7 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
   }
 
   /** The agent does not send the user's own prompts back while the editor has them, only when it reopens the session. */
-  async shownConversation(): Promise<ShownConversation> {
+  async shownConversation(_said?: Said, main: readonly TaskEvidence[] = []): Promise<ShownConversation> {
     await this.wait('the agent to send every session/update it announced', () => (this.decodedUpdates >= this.receivedUpdates ? true : undefined));
     const entries: { readonly from: ShownEntry['from']; text: string }[] = [];
     const add = (from: 'user' | 'model', text: string): void => {
@@ -1098,6 +1140,9 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     const written = new Set(this.updates.flatMap((update) => ('toolCallId' in update && hasToolInput(update) ? [update.toolCallId] : [])));
     const tools = new Map(toolsOf(this.updates).filter(({ id }) => written.has(id)).map((tool) => [tool.id, tool]));
     const prompts = this.prompts.filter(({ text }) => !text.startsWith('/'));
+    const background = new Set(this.updates.flatMap((update) => ('toolCallId' in update && cardStage(update) === 'background' ? [update.toolCallId] : [])));
+    const taskOf = background.size > 0 ? backgroundTasks(main) : undefined;
+    const liveFrom = this.prompts[0]?.at ?? Infinity;
     const retried = retriedChunks(this.updates, prompts);
     for (const [index, update] of this.updates.entries()) {
       while (prompts[0] !== undefined && prompts[0].at <= index) addPrompt(prompts.shift()!);
@@ -1107,7 +1152,10 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
       for (const { from, text } of shownMessagesOf([update])) add(from, text);
       if (update.sessionUpdate !== 'tool_call') continue;
       const tool = tools.get(update.toolCallId);
-      if (tool !== undefined && tools.delete(tool.id)) entries.push({ from: 'tools', text: tool.name === 'Agent' ? tool.name : `${tool.name} ${tool.status ?? 'running'}` });
+      if (tool === undefined || !tools.delete(tool.id)) continue;
+      const task = tool.name === 'Bash' && background.has(tool.id) ? taskOf?.(tool, index >= liveFrom) : undefined;
+      if (task) entries.push({ from: 'task', text: task });
+      else entries.push({ from: 'tools', text: tool.name === 'Agent' ? tool.name : `${tool.name} ${tool.status ?? 'running'}` });
     }
     for (const prompt of prompts) addPrompt(prompt);
     return { entries, whole: true };

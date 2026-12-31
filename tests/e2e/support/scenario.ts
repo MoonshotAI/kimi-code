@@ -1782,9 +1782,10 @@ class ScenarioSession {
       ...requests.flatMap((sent) => [...sent.texts('user').filter((text) => !text.startsWith('<system-reminder>')), ...sent.texts('assistant')]),
       ...replies,
     ]);
+    const main = this.surface === 'acp' ? requests.filter((request) => request.lane === 'main') : [];
     const shown = (driver: RunningProduct['driver']): Promise<ShownConversation> => {
       if (!driver.shownConversation) throw new Error(`${verb}() cannot read the conversation on ${this.surface}`);
-      return driver.shownConversation(said);
+      return driver.shownConversation(said, main);
     };
     const before = options === undefined ? await shown(running.driver) : { whole: true, entries: options.resumes };
     await this.reopen(verb, running, () => running.driver.close(), verb === 'reopenOnAnotherPort' ? { anotherPort: true } : {});

@@ -1,6 +1,7 @@
 import { expect } from '@playwright/test';
 
 import { test } from '../probes/acp-editor';
+import { reopenedProblem } from '../support/shown-turns';
 
 const terminalCard = {
   sessionUpdate: 'tool_call_update', toolCallId: 'shell', status: 'completed',
@@ -159,4 +160,52 @@ test('keeps unexpected replayed messages even when they say the same thing as a 
     { from: 'user', text: 'question' }, { from: 'model', text: 'earlier answer' },
     { from: 'user', text: 'Try again.' }, { from: 'model', text: 'Compaction cancelled.' },
   ]);
+});
+
+test('a background launch receipt belongs to one command and does not replace a rejection or an unconfirmed outcome', async ({ editor }) => {
+  const input = { command: 'watch north', run_in_background: true };
+  const receipt = 'task_id: north\nstatus: running';
+  const evidence = [{
+    userTextsSinceReply: ['<notification id="task:north:killed" category="task" type="task.killed" source_kind="background_task" source_id="north">'],
+    view: { system: '', stream: true, tools: [], messages: [
+      { role: 'assistant' as const, text: '', parts: [], calls: [{ id: 'launch', name: 'Bash', arguments: JSON.stringify(input) }] },
+      { role: 'tool' as const, text: receipt, parts: [], calls: [], callId: 'launch' },
+    ] },
+  }];
+  const card = (status: string, text: string, rawInput = input, title = 'Bash') => ({
+    sessionUpdate: 'tool_call', toolCallId: 'call', kind: 'execute', title, rawInput, status,
+    content: [{ type: 'content', content: { type: 'text', text } }],
+  });
+  const live = card('failed', 'Route retired');
+  const launch = card('completed', receipt);
+  const check = async (before: typeof live, after: typeof live | undefined, requests = evidence) => {
+    await editor.driver.newSession();
+    editor.onPrompt = (id) => editor.notify(id, before);
+    await editor.driver.send('question');
+    await editor.driver.waitIdle();
+    const seen = await editor.driver.shownConversation(undefined, requests);
+    expect(seen.entries.map((entry) => entry.from)).toEqual(['user', expect.stringMatching(/^(task|tools)$/)]);
+    editor.onLoad = (id) => {
+      editor.notify(id, { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'question' } });
+      if (after) editor.notify(id, after);
+    };
+    await editor.driver.openSession('question');
+    return reopenedProblem(seen, await editor.driver.shownConversation(undefined, requests));
+  };
+  await editor.driver.open(undefined);
+  expect(await check(live, launch)).toBeUndefined();
+  expect(await check(live, undefined)).toBeDefined();
+  expect(await check(live, card('completed', 'task_id: south\nstatus: running'))).toBeDefined();
+  expect(await check(live, card('completed', receipt, { ...input, command: 'watch south' }))).toBeDefined();
+  expect(await check(live, launch, [])).toContain('the tools');
+  expect(await check(live, card('failed', 'was not run because the user rejected the approval request'))).toContain('background task');
+  expect(await check(live, card('completed', 'task_id: north\nstatus: killed'))).toContain('background task');
+  expect(await check(live, launch, [{ ...evidence[0]!, userTextsSinceReply: [] }])).toContain('the tools');
+  expect(await check(live, launch, [{ ...evidence[0]!, view: { system: '', stream: true, tools: [], messages: [] } }])).toContain('the tools');
+  expect(await check(live, launch)).toBeUndefined();
+  expect(await check(card('completed', 'Finished.'), launch)).toBeDefined();
+  expect(await check(card('failed', 'was not run because the user rejected the approval request'), launch)).toBeDefined();
+  const foreground = { ...input, run_in_background: false };
+  expect(await check(card('failed', 'Stopped.', foreground), card('completed', receipt, foreground))).toBeDefined();
+  expect(await check(card('failed', 'Rejected.', foreground, 'TaskStop'), card('completed', 'Stopped.', foreground, 'TaskStop'))).toBeDefined();
 });

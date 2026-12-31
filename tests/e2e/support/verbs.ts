@@ -2,7 +2,7 @@ import { realpathSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { TestHome } from '@moonshot-ai/testkit/fixtures';
-import type { TodoItem } from '@moonshot-ai/testkit/model';
+import type { ModelRequest, TodoItem } from '@moonshot-ai/testkit/model';
 
 import type { Recording } from './replay';
 import type { ShutdownResult } from './desktop-shutdown';
@@ -1225,7 +1225,7 @@ export interface SurfaceControls {
   readonly processExit?: Promise<number>;
   idle(): Promise<boolean>;
   reopenState(): ReopenState;
-  shownConversation?(said: Said): Promise<ShownConversation>;
+  shownConversation?(said: Said, main: readonly ModelRequest[]): Promise<ShownConversation>;
   frame(): Promise<Frame>;
   close(): Promise<void>;
   quitDuringTurn(): Promise<void>;

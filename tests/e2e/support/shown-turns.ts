@@ -12,7 +12,7 @@ export interface ShownMessage {
 
 /** A message, or the line that sums up the tools used at this place in the conversation. */
 export interface ShownEntry {
-  readonly from: ShownMessage['from'] | 'tools';
+  readonly from: ShownMessage['from'] | 'tools' | 'task';
   readonly text: string;
 }
 
@@ -74,7 +74,7 @@ function comparable(entries: readonly ShownEntry[]): Compared[] {
 
 /** Says where a reopened conversation differs from what the user saw before closing it. Compares from the end: a surface may bring back only the latest turns. */
 export function reopenedProblem(before: ShownConversation, after: ShownConversation): string | undefined {
-  const names = { user: 'the prompt', model: 'the reply', tools: 'the tools' };
+  const names = { user: 'the prompt', model: 'the reply', tools: 'the tools', task: 'the background task' };
   const describe = (entry: ShownEntry | undefined): string => (entry === undefined ? 'nothing' : `${names[entry.from]} ${JSON.stringify(entry.text)}`);
   const seen = comparable(before.entries).toReversed();
   const back = comparable(after.entries).toReversed();
