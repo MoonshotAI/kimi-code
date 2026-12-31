@@ -11,11 +11,11 @@ import { ConfigRegistry } from '@moonshot-ai/agent-core-v2/app/config/configServ
 import {
   ManagedPolicyService,
   resolveManagedRoot,
-} from '@moonshot-ai/agent-core-v2/app/managedPolicy/managedPolicyService';
+} from '@moonshot-ai/agent-core-v2/features/managedPolicy/managedPolicyService';
 import {
   createPosixTrustChecker,
   createWindowsTrustChecker,
-} from '@moonshot-ai/agent-core-v2/app/managedPolicy/trust';
+} from '@moonshot-ai/agent-core-v2/features/managedPolicy/trust';
 
 import { applyStandaloneManagedBrowserPolicy } from './browser-policy';
 

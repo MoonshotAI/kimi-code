@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { Error2, ErrorCodes, IEnvironmentService, ISessionContext, ISessionManager, IProjectInstanceManager, ProjectFsService, getLiveSessionById } from '@moonshot-ai/agent-core-v2';
 import { encodeWorkDirKey } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
-import { IProjectPermissionRulesService } from '@moonshot-ai/agent-core-v2/agent/permissionRules/projectPermissionRules';
+import { IProjectPermissionRulesService } from '@moonshot-ai/agent-core-v2/features/permission/agent/permissionRules/projectPermissionRules';
 import { IProjectPersistence } from '@moonshot-ai/agent-core-v2/app/project/projectPersistence';
 import { chmod, copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';

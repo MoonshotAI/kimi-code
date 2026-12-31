@@ -14,7 +14,7 @@ import { extendWorkspaceWithSkillRoots } from '#/tool/path-access';
 
 import { IAgentMediaToolsRegistrar } from './mediaTools';
 import { IAgentReadMediaModeService } from './readMediaMode';
-import { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
+import { IAgentPermissionRulesService } from '#/features/permission/agent/permissionRules/permissionRules';
 import { registerMediaTools } from './registerMediaTools';
 import { ISessionMediaStore } from './sessionMediaStore';
 

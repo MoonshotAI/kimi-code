@@ -6,7 +6,7 @@ import type { IProjectMcpService } from '#/project/projectMcp/projectMcp';
 import { ProjectMcpService } from '#/project/projectMcp/projectMcpService';
 import type { McpDirs } from '#/project/projectMcpConfig/projectMcpConfig';
 import { ProjectMcpConfigService } from '#/project/projectMcpConfig/projectMcpConfigService';
-import type { IProjectTrust } from '#/project/projectTrust/projectTrust';
+import type { IProjectTrust } from '#/features/managedPolicy/trust/projectTrust';
 
 import type { ProgramDependencies } from './programDependencies';
 

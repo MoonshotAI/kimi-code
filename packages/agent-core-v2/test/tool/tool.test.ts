@@ -19,7 +19,7 @@ import { applyPrintModeConfigDefaults } from '#/features/task/agent/printDefault
 import { IAgentTaskService } from '#/features/task/agent/task';
 import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
 import { stubLoopWithHooks } from '../agent/loop/stubs';
-import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
+import { IAgentPermissionModeService } from '#/features/permission/agent/permissionMode/permissionMode';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import { ToolAccesses, type AnyNativeExecutableTool } from '#/tool/toolContract';

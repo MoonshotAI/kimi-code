@@ -16,7 +16,7 @@
 #   cloudInstructions        src/features/systemPrompt/model/configSection.ts
 #   cron                     src/features/cron/configSection.ts
 #   database                 src/persistence/configSection.ts
-#   defaultPermissionMode    src/agent/permissionMode/configSection.ts
+#   defaultPermissionMode    src/features/permission/agent/permissionMode/configSection.ts
 #   defaultPlanMode          src/features/plan/configSection.ts
 #   environments             src/remote/declaration/configSection.ts
 #   experimental             src/app/flag/flag.ts
@@ -31,7 +31,7 @@
 #   mergeAllAvailableSkills  src/features/skill/catalog/configSection.ts
 #   modelCatalog             src/features/providerCatalog/config/configSection.ts
 #   models                   src/features/providerCatalog/config/configSection.ts
-#   permission               src/agent/permissionRules/configSection.ts
+#   permission               src/features/permission/agent/permissionRules/configSection.ts
 #   promptPrediction         src/features/promptPrediction/configSection.ts
 #   providerRegistries       src/features/providerCatalog/config/configSection.ts
 #   providers                src/features/providerCatalog/config/configSection.ts
@@ -44,10 +44,10 @@
 #   task                     src/features/task/agent/configSection.ts
 #   thinking                 src/features/providerCatalog/config/configSection.ts
 #   tokenCounting            src/features/tokenCounting/agent/configSection.ts
-#   tools                    src/agent/toolPolicy/configSection.ts
+#   tools                    src/features/permission/agent/toolPolicy/configSection.ts
 #   updateChannel            src/app/update/configSection.ts
 #   watch                    src/app/watch/configSection.ts
-#   workspace                src/project/projectTrust/configSection.ts
+#   workspace                src/features/managedPolicy/trust/configSection.ts
 #   (overlay) kimiModelEnvOverlay  src/features/providerCatalog/config/envOverlay.ts
 #   (overlay) servicesCredentialEnvOverlay  src/features/web/config/configSection.ts
 
@@ -150,7 +150,7 @@ manual_tick = false
 
 # ##########################################################################
 # defaultPermissionMode (config.toml: default_permission_mode)
-#   owner: src/agent/permissionMode/configSection.ts
+#   owner: src/features/permission/agent/permissionMode/configSection.ts
 #   scope: core
 # ##########################################################################
 
@@ -375,7 +375,7 @@ merge_all_available_skills = true
 
 # ##########################################################################
 # permission
-#   owner: src/agent/permissionRules/configSection.ts
+#   owner: src/features/permission/agent/permissionRules/configSection.ts
 #   scope: core
 #   hooks: custom fromToml · custom toToml · stripEnv
 #   env:
@@ -590,7 +590,7 @@ strategy = "measured+estimated"
 
 # ##########################################################################
 # tools
-#   owner: src/agent/toolPolicy/configSection.ts
+#   owner: src/features/permission/agent/toolPolicy/configSection.ts
 #   scope: core
 #   hooks: stripEnv
 #   env:
@@ -623,7 +623,7 @@ strategy = "measured+estimated"
 
 # ##########################################################################
 # workspace
-#   owner: src/project/projectTrust/configSection.ts
+#   owner: src/features/managedPolicy/trust/configSection.ts
 #   scope: core
 # ##########################################################################
 

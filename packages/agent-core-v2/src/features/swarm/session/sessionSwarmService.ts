@@ -5,7 +5,7 @@ import { linkAbortSignal, userCancellationReason } from '#/_base/utils/abort';
 import type { IAgentScopeHandle } from '#/_base/di/scope';
 import { onLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
+import { IAgentPermissionModeService } from '#/features/permission/agent/permissionMode/permissionMode';
 import { Event2 } from '#/app/event/event2';
 import { IEventBus } from '#/app/event/eventBus';
 import { agentContextOf } from '#/agent/scopeContext/scopeContext';

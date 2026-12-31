@@ -13,7 +13,7 @@ import {
   type PermissionMode,
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
-import { DEFAULT_PERMISSION_MODE_SECTION } from '@moonshot-ai/agent-core-v2/agent/permissionMode/configSection';
+import { DEFAULT_PERMISSION_MODE_SECTION } from '@moonshot-ai/agent-core-v2/features/permission/agent/permissionMode/configSection';
 import { DEFAULT_MODEL_SECTION, THINKING_SECTION } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/configSection';
 import { resolveThinkingEffortForModel, type ThinkingDefaults } from '@moonshot-ai/core/llm/thinking';
 

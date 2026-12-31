@@ -28,7 +28,7 @@ import { linkedWorktree, mainCheckout } from '../../app/git/checkoutLayouts';
 import { stubBootstrap } from '../../app/bootstrap/stubs';
 import { stubHostEnvironment } from '../../stubs';
 import { stubConfigService } from '../../app/config/stubs';
-import { ProjectTrustStore } from '#/project/projectTrust/projectTrustStore';
+import { ProjectTrustStore } from '#/features/managedPolicy/trust/projectTrustStore';
 
 useFileWatching();
 

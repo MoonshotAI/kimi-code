@@ -10,7 +10,7 @@ import { Emitter, Event } from '#/_base/event';
 import { InstantiationService } from '#/_base/di/instantiationService';
 import { ServiceCollection } from '#/_base/di/serviceCollection';
 import { ConfigTarget, IConfigService } from '#/app/config/config';
-import { TOOLS_DISABLED_ENV, TOOLS_SECTION } from '#/agent/toolPolicy/configSection';
+import { TOOLS_DISABLED_ENV, TOOLS_SECTION } from '#/features/permission/agent/toolPolicy/configSection';
 import { toActiveToolDescriptions } from '#/agent/toolActivation/toolActivationService';
 import {
   DEFAULT_AGENT_PROFILE_NAME,
@@ -33,7 +33,7 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import type { WatchChange } from '#human/utils/watch';
 import { IAgentAgentsMdReminderService } from '#/agent/agentsMdReminder/agentsMdReminder';
 import { IAgentChangeNotifierService } from '#/agent/changeNotifier/changeNotifier';
-import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
+import { IAgentToolPolicyService } from '#/features/permission/agent/toolPolicy/toolPolicy';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { executeAgentTool } from '../toolExecutor/execute';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
@@ -43,8 +43,8 @@ import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalo
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionInstructionsProvider } from '#/session/sessionInstructions/instructionsProvider';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
-import { ISessionToolPolicy } from '#/session/sessionToolPolicy/sessionToolPolicy';
-import { ISessionToolPolicyGate } from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
+import { ISessionToolPolicy } from '#/features/permission/session/sessionToolPolicy/sessionToolPolicy';
+import { ISessionToolPolicyGate } from '#/features/permission/session/sessionToolPolicyGate/sessionToolPolicyGate';
 import { IWireService } from '#/wire/wire';
 import type { ToolSource } from '#/tool/toolContract';
 import type { AgentCoreTool } from '#/agent/toolExecutor/toolExecutor';

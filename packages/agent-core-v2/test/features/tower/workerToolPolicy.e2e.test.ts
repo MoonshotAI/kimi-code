@@ -8,9 +8,9 @@ import { call, say } from '@moonshot-ai/testkit/model';
 import { afterAll, beforeAll, describe, expect, it, vi, type TestContext } from 'vitest';
 
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
-import { PermissionApprovalRequested } from '#/agent/toolApproval/toolApprovalService';
-import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
+import { IAgentPermissionModeService } from '#/features/permission/agent/permissionMode/permissionMode';
+import { PermissionApprovalRequested } from '#/features/permission/agent/toolApproval/toolApprovalService';
+import { IAgentToolPolicyService } from '#/features/permission/agent/toolPolicy/toolPolicy';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IEventBus } from '#/app/event/eventBus';
 import { IFlagService } from '#/app/flag/flag';

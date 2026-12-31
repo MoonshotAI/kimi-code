@@ -4,12 +4,12 @@ import { Emitter, type Event } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
 import { Error2, isError2 } from '#/errors';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { ManagedPolicyErrors } from '#/app/managedPolicy/errors';
+import { ManagedPolicyErrors } from '#/features/managedPolicy/errors';
 import {
   blockedErrorMessage,
   IManagedPolicyService,
   isPluginAllowedByPolicy,
-} from '#/app/managedPolicy/managedPolicy';
+} from '#/features/managedPolicy/managedPolicy';
 import { IPluginService } from '#/features/plugin/app/plugin';
 import { IPluginMarketplaceService } from '#/features/plugin/app/marketplaceService';
 import { normalizePluginId } from '#/features/plugin/app/types';

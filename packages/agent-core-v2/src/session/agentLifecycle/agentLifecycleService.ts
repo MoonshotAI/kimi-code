@@ -40,7 +40,7 @@ import { ProfileErrors } from '#/agent/profile/errors';
 import { DEFAULT_AGENT_PROFILE_NAME } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { abortError, isAbortError } from '#/_base/utils/abort';
 import { timeoutOutcome } from '#/_base/utils/promise';
-import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
+import { IAgentPermissionModeService } from '#/features/permission/agent/permissionMode/permissionMode';
 
 import { closeTrailingOpenToolExchange } from '#/agent/contextMemory/openToolExchange';
 import { IAgentEnvironmentBindingSeed, IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';

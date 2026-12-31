@@ -10,7 +10,7 @@ import { afterEach, describe, expect, test as base, vi } from 'vitest';
 
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentShellCommandService } from '#/agent/shellCommand/shellCommand';
-import { PermissionApprovalRequested } from '#/agent/toolApproval/toolApprovalService';
+import { PermissionApprovalRequested } from '#/features/permission/agent/toolApproval/toolApprovalService';
 import { IEventBus } from '#/app/event/eventBus';
 import { IFlagService } from '#/app/flag/flag';
 import { TOOL_CALL_DISABLED_MESSAGE } from '#/features/btw/btw';

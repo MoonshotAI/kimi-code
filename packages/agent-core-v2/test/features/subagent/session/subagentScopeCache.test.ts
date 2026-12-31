@@ -1,5 +1,5 @@
-import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
-import { AgentToolPolicyService } from '#/agent/toolPolicy/toolPolicyService';
+import { IAgentToolPolicyService } from '#/features/permission/agent/toolPolicy/toolPolicy';
+import { AgentToolPolicyService } from '#/features/permission/agent/toolPolicy/toolPolicyService';
 import { ISessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapshot';
 import { SessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapshotService';
 import { ScopeActivation, type IAgentScopeHandle, type ScopedServiceAdder } from '#/_base/di/scope';
@@ -29,12 +29,12 @@ import { AgentMcpService } from '#/features/mcp/agent/mcpService';
 import { IAgentMediaToolsRegistrar } from '#/features/media/mediaTools';
 import { ISessionMediaStore } from '#/features/media/sessionMediaStore';
 import { SessionMediaStoreService } from '#/features/media/sessionMediaStoreService';
-import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
+import { IAgentPermissionModeService } from '#/features/permission/agent/permissionMode/permissionMode';
 import {
     permissionModeConfiguredKey,
     permissionModeKey,
-} from '#/agent/permissionMode/permissionModeOps';
-import { AgentPermissionModeService } from '#/agent/permissionMode/permissionModeService';
+} from '#/features/permission/agent/permissionMode/permissionModeOps';
+import { AgentPermissionModeService } from '#/features/permission/agent/permissionMode/permissionModeService';
 import { IAgentPluginService } from '#/features/plugin/agent/agentPlugin';
 import { IAgentProfileService } from '#/agent/profile/profile';
 import { AgentProfileService } from '#/agent/profile/profileService';
@@ -52,7 +52,7 @@ import { IConfigService } from '#/app/config/config';
 import { IEnvironmentService } from '#/app/environment/environment';
 import { AgentEventBusView, EventBusService } from '#/app/event/eventBusService';
 import { IFlagService } from '#/app/flag/flag';
-import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
+import { IManagedPolicyService } from '#/features/managedPolicy/managedPolicy';
 import { createMcpOAuthStore } from '#/features/mcp/app/mcpConfig/oauthStore';
 import { IPluginService } from '#/features/plugin/app/plugin';
 import { LifecycleScope } from '#/app/scopes';
@@ -76,20 +76,20 @@ import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStor
 import { IBlobStore } from '#/persistence/interface/blobStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { IProjectInstanceManager } from '#/project/projectInstance/projectInstanceManager';
-import { IProjectTrust } from '#/project/projectTrust/projectTrust';
+import { IProjectTrust } from '#/features/managedPolicy/trust/projectTrust';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { AgentLifecycleService } from '#/session/agentLifecycle/agentLifecycleService';
 import { createAgentAwaitingClose } from '#/session/agentLifecycle/createAwaitingClose';
 import { ISessionMcpHandle } from '#/features/mcp/session/sessionMcpHandle';
-import { ISessionPermissionModeCoordinator } from '#/session/permissionMode/sessionPermissionModeCoordinator';
-import { SessionPermissionModeCoordinator } from '#/session/permissionMode/sessionPermissionModeCoordinatorService';
+import { ISessionPermissionModeCoordinator } from '#/features/permission/session/permissionMode/sessionPermissionModeCoordinator';
+import { SessionPermissionModeCoordinator } from '#/features/permission/session/permissionMode/sessionPermissionModeCoordinatorService';
 import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
 import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionInstructionsProvider } from '#/session/sessionInstructions/instructionsProvider';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
-import { ISessionToolPolicy } from '#/session/sessionToolPolicy/sessionToolPolicy';
-import { ISessionToolPolicyGate } from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
+import { ISessionToolPolicy } from '#/features/permission/session/sessionToolPolicy/sessionToolPolicy';
+import { ISessionToolPolicyGate } from '#/features/permission/session/sessionToolPolicyGate/sessionToolPolicyGate';
 import { ISessionStateService } from '#/session/state/sessionState';
 import { SessionStateService } from '#/session/state/sessionStateService';
 import {
@@ -119,7 +119,7 @@ import { AgentEnvironmentService, IAgentEnvironmentService, IAgentEnvironmentOve
 import { AgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBindingService';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 import { stubAgentContext } from '../../../agent/agentContext/stubs';
-import { stubManagedPolicyService } from '../../../app/managedPolicy/stubs';
+import { stubManagedPolicyService } from '../../managedPolicy/stubs';
 import { stubProviderDiscovery } from '../../../stubs';
 
 const noopLog = {

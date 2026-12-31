@@ -26,7 +26,7 @@ import {
   type TurnResult,
 } from '#/agent/loop/loop';
 import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
-import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
+import { IAgentPermissionModeService } from '#/features/permission/agent/permissionMode/permissionMode';
 import { Error2, ErrorCodes, isError2 } from '#/errors';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { AUTO_REVIEW_FLAG_ID } from '#/features/autoReview/flag';

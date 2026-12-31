@@ -11,7 +11,7 @@ import { isError2 } from '#/errors';
 import type {
   ManagedPluginDescriptor,
   ManagedPluginsPolicy,
-} from '#/app/managedPolicy/managedPolicy';
+} from '#/features/managedPolicy/managedPolicy';
 import { PluginAvailabilityStore } from '#/features/plugin/app/availability';
 import { PluginManager } from '#/features/plugin/app/manager';
 

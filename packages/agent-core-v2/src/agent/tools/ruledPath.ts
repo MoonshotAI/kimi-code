@@ -1,5 +1,5 @@
-import { pathRuleArgs, realPathContext } from '#/agent/permissionRules/deniedPaths';
-import type { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
+import { pathRuleArgs, realPathContext } from '#/features/permission/agent/permissionRules/deniedPaths';
+import type { IAgentPermissionRulesService } from '#/features/permission/agent/permissionRules/permissionRules';
 import type { AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
 import type { Environment } from '#/environment/environment';
 import type { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';

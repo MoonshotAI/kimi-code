@@ -8,7 +8,7 @@ import { batch, call, disconnect, held, read, say, streamError, think, thinkSign
 import { toolResultProblems } from './compactedTools';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentPlanService } from '#/features/plan/plan';
-import type { PermissionMode } from '#/agent/permissionPolicy/types';
+import type { PermissionMode } from '#/features/permission/agent/permissionPolicy/types';
 
 import { STEER_MISSES_RETRIED_TOOL_CALLS, UNDO_KEEPS_TURN_REMINDERS } from './knownBugs';
 import {

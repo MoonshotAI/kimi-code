@@ -21,8 +21,8 @@ import {
 } from '#/agent/environmentBinding/environmentBindingOps';
 import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { readUserPermissionRules } from '#/agent/permissionRules/configSection';
-import { IProjectPermissionRulesService } from '#/agent/permissionRules/projectPermissionRules';
+import { readUserPermissionRules } from '#/features/permission/agent/permissionRules/configSection';
+import { IProjectPermissionRulesService } from '#/features/permission/agent/permissionRules/projectPermissionRules';
 import { IAgentTaskService } from '#/features/task/agent/task';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IBusinessSystemPromptService } from '#/features/systemPrompt/business/businessSystemPrompt';
@@ -117,7 +117,7 @@ import {
     toEpochMs,
 } from '#/session/sessionMetadata/sessionMetadataService';
 import { ISessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapshot';
-import { ISessionToolPolicy } from '#/session/sessionToolPolicy/sessionToolPolicy';
+import { ISessionToolPolicy } from '#/features/permission/session/sessionToolPolicy/sessionToolPolicy';
 import { ISessionWorkdir } from '#/session/workdir/workdir';
 import { normalizeSessionDirs, resolveEffectiveWorkspaceRoots } from '#/session/workspaceContext/workspaceRoots';
 import { IEventDispatcher } from '#/state/eventDispatcher';
@@ -138,7 +138,7 @@ import { IPluginAgentProfileLoader } from '#/project/projectAgentProfileLoader/p
 import { IUserAgentProfileLoader } from '#/project/projectAgentProfileLoader/userAgentProfileLoader';
 import { IProjectContext } from '#/project/projectContext/projectContext';
 import type { IProjectMcpService } from '#/project/projectMcp/projectMcp';
-import { IProjectTrust } from '#/project/projectTrust/projectTrust';
+import { IProjectTrust } from '#/features/managedPolicy/trust/projectTrust';
 
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 import {

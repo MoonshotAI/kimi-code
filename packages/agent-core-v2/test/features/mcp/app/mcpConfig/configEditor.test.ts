@@ -1,4 +1,4 @@
-import { stubManagedPolicyService } from '../../../../app/managedPolicy/stubs';
+import { stubManagedPolicyService } from '../../../managedPolicy/stubs';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 
@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices } from '#/_base/di/test';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { IManagedPolicyService, type ManagedMcpPolicy } from '#/app/managedPolicy/managedPolicy';
+import { IManagedPolicyService, type ManagedMcpPolicy } from '#/features/managedPolicy/managedPolicy';
 import { IMcpConfigEditor, McpConfigEditor, type McpConfigProject } from '#/features/mcp/app/mcpConfig/configEditor';
 import { IMcpConfigStore, McpConfigStore } from '#/features/mcp/app/mcpConfig/configStore';
 import { IMcpManagementService, type McpServerProbeResult } from '#/features/mcp/app/mcpManagement/mcpManagement';
@@ -20,7 +20,7 @@ import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
-import { IProjectTrustStore } from '#/project/projectTrust/projectTrustStore';
+import { IProjectTrustStore } from '#/features/managedPolicy/trust/projectTrustStore';
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();

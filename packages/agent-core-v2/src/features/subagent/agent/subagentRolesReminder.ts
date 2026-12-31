@@ -1,7 +1,7 @@
 import { createDecorator } from '#/_base/di/instantiation';
 import type { Fiber, ServiceFunctionRecipe } from '#/_base/di/fiber';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
+import { IAgentToolPolicyService } from '#/features/permission/agent/toolPolicy/toolPolicy';
 import type { AgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { delegatableSubagentAllowlist } from '#/app/agentProfileCatalog/profile-shared';
 import type { PromptOrigin } from '#/agent/contextMemory/types';

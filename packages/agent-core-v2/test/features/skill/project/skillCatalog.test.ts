@@ -19,7 +19,7 @@ import type { PluginReloadEvent } from '#/features/plugin/app/types';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 
 import type { McpOAuthService } from '#/mcpCore/oauth/service';
-import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
+import { IManagedPolicyService } from '#/features/managedPolicy/managedPolicy';
 import { IAppStateService } from '#/app/state/appState';
 import { AppStateService } from '#/app/state/appStateService';
 import { IProjectStateService } from '#/project/state/projectState';
@@ -56,7 +56,7 @@ import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import type { WatchChange, WatchOptions } from '#human/utils/watch';
 
 import { stubBootstrap } from '../../../app/bootstrap/stubs';
-import { stubManagedPolicyService } from '../../../app/managedPolicy/stubs';
+import { stubManagedPolicyService } from '../../managedPolicy/stubs';
 import { stubFlag } from '../../../app/flag/stubs';
 import { stubSkill } from '../catalog/stubs';
 import { stubProviderService } from '../../../app/provider/stubs';

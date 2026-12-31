@@ -31,7 +31,7 @@
 
 - 配置文件里的权限规则（`permission.rules`）：`config/permission-rules-from-the-config-file-apply`。
 - 计划模式的审阅和批准：[`plan/`](../plan/README.md)。
-- 哪些命令算危险、各模式的判定表：引擎的单元测试（`packages/agent-core-v2/test/agent/permissionMode/`、`permissionPolicy/`），这里只守几条代表性的。
+- 哪些命令算危险、各模式的判定表：引擎的单元测试（`packages/agent-core-v2/test/features/permission/agent/permissionMode/`、`permissionPolicy/`），这里只守几条代表性的。
 
 ## 红了先看
 

@@ -12,13 +12,13 @@ import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
 import { IBuiltinAgentProfileLoader } from '#/app/agentProfileCatalog/builtinAgentProfileLoader';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
-import { ManagedPolicyErrors } from '#/app/managedPolicy/errors';
+import { ManagedPolicyErrors } from '#/features/managedPolicy/errors';
 import {
     blockedErrorMessage,
     IManagedPolicyService,
     modelPolicyViolation,
     type ManagedModelsPolicy,
-} from '#/app/managedPolicy/managedPolicy';
+} from '#/features/managedPolicy/managedPolicy';
 import {
     IModelSystemPromptService,
     type ModelSystemPrompt,
@@ -44,7 +44,7 @@ import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalo
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapshot';
 import { ISessionInstructionsProvider } from '#/session/sessionInstructions/instructionsProvider';
-import { ISessionToolPolicy } from '#/session/sessionToolPolicy/sessionToolPolicy';
+import { ISessionToolPolicy } from '#/features/permission/session/sessionToolPolicy/sessionToolPolicy';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { defineState } from '#/state/state';
 import type { LlmSampling, ThinkingEffort } from '@moonshot-ai/core/llm/request';
@@ -57,8 +57,8 @@ import {
     resolveThinkingKeep,
 } from '@moonshot-ai/core/llm/thinking';
 
-import { TOOLS_SECTION, type ToolsConfig } from '#/agent/toolPolicy/configSection';
-import { findInactiveToolPatterns, literalToolNames, type InactiveToolPattern } from '#/agent/toolPolicy/evaluate';
+import { TOOLS_SECTION, type ToolsConfig } from '#/features/permission/agent/toolPolicy/configSection';
+import { findInactiveToolPatterns, literalToolNames, type InactiveToolPattern } from '#/features/permission/agent/toolPolicy/evaluate';
 import { AgentToolContribution } from '#/agent/toolRegistry/toolContribution';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import {

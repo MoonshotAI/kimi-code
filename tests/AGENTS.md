@@ -11,7 +11,7 @@ PR 默认不跑选测脚本里 `AFTER_MERGE` 登记的慢测试，也不在第�
 测试放在能复现问题的最低一层，而且要经过真正出错的那段代码。放得太高，又慢又重复。放得太低，测试通过了，用户那里还是坏的。
 
 - 引擎的回合和工具：`packages/agent-core-v2/test/integration/conversation/`。断言下一次模型请求和回合结果，不断言内部事件名。
-- 权限和安全：`packages/agent-core-v2/test/agent/` 下的 `permissionRules/`、`permissionPolicy/`、`toolApproval/`，走真实的规则和策略。
+- 权限和安全：`packages/agent-core-v2/test/features/permission/agent/` 下的 `permissionRules/`、`permissionPolicy/`、`toolApproval/`，走真实的规则和策略。
 - KAP 的字段、错误码和帧：`packages/kap-server/test/`。跨服务端与引擎的行为用 [KAP 场景](scenarios/AGENTS.md)。
 - TUI 的显示、按键和文案：`apps/kimi-code/test/tui/`。
 - 桌面端和 Web：`apps/desktop/tests/`。

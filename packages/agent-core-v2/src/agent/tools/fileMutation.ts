@@ -4,7 +4,7 @@ import {
   withPinnedGenerationFs,
 } from '#/agent/environmentBinding/agentEnvironment';
 import { resolveRuledPath } from '#/agent/tools/ruledPath';
-import type { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
+import type { IAgentPermissionRulesService } from '#/features/permission/agent/permissionRules/permissionRules';
 import { failedToolReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
 import { abortable } from '#/_base/utils/abort';
 import { type Environment, realpathExistingPrefix } from '#/environment/environment';

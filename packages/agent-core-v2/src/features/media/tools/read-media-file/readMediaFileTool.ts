@@ -34,7 +34,7 @@ import {
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { literalRulePattern, matchesGlobRuleSubject } from '#/tool/rule-match';
 import { resolveRuledPath } from '#/agent/tools/ruledPath';
-import type { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
+import type { IAgentPermissionRulesService } from '#/features/permission/agent/permissionRules/permissionRules';
 import { renderPrompt } from '#/_base/utils/render-prompt';
 import {
   MAX_MEDIA_BYTES,

@@ -1,5 +1,5 @@
-import { stubManagedPolicyService } from '../../../../app/managedPolicy/stubs';
-import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
+import { stubManagedPolicyService } from '../../../managedPolicy/stubs';
+import { IManagedPolicyService } from '#/features/managedPolicy/managedPolicy';
 import { mkdtempSync } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { startFakeMcpHttpServer, startMcpIssuer } from '@moonshot-ai/testkit/fixtures';
@@ -51,7 +51,7 @@ import { IEnvironmentService, type EnvironmentResolver } from '#/app/environment
 import {
   IProjectTrustStore,
   ProjectTrustStore,
-} from '#/project/projectTrust/projectTrustStore';
+} from '#/features/managedPolicy/trust/projectTrustStore';
 
 import { stubLog } from '../../../../_base/log/stubs';
 import {

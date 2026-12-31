@@ -7,7 +7,7 @@ import { subtreeWatchFilter } from '#/_base/utils/paths';
 import { TimeoutTimer } from '#/_base/utils/timer';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
-import { MANAGED_MCP_SOURCE_ID } from '#/app/managedPolicy/managedPolicy';
+import { MANAGED_MCP_SOURCE_ID } from '#/features/managedPolicy/managedPolicy';
 import {
   loadMcpConfigLayers,
   mergeMcpServerEntries,
@@ -24,7 +24,7 @@ import type { McpOAuthService } from '#/mcpCore/oauth/service';
 import { mcpOAuthStoreKey } from '#/mcpCore/oauth/store';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { IProjectDirs } from '#/project/projectDirs/projectDirs';
-import { IProjectTrust } from '#/project/projectTrust/projectTrust';
+import { IProjectTrust } from '#/features/managedPolicy/trust/projectTrust';
 import { watch, watchCandidates } from '#human/utils/watch';
 
 import {

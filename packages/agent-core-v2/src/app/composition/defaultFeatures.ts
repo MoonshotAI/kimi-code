@@ -14,9 +14,11 @@ import { FileHistoryFeature } from '#/features/fileHistory/fileHistoryFeature';
 import { GoalFeature } from '#/features/goal/goalFeature';
 import { InteractionFeature } from '#/features/interaction/interactionFeature';
 import { InterruptionReminderFeature } from '#/features/interruptionReminder/interruptionReminderFeature';
+import { ManagedPolicyFeature } from '#/features/managedPolicy/managedPolicyFeature';
 import { McpFeature } from '#/features/mcp/mcpFeature';
 import { MediaFeature } from '#/features/media/mediaFeature';
 import { NotifyFeature } from '#/features/notify/notifyFeature';
+import { PermissionFeature } from '#/features/permission/permissionFeature';
 import { PlanFeature } from '#/features/plan/planFeature';
 import { PluginFeature } from '#/features/plugin/pluginFeature';
 import { PromptPredictionFeature } from '#/features/promptPrediction/promptPredictionFeature';
@@ -40,6 +42,8 @@ import { WebFeature } from '#/features/web/webFeature';
 import { WorktreeFeature } from '#/features/worktree/worktreeFeature';
 
 export const defaultFeatures: readonly ServiceClassRecipe[] = [
+  ManagedPolicyFeature,
+  PermissionFeature,
   TowerFeature,
   SessionTitleFeature,
   ProviderCatalogFeature,

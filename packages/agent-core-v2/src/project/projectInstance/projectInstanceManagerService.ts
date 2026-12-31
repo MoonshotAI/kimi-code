@@ -11,7 +11,7 @@ import { IConfigService } from '#/app/config/config';
 import { IEventService } from '#/app/event/event';
 import { IFlagService } from '#/app/flag/flag';
 import { IGitService } from '#/app/git/git';
-import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
+import { IManagedPolicyService } from '#/features/managedPolicy/managedPolicy';
 import { IMcpOAuthService } from '#/features/mcp/app/mcpConfig/oauthService';
 import type { McpOAuthService } from '#/mcpCore/oauth/service';
 import { IMcpConfigStore } from '#/features/mcp/app/mcpConfig/configStore';
@@ -36,7 +36,7 @@ import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { IEnvironmentService } from '#/app/environment/environment';
 import { canonicalProjectRoot } from '#/_base/utils/paths';
 import { SessionLifecycleService } from '#/project/sessionLifecycle/sessionLifecycleService';
-import { IProjectTrustStore } from '#/project/projectTrust/projectTrustStore';
+import { IProjectTrustStore } from '#/features/managedPolicy/trust/projectTrustStore';
 
 import { ProjectInstance } from './projectInstance';
 import { IProjectInstanceManager, type ProjectInstanceLease, type ProjectInstanceRef } from './projectInstanceManager';

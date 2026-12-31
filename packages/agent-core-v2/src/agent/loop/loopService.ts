@@ -34,7 +34,7 @@ import { visibilityClientKind } from '#/app/clientKind/clientKind';
 import {
   IManagedPolicyService,
   withManagedInstructions,
-} from '#/app/managedPolicy/managedPolicy';
+} from '#/features/managedPolicy/managedPolicy';
 import { credentialRecovery } from '@moonshot-ai/core/llm/policy/credentials';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { ToolUpdated } from '#/agent/toolExecutor/toolExecutorEvents';

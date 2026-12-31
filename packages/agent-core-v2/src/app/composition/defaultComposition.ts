@@ -11,7 +11,6 @@ import { environmentModule } from './modules/environment';
 import { featureModule } from './modules/features';
 import { loopModule } from './modules/loop';
 import { observabilityModule } from './modules/observability';
-import { permissionModule } from './modules/permission';
 import { pluginModule } from './modules/plugin';
 import { profileModule } from './modules/profile';
 import { storageModule } from './modules/storage';
@@ -32,7 +31,6 @@ export function defaultComposition(options: IBootstrapOptions): CompositionPlan 
       observabilityModule(),
       loopModule(),
       profileModule(),
-      permissionModule(),
       workspaceModule(),
       pluginModule(),
       featureModule(features),

@@ -11,7 +11,7 @@ import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import type { WatchChange } from '#human/utils/watch';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
-import { acquireEnvironmentLease } from '#/agent/permissionPolicy/policies/environment-lease';
+import { acquireEnvironmentLease } from '#/features/permission/agent/permissionPolicy/policies/environment-lease';
 import { DEFAULT_ENVIRONMENT_HOST } from '#/environment/environmentDefaults';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionInstructionsProvider } from '#/session/sessionInstructions/instructionsProvider';

@@ -8,7 +8,7 @@ import type { LLMRequestTrace } from '#/agent/loop/requestObservation';
 import type {
   PermissionPolicyContext,
   ToolAuthorizationDecision,
-} from '#/agent/permissionPolicy/types';
+} from '#/features/permission/agent/permissionPolicy/types';
 import type {
   IAgentToolExecutorService,
   AgentToolArgsRewriteHook,

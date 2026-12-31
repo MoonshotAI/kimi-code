@@ -14,7 +14,7 @@ import { fromCoreMessage, type ContentPart, type Role, type ToolCall } from '@mo
 import type { Message as CoreMessage, PromptOrigin, ToolDescription } from '@moonshot-ai/core/llm/message';
 import type { ToolInputDisplay } from '@moonshot-ai/agent-core-v2/tool/toolInputDisplay';
 import { toPublicUsage, type TokenUsage } from '@moonshot-ai/core/llm/usage';
-import type { PermissionMode } from '@moonshot-ai/agent-core-v2/agent/permissionPolicy/types';
+import type { PermissionMode } from '@moonshot-ai/agent-core-v2/features/permission/agent/permissionPolicy/types';
 
 import type { ScopeRef } from '../channel.js';
 import type { ScopedCaller } from './session.js';

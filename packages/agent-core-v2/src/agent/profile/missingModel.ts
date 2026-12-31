@@ -1,7 +1,7 @@
 import type { IAgentScopeHandle } from '#/_base/di/scope';
 import { isError2 } from '#/_base/errors/errors';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { ManagedPolicyErrors } from '#/app/managedPolicy/errors';
+import { ManagedPolicyErrors } from '#/features/managedPolicy/errors';
 import { isMissingConfiguredModelError } from '#/agent/profile/errors';
 
 export function missingConfiguredModelAlias(agent: IAgentScopeHandle): string | undefined {

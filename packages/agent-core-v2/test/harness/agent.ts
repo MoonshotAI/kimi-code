@@ -32,8 +32,8 @@ import type {
     PromptPayload,
     SteerResult,
 } from '#/agent/loop/loop';
-import type { PermissionData, PermissionMode } from '#/agent/permissionPolicy/types';
-import type { PermissionRule } from '#/agent/permissionRules/permissionRules';
+import type { PermissionData, PermissionMode } from '#/features/permission/agent/permissionPolicy/types';
+import type { PermissionRule } from '#/features/permission/agent/permissionRules/permissionRules';
 import { type ActivatePluginCommandPayload, IAgentPluginCommandService } from '#/features/plugin/agent/pluginCommand/pluginCommand';
 import { loadAgentsMdForRoots, type LoadedAgentsMd } from '#/agent/profile/context';
 import {
@@ -46,7 +46,7 @@ import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';
 import type { AgentTaskInfo } from '#/features/task/agent/task';
 import { IAgentToolDedupeService } from '#/agent/toolDedupe/toolDedupe';
-import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
+import { IAgentToolPolicyService } from '#/features/permission/agent/toolPolicy/toolPolicy';
 import type { ToolRegistrationOptions } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
 import type { UserToolRegistration } from '#/agent/userTool/userTool';
@@ -59,7 +59,7 @@ import { EVENT2_REGISTRY, event2FromRecord } from '#/app/event/event2';
 import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 import { IFeatureManager } from '#/app/feature/featureManager';
 import { IFlagService } from '#/app/flag/flag';
-import { IManagedPolicyOptions } from '#/app/managedPolicy/managedPolicy';
+import { IManagedPolicyOptions } from '#/features/managedPolicy/managedPolicy';
 import { drainSessionIndexMirror } from '#/app/sessionIndex/sessionIndexMirrorService';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { noopTelemetryService, type TelemetryContextPatch } from '#/app/telemetry/telemetry';

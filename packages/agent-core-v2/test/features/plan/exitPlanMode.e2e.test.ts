@@ -8,23 +8,23 @@ import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices, type TestInstantiationService } from '#/_base/di/test';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { IAgentPermissionGate } from '#/agent/permissionGate/permissionGate';
-import { AgentPermissionGate } from '#/agent/permissionGate/permissionGateService';
-import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
-import { IAgentPermissionPolicyService } from '#/agent/permissionPolicy/permissionPolicy';
-import { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
+import { IAgentPermissionGate } from '#/features/permission/agent/permissionGate/permissionGate';
+import { AgentPermissionGate } from '#/features/permission/agent/permissionGate/permissionGateService';
+import { IAgentPermissionModeService } from '#/features/permission/agent/permissionMode/permissionMode';
+import { IAgentPermissionPolicyService } from '#/features/permission/agent/permissionPolicy/permissionPolicy';
+import { IAgentPermissionRulesService } from '#/features/permission/agent/permissionRules/permissionRules';
 import type {
   ApprovalResponse,
   PermissionPolicyResolution,
   PermissionPolicyResult,
   ToolAuthorizationDecision,
-} from '#/agent/permissionPolicy/types';
+} from '#/features/permission/agent/permissionPolicy/types';
 import { IAgentPlanService } from '#/features/plan/plan';
 import { AgentPlanService } from '#/features/plan/planService';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';
 import { ISessionContext, makeSessionContext } from '#/session/sessionContext/sessionContext';
-import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
+import { IAgentToolApprovalService } from '#/features/permission/agent/toolApproval/toolApproval';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { AgentToolExecutorService } from '#/agent/toolExecutor/toolExecutorService';
 import { IAgentToolResultPipelineService } from '#/agent/toolExecutor/toolResultPipeline';
@@ -52,9 +52,9 @@ import type { ExitPlanModeInput } from '#/features/plan/tools/exit-plan-mode/exi
 import { createReminderStub } from '../reminder/stubs';
 import { createFakeHostFs } from '../../tools/fixtures/fake-exec';
 import { registerTestAgentWireServices } from '../../wire/stubs';
-import { stubPermissionModeService } from '../../agent/permissionMode/stubs';
-import { stubPermissionPolicyService } from '../../agent/permissionPolicy/stubs';
-import { stubPermissionRulesService } from '../../agent/permissionRules/stubs';
+import { stubPermissionModeService } from '../permission/agent/permissionMode/stubs';
+import { stubPermissionPolicyService } from '../permission/agent/permissionPolicy/stubs';
+import { stubPermissionRulesService } from '../permission/agent/permissionRules/stubs';
 import { stubPlanEnvironment } from './stubs';
 import { stubLoopWithHooks } from '../../agent/loop/stubs';
 import { registerLogServices } from '../../_base/log/stubs';

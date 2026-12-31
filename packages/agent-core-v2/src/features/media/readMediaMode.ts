@@ -3,7 +3,7 @@ import type { ToolDescription } from '@moonshot-ai/core/llm/message';
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import { Service } from '#/_base/di/service';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
+import { IAgentToolPolicyService } from '#/features/permission/agent/toolPolicy/toolPolicy';
 import { MERGED_READ_PARAMETERS } from '#/agent/tools/os/read/mergedDefinition';
 import { READ_TOOL_NAME } from '#/agent/tools/os/read/read';
 import { READ_MEDIA_FILE_TOOL_NAME } from '#/features/media/tools/read-media-file/read-media-file';

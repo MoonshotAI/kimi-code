@@ -3,8 +3,8 @@ import type {
   PermissionPolicyContext,
   PermissionPolicyResolution,
   ToolAuthorizationDecision,
-} from '#/agent/permissionPolicy/types';
-import type { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
+} from '#/features/permission/agent/permissionPolicy/types';
+import type { IAgentToolApprovalService } from '#/features/permission/agent/toolApproval/toolApproval';
 import type { PlanResolvedEvent, PlanSubmittedEvent } from '#/app/telemetry/events';
 import type { ITelemetryService } from '#/app/telemetry/telemetry';
 

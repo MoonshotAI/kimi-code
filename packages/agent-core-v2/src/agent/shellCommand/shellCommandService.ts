@@ -7,7 +7,7 @@ import { escapeXml } from '#/_base/utils/xml-escape';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { BASH_INTERRUPTED_BY_USER, isBashUserCancellation } from '#/agent/tools/os/bash/bash';
-import { IAgentPermissionGate } from '#/agent/permissionGate/permissionGate';
+import { IAgentPermissionGate } from '#/features/permission/agent/permissionGate/permissionGate';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolExecutorService, type AgentToolExecutionHandler } from '#/agent/toolExecutor/toolExecutor';

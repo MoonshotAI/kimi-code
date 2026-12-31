@@ -58,8 +58,8 @@
 //   mcp.server_failed                  mcp.failures                                                   src/features/mcp/agent/mcpFailureOps.ts
 //   mcp.server_failure_resolved        mcp.failures                                                   src/features/mcp/agent/mcpFailureOps.ts
 //   mcp.tools_discovered               mcp.discovery                                                  src/features/mcp/agent/mcpDiscoveryOps.ts
-//   permission.record_approval_result  autoReview.callDecisions, permissionRules                      src/agent/permissionRules/permissionRulesOps.ts
-//   permission.set_mode                permissionMode, permissionMode.configured                      src/agent/permissionMode/permissionModeOps.ts
+//   permission.record_approval_result  autoReview.callDecisions, permissionRules                      src/features/permission/agent/permissionRules/permissionRulesOps.ts
+//   permission.set_mode                permissionMode, permissionMode.configured                      src/features/permission/agent/permissionMode/permissionModeOps.ts
 //   plan_mode.cancel                   plan                                                           src/features/plan/planOps.ts
 //   plan_mode.enter                    plan                                                           src/features/plan/planOps.ts
 //   plan_mode.exit                     plan                                                           src/features/plan/planOps.ts
@@ -581,7 +581,7 @@ interface McpToolsDiscoveredPayload {
 
 /**
  * states: autoReview.callDecisions, permissionRules
- * owner: src/agent/permissionRules/permissionRulesOps.ts
+ * owner: src/features/permission/agent/permissionRules/permissionRulesOps.ts
  */
 interface PermissionRecordApprovalResultPayload {
   _name: 'permission.record_approval_result';
@@ -596,7 +596,7 @@ interface PermissionRecordApprovalResultPayload {
 
 /**
  * states: permissionMode, permissionMode.configured
- * owner: src/agent/permissionMode/permissionModeOps.ts
+ * owner: src/features/permission/agent/permissionMode/permissionModeOps.ts
  */
 interface PermissionSetModePayload {
   _name: 'permission.set_mode';

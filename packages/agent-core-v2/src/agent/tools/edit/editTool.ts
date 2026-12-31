@@ -18,7 +18,7 @@ import { IAgentPlanService } from '#/features/plan/plan';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
-import { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
+import { IAgentPermissionRulesService } from '#/features/permission/agent/permissionRules/permissionRules';
 import { ToolAccesses } from '#/tool/toolContract';
 
 import { EditInputSchema, IEditTool, type EditInput } from './edit';

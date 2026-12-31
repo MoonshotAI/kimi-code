@@ -15,7 +15,7 @@ import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import type { ISessionMediaStore } from '#/features/media/sessionMediaStore';
 import type { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import type { IAgentLoopService } from '#/agent/loop/loop';
-import type { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
+import type { IAgentToolPolicyService } from '#/features/permission/agent/toolPolicy/toolPolicy';
 import type { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
 import type { WorkspaceConfig } from '#/tool/path-access';

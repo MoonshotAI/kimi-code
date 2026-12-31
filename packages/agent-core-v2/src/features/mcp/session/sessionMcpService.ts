@@ -11,7 +11,7 @@ import {
   isMcpServerAllowedByPolicy,
   MANAGED_MCP_SOURCE_ID,
   MANAGED_PLUGIN_MCP_SOURCE_ID,
-} from '#/app/managedPolicy/managedPolicy';
+} from '#/features/managedPolicy/managedPolicy';
 import { mergeMcpServerEntries } from '#/features/mcp/app/mcpConfig/configLoader';
 import { IMcpOAuthService } from '#/features/mcp/app/mcpConfig/oauthService';
 import {

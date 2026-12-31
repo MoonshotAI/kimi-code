@@ -7,7 +7,7 @@ import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import type { ICapabilityService } from '#/app/capability/capability';
 import type { IConfigService } from '#/app/config/config';
 import type { IGitService } from '#/app/git/git';
-import type { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
+import type { IManagedPolicyService } from '#/features/managedPolicy/managedPolicy';
 import type { McpOAuthService } from '#/mcpCore/oauth/service';
 import type { IMcpConfigStore } from '#/features/mcp/app/mcpConfig/configStore';
 import type { IPluginService } from '#/features/plugin/app/plugin';
@@ -23,8 +23,8 @@ import type { SessionLifecycleService } from '#/project/sessionLifecycle/session
 import type { IProjectContext } from '#/project/projectContext/projectContext';
 import type { IPluginAgentProfileLoader } from '#/project/projectAgentProfileLoader/pluginAgentProfileLoader';
 import type { IUserAgentProfileLoader } from '#/project/projectAgentProfileLoader/userAgentProfileLoader';
-import type { IProjectTrust } from '#/project/projectTrust/projectTrust';
-import type { IProjectTrustStore } from '#/project/projectTrust/projectTrustStore';
+import type { IProjectTrust } from '#/features/managedPolicy/trust/projectTrust';
+import type { IProjectTrustStore } from '#/features/managedPolicy/trust/projectTrustStore';
 import type { ProgramMcpLease } from './programMcp';
 import type { ProgramWorkdir } from './programWorkdirs';
 

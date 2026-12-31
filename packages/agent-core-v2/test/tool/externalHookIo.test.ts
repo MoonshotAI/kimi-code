@@ -5,7 +5,7 @@ import { describe, expect, test as base } from 'vitest';
 
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { __testing as toolDedupeTesting } from '#/agent/toolDedupe/toolDedupeService';
-import { PermissionApprovalRequested } from '#/agent/toolApproval/toolApprovalService';
+import { PermissionApprovalRequested } from '#/features/permission/agent/toolApproval/toolApprovalService';
 import { ToolResultEvent } from '#/agent/toolExecutor/toolExecutorEvents';
 import { IEventBus } from '#/app/event/eventBus';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';

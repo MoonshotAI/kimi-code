@@ -5,7 +5,7 @@ import type { ISessionMediaStore } from './sessionMediaStore';
 import type { IDisposable } from '#/_base/di/lifecycle';
 import type { WorkspaceConfig } from '#/tool/path-access';
 import type { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
-import type { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
+import type { IAgentPermissionRulesService } from '#/features/permission/agent/permissionRules/permissionRules';
 import type { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { ReadMediaFileTool } from '#/features/media/tools/read-media-file/readMediaFileTool';
 import type { VideoUploader } from '#/features/providerCatalog/catalog/model/media';

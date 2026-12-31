@@ -26,7 +26,7 @@ import { SessionMcpService } from '#/features/mcp/session/sessionMcpService';
 import { makeSessionContext } from '#/session/sessionContext/sessionContext';
 import type { IProjectContext } from '#/project/projectContext/projectContext';
 import type { IProjectDirs } from '#/project/projectDirs/projectDirs';
-import type { ProjectTrustChange } from '#/project/projectTrust/projectTrust';
+import type { ProjectTrustChange } from '#/features/managedPolicy/trust/projectTrust';
 
 import { stubLog } from '../_base/log/stubs';
 import { stubAgentIdentity } from '../app/agentIdentity/stubs';

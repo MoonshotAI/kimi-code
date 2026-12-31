@@ -32,7 +32,7 @@ import { ExplicitAgentProfileLoaderService } from '#/project/projectAgentProfile
 import type { IExtraAgentProfileLoader } from '#/project/projectAgentProfileLoader/extraAgentProfileLoader';
 import { ExtraAgentProfileLoaderService } from '#/project/projectAgentProfileLoader/extraAgentProfileLoaderService';
 import type { IUserAgentProfileLoader } from '#/project/projectAgentProfileLoader/userAgentProfileLoader';
-import type { IProjectTrustDisclosure } from '#/project/projectTrust/trustDisclosure';
+import type { IProjectTrustDisclosure } from '#/features/managedPolicy/trust/trustDisclosure';
 import type { IProjectAgentProfileLoader } from '#/project/projectAgentProfileLoader/projectAgentProfileLoader';
 import { ProjectAgentProfileLoaderService } from '#/project/projectAgentProfileLoader/projectAgentProfileLoaderService';
 

@@ -1,6 +1,6 @@
 import { createDecorator } from '#/_base/di/instantiation';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
-import type { PermissionPolicyContext } from '#/agent/permissionPolicy/types';
+import type { PermissionPolicyContext } from '#/features/permission/agent/permissionPolicy/types';
 import type { ApiErrorKind } from '#/features/providerCatalog/catalog/errors';
 import type { Message } from '@moonshot-ai/core/llm/message';
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';

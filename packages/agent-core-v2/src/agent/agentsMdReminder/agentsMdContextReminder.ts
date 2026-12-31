@@ -1,7 +1,7 @@
 import { renderPrompt } from '#/_base/utils/render-prompt';
 import type { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { loadAgentsMdDetailed } from '#/agent/profile/context';
-import { acquireEnvironmentLease } from '#/agent/permissionPolicy/policies/environment-lease';
+import { acquireEnvironmentLease } from '#/features/permission/agent/permissionPolicy/policies/environment-lease';
 import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
 import type { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';

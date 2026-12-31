@@ -8,8 +8,8 @@ import { mcpFailureKey } from '#/features/mcp/agent/mcpFailureOps';
 import {
   permissionModeConfiguredKey,
   permissionModeKey,
-} from '#/agent/permissionMode/permissionModeOps';
-import { permissionRulesKey } from '#/agent/permissionRules/permissionRulesOps';
+} from '#/features/permission/agent/permissionMode/permissionModeOps';
+import { permissionRulesKey } from '#/features/permission/agent/permissionRules/permissionRulesOps';
 import { pluginSessionStartSnapshotKey } from '#/features/plugin/agent/agentPluginOps';
 import { changeNotifierSnapshotKey } from '#/agent/changeNotifier/changeNotifierOps';
 import { environmentBindingKey } from '#/agent/environmentBinding/environmentBindingOps';

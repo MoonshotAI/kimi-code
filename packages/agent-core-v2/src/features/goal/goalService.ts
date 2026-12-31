@@ -33,18 +33,18 @@ import type { ToolCallRejection } from '@moonshot-ai/core/tool/types';
 import {
   IAgentPermissionGate,
   type ToolAuthorizationDecision,
-} from '#/agent/permissionGate/permissionGate';
-import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
-import { toPermissionPolicyContext } from '#/agent/permissionPolicy/context';
-import type { PermissionMode } from '#/agent/permissionPolicy/types';
+} from '#/features/permission/agent/permissionGate/permissionGate';
+import { IAgentPermissionModeService } from '#/features/permission/agent/permissionMode/permissionMode';
+import { toPermissionPolicyContext } from '#/features/permission/agent/permissionPolicy/context';
+import type { PermissionMode } from '#/features/permission/agent/permissionPolicy/types';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentShellCommandService } from '#/agent/shellCommand/shellCommand';
-import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
+import { IAgentToolApprovalService } from '#/features/permission/agent/toolApproval/toolApproval';
 import { IAgentToolExecutorService, type AgentToolDecisionContext } from '#/agent/toolExecutor/toolExecutor';
 import { rejectToolCall, type AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 import { toolExecutionMetadata } from '#/agent/toolExecutor/toolPrepared';
 import { parseToolCallArguments } from '#/tool/tool-args-parse';
-import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
+import { IAgentToolPolicyService } from '#/features/permission/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { type UsageRecordedContext } from '#/features/usage/agent/usage';
 import { IConfigService } from '#/app/config/config';

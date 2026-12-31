@@ -1,7 +1,7 @@
 import { ErrorCodes, Error2 } from '#/errors';
 import { toDisposable, type IDisposable } from '#/_base/di/lifecycle';
 import { abortable } from '#/_base/utils/abort';
-import { MANAGED_MCP_SOURCE_ID } from '#/app/managedPolicy/managedPolicy';
+import { MANAGED_MCP_SOURCE_ID } from '#/features/managedPolicy/managedPolicy';
 import type {
   McpConnectionManager,
   McpConnectionView,

@@ -35,8 +35,8 @@ import {
   type WorkspaceConfig,
 } from '#/tool/path-access';
 import { toInputJsonSchema } from '#/tool/input-schema';
-import { deniedSearchResults } from '#/agent/permissionRules/deniedPaths';
-import { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
+import { deniedSearchResults } from '#/features/permission/agent/permissionRules/deniedPaths';
+import { IAgentPermissionRulesService } from '#/features/permission/agent/permissionRules/permissionRules';
 import { literalRulePattern, matchesGlobRuleSubject } from '#/tool/rule-match';
 import {
   anchorPattern,

@@ -1,6 +1,6 @@
 import type { z } from 'zod';
 
-import type { ApprovalResponse } from '#/agent/permissionPolicy/types';
+import type { ApprovalResponse } from '#/features/permission/agent/permissionPolicy/types';
 import { ISessionIndex } from '#/app/sessionIndex/sessionIndex';
 import { getLiveSessionById, resumeSessionById } from '#/app/sessionManager/sessionLookup';
 import type { QuestionAnswers, QuestionResult } from '#/features/interaction/question';

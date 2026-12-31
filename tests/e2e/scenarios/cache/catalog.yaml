@@ -564,7 +564,7 @@ entries:
       reason: managed instructions updated
     coverage:
       - kind: engine
-        test: packages/agent-core-v2/test/app/managedPolicy/managedDelivery.test.ts
+        test: packages/agent-core-v2/test/features/managedPolicy/managedDelivery.test.ts
         case: sends updated managed instructions on resume instead of the old snapshot
 
   - id: E9

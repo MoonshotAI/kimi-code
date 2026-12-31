@@ -19,7 +19,7 @@ import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnviro
 import { IAgentPlanService } from '#/features/plan/plan';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
-import { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
+import { IAgentPermissionRulesService } from '#/features/permission/agent/permissionRules/permissionRules';
 import { ToolAccesses } from '#/tool/toolContract';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { IWriteTool, WriteInputSchema, type WriteInput } from './write';

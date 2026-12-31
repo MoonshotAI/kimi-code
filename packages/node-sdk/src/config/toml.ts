@@ -7,7 +7,7 @@ import { loopControlToToml } from './loop-control';
 import {
   permissionFromToml,
   permissionToToml,
-} from '@moonshot-ai/agent-core-v2/agent/permissionRules/permissionConfig';
+} from '@moonshot-ai/agent-core-v2/features/permission/agent/permissionRules/permissionConfig';
 import {
   experimentalFromToml,
   experimentalToToml as coreExperimentalToToml,

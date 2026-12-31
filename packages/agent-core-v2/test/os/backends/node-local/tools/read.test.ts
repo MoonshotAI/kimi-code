@@ -20,7 +20,7 @@ import { stubConfigService } from '../../../../app/config/stubs';
 import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { unboundedResult } from '@moonshot-ai/core/tool/result-limit';
 import type { IAgentLoopService } from '#/agent/loop/loop';
-import type { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
+import type { IAgentToolPolicyService } from '#/features/permission/agent/toolPolicy/toolPolicy';
 import type { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import type { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 

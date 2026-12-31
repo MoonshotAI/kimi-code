@@ -12,7 +12,7 @@ import type { WireRecord } from '#/wire/record';
 import { call, say, type FakeModel } from '@moonshot-ai/testkit/model';
 import type { TestAgentContext } from '../../harness';
 import { IAgentToolExecutorService, type AgentToolContext, type AgentToolHook } from '#/agent/toolExecutor/toolExecutor';
-import { IAgentPermissionGate } from '#/agent/permissionGate/permissionGate';
+import { IAgentPermissionGate } from '#/features/permission/agent/permissionGate/permissionGate';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import type { BashInput } from '#/agent/tools/os/bash/bash';

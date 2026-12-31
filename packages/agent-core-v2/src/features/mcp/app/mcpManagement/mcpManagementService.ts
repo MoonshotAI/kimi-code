@@ -23,7 +23,7 @@ import {
   blockedErrorMessage,
   IManagedPolicyService,
   isMcpServerAllowedByPolicy,
-} from '#/app/managedPolicy/managedPolicy';
+} from '#/features/managedPolicy/managedPolicy';
 import { MCP_SECTION, type McpSection } from '#/features/mcp/app/mcpConfig/configSection';
 import { IMcpConfigStore, normalizeServerName } from '#/features/mcp/app/mcpConfig/configStore';
 import { IMcpOAuthService } from '#/features/mcp/app/mcpConfig/oauthService';

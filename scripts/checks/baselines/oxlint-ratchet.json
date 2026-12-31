@@ -478,7 +478,7 @@
     "packages/agent-core-v2/src/features/providerCatalog/config/modelsDevUpstream.ts": 1,
     "packages/agent-core-v2/src/project/sessionLifecycle/sessionLifecycleService.ts": 1,
     "packages/agent-core-v2/src/session/sessionMetadata/sessionMetadataService.ts": 2,
-    "packages/agent-core-v2/test/agent/permissionRules/permissionRules.test.ts": 1,
+    "packages/agent-core-v2/test/features/permission/agent/permissionRules/permissionRules.test.ts": 1,
     "packages/agent-core-v2/test/agent/profile/profileOps.test.ts": 1,
     "packages/agent-core-v2/test/features/compaction/compactionOps.test.ts": 1,
     "packages/agent-core-v2/test/features/plan/planOps.test.ts": 2,

@@ -26,8 +26,8 @@ import { createDecorator, type ProvideHandle } from '#/_base/di/instantiation';
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { Service } from '#/_base/di/service';
 import { TestInstantiationService } from '#/_base/di/test';
-import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
-import { stubManagedPolicyService } from '../managedPolicy/stubs';
+import { IManagedPolicyService } from '#/features/managedPolicy/managedPolicy';
+import { stubManagedPolicyService } from '../../features/managedPolicy/stubs';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import {
   type ConfigSchema,
@@ -44,16 +44,16 @@ import {
   EXTRA_SKILL_DIRS_SECTION,
   MERGE_ALL_AVAILABLE_SKILLS_SECTION,
 } from '#/features/skill/catalog/configSection';
-import { DEFAULT_PERMISSION_MODE_SECTION } from '#/agent/permissionMode/configSection';
+import { DEFAULT_PERMISSION_MODE_SECTION } from '#/features/permission/agent/permissionMode/configSection';
 import {
   DANGEROUS_COMMAND_GUARD_ENV,
   PERMISSION_SECTION,
   SENSITIVE_FILE_GUARD_ENV,
-} from '#/agent/permissionRules/configSection';
-import type { PermissionConfig } from '#/agent/permissionRules/permissionConfig';
+} from '#/features/permission/agent/permissionRules/configSection';
+import type { PermissionConfig } from '#/features/permission/agent/permissionRules/permissionConfig';
 import { IMAGE_SECTION } from '#/features/media/configSection';
 import type { ImageConfig } from '#/features/media/imageConfig';
-import { TOOLS_DISABLED_ENV, TOOLS_SECTION, type ToolsConfig } from '#/agent/toolPolicy/configSection';
+import { TOOLS_DISABLED_ENV, TOOLS_SECTION, type ToolsConfig } from '#/features/permission/agent/toolPolicy/configSection';
 import { READ_SECTION } from '#/agent/tools/os/read/configSection';
 import {
   TOKEN_COUNTING_SECTION,
