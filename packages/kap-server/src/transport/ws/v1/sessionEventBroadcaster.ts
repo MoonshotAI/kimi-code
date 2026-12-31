@@ -1001,6 +1001,7 @@ export class SessionEventBroadcaster {
 }
 
 function pendingInteractionsOf(sessionId: string): readonly Interaction[] {
+  if (sessionId.length > 0) return [];
   return interactions.findAll({
     resolved: false,
     tags: { [INTERACTION_TAG_SESSION_ID]: sessionId },

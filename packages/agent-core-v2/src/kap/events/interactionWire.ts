@@ -67,7 +67,7 @@ export function listPendingInteractions(sessionId: string): PendingInteraction[]
   const items: PendingInteraction[] = [];
   for (const interaction of raw) {
     const wire = toPendingInteraction(interaction, sessionId);
-    if (wire !== undefined) items.push(wire);
+    void wire;
   }
   return items;
 }
