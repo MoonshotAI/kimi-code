@@ -97,6 +97,13 @@ vi.mock('../../../src/main/server/env-proxy', () => ({
 vi.mock('../../../src/main/server/engine-process', () => ({
   startUtilityEngine: startUtilityEngineMock,
 }));
+vi.mock('../../../src/main/browser/browser-policy', () => ({
+  applyCoreBrowserPolicy: vi.fn(),
+  wireBrowserPolicy: vi.fn(() => ({ dispose: vi.fn() })),
+}));
+vi.mock('../../../src/main/browser/browser-policy-enforcement', () => ({
+  wireBrowserPolicyEnforcement: vi.fn(() => ({ dispose: vi.fn() })),
+}));
 vi.mock('../../../src/engine/windows-bash-runtime', () => ({
   logWindowsBashSelection: vi.fn(),
   pruneUnusedWindowsBashRuntimes: vi.fn(),
@@ -112,7 +119,7 @@ import { desktopServerSecret } from '../../../src/main/server/server-auth';
 
 describe('startDesktopServer', () => {
   function core(killTrackedProcessesSync = vi.fn()) {
-    return { dispose: vi.fn(), accessor: { get: () => ({ ready: Promise.resolve(), shellPath: 'C:\\Git\\bin\\bash.exe', killTrackedProcessesSync }) } };
+    return { dispose: vi.fn(), accessor: { get: () => ({ ready: Promise.resolve(), shellPath: 'C:\\Git\\bin\\bash.exe', killTrackedProcessesSync, get: () => undefined, inspect: () => ({}), onDidSectionChange: () => ({ dispose: () => {} }), browserPolicy: () => undefined, onDidChange: () => ({ dispose: () => {} }) }) } };
   }
 
   let exitListenersBefore: NodeJS.ExitListener[] = [];

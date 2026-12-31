@@ -12,6 +12,7 @@ import {
   markBrowserTabUserMuted,
 } from '../lib/browserUserMuteState';
 import { getNativeBrowserBridge } from '../lib/nativeBrowser';
+import { browserManualAllowed } from '../lib/browserPolicy';
 
 export interface BrowserPanelHandle {
   navigateTo: (url: string) => Promise<unknown>;
@@ -79,6 +80,7 @@ export function usePanelBrowserTabs(options: {
   onUnmounted(() => renameDialog.dispose());
 
   async function openBrowserUrl(url: string, openOptions?: OpenBrowserUrlOptions): Promise<void> {
+    if (!browserManualAllowed.value) return;
     const pluginOwnerId = openOptions?.pluginOwnerId?.trim() || undefined;
     const pluginTabKey = openOptions?.pluginTabKey?.trim() || undefined;
     const hasCustomTitle = openOptions?.customTitle !== undefined;
@@ -201,6 +203,7 @@ export function usePanelBrowserTabs(options: {
   }
 
   async function openBrowserTab(): Promise<void> {
+    if (!browserManualAllowed.value) return;
     const tab = panel.openTab('browser', {
       browserId: createBrowserId(),
     } satisfies BrowserTabPayload);

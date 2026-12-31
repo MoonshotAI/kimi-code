@@ -37,6 +37,11 @@ import type { SelectionActionPayload } from '../../client/lib';
 import { panelComponents } from './panelComponents';
 import { panelTabProps, type PanelAdapterCtx } from './panelAdapters';
 import type { OpenMediaRequest } from '../../types';
+import { getNativeBrowserBridge } from '../../lib/nativeBrowser';
+import { registerBrowserOverlayDialog } from '../../lib/browserOverlayDialog';
+import type { BrowserTabAction } from '../../lib/browserTabMenu';
+import { createBrowserId, type BrowserState } from '../../../shared/browser';
+import { clonedBrowserTabPayload } from '../../lib/browserTabClone';
 import type { BrowserSettingsSection } from '../../../shared/browser-data';
 
 const props = defineProps<{
@@ -278,6 +283,7 @@ const {
 function browserActive(tabId: string): boolean {
   return contentVisible.value && tabId === props.panel.activeTabId.value;
 }
+
 
 function focusPanelTab(tabId: string): void {
   document

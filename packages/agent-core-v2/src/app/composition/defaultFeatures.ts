@@ -1,6 +1,7 @@
 import type { ServiceClassRecipe } from '#/_base/di/fiber';
 import { AuthFeature } from '#/features/auth/authFeature';
 import { AutoReviewFeature } from '#/features/autoReview/autoReviewFeature';
+import { BrowserPolicyFeature } from '#/features/browserPolicy/browserPolicyFeature';
 import { BtwFeature } from '#/features/btw/btwFeature';
 import { CompactionFeature } from '#/features/compaction/compactionFeature';
 import { CronFeature } from '#/features/cron/cronFeature';
@@ -75,4 +76,5 @@ export const defaultFeatures: readonly ServiceClassRecipe[] = [
   McpFeature,
   ServiceRegionFeature,
   MediaFeature,
+  BrowserPolicyFeature,
 ];

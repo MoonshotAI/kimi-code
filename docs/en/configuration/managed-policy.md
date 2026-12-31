@@ -58,12 +58,12 @@ Built-in defaults → user config.toml → section env bindings → environment 
 
 ### What can be configured
 
-`config.toml` and `config.d/*.toml` in the managed root can override every configuration section in the user `config.toml`. The 33 registered configuration sections go through strict schema validation, and an invalid field type or value blocks startup:
+`config.toml` and `config.d/*.toml` in the managed root can override every configuration section in the user `config.toml`. The 39 registered configuration sections go through strict schema validation, and an invalid field type or value blocks startup:
 
 | Category | Sections / top-level fields | Purpose |
 | --- | --- | --- |
 | Models and providers | `default_model`, `[providers]`, `[models]`, `[model_catalog]`, `[thinking]`, `[secondary_model]` | Pin the default model, define enterprise gateway providers and model aliases, set Thinking levels and subagent model pools |
-| Permissions and security | `default_permission_mode`, `default_plan_mode`, `[permission]`, `[tools]`, `[workspace]` | Pin the default permission mode and initial Plan mode, define permission rules and guard switches (`dangerous_command_guard`, `sensitive_file_guard`), toggle global tools, and set workspace trust requirements |
+| Permissions and security | `default_permission_mode`, `default_plan_mode`, `[permission]`, `[tools]`, `[workspace]`, `[browser]` | Pin the default permission mode and initial Plan mode, define permission rules and guard switches (`dangerous_command_guard`, `sensitive_file_guard`), toggle global tools, set workspace trust requirements, and control the Desktop built-in browser |
 | Lifecycle and extensions | `[[hooks]]`, `extra_skill_dirs`, `extra_agent_dirs`, `merge_all_available_skills`, `builtin_product_skills`, `[hosts]`, `[experimental]` | Managed hooks, extra Skill / Agent search directories, built-in product Skills, remote host declarations, and Beta / experimental feature flags |
 | Loop and background tasks | `[loop_control]`, `[task]`, `[background]`, `[subagent]`, `[swarm]`, `[cron]` | Steps per turn, retry and compaction thresholds, background task retention and timeouts, subagent / swarm timeouts, and scheduled task switches |
 | MCP and external services | `[mcp]`, `[services]`, `[environments]` | Global MCP timeouts and lazy-loading defaults, built-in search / fetch endpoints, and remote environment declarations |
@@ -104,6 +104,27 @@ update_channel = "stable"
 - **Unpublished pointer**: if the `"stable"` channel pointer has not been published yet (HTTP 404), clients treat it as no available update instead of reporting a check error or falling back to `"latest"`.
 - **Scope**: the CLI (startup update checks, background installs, `kimi upgrade`) and Desktop (update checks on packaged latest builds and the forced-upgrade dialog) both read the merged value through the standard configuration interfaces. Desktop Canary and Preview builds keep their build-defined behavior.
 - **Forced upgrades**: the cloud `client_upgrade_policy` can configure `channels.stable.cli_min_version` / `channels.stable.desktop_min_version` separately for the stable channel. When unset, stable devices do not fall back to the global minimum version and are not forced to upgrade. The CLI starts from the policy it fetched last and refreshes it in the background, so a newly published minimum version takes effect on the next launch. The CLI waits for this request when the device has no policy fetched from the same service within the last 7 days.
+
+### Managed built-in browser (`[browser]`, Desktop)
+
+Administrators can set `[browser]` in managed `config.toml` or `config.d/*.toml` to control the built-in browser in Kimi Code Desktop:
+
+```toml
+[browser]
+mode = "agent_only"
+agent_control = true
+subagent_control = false
+```
+
+| Mode / field | Behavior |
+| --- | --- |
+| `mode = "enabled"` | Default; preserves existing behavior |
+| `mode = "agent_only"` | Blocks users from manually opening browser tabs, typing URLs in the address bar, or opening links / Settings URLs / local HTML files in the built-in browser. Agents can still call the browser tool, and the UI acts as a read-only live view (address bar and back / forward / reload controls are disabled) |
+| `mode = "disabled"` | Takes the built-in browser completely offline: no browser views or popups are created, manual entries and the Browser settings tab are hidden, `mcp__desktop_browser__run` is withheld from the model, and sessions that previously used the browser are no longer exempted |
+| `agent_control` / `subagent_control` | Optional booleans; when set in the managed directory they override both user `config.toml` and the user's Desktop `ui-state.json` preferences, disabling the corresponding Settings toggles and rejecting preference writes |
+
+- **Immediate convergence**: when a managed file hot reload tightens the mode at runtime, disallowed browser views are destroyed immediately and subagent browser leases are revoked.
+- **Cloud browser switch**: only when the active Kimi Code account is recognized as a business workspace does the client request `{ "builtin_browser_enabled": boolean, "refresh_interval_hours"?: number }` via `POST /client_configs` (`name = "business_browser_settings"`, with the OAuth Bearer token); personal workspaces never send this request. The client fetches once at startup and then polls every `refresh_interval_hours` hours (default 24 hours when the field is missing, invalid, or the fetch fails). Only an explicit `builtin_browser_enabled: false` takes the built-in browser offline (`disabled`). `true`, HTTP errors (such as 400 / 404 / 500), timeouts, offline failures, and malformed responses never disable the browser, and disabled states are not cached across restarts. Signing out or switching to a personal workspace clears the cloud state immediately, and cloud responses can never relax a local managed `[browser]` setting.
 
 ### Managed hooks (`[[hooks]]`)
 
@@ -357,7 +378,7 @@ Persisted data under the local `sessions/` directory is treated only as a cache 
 - **Runtime enforcement**: every LLM request re-checks the model and appends current managed instructions; managed permission rules run first in the permission chain; disabled tools are vetoed at disclosure and before execution; MCP pre-connection arbitration filters every source against managed constraints.
 
 ::: info Note
-Current boundary: ordinary conversation messages in a session are not cryptographically signed against tampering (matching mainstream peers). Enforcement guarantees that system instructions, model egress, tool sets, permission red lines, MCP entry points, and managed plugins are enforced by the current process. The product does not include a cloud admin console or an MDM distribution channel.
+Current boundary: ordinary conversation messages in a session are not cryptographically signed against tampering (matching mainstream peers). Enforcement guarantees that system instructions, model egress, tool sets, permission red lines, MCP entry points, and managed plugins are enforced by the current process. The product does not include an MDM distribution channel or a standalone cloud admin console; signed-in business workspaces can control the built-in browser switch through `business_browser_settings` in `/client_configs`.
 :::
 
 ## Observability and troubleshooting
