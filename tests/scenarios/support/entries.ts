@@ -3,18 +3,26 @@ import {
   archiveSession,
   cancelSession,
   createHarness,
+  createProvider,
   createSession,
   createWorkspace,
+  deleteProvider,
   deleteSession,
   deleteWorkspace,
   forkSession,
+  getAuthSummary,
+  getConfig,
   getContextItem,
   getContextSummary,
+  getOAuthLoginFlow,
+  getProvider,
   getSession,
   getWorkspaceTrust,
   isKapError,
   listContextOutline,
+  listModels,
   listPrompts,
+  listProviders,
   listSessionInteractions,
   listSessions,
   listSessionWarnings,
@@ -23,10 +31,12 @@ import {
   listWorkspaceGitBranches,
   listWorkspaces,
   NOTIFY_USER_UI_CAPABILITY,
+  replaceProvider,
   respondToInteraction,
   restoreSessions,
   runSessionFsAction,
   searchWorkspaceFiles,
+  setDefaultModel,
   steerPrompts,
   submitPrompt,
   suggestFilesInRoots,
@@ -34,6 +44,7 @@ import {
   trustWorkspace,
   undoSession,
   untrustWorkspace,
+  updateConfig,
   updateSessionProfile,
   updateWorkspace,
   waitForSession,
@@ -109,6 +120,17 @@ export interface KapEntry {
   sessionFs(sessionId: string, action: string, body?: Readonly<Record<string, unknown>>): Promise<unknown>;
   workspaceFiles(kind: 'list' | 'search' | 'suggest', workspace: string, request?: Readonly<Record<string, unknown>>): Promise<unknown>;
   suggestInRoots(roots: readonly string[], query: string): Promise<unknown>;
+  config(): Promise<unknown>;
+  updateConfig(patch: Readonly<Record<string, unknown>>): Promise<unknown>;
+  providers(): Promise<unknown>;
+  models(): Promise<unknown>;
+  createProvider(body: Readonly<Record<string, unknown>>): Promise<unknown>;
+  provider(providerId: string): Promise<unknown>;
+  replaceProvider(providerId: string, body: Readonly<Record<string, unknown>>): Promise<unknown>;
+  removeProvider(providerId: string): Promise<void>;
+  setDefaultModel(tail: string): Promise<unknown>;
+  authSummary(): Promise<unknown>;
+  loginFlow(): Promise<unknown>;
   failure(error: unknown): EntryFailure | undefined;
 }
 
@@ -178,6 +200,23 @@ export function httpEntry(kap: KapHarness<RunningServer>, model: FakeModel): Kap
     sessionFs: (sessionId, action, body) => kap.rest.post(`${path(sessionId)}/fs:${action}`, body ?? {}),
     workspaceFiles: (kind, workspace, request) => kap.rest.post(`/api/v1/workspace/fs:${kind}`, { workspace, ...request }),
     suggestInRoots: (roots, query) => kap.rest.post('/api/v1/fs:suggest', { roots, query }),
+    config: () => kap.rest.get('/api/v1/config'),
+    updateConfig: (patch) => kap.rest.post('/api/v1/config', patch),
+    providers: () => kap.rest.get('/api/v1/providers'),
+    models: () => kap.rest.get('/api/v1/models'),
+    createProvider: (body) => kap.rest.post('/api/v1/providers', body),
+    provider: (providerId) => kap.rest.get(`/api/v1/providers/${providerId}`),
+    replaceProvider: (providerId, body) => kap.rest.put(`/api/v1/providers/${providerId}`, body),
+    removeProvider: async (providerId) => {
+      const path = `/api/v1/providers/${providerId}`;
+      const response = await kap.rest.raw(path, { method: 'DELETE' });
+      if (response.status === 204) return;
+      const refusal = (await response.json()) as { readonly code?: number };
+      throw new KapEnvelopeError('DELETE', path, response.status, refusal.code, refusal);
+    },
+    setDefaultModel: (tail) => kap.rest.post(`/api/v1/models/${encodeURIComponent(tail)}`, {}),
+    authSummary: () => kap.rest.get('/api/v1/auth'),
+    loginFlow: () => kap.rest.get('/api/v1/oauth/login'),
     failure: (error) => {
       if (!(error instanceof KapEnvelopeError)) return undefined;
       const body = error.body as { readonly msg?: unknown; readonly details?: unknown } | null;
@@ -277,6 +316,17 @@ export async function openInProcessEntry(home: TestHome, model: FakeModel): Prom
         ...request,
       } as never),
     suggestInRoots: (roots, query) => suggestFilesInRoots(context, { roots, query }),
+    config: () => getConfig(context),
+    updateConfig: (patch) => updateConfig(context, patch as never),
+    providers: () => listProviders(context),
+    models: () => listModels(context),
+    createProvider: (body) => createProvider(context, body as never),
+    provider: (providerId) => getProvider(context, { provider_id: providerId }),
+    replaceProvider: (providerId, body) => replaceProvider(context, { provider_id: providerId }, body as never),
+    removeProvider: (providerId) => deleteProvider(context, { provider_id: providerId }),
+    setDefaultModel: (tail) => setDefaultModel(context, { tail }),
+    authSummary: () => getAuthSummary(context),
+    loginFlow: async () => getOAuthLoginFlow(context, {}),
     failure: (error) => (isKapError(error) ? { code: error.code, message: error.message, details: error.details ?? undefined } : undefined),
     close: () => harness.close(),
   };

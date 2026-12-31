@@ -49,6 +49,7 @@ import {
 } from '../protocol/project-fs';
 import { fsOpenInRequestSchema, fsOpenRequestSchema, fsRevealRequestSchema } from '../protocol/rest-fs';
 import type { KapOperationContext } from './context';
+import { parseOperationInput, type InputSchema } from './input';
 
 type FsContext = Pick<KapOperationContext, 'core'>;
 
@@ -103,32 +104,8 @@ export interface FsActionResult {
 
 export type PreparedFsAction = (body: unknown) => Promise<FsActionResult>;
 
-interface ValidationIssue {
-  readonly path: readonly PropertyKey[];
-  readonly message: string;
-}
-
-interface BodySchema<T> {
-  safeParse(
-    body: unknown,
-  ): { readonly success: true; readonly data: T } | { readonly success: false; readonly error: { readonly issues: readonly ValidationIssue[] } };
-}
-
-function parseBody<T>(schema: BodySchema<T>, body: unknown): T {
-  const parsed = schema.safeParse(body ?? {});
-  if (parsed.success) return parsed.data;
-  const details = parsed.error.issues.map((issue) => ({
-    path: issue.path.map((part) => String(part)).join('.'),
-    message: issue.message,
-  }));
-  const first = details[0];
-  const message =
-    first === undefined
-      ? 'validation failed'
-      : first.path === ''
-        ? first.message
-        : `${first.path}: ${first.message}`;
-  throw new KapError(ErrorCode.VALIDATION_FAILED, message, details);
+function parseBody<T>(schema: InputSchema<T>, body: unknown): T {
+  return parseOperationInput(schema, body ?? {});
 }
 
 async function asFsOperation<T>(run: () => Promise<T>): Promise<T> {

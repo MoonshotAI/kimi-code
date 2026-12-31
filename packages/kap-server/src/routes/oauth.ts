@@ -1,4 +1,19 @@
-import { IOAuthService, type Scope } from '@moonshot-ai/agent-core-v2';
+import {
+  cancelOAuthLogin,
+  getManagedUsage,
+  getManagedUserInfo,
+  getOAuthLoginFlow,
+  getOAuthRegion,
+  getQuotaResetCardEligibility,
+  listManagedWorkspaces,
+  listQuotaResetCards,
+  logoutOAuth,
+  startOAuthLogin,
+  switchManagedWorkspace,
+  useQuotaResetCard,
+  type KapOperationContext,
+  type Scope,
+} from '@moonshot-ai/agent-core-v2';
 import {
   managedUsageResultSchema,
   managedUserInfoResultSchema,
@@ -85,6 +100,7 @@ export function registerOAuthRoutes(
   remoteControlDevices: Pick<RemoteControlDeviceClient, 'clear' | 'deactivateDevice'>,
   homeDir: string,
 ): void {
+  const context: KapOperationContext = { core };
   const loginStartRoute = defineRoute(
     {
       method: 'POST',
@@ -95,9 +111,7 @@ export function registerOAuthRoutes(
       tags: ['auth'],
     },
     async (req, reply) => {
-      const result = await core.accessor
-        .get(IOAuthService)
-        .startLogin(req.body.provider, { region: req.body.region });
+      const result = await startOAuthLogin(context, req.body);
       requestLog(req)?.info({ provider: req.body.provider, action: 'login' }, 'oauth login started');
       reply.send(okEnvelope(result, req.id));
     },
@@ -118,8 +132,7 @@ export function registerOAuthRoutes(
       tags: ['auth'],
     },
     async (req, reply) => {
-      const snapshot = core.accessor.get(IOAuthService).getFlow(req.query.provider);
-      reply.send(okEnvelope(snapshot ?? null, req.id));
+      reply.send(okEnvelope(getOAuthLoginFlow(context, req.query), req.id));
     },
   );
   app.get(
@@ -138,7 +151,7 @@ export function registerOAuthRoutes(
       tags: ['auth'],
     },
     async (req, reply) => {
-      const result = await core.accessor.get(IOAuthService).cancelLogin(req.query.provider);
+      const result = await cancelOAuthLogin(context, req.query);
       requestLog(req)?.info(
         { provider: req.query.provider, action: 'cancel_login' },
         'oauth login cancelled',
@@ -173,10 +186,8 @@ export function registerOAuthRoutes(
       tags: ['auth'],
     },    async (req, reply) => {
       const provider = req.body.provider ?? KIMI_CODE_PROVIDER_NAME;
-      const logoutOptions =
-        req.body.reason === 'revoked' ? { reason: 'revoked' as const } : undefined;
       if (provider !== KIMI_CODE_PROVIDER_NAME) {
-        const result = await core.accessor.get(IOAuthService).logout(req.body.provider, logoutOptions);
+        const result = await logoutOAuth(context, req.body);
         requestLog(req)?.info({ provider: req.body.provider, action: 'logout' }, 'oauth logout');
         reply.send(okEnvelope(result, req.id));
         return;
@@ -186,7 +197,7 @@ export function registerOAuthRoutes(
           const status = remoteControl.status();
           if (status.state === 'on') {
             remoteControlDevices.clear();
-            const result = await core.accessor.get(IOAuthService).logout(req.body.provider, logoutOptions);
+            const result = await logoutOAuth(context, req.body);
             remoteControlDevices.clear();
             requestLog(req)?.info({ provider, action: 'logout' }, 'oauth logout');
             reply.send(okEnvelope(result, req.id));
@@ -251,7 +262,7 @@ export function registerOAuthRoutes(
           };
           try {
             remoteControlDevices.clear();
-            const result = await core.accessor.get(IOAuthService).logout(req.body.provider, logoutOptions);
+            const result = await logoutOAuth(context, req.body);
             remoteControlDevices.clear();
             await releaseGate();
             requestLog(req)?.info({ provider, action: 'logout' }, 'oauth logout');
@@ -289,8 +300,7 @@ export function registerOAuthRoutes(
       tags: ['auth'],
     },
     async (req, reply) => {
-      const result = await core.accessor.get(IOAuthService).getManagedUsage(req.query.provider);
-      reply.send(okEnvelope(result, req.id));
+      reply.send(okEnvelope(await getManagedUsage(context, req.query), req.id));
     },
   );
   app.get(
@@ -309,8 +319,7 @@ export function registerOAuthRoutes(
       tags: ['auth'],
     },
     async (req, reply) => {
-      const result = await core.accessor.get(IOAuthService).getManagedUserInfo(req.query.provider);
-      reply.send(okEnvelope(result, req.id));
+      reply.send(okEnvelope(await getManagedUserInfo(context, req.query), req.id));
     },
   );
   app.get(
@@ -329,10 +338,7 @@ export function registerOAuthRoutes(
       tags: ['auth'],
     },
     async (req, reply) => {
-      const result = await core.accessor
-        .get(IOAuthService)
-        .listManagedWorkspaces(req.query.provider);
-      reply.send(okEnvelope(result, req.id));
+      reply.send(okEnvelope(await listManagedWorkspaces(context, req.query), req.id));
     },
   );
   app.get(
@@ -353,8 +359,7 @@ export function registerOAuthRoutes(
     },
     async (req, reply) => {
       const provider = req.body.provider ?? KIMI_CODE_PROVIDER_NAME;
-      const runSwitch = () =>
-        core.accessor.get(IOAuthService).switchManagedWorkspace(req.body.target, req.body.provider);
+      const runSwitch = () => switchManagedWorkspace(context, req.body);
       const result =
         provider === KIMI_CODE_PROVIDER_NAME
           ? await enqueueKimiAuthMutation(async () => {
@@ -394,8 +399,7 @@ export function registerOAuthRoutes(
       tags: ['auth'],
     },
     async (req, reply) => {
-      const region = await core.accessor.get(IOAuthService).getRegionAsync();
-      reply.send(okEnvelope({ region }, req.id));
+      reply.send(okEnvelope(await getOAuthRegion(context), req.id));
     },
   );
   app.get(
@@ -415,13 +419,7 @@ export function registerOAuthRoutes(
       tags: ['auth'],
     },
     async (req, reply) => {
-      const result = await core.accessor.get(IOAuthService).listQuotaResetCards({
-        provider: req.query.provider,
-        language: req.query.language,
-        pageSize: req.query.page_size,
-        pageToken: req.query.page_token,
-      });
-      reply.send(okEnvelope(result, req.id));
+      reply.send(okEnvelope(await listQuotaResetCards(context, req.query), req.id));
     },
   );
   app.get(
@@ -442,13 +440,7 @@ export function registerOAuthRoutes(
       tags: ['auth'],
     },
     async (req, reply) => {
-      const result = await core.accessor
-        .get(IOAuthService)
-        .getQuotaResetCardEligibility(req.params.card_id, {
-          provider: req.query.provider,
-          language: req.query.language,
-        });
-      reply.send(okEnvelope(result, req.id));
+      reply.send(okEnvelope(await getQuotaResetCardEligibility(context, req.params, req.query), req.id));
     },
   );
   app.get(
@@ -469,12 +461,7 @@ export function registerOAuthRoutes(
       tags: ['auth'],
     },
     async (req, reply) => {
-      const result = await core.accessor
-        .get(IOAuthService)
-        .useQuotaResetCard(req.params.card_id, {
-          provider: req.body.provider,
-          language: req.body.language,
-        });
+      const result = await useQuotaResetCard(context, req.params, req.body);
       requestLog(req)?.info(
         {
           cardId: req.params.card_id,

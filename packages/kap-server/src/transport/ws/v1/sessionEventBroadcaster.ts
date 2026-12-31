@@ -39,6 +39,7 @@ import {
   resumeSessionById,
   sessionMetadataDataKey,
   interactions,
+  toConfigResponse,
   toDisposable,
 } from '@moonshot-ai/agent-core-v2';
 import type {
@@ -69,7 +70,6 @@ import {
 import { toWireQuestion } from '../../../services/conversation/questionWire';
 import type { AgentFeedMessage } from '../../../protocol/ws-agent';
 import type { TaskEventMessage, TaskListMessage } from '../../../protocol/ws-task';
-import { toConfigResponse } from '../../../routes/config';
 import { CLOSED_SESSION_FACTS, resolveSessionFacts, toWireSession, type SessionFacts, type SessionWireFields } from '../../../routes/sessions';
 import type { SessionWorktreeService } from '../../../services/worktrees/sessionWorktreeService';
 import { toWireWorkspace } from '../../../routes/workspaces';

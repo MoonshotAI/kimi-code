@@ -346,6 +346,60 @@ const scenarios: Readonly<Record<string, Scenario>> = {
     record('unsupported action', await attempt(entry, () => entry.sessionFs(session.id, 'nope')));
     record('files of an unknown session', await attempt(entry, () => entry.sessionFs('missing', 'stat', { path: 'src/main.ts' })));
   },
+
+  'settings-and-providers': async (entry, record) => {
+    const provider = {
+      id: 'my-openai',
+      type: 'openai',
+      api_key: 'sk-test',
+      base_url: 'https://api.openai.example/v1',
+      default_model: 'gpt-4.1',
+      models: [
+        { model: 'gpt-4.1', max_context_size: 1_047_576, display_name: 'GPT-4.1' },
+        { model: 'gpt-4o-mini', max_context_size: 128_000 },
+      ],
+    };
+    const { id: _id, ...form } = provider;
+    const ids = (listing: unknown, key: 'id' | 'model'): string[] =>
+      (listing as { readonly items: readonly Readonly<Record<string, string>>[] }).items.map((item) => item[key] ?? '');
+    const setting = async (name: string): Promise<unknown> => ((await entry.config()) as Readonly<Record<string, unknown>>)[name];
+    const before = { providers: ids(await entry.providers(), 'id'), models: ids(await entry.models(), 'model') };
+
+    record('permission mode at first', { yolo: await setting('yolo'), mode: await setting('default_permission_mode') });
+    const patched = (await entry.updateConfig({ auto_session_title: false })) as Readonly<Record<string, unknown>>;
+    record('setting changed', patched['auto_session_title']);
+    record('setting read back', await setting('auto_session_title'));
+    record('setting of the wrong kind', await attempt(entry, () => entry.updateConfig({ prompt_prediction: { enabled: 'yes' } })));
+
+    record('provider created', await entry.createProvider(provider));
+    record('providers added', ids(await entry.providers(), 'id').filter((id) => !before.providers.includes(id)));
+    record('models added', ids(await entry.models(), 'model').filter((model) => !before.models.includes(model)));
+    record('provider with its key', await entry.provider(provider.id));
+    record('provider in the configuration', ((await setting('providers')) as Readonly<Record<string, unknown>>)[provider.id]);
+    record('default model chosen', await entry.setDefaultModel('my-openai/gpt-4o-mini:set_default'));
+    record('default model read back', await setting('default_model'));
+    record('default model that is not there', await attempt(entry, () => entry.setDefaultModel('my-openai/absent:set_default')));
+    record('default model without an action', await attempt(entry, () => entry.setDefaultModel('my-openai/gpt-4.1:nope')));
+    record('same provider twice', await attempt(entry, () => entry.createProvider(provider)));
+    record(
+      'provider replaced',
+      await entry.replaceProvider(provider.id, {
+        ...form,
+        display_name: 'Mine',
+        default_model: 'gpt-4o-mini',
+        models: [{ model: 'gpt-4o-mini', max_context_size: 128_000 }],
+      }),
+    );
+    record('unknown provider read', await attempt(entry, () => entry.provider('absent')));
+    record('unknown provider replaced', await attempt(entry, () => entry.replaceProvider('absent', form)));
+    record('unknown provider removed', await attempt(entry, () => entry.removeProvider('absent')));
+    await entry.removeProvider(provider.id);
+    record('providers left', ids(await entry.providers(), 'id').filter((id) => !before.providers.includes(id)));
+    record('models left', ids(await entry.models(), 'model').filter((model) => !before.models.includes(model)));
+
+    record('login in progress', await entry.loginFlow());
+    record('readiness fields', definedKeys((await entry.authSummary()) as Readonly<Record<string, unknown>>));
+  },
 };
 
 test('every scenario in the ledger is compared, and nothing else is', () => {

@@ -1,4 +1,4 @@
-import { IAuthLegacyService, type Scope } from '@moonshot-ai/agent-core-v2';
+import { getAuthSummary, type Scope } from '@moonshot-ai/agent-core-v2';
 import { authSummarySchema } from '../protocol/rest-auth';
 
 import { okEnvelope } from '../envelope';
@@ -25,8 +25,7 @@ export function registerAuthRoute(app: RouteHost, core: Scope): void {
       tags: ['auth'],
     },
     async (req, reply) => {
-      const summary = await core.accessor.get(IAuthLegacyService).get();
-      reply.send(okEnvelope(summary, req.id));
+      reply.send(okEnvelope(await getAuthSummary({ core }), req.id));
     },
   );
   app.get(route.path, route.options, route.handler as Parameters<RouteHost['get']>[2]);
