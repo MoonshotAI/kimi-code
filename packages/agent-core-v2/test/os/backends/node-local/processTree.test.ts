@@ -20,7 +20,13 @@ describe.skipIf(process.platform === 'win32')('killing a process tree another pr
   const started: number[] = [];
 
   afterEach(() => {
-    for (const pid of started.splice(0)) if (isAlive(pid)) process.kill(pid, 'SIGKILL');
+    for (const pid of started.splice(0)) {
+      try {
+        process.kill(pid, 'SIGKILL');
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+      }
+    }
   });
 
   async function startShell(script: string): Promise<{ tree: ProcessTree; child: number; exited: Promise<unknown> }> {
