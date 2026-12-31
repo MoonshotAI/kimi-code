@@ -3355,17 +3355,23 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await target.waitFor({ timeout: TIMEOUTS.wait }).catch(async (cause: unknown) => {
       throw new Error(`${verb} opened the compaction summary, but it does not show ${JSON.stringify(paragraph)} once.\n${await this.describe()}`, { cause });
     });
-    const [lines = []] = await (await reach(target)).evaluateAll((shown) => shown.map((element) => {
+    await (await reach(target)).hover({ trial: true, scroll: 'none', timeout: TIMEOUTS.wait });
+    const [drag] = await target.evaluateAll((shown) => shown.map((element) => {
       const range = element.ownerDocument.createRange();
       range.selectNodeContents(element);
-      return [...range.getClientRects()].map(({ left, right, top, height }) => ({ left, right, middle: top + height / 2 }));
+      const lines = [...range.getClientRects()];
+      const first = lines[0];
+      const last = lines.at(-1);
+      if (!first || !last) return null;
+      const start = { x: first.left + 1, y: first.top + first.height / 2 };
+      const end = { x: last.right - 1, y: last.top + last.height / 2 };
+      if (![start, end].every(({ x, y }) => element.contains(element.ownerDocument.elementFromPoint(x, y)))) return null;
+      return { start, end };
     }));
-    const first = lines[0];
-    const last = lines.at(-1);
-    if (first === undefined || last === undefined) throw new Error(`${verb} found ${JSON.stringify(paragraph)} in the compaction summary, but not on the screen.\n${await this.describe()}`);
-    await this.page.mouse.move(first.left + 1, first.middle);
+    if (!drag) throw new Error(`${verb} cannot reach both ends of ${JSON.stringify(paragraph)} in the compaction summary.\n${await this.describe()}`);
+    await this.page.mouse.move(drag.start.x, drag.start.y);
     await this.page.mouse.down();
-    await this.page.mouse.move(last.right + 1, last.middle, { steps: 8 });
+    await this.page.mouse.move(drag.end.x, drag.end.y, { steps: 8 });
     await this.page.mouse.up();
     const [selected = ''] = await target.evaluateAll((shown) => shown.map((element) => element.ownerDocument.getSelection()?.toString() ?? ''));
     if (squashed(selected) !== paragraph) throw new Error(`${verb} dragged over ${JSON.stringify(paragraph)} in the compaction summary, but the page selected ${JSON.stringify(selected)}.\n${await this.describe()}`);
