@@ -1,7 +1,7 @@
 import { mp4Header } from '@moonshot-ai/testkit/fixtures';
 
-import { MAX_IMAGE_EDGE_PX, READ_IMAGE_BYTE_BUDGET } from '#/agent/media/image-compress';
-import type { IImageLimitsService } from '#/agent/media/imageLimits';
+import { MAX_IMAGE_EDGE_PX, READ_IMAGE_BYTE_BUDGET } from '#/features/media/image-compress';
+import type { IImageLimitsService } from '#/features/media/imageLimits';
 
 export function stubImageLimits(
   limits: { readonly maxEdgePx?: number; readonly readByteBudget?: number } = {},

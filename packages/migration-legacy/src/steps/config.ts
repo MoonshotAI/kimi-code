@@ -20,7 +20,7 @@ import '@moonshot-ai/agent-core-v2/features/mcp/app/mcpConfig/configSection';
 import '@moonshot-ai/agent-core-v2/features/web/config/configSection';
 import '@moonshot-ai/agent-core-v2/features/skill/catalog/configSection';
 import '@moonshot-ai/agent-core-v2/persistence/configSection';
-import '@moonshot-ai/agent-core-v2/agent/media/configSection';
+import '@moonshot-ai/agent-core-v2/features/media/configSection';
 import '@moonshot-ai/agent-core-v2/agent/permissionRules/configSection';
 import '@moonshot-ai/agent-core-v2/features/tokenCounting/agent/configSection';
 import '@moonshot-ai/agent-core-v2/agent/toolPolicy/configSection';

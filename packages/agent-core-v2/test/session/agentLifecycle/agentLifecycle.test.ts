@@ -13,8 +13,8 @@ import { Event } from '#/_base/event';
 import { IAgentAgentsMdReminderService } from '#/agent/agentsMdReminder/agentsMdReminder';
 import { IAgentChangeNotifierService } from '#/agent/changeNotifier/changeNotifier';
 import { IAgentMcpService } from '#/features/mcp/agent/mcp';
-import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
-import { SessionMediaStoreService } from '#/agent/media/sessionMediaStoreService';
+import { ISessionMediaStore } from '#/features/media/sessionMediaStore';
+import { SessionMediaStoreService } from '#/features/media/sessionMediaStoreService';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { DEFAULT_PERMISSION_MODE_SECTION } from '#/agent/permissionMode/configSection';
 import { AgentPermissionModeService } from '#/agent/permissionMode/permissionModeService';
@@ -51,7 +51,7 @@ import { IAgentFullCompactionService } from '#/features/compaction/fullCompactio
 import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { AgentMcpService } from '#/features/mcp/agent/mcpService';
-import { IAgentMediaToolsRegistrar } from '#/agent/media/mediaTools';
+import { IAgentMediaToolsRegistrar } from '#/features/media/mediaTools';
 import {
     permissionModeConfiguredKey,
     permissionModeKey,
@@ -83,8 +83,8 @@ import { EnvironmentError } from '#/environment/environmentRegistry';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import { ISessionBtwService, SIDE_QUESTION_SYSTEM_REMINDER } from '#/features/btw/btw';
 import { SessionBtwService } from '#/features/btw/btwService';
-import { IImageLimitsService } from '#/agent/media/imageLimits';
-import { stubImageLimits } from '../../agent/media/stubs';
+import { IImageLimitsService } from '#/features/media/imageLimits';
+import { stubImageLimits } from '../../features/media/stubs';
 import { CRON_SECTION } from '#/features/cron/configSection';
 import { AgentCronService, IAgentCronService } from '#/features/cron/cronService';
 import { ICronCreateTool } from '#/features/cron/tools/cron-create/cron-create';

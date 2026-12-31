@@ -20,16 +20,16 @@ import type { ITelemetryService, TelemetryProperties } from '#/app/telemetry/tel
 import {
   ReadMediaFileInputSchema,
   type ReadMediaFileInput,
-} from '#/agent/tools/read-media-file/read-media-file';
-import { ReadMediaFileTool } from '#/agent/tools/read-media-file/readMediaFileTool';
+} from '#/features/media/tools/read-media-file/read-media-file';
+import { ReadMediaFileTool } from '#/features/media/tools/read-media-file/readMediaFileTool';
 import type { VideoUploader } from '#/features/providerCatalog/catalog/model/media';
-import { IMAGE_BYTE_BUDGET, MAX_IMAGE_DECODE_BYTES } from '#/agent/media/image-compress';
-import { createVideoUploader, registerMediaTools } from '#/agent/media/registerMediaTools';
-import { AgentMediaToolsRegistrar } from '#/agent/media/mediaToolsRegistrar';
+import { IMAGE_BYTE_BUDGET, MAX_IMAGE_DECODE_BYTES } from '#/features/media/image-compress';
+import { createVideoUploader, registerMediaTools } from '#/features/media/registerMediaTools';
+import { AgentMediaToolsRegistrar } from '#/features/media/mediaToolsRegistrar';
 import { stubImageLimits } from '../stubs';
-import type { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
-import { SessionMediaStoreService } from '#/agent/media/sessionMediaStoreService';
-import { AgentMediaResolverService } from '#/agent/media/mediaResolverService';
+import type { ISessionMediaStore } from '#/features/media/sessionMediaStore';
+import { SessionMediaStoreService } from '#/features/media/sessionMediaStoreService';
+import { AgentMediaResolverService } from '#/features/media/mediaResolverService';
 import type { IFileService } from '#/app/file/fileService';
 import type { IBlobStore } from '#/persistence/interface/blobStore';
 import { makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -44,8 +44,8 @@ import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import type { Model } from '#/features/providerCatalog/catalog/model/catalog';
 import type { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import type { WorkspaceConfig } from '#/tool/path-access';
-import { sniffImageDimensions } from '#/agent/media/file-type';
-import { stubAgentContext } from '../../agentContext/stubs';
+import { sniffImageDimensions } from '#/features/media/file-type';
+import { stubAgentContext } from '../../../agent/agentContext/stubs';
 import { ProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 import {
   prepareNativeTool,

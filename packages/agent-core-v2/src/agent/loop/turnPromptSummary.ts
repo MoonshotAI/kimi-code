@@ -3,7 +3,7 @@ import { annotateBundledSkillParts, isSkillActivationPart } from '@moonshot-ai/c
 import { mediaFileIdOf, mediaUrlOf } from '@moonshot-ai/core/llm/protocol/kit/media';
 
 import type { PromptOrigin } from '#/agent/contextMemory/types';
-import { parseDaemonFileUrl } from '#/agent/media/mediaRef';
+import { parseDaemonFileUrl } from '#/features/media/mediaRef';
 
 export interface TurnPromptAttachmentFile {
   readonly kind: 'file';

@@ -31,7 +31,7 @@ import { createDesktopBrowserHost } from '../../../src/main/browser/browser-host
 import { HOST_BROWSER_REMINDER_VARIANT } from '../../../src/engine/browser/browser-agent-service';
 import { HostBrowserFeature } from '../../../src/engine/browser/browser-feature';
 import { IHostBrowser } from '../../../src/engine/browser/browser-host-contract';
-import { MAX_IMAGE_EDGE_PX } from '@moonshot-ai/agent-core-v2/agent/media/image-compress';
+import { MAX_IMAGE_EDGE_PX } from '@moonshot-ai/agent-core-v2/features/media/image-compress';
 import { browserTakeoverRefusal, runBrowserAutomation } from '../../../src/main/browser/browser-automation';
 import { setDesktopTrackImpl } from '../../../src/main/diagnostics/track';
 import {
