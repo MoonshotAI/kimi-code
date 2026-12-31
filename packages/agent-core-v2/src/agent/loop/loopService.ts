@@ -20,7 +20,7 @@ import { createSubagentRestrictionResolver } from './subagentRestrictionPolicy';
 import { RequestMetadataTracker, createRequestMetadataResolver } from './requestMetadata';
 import { IAgentMediaResolverService } from '#/features/media/mediaResolver';
 import { isMergedToolSet } from '#/features/media/readMediaMode';
-import { READ_TOOL_NAME } from '#/agent/tools/os/read/read';
+import { READ_TOOL_NAME } from '#/features/files/tools/read/read';
 import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
 import { toolSelectKey } from '#/features/toolSelect/toolSelectOps';
 import { createToolSelectResolver } from '#/features/toolSelect/toolSelectPolicy';
@@ -98,7 +98,7 @@ import { ISessionAgentProfileCatalog } from '#/features/agentProfile/session/ses
 import { AgentSpaceImpl } from '#/agent/agentContext/agentSpace';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
-import { IFileService } from '#/app/file/fileService';
+import { IFileService } from '#/features/files/app/fileService';
 import { IEventService } from '#/app/event/event';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionRunGate } from '#/session/sessionActivity/sessionRunGate';

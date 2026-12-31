@@ -2,7 +2,7 @@ import { Readable } from 'node:stream';
 
 import { expect, it } from 'vitest';
 
-import { runRgWithoutDenied } from '#/agent/tools/os/searchShared';
+import { runRgWithoutDenied } from '#/features/files/tools/searchShared';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
 
 it('recognizes a denied name whose characters arrive in two pieces', async () => {

@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices, type TestInstantiationService } from '#/_base/di/test';
-import type { BashSyntaxNode } from '#/app/bashParser/bashParser';
-import { IBashParserService } from '#/app/bashParser/bashParser';
-import { BashParserService } from '#/app/bashParser/bashParserService';
+import type { BashSyntaxNode } from '#/features/bash/parser/bashParser';
+import { IBashParserService } from '#/features/bash/parser/bashParser';
+import { BashParserService } from '#/features/bash/parser/bashParserService';
 
 describe('BashParserService', () => {
   let disposables: DisposableStore;

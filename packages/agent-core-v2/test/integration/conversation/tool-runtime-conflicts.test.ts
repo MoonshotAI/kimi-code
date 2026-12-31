@@ -9,7 +9,7 @@ import { verifyModelOnce, type ModelFixtures } from '@moonshot-ai/testkit/vitest
 import { afterEach, describe, expect, test as base, vi } from 'vitest';
 
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { IAgentShellCommandService } from '#/agent/shellCommand/shellCommand';
+import { IAgentShellCommandService } from '#/features/bash/shellCommand/shellCommand';
 import { PermissionApprovalRequested } from '#/features/permission/agent/toolApproval/toolApprovalService';
 import { IEventBus } from '#/app/event/eventBus';
 import { IFlagService } from '#/app/flag/flag';

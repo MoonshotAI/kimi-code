@@ -54,7 +54,7 @@ import type { PermissionConfig } from '#/features/permission/agent/permissionRul
 import { IMAGE_SECTION } from '#/features/media/configSection';
 import type { ImageConfig } from '#/features/media/imageConfig';
 import { TOOLS_DISABLED_ENV, TOOLS_SECTION, type ToolsConfig } from '#/features/permission/agent/toolPolicy/configSection';
-import { READ_SECTION } from '#/agent/tools/os/read/configSection';
+import { READ_SECTION } from '#/features/files/tools/read/configSection';
 import {
   TOKEN_COUNTING_SECTION,
   TOKEN_COUNTING_STRATEGY_ENV,

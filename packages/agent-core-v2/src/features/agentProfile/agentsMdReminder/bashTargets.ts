@@ -1,6 +1,6 @@
 import { isAbsolute, join, normalize } from 'pathe';
 
-import type { BashSyntaxNode } from '#/app/bashParser/bashParser';
+import type { BashSyntaxNode } from '#/features/bash/parser/bashParser';
 
 const LISTING_COMMANDS: ReadonlySet<string> = new Set([
   'ls',

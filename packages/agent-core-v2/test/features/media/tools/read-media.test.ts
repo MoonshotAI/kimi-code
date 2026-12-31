@@ -30,7 +30,7 @@ import { stubImageLimits } from '../stubs';
 import type { ISessionMediaStore } from '#/features/media/sessionMediaStore';
 import { SessionMediaStoreService } from '#/features/media/sessionMediaStoreService';
 import { AgentMediaResolverService } from '#/features/media/mediaResolverService';
-import type { IFileService } from '#/app/file/fileService';
+import type { IFileService } from '#/features/files/app/fileService';
 import type { IBlobStore } from '#/persistence/interface/blobStore';
 import { makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';

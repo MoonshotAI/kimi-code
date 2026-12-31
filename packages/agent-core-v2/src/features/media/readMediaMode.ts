@@ -4,8 +4,8 @@ import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiatio
 import { Service } from '#/_base/di/service';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolPolicyService } from '#/features/permission/agent/toolPolicy/toolPolicy';
-import { MERGED_READ_PARAMETERS } from '#/agent/tools/os/read/mergedDefinition';
-import { READ_TOOL_NAME } from '#/agent/tools/os/read/read';
+import { MERGED_READ_PARAMETERS } from '#/features/files/tools/read/mergedDefinition';
+import { READ_TOOL_NAME } from '#/features/files/tools/read/read';
 import { READ_MEDIA_FILE_TOOL_NAME } from '#/features/media/tools/read-media-file/read-media-file';
 
 export interface IAgentReadMediaModeService {

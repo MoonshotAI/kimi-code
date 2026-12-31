@@ -45,8 +45,8 @@ import {
   type GrepInput,
   GrepInputSchema,
   IGrepTool,
-} from '#/agent/tools/os/grep/grep';
-import { GrepTool as ProductionGrepTool } from '#/agent/tools/os/grep/grepTool';
+} from '#/features/files/tools/grep/grep';
+import { GrepTool as ProductionGrepTool } from '#/features/files/tools/grep/grepTool';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import { ensureRgPath } from '#/os/backends/node-local/tools/rgLocator';

@@ -112,7 +112,7 @@ export type {
   FsBrowseResponse,
   FsHomeResponse,
 } from '@moonshot-ai/agent-core-v2/app/hostFolderBrowser/hostFolderBrowser';
-export type { FileMeta } from '@moonshot-ai/agent-core-v2/app/file/fileService';
+export type { FileMeta } from '@moonshot-ai/agent-core-v2/features/files/app/fileService';
 export type {
   PluginCommandDef,
   PluginInfo,

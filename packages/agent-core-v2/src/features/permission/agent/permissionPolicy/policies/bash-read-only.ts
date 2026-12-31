@@ -3,7 +3,7 @@ import {
   type BashParseResult,
   type BashSyntaxNode,
   normalizeBashCommandName,
-} from '#/app/bashParser/bashParser';
+} from '#/features/bash/parser/bashParser';
 import { findGitWorkTree } from '#/app/git/workTree';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import type {

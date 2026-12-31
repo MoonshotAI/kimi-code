@@ -89,7 +89,7 @@
 //     profile.emittedThinkingEffortWarnings             src/features/agentProfile/agent/profileService.ts
 //     profile.emittedToolPatternWarnings                src/features/agentProfile/agent/profileService.ts
 //     profile.managedFallbackWarnings                   src/features/agentProfile/agent/profileOps.ts
-//     shellCommand.tasks                                src/agent/shellCommand/shellCommandService.ts
+//     shellCommand.tasks                                src/features/bash/shellCommand/shellCommandService.ts
 //     swarm                                             src/features/swarm/swarmOps.ts
 //     task                                              src/features/task/agent/taskOps.ts
 //     toolDedupe.activeStep                             src/agent/toolDedupe/toolDedupeService.ts
@@ -1081,8 +1081,6 @@ export interface AgentStateSnapshot {
     readonly messageCount: number;
     readonly historyHash: string;
   } | undefined;
-  // src/agent/shellCommand/shellCommandService.ts
-  'shellCommand.tasks': Map<string, string>;
   // src/agent/toolDedupe/toolDedupeService.ts
   'toolDedupe.activeStep': number;
   'toolDedupe.activeTurnId': number | undefined;
@@ -1168,6 +1166,8 @@ export interface AgentStateSnapshot {
     readonly scope?: 'session';
     readonly feedback?: string;
   }>;
+  // src/features/bash/shellCommand/shellCommandService.ts
+  'shellCommand.tasks': Map<string, string>;
   // src/features/compaction/compactionOps.ts
   // replayable · durable — folds: FullCompactionBegin, FullCompactionCancel, FullCompactionComplete
   'fullCompaction': /* CompactionState — packages/agent-core-v2/src/features/compaction/compactionOps.ts */ {

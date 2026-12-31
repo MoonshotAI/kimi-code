@@ -16,7 +16,7 @@ import { WarningIssued } from '#/features/agentProfile/agent/profileOps';
 import { makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import type { IAgentStateService } from '#/agent/state/agentState';
 import type { PermissionPolicyContext } from '#/features/permission/agent/permissionPolicy/types';
-import { BashParserService } from '#/app/bashParser/bashParserService';
+import { BashParserService } from '#/features/bash/parser/bashParserService';
 import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { EMPTY_MANAGED_POLICY, type IManagedPolicyService } from '#/features/managedPolicy/managedPolicy';
 import { DEFAULT_MODEL_SECTION, THINKING_SECTION } from '#/features/providerCatalog/config/configSection';

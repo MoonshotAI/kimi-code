@@ -3,7 +3,7 @@ import {
   type IAgentEnvironmentService,
   withPinnedGenerationFs,
 } from '#/agent/environmentBinding/agentEnvironment';
-import { resolveRuledPath } from '#/agent/tools/ruledPath';
+import { resolveRuledPath } from '#/features/files/tools/ruledPath';
 import type { IAgentPermissionRulesService } from '#/features/permission/agent/permissionRules/permissionRules';
 import { failedToolReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
 import { abortable } from '#/_base/utils/abort';

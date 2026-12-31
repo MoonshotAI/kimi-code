@@ -10,9 +10,9 @@ import {
   prepareFileMutation,
   runFileMutation,
   type FileMutationPrepared,
-} from '#/agent/tools/fileMutation';
+} from '#/features/files/tools/fileMutation';
 import { toInputJsonSchema } from '#/tool/input-schema';
-import { IFileEditService } from '#/app/edit/fileEdit';
+import { IFileEditService } from '#/features/edit/app/fileEdit';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { IAgentPlanService } from '#/features/plan/plan';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';

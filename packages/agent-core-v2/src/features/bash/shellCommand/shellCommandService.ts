@@ -6,7 +6,7 @@ import { userCancellationReason } from '#/_base/utils/abort';
 import { escapeXml } from '#/_base/utils/xml-escape';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { BASH_INTERRUPTED_BY_USER, isBashUserCancellation } from '#/agent/tools/os/bash/bash';
+import { BASH_INTERRUPTED_BY_USER, isBashUserCancellation } from '#/features/bash/tools/bash';
 import { IAgentPermissionGate } from '#/features/permission/agent/permissionGate/permissionGate';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';

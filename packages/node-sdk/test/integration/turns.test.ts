@@ -9,7 +9,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 import { AgentLoopEvent, ISessionRequestAttributionService, IAgentEnvironmentService, IAgentLifecycleService, IAgentLoopService, IAgentToolExecutorService, IConfigService, IEventBus, IFileService, IFileSystemStorageService, ISessionMetadata, type PromptOrigin } from '@moonshot-ai/agent-core-v2';
 import { subscribeLegacyTurnEvents, type ProjectedTurnEvent } from '#/v2/legacyTurnProjector';
-import { FILE_MUTATION_NOTE } from '@moonshot-ai/agent-core-v2/agent/tools/fileMutation';
+import { FILE_MUTATION_NOTE } from '@moonshot-ai/agent-core-v2/features/files/tools/fileMutation';
 import { contextFromHistoryEntry } from '@moonshot-ai/agent-core-v2/wire/v1x';
 
 import { recordingTelemetry, type TelemetryRecord } from '../../../agent-core-v2/test/app/telemetry/stubs';

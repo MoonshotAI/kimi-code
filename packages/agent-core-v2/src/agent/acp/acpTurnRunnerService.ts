@@ -25,7 +25,7 @@ import type { AgentCoreTool, AgentToolContext, AgentToolExecutionHandler } from 
 import { failedToolReturn, textToolReturn } from '#/agent/toolExecutor/toolPrepared';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IEventBus } from '#/app/event/eventBus';
-import { IFileService } from '#/app/file/fileService';
+import { IFileService } from '#/features/files/app/fileService';
 import type { ApprovalResult } from '#/features/interaction/approval';
 import type { QuestionRequest, QuestionResult } from '#/features/interaction/question';
 import {

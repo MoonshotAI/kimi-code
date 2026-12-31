@@ -9,10 +9,10 @@ import { stubWorkspaceContext } from '../../../session/workspaceContext/stub-wor
 import { stubAgentEnvironment } from '../../../environment/stubs';
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices } from '#/_base/di/test';
-import { type EditInput, EditInputSchema } from '#/agent/tools/edit/edit';
-import { EditTool } from '#/agent/tools/edit/editTool';
-import { IFileEditService } from '#/app/edit/fileEdit';
-import { FileEditService } from '#/app/edit/fileEditService';
+import { type EditInput, EditInputSchema } from '#/features/edit/tools/edit';
+import { EditTool } from '#/features/edit/tools/editTool';
+import { IFileEditService } from '#/features/edit/app/fileEdit';
+import { FileEditService } from '#/features/edit/app/fileEditService';
 import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 import { HostFsError, OsFsErrors } from '#/os/interface/hostFsErrors';

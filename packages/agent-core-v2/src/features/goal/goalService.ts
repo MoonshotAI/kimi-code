@@ -38,7 +38,7 @@ import { IAgentPermissionModeService } from '#/features/permission/agent/permiss
 import { toPermissionPolicyContext } from '#/features/permission/agent/permissionPolicy/context';
 import type { PermissionMode } from '#/features/permission/agent/permissionPolicy/types';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { IAgentShellCommandService } from '#/agent/shellCommand/shellCommand';
+import { IAgentShellCommandService } from '#/features/bash/shellCommand/shellCommand';
 import { IAgentToolApprovalService } from '#/features/permission/agent/toolApproval/toolApproval';
 import { IAgentToolExecutorService, type AgentToolDecisionContext } from '#/agent/toolExecutor/toolExecutor';
 import { rejectToolCall, type AgentToolResultData } from '#/agent/toolExecutor/toolResult';

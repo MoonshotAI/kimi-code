@@ -3,7 +3,7 @@ import {
   type BashParseResult,
   type BashSyntaxNode,
   normalizeBashCommandName,
-} from '#/app/bashParser/bashParser';
+} from '#/features/bash/parser/bashParser';
 import { IConfigService } from '#/app/config/config';
 import { IAgentPermissionModeService } from '#/features/permission/agent/permissionMode/permissionMode';
 import { isDangerousCommandGuardEnabled } from '#/features/permission/agent/permissionRules/configSection';

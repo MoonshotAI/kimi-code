@@ -6,12 +6,12 @@ import { IAgentFullCompactionService } from '#/features/compaction/fullCompactio
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentMcpService } from '#/features/mcp/agent/mcp';
 import { IAgentPermissionModeService } from '#/features/permission/agent/permissionMode/permissionMode';
-import { IAgentShellCommandService } from '#/agent/shellCommand/shellCommand';
+import { IAgentShellCommandService } from '#/features/bash/shellCommand/shellCommand';
 import { IAgentTaskService } from '#/features/task/agent/task';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { ICapabilityService } from '#/app/capability/capability';
 import { IConfigService } from '#/app/config/config';
-import { IFileService } from '#/app/file/fileService';
+import { IFileService } from '#/features/files/app/fileService';
 import { IFlagService } from '#/app/flag/flag';
 import { IHostFolderBrowser } from '#/app/hostFolderBrowser/hostFolderBrowser';
 import { IMcpManagementService } from '#/features/mcp/app/mcpManagement/mcpManagement';

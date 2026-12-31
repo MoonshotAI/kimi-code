@@ -12,7 +12,7 @@ import {
   prepareFileMutation,
   runFileMutation,
   type FileMutationPrepared,
-} from '#/agent/tools/fileMutation';
+} from '#/features/files/tools/fileMutation';
 import { type HostFileStat, type IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { isHostFsNotDirectory, isHostFsNotFound } from '#/os/interface/hostFsErrors';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';

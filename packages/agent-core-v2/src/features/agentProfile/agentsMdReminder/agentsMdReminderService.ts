@@ -3,7 +3,7 @@ import { basename, dirname, isAbsolute, join, normalize } from 'pathe';
 import { Disposable } from '#/_base/di/lifecycle';
 import { ILogService } from '#/_base/log/log';
 import { defineState } from '#/state/state';
-import { IBashParserService } from '#/app/bashParser/bashParser';
+import { IBashParserService } from '#/features/bash/parser/bashParser';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import type { AgentsMdReminderShownEvent } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';

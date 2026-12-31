@@ -9,9 +9,9 @@ import {
   type ReadInput,
   ReadInputSchema,
   TRANSCODE_MAX_BYTES,
-} from '#/agent/tools/os/read/read';
-import { ReadTool } from '#/agent/tools/os/read/readTool';
-import { READ_SECTION } from '#/agent/tools/os/read/configSection';
+} from '#/features/files/tools/read/read';
+import { ReadTool } from '#/features/files/tools/read/readTool';
+import { READ_SECTION } from '#/features/files/tools/read/configSection';
 import type { IConfigService } from '#/app/config/config';
 import { renderToolResultForModel } from '#/agent/contextMemory/toolResultRender';
 import { countTokenChars, tokensForCharCounts } from '@moonshot-ai/core/llm/context-usage';

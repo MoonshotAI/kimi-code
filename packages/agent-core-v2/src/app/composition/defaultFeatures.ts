@@ -2,6 +2,7 @@ import type { ServiceClassRecipe } from '#/_base/di/fiber';
 import { AgentProfileFeature } from '#/features/agentProfile/agentProfileFeature';
 import { AuthFeature } from '#/features/auth/authFeature';
 import { AutoReviewFeature } from '#/features/autoReview/autoReviewFeature';
+import { BashFeature } from '#/features/bash/bashFeature';
 import { BrowserPolicyFeature } from '#/features/browserPolicy/browserPolicyFeature';
 import { BtwFeature } from '#/features/btw/btwFeature';
 import { CompactionFeature } from '#/features/compaction/compactionFeature';
@@ -9,9 +10,11 @@ import { CronFeature } from '#/features/cron/cronFeature';
 import { DateChangeFeature } from '#/features/dateChange/dateChangeFeature';
 import { DebugFeature } from '#/features/debug/debugFeature';
 import { DebugEventsFeature } from '#/features/debugEvents/debugEventsFeature';
+import { EditFeature } from '#/features/edit/editFeature';
 import { ExternalHooksFeature } from '#/features/externalHooks/externalHooksFeature';
 import { FeedbackFeature } from '#/features/feedback/feedbackFeature';
 import { FileHistoryFeature } from '#/features/fileHistory/fileHistoryFeature';
+import { FilesFeature } from '#/features/files/filesFeature';
 import { GoalFeature } from '#/features/goal/goalFeature';
 import { InteractionFeature } from '#/features/interaction/interactionFeature';
 import { InterruptionReminderFeature } from '#/features/interruptionReminder/interruptionReminderFeature';
@@ -85,4 +88,7 @@ export const defaultFeatures: readonly ServiceClassRecipe[] = [
   BrowserPolicyFeature,
   SystemPromptFeature,
   AgentProfileFeature,
+  FilesFeature,
+  EditFeature,
+  BashFeature,
 ];

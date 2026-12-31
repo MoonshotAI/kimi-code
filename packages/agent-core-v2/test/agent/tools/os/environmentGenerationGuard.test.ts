@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import type { IFileEditService } from '#/app/edit/fileEdit';
+import type { IFileEditService } from '#/features/edit/app/fileEdit';
 import { REMOTE_SHELL_PATH_BRIDGE } from '#/_base/execEnv/shellPathBridge';
 import { noopTelemetryService } from '#/app/telemetry/telemetry';
 import type { Environment, EnvironmentBinding, EnvironmentCapability } from '#/environment/environment';
@@ -23,12 +23,12 @@ import type { NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
 import type { AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
 import { ToolAccesses } from '#/tool/toolContract';
 import { ensureRgPath } from '#/os/backends/node-local/tools/rgLocator';
-import { EditTool } from '#/agent/tools/edit/editTool';
-import { BashTool } from '#/agent/tools/os/bash/bashTool';
-import { GlobTool } from '#/agent/tools/os/glob/globTool';
-import { GrepTool } from '#/agent/tools/os/grep/grepTool';
-import { ReadTool } from '#/agent/tools/os/read/readTool';
-import { WriteTool } from '#/agent/tools/os/write/writeTool';
+import { EditTool } from '#/features/edit/tools/editTool';
+import { BashTool } from '#/features/bash/tools/bashTool';
+import { GlobTool } from '#/features/files/tools/glob/globTool';
+import { GrepTool } from '#/features/files/tools/grep/grepTool';
+import { ReadTool } from '#/features/files/tools/read/readTool';
+import { WriteTool } from '#/features/files/tools/write/writeTool';
 import { ReadMediaFileTool } from '#/features/media/tools/read-media-file/readMediaFileTool';
 import { createFakeHostFs } from '../../../tools/fixtures/fake-exec';
 import { stubConfigService } from '../../../app/config/stubs';

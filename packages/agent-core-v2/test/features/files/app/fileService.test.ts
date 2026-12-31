@@ -7,8 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices, type TestInstantiationService } from '#/_base/di/test';
-import { FileErrors, IFileService, type FileMeta } from '#/app/file/fileService';
-import { FileServiceImpl } from '#/app/file/fileServiceImpl';
+import { FileErrors, IFileService, type FileMeta } from '#/features/files/app/fileService';
+import { FileServiceImpl } from '#/features/files/app/fileServiceImpl';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';

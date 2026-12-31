@@ -8,7 +8,7 @@ import { IInstantiationService } from '#/_base/di/instantiation';
 import { InstantiationService } from '#/_base/di/instantiationService';
 import { DisposableStore, toDisposable } from '#/_base/di/lifecycle';
 import { ScopeActivation, type ISessionScopeHandle, type ScopedServiceAdder } from '#/_base/di/scope';
-import { TestInstantiationService } from '#/_base/di/test';
+import { createScopedTestHost, TestInstantiationService } from '#/_base/di/test';
 import { Event } from '#/_base/event';
 import { IAgentAgentsMdReminderService } from '#/features/agentProfile/agentsMdReminder/agentsMdReminder';
 import { IAgentChangeNotifierService } from '#/features/agentProfile/changeNotifier/changeNotifier';
@@ -65,7 +65,12 @@ import { AgentToolActivationService } from '#/agent/toolActivation/toolActivatio
 import { IAgentToolApprovalService } from '#/features/permission/agent/toolApproval/toolApproval';
 import { AgentToolDedupeService } from '#/agent/toolDedupe/toolDedupeService';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { builtinToolContributions } from '#/app/composition/builtinTools';
+import { AgentToolContribution } from '#/agent/toolRegistry/toolContribution';
+import { IFeatureManager } from '#/app/feature/featureManager';
+import { FeatureManagerService } from '#/app/feature/featureManagerService';
+import { BashFeature } from '#/features/bash/bashFeature';
+import { EditFeature } from '#/features/edit/editFeature';
+import { FilesFeature } from '#/features/files/filesFeature';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentIdentity } from '#/features/agentProfile/identity/agentIdentity';
 import { DEFAULT_AGENT_PROFILE_NAME } from '#/features/agentProfile/catalog/agentProfileCatalog';
@@ -194,6 +199,30 @@ function recordingAppendLog(initial: readonly WireRecord[] = []) {
   return { store, appended: store.appended };
 }
 
+function collectFileToolContributions(): readonly AgentToolContribution[] {
+  const host = createScopedTestHost([], {
+    app: (add) => {
+      add(
+        IFeatureManager,
+        new SyncDescriptor(FeatureManagerService, [[FilesFeature, EditFeature, BashFeature]]),
+        ScopeActivation.OnScopeCreated,
+        'feature',
+      );
+    },
+  });
+  try {
+    host.app.accessor.get(IFeatureManager);
+    return [
+      ...(host.app.instantiation as InstantiationService).fiberHost.collectionView(AgentToolContribution)
+        .items,
+    ];
+  } finally {
+    host.dispose();
+  }
+}
+
+const fileToolContributions = collectFileToolContributions();
+
 function lifecycleTestAgentServices(add: ScopedServiceAdder): void {
   add(IAgentEnvironmentService, AgentEnvironmentService, ScopeActivation.OnScopeCreated, 'agentEnvironmentBinding');
   add(IAgentEnvironmentBindingService, AgentEnvironmentBindingService, ScopeActivation.OnScopeCreated, 'agentEnvironmentBinding');
@@ -207,7 +236,7 @@ function lifecycleTestAgentServices(add: ScopedServiceAdder): void {
   add(IAgentToolDedupeService, AgentToolDedupeService, ScopeActivation.OnScopeCreated, 'toolDedupe');
   add(IEventBus, AgentEventBusView, ScopeActivation.OnScopeCreated, 'eventView');
   add(IEventDispatcher, EventDispatcherService, ScopeActivation.OnScopeCreated, 'state');
-  for (const { id, ctor, options } of builtinToolContributions) {
+  for (const { id, ctor, options } of fileToolContributions) {
     add(id, ctor, ScopeActivation.OnDemand, options.domain ?? 'unknown');
   }
 }

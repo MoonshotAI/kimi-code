@@ -16,7 +16,7 @@ describe('promptMetadataTextFromContentParts', () => {
   });
 
   it.each([
-    'packages/agent-core-v2/src/agent/tools/os/read/readTool.ts',
+    'packages/agent-core-v2/src/features/files/tools/read/readTool.ts',
     'src/components/settings/AccountPreferencesPanel.tsx',
     'packages/agent-core-v2/src/features/interaction/tools',
     '/Users/alice/Developer/my-project/packages/web-client/src',

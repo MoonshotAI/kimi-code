@@ -28,7 +28,7 @@ import type {
   FsBrowseResponse,
   FsHomeResponse,
 } from '@moonshot-ai/agent-core-v2/app/hostFolderBrowser/hostFolderBrowser';
-import type { FileMeta } from '@moonshot-ai/agent-core-v2/app/file/fileService';
+import type { FileMeta } from '@moonshot-ai/agent-core-v2/features/files/app/fileService';
 import type { ModelRecord } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/model/model';
 import type { IProviderDiscoveryService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/discovery';
 import type { IModelsDevImportService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/modelsDevImport';

@@ -41,7 +41,7 @@ import {
     type AgentConfigData,
     type ProfileSetModelResult,
 } from '#/features/agentProfile/agent/profile';
-import type { RunShellCommandInput, RunShellCommandResult } from '#/agent/shellCommand/shellCommand';
+import type { RunShellCommandInput, RunShellCommandResult } from '#/features/bash/shellCommand/shellCommand';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';
 import type { AgentTaskInfo } from '#/features/task/agent/task';

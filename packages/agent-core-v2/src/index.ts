@@ -84,11 +84,11 @@ export * from '#/os/backends/node-local/hostClockService';
 export * from '#/os/backends/node-local/hostEnvironmentService';
 export * from '#/os/backends/node-local/hostFsService';
 export * from '#/os/backends/node-local/hostProcessService';
-export * from '#/agent/tools/os/bash/bash';
-export * from '#/agent/tools/os/glob/glob';
-export * from '#/agent/tools/os/grep/grep';
-export * from '#/agent/tools/os/read/read';
-export * from '#/agent/tools/os/write/write';
+export * from '#/features/bash/tools/bash';
+export * from '#/features/files/tools/glob/glob';
+export * from '#/features/files/tools/grep/grep';
+export * from '#/features/files/tools/read/read';
+export * from '#/features/files/tools/write/write';
 export * from '#/app/task/task';
 export { TaskService } from '#/app/task/taskService';
 import '#/app/event/fiberEventResolver';
@@ -533,7 +533,7 @@ export * from '#/app/sessionAdmission/sessionAdmission';
 export * from '#/app/sessionTakeover/sessionTakeover';
 export * from '#/app/sessionTakeover/sessionTakeoverService';
 export * from '#/app/sessionPresence/sessionPresence';
-export * from '#/app/bashParser/bashParser';
+export * from '#/features/bash/parser/bashParser';
 export * from '#/project/projectFs/internal/errors';
 export * from '#/project/projectFs/fs';
 export * from '#/project/projectFs/fsService';
@@ -588,8 +588,8 @@ export * from '#/features/web/app/webSearch/webSearchService';
 export * from '#/features/web/app/webSearch/providers/moonshot-web-search';
 export * from '#/features/auth/authLegacy';
 export * from '#/features/auth/authLegacyService';
-export * from '#/app/file/fileService';
-export * from '#/app/file/fileServiceImpl';
+export * from '#/features/files/app/fileService';
+export * from '#/features/files/app/fileServiceImpl';
 export {
   buildCompressedImageCaption,
   buildImageCompressionCaption,
@@ -613,11 +613,11 @@ export {
   resolveEffectiveImageMime,
   unsupportedImageMimeFromUrl,
 } from '#/features/media/image-format-policy';
-export * from '#/app/edit/fileEdit';
-export * from '#/app/edit/fileEditService';
-export * from '#/app/edit/editService';
-export * from '#/app/edit/textModel';
-export * from '#/agent/tools/edit/edit';
+export * from '#/features/edit/app/fileEdit';
+export * from '#/features/edit/app/fileEditService';
+export * from '#/features/edit/app/editService';
+export * from '#/features/edit/app/textModel';
+export * from '#/features/edit/tools/edit';
 export * from '#/features/web/tools/fetch-url/fetch-url';
 export * from '#/features/web/app/web';
 export * from '#/features/web/app/webService';
@@ -745,8 +745,8 @@ export * from '#/agent/prompt/promptMetadataText';
 export { type SessionSummary } from '#/app/sessionIndex/sessionIndex';
 export * from '#/agent/undo/undo';
 export * from '#/agent/undo/undoService';
-export * from '#/agent/shellCommand/shellCommand';
-export * from '#/agent/shellCommand/shellCommandService';
+export * from '#/features/bash/shellCommand/shellCommand';
+export * from '#/features/bash/shellCommand/shellCommandService';
 export * from '#/agent/agentContext/agentContext';
 export * from '#/agent/agentContext/agentSpace';
 export * from '#/agent/scopeContext/scopeContext';

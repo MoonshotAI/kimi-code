@@ -15,7 +15,7 @@ import {
   normalizeBashCommandName,
   type BashParseResult,
   type BashSyntaxNode,
-} from '#/app/bashParser/bashParser';
+} from '#/features/bash/parser/bashParser';
 import { IFlagService } from '#/app/flag/flag';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { Error2, ErrorCodes } from '#/errors';

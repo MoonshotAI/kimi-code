@@ -4,7 +4,7 @@ import { expect, test as base, vi } from 'vitest';
 
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
-import { WINDOWS_PATH_HINT } from '#/agent/tools/os/glob/glob';
+import { WINDOWS_PATH_HINT } from '#/features/files/tools/glob/glob';
 import { MAX_MEDIA_MEGABYTES } from '#/features/media/tools/read-media-file/read-media-file';
 import { IConfigService } from '#/app/config/config';
 import { IModelSystemPromptService } from '#/features/systemPrompt/model/modelSystemPrompt';

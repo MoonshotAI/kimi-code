@@ -27,7 +27,7 @@ import {
   renderOrganizationInstructions,
 } from '#/features/agentProfile/catalog/organizationInstructions';
 import { COMPACTION_SUMMARY_PREFIX } from '#/features/compaction/contextRecovery';
-import BASH_DESCRIPTION from '../../../../src/agent/tools/os/bash/bash.md?raw';
+import BASH_DESCRIPTION from '../../../../src/features/bash/tools/bash.md?raw';
 import NOTIFY_USER_DESCRIPTION from '../../../../src/features/notify/tools/notify-user/notify-user.md?raw';
 import EXIT_PLAN_MODE_DESCRIPTION from '../../../../src/features/plan/tools/exit-plan-mode/exit-plan-mode.md?raw';
 import TODO_LIST_DESCRIPTION from '../../../../src/features/todo/tools/todo-list/todo-list.md?raw';

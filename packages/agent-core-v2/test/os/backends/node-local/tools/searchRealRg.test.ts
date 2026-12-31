@@ -9,10 +9,10 @@ import * as fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { probeHostEnvironmentFromNode } from '#/_base/execEnv/environmentProbe';
-import { type GlobInput } from '#/agent/tools/os/glob/glob';
-import { GlobTool } from '#/agent/tools/os/glob/globTool';
-import { type GrepInput } from '#/agent/tools/os/grep/grep';
-import { GrepTool } from '#/agent/tools/os/grep/grepTool';
+import { type GlobInput } from '#/features/files/tools/glob/glob';
+import { GlobTool } from '#/features/files/tools/glob/globTool';
+import { type GrepInput } from '#/features/files/tools/grep/grep';
+import { GrepTool } from '#/features/files/tools/grep/grepTool';
 import { noopTelemetryService } from '#/app/telemetry/telemetry';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import { HostFileSystem } from '#/os/backends/node-local/hostFsService';

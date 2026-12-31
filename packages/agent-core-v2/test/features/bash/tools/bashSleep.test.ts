@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildBashSleepExecutedEvent } from '#/agent/tools/os/bash/bashSleep';
+import { buildBashSleepExecutedEvent } from '#/features/bash/tools/bashSleep';
 
 const BASE = { turn_id: 3, tool_call_id: 'call_1', request_id: 'req_1' };
 

@@ -9,7 +9,7 @@ import '#/features/plan/configSection';
 import '#/features/cron/configSection';
 import '#/features/permission/agent/permissionRules/configSection';
 import '#/features/task/agent/configSection';
-import '#/agent/tools/os/read/configSection';
+import '#/features/files/tools/read/configSection';
 import '#/persistence/configSection';
 import '#/features/providerCatalog/config/configSection';
 import '#/agent/loop/configSection';

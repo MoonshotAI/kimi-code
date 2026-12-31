@@ -6,7 +6,7 @@ import {
   type IAgentEnvironmentService,
 } from '#/agent/environmentBinding/agentEnvironment';
 import { failedToolReturn } from '#/agent/toolExecutor/toolPrepared';
-import { withToolWorkspace } from '#/agent/tools/toolWorkspace';
+import { withToolWorkspace } from '#/features/files/tools/toolWorkspace';
 import type { Environment } from '#/environment/environment';
 import type { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import type { RgProbe } from '#/os/backends/node-local/tools/rgLocator';
