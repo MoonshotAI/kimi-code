@@ -1,9 +1,22 @@
 import { createKimiServices } from '@moonshot-ai/testkit/services';
 import type { ChildProcess, SpawnOptions } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { createConnection } from 'node:net';
+import { createConnection, createServer } from 'node:net';
 import { Duplex, duplexPair, PassThrough } from 'node:stream';
 import type { OutgoingHttpHeaders } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -15,7 +28,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { FileTokenStorage, KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-account';
 import { KIMI_REGION_MARKER_FILENAME } from '@moonshot-ai/agent-core-v2/features/serviceRegion/resolve';
 import { IConfigService, IOAuthService, hostIdSchema, hostsSectionSchema } from '@moonshot-ai/agent-core-v2';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import WebSocketClient, { WebSocketServer, type WebSocket as NodeWebSocket } from 'ws';
 
 import { ErrorCode } from '../src/protocol/error-codes';
@@ -2822,5 +2835,100 @@ describe('stdio rpc transport', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe.skipIf(!HAS_UNIX_SOCKETS)('Unix RPC listener', () => {
+  function fixture(prefix = join(tmpdir(), 'rpc-')) {
+    const dir = mkdtempSync(prefix);
+    const socketPath = join(dir, 'daemon.sock');
+    const app = Fastify();
+    app.get('/ok', async () => ({ ok: true }));
+    const wssV1 = new WebSocketServer({ noServer: true });
+    onTestFinished(async () => {
+      await app.close();
+      rmSync(dir, { recursive: true, force: true });
+    });
+
+    async function start(path = socketPath) {
+      const server = await startUnixRpcServer(path, { app, wssV1 });
+      onTestFinished(() => server.close());
+      return server;
+    }
+
+    return { dir, socketPath, start };
+  }
+
+  async function expectServing(socketPath: string) {
+    const client = rpcClient(socketPath);
+    try {
+      client.send({ type: 'http.req', id: 'ok', method: 'GET', path: '/ok', headers: {} });
+      expect(await client.next()).toMatchObject({ id: 'ok', status: 200 });
+    } finally {
+      client.socket.destroy();
+    }
+  }
+
+  it('publishes only one listener when two servers start concurrently', async () => {
+    const { dir, socketPath, start } = fixture();
+    const starts = await Promise.allSettled([start(), start()]);
+    expect(starts.filter((attempt) => attempt.status === 'fulfilled')).toHaveLength(1);
+    expect(starts).toContainEqual({ status: 'rejected', reason: expect.objectContaining({ code: 'EADDRINUSE' }) });
+    expect(readdirSync(dir)).toEqual(['daemon.sock']);
+    await expectServing(socketPath);
+  });
+
+  it('leaves a replacement at the same relative path when the old listener closes', async () => {
+    const { dir, socketPath, start } = fixture('.rpc-');
+    const first = await start();
+    await expect(start()).rejects.toMatchObject({ code: 'EADDRINUSE' });
+    unlinkSync(socketPath);
+    const second = await start();
+    await Promise.all([first.close(), first.close()]);
+    await expectServing(socketPath);
+    await second.close();
+    expect(readdirSync(dir)).toEqual([]);
+  });
+
+  it('replaces a stale socket near the Unix socket path limit', async () => {
+    const { dir, start } = fixture();
+    const padding = 100 - Buffer.byteLength(dir + '//daemon.sock');
+    const socketDir = join(dir, 'x'.repeat(padding));
+    mkdirSync(socketDir);
+    const socketPath = join(socketDir, 'daemon.sock');
+    const temp = join(dir, 'dead.sock');
+    const dead = createServer();
+    await once(dead.listen(temp), 'listening');
+    renameSync(temp, socketPath);
+    await new Promise<void>((resolve) => dead.close(() => resolve()));
+    expect(lstatSync(socketPath).isSocket()).toBe(true);
+
+    const server = await start(socketPath);
+    const published = lstatSync(socketPath);
+    expect(published.isSocket()).toBe(true);
+    expect(published.mode & 0o777).toBe(0o600);
+    await expectServing(socketPath);
+    await server.close();
+    expect(readdirSync(socketDir)).toEqual([]);
+  });
+
+  it.skipIf(process.platform !== 'linux' || process.getuid?.() === 0)('keeps a live listener when probing it fails with EACCES', async () => {
+    const { socketPath, start } = fixture();
+    await start();
+    chmodSync(socketPath, 0);
+    await expect(start()).rejects.toMatchObject({ code: 'EACCES' });
+    chmodSync(socketPath, 0o600);
+    await expectServing(socketPath);
+  });
+
+  it('refuses to replace files or follow symlinks at the socket path', async () => {
+    const { socketPath, start } = fixture();
+    writeFileSync(socketPath, 'untouched');
+    await expect(start()).rejects.toMatchObject({ code: 'EEXIST' });
+    expect(readFileSync(socketPath, 'utf8')).toBe('untouched');
+    unlinkSync(socketPath);
+    symlinkSync('missing', socketPath);
+    await expect(start()).rejects.toMatchObject({ code: 'EEXIST' });
+    expect(lstatSync(socketPath).isSymbolicLink()).toBe(true);
   });
 });

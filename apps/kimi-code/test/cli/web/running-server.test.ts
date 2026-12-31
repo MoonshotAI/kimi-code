@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createKimiCodeHostIdentity } from '#/cli/host-identity';
 import { registerWebCommand } from '#/cli/sub/web';
-import { daemonSocketPath } from '#/cli/sub/web/ensure-daemon';
+import { connectDaemonSocket, daemonSocketPath } from '#/cli/sub/web/ensure-daemon';
 import { handleWebCommand, type WebCommandDeps } from '#/cli/sub/web/run';
 import { tryResolveServerToken } from '#/cli/sub/web/shared';
 import { getVersion } from '#/cli/version';
@@ -327,10 +327,35 @@ describe.skipIf(process.platform === 'win32')('kimi server ensure-daemon over a 
     }
   });
 
+  it('exits once and releases the socket on API shutdown', async () => {
+    const exit = spyExit();
+    runSpawnedCommandInProcess();
+
+    const bridge = connectBridge();
+    await expect(bridge.hello()).resolves.toEqual(greeting);
+    await expect(bridge.meta()).resolves.toMatchObject({ server_version: getVersion() });
+    bridge.end();
+    await bridge.done;
+
+    const conn = await connectDaemonSocket(daemonSocketPath(home));
+    expect(conn).toBeDefined();
+    try {
+      await expect(conn!.stopIfIdle()).resolves.toBe(true);
+    } finally {
+      conn?.close();
+    }
+
+    await vi.waitFor(() => {
+      expect(exit).toHaveBeenCalledExactlyOnceWith(0);
+    }, { timeout: TIMEOUTS.wait });
+    expect(existsSync(daemonSocketPath(home))).toBe(false);
+  });
+
   const encoded = (body: unknown): string => Buffer.from(JSON.stringify(body)).toString('base64');
 
   it.each<{ reply: string; answer: (socket: Socket) => void }>([
     { reply: 'hangs up', answer: (socket) => socket.end() },
+    { reply: 'returns null', answer: (socket) => socket.write(`${JSON.stringify({ status: 200, body: encoded(null) })}\n`) },
     { reply: 'answers with something else', answer: (socket) => socket.write('SSH-2.0-OpenSSH\n') },
     { reply: 'answers with an error', answer: (socket) => socket.write(`${JSON.stringify({ status: 500, body: encoded({ data: { server_version: getVersion() } }) })}\n`) },
     { reply: 'does not name its version', answer: (socket) => socket.write(`${JSON.stringify({ status: 200, body: encoded({ data: {} }) })}\n`) },
@@ -361,7 +386,7 @@ describe.skipIf(process.platform === 'win32')('kimi server ensure-daemon over a 
       await expect(readFile(log, 'utf8')).resolves.toBe('');
       expect(existsSync(join(home, 'server', 'ensure-daemon.lock'))).toBe(false);
     } finally {
-      stranger.close();
+      await new Promise<void>((resolve) => stranger.close(() => resolve()));
     }
   });
 });

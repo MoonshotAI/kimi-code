@@ -627,6 +627,43 @@ describe('server-v2 boot', () => {
     const core = createApp.mock.results[0]?.value as Scope;
     expect(() => core.accessor.get(IBootstrapService)).toThrow();
   });
+
+  it('closes the server only once across concurrent and repeated calls', async () => {
+    home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-idempotent-close-'));
+    server = await startServer({ hostIdentity: TEST_HOST_IDENTITY, port: 0, homeDir: home, logLevel: 'silent' });
+
+    await Promise.all([server.close(), server.close(), server.close()]);
+    await expect(server.close()).resolves.toBeUndefined();
+  });
+
+  it.each(['api_shutdown', 'idle_exit'] as const)('delegates %s to the foreground process', async (reason) => {
+    home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-request-shutdown-'));
+    const onRequestShutdown = vi.fn();
+    if (reason === 'idle_exit') vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    try {
+      server = await startServer({
+        hostIdentity: TEST_HOST_IDENTITY,
+        host: '127.0.0.1',
+        port: 0,
+        homeDir: home,
+        logLevel: 'silent',
+        managedBy: 'ensure-daemon',
+        managedIdleExitMs: 0,
+        onRequestShutdown,
+      });
+      if (reason === 'idle_exit') {
+        await vi.advanceTimersByTimeAsync(30_000);
+      } else {
+        const base = `http://127.0.0.1:${String(server.port)}`;
+        const response = await authedFetch(server, base, '/api/v1/shutdown?if_idle=true', { method: 'POST' });
+        expect(response.status).toBe(200);
+      }
+      await vi.waitFor(() => expect(onRequestShutdown).toHaveBeenCalledExactlyOnceWith(reason));
+      await server.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 function silentLogger() {
