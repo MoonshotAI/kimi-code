@@ -321,4 +321,32 @@ describe('screenshots', () => {
     await nextTick();
     expect(warn).toHaveBeenLastCalledWith({ severity: 'warning', title: 'composer.screenshotSessionGone' });
   });
+
+  it('drops a late screenshot immediately when its session disappeared during capture and keeps draft captures', async () => {
+    const { ready, composer, handlers } = mountScreenshots();
+    const warn = vi.spyOn(warningsStore(), 'pushWarning');
+    handlers.hotkey();
+    session.activeId.value = 's2';
+    session.sessions.value = [{ id: 's2' }];
+    await nextTick();
+    handlers.result(shot('c5'));
+    expect(warn).toHaveBeenCalledExactlyOnceWith({ severity: 'warning', title: 'composer.screenshotSessionGone' });
+    expect(composer.insertScreenshotAnnotation).not.toHaveBeenCalled();
+
+    session.sessions.value = [{ id: 's1' }, { id: 's2' }];
+    session.activeId.value = 's1';
+    await nextTick();
+    expect(composer.insertScreenshotAnnotation).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledTimes(1);
+
+    session.activeId.value = '';
+    ready.value = false;
+    await nextTick();
+    handlers.hotkey();
+    handlers.result(shot('c6'));
+    expect(warn).toHaveBeenCalledTimes(1);
+    ready.value = true;
+    await nextTick();
+    expect(composer.insertScreenshotAnnotation).toHaveBeenCalledExactlyOnceWith(expect.any(File), 'look here');
+  });
 });
