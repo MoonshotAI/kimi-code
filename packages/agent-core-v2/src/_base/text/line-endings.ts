@@ -42,8 +42,7 @@ export function toModelTextView(raw: string): ModelTextView {
 }
 
 export function materializeModelText(text: string, lineEndingStyle: LineEndingStyle): string {
-  if (lineEndingStyle !== 'crlf') return text;
-  return text.replaceAll('\r\n', '\n').replaceAll('\n', '\r\n');
+  return text;
 }
 
 export function makeCarriageReturnsVisible(text: string): string {
