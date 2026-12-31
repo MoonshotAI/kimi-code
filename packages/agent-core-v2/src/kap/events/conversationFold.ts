@@ -1324,7 +1324,7 @@ function finishToolCall(
 ): void {
   if (found.item.status === 'ended') return;
   const cancelled = useProvisionalCancel && state.provisionalEnds[found.turn.turn_id]?.outcome === 'interrupted';
-  endToolCall(found.item, output, !isError ? 'completed' : cancelled ? 'interrupted' : 'failed', note, time);
+  endToolCall(found.item, output, cancelled ? 'interrupted' : 'completed', note, time);
   refreshTool(state, found.item);
 }
 
