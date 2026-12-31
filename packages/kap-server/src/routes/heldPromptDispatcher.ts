@@ -1,16 +1,18 @@
 import type { Scope } from '@moonshot-ai/agent-core-v2';
+import { runPromptSubmission } from '@moonshot-ai/agent-core-v2/kap/prompts/promptSubmission';
 
 import { promptSubmissionSchema } from '../protocol/rest-prompt';
 import { activateSkillRequestSchema } from '../protocol/rest-skill';
 import type { HeldPromptDispatcher } from '../services/worktrees/heldPrompts';
-import { runPromptSubmission } from './prompts';
+import { kapOperationContext } from './operationContext';
 import { runSkillActivation } from './skills';
 
 export function heldPromptDispatcher(core: Scope): HeldPromptDispatcher {
+  const context = kapOperationContext(core);
   return async (sessionId, held, request) => {
     if (request.route === 'prompts') {
       await runPromptSubmission(
-        core,
+        context,
         sessionId,
         promptSubmissionSchema.parse(request.body),
         held.prompt_id,
