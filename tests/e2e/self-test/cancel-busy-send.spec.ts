@@ -44,7 +44,6 @@ selfTest('cancelBusySend', {
       run: async (context) => {
         const { product, model } = context;
         const terminal = await busyTerminal(context);
-        model.script(say('Here now.'));
         await product.sendWhileInUse('Are you there?', 'Kimi Code CLI');
         await product.cancelBusySend();
         await expect(product.cancelBusySend()).rejects.toThrow('needs sendWhileInUse() first');

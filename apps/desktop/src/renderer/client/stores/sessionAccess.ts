@@ -14,7 +14,9 @@ export const useSessionAccessStore = defineStore('kimi.sessionAccess', () => {
   const readOnlyBySession = reactive<Record<string, SessionReadOnlyInfo>>({});
 
   function setReadOnly(sessionId: string, info: SessionReadOnlyInfo): void {
-    readOnlyBySession[sessionId] = info;
+    const current = readOnlyBySession[sessionId];
+    readOnlyBySession[sessionId] =
+      current?.reason === 'takeover' && info.reason === 'in-use' ? { ...info, reason: 'takeover' } : info;
   }
 
   function clearReadOnly(sessionId: string): void {

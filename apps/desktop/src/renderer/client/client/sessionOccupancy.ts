@@ -174,8 +174,8 @@ export function markSessionOccupied(
     });
   }
   const next = sessionAccessStore().readOnlyBySession[sessionId];
-  const fetchHolder = reason === 'in-use' && next?.holder === undefined;
-  const alreadyInspected = reason === 'in-use' && previous?.reason === 'in-use' && previous.activity !== undefined;
+  const fetchHolder = next?.reason === 'in-use' && next.holder === undefined;
+  const alreadyInspected = next?.reason === 'in-use' && previous?.reason === 'in-use' && previous.activity !== undefined;
   if (fetchHolder || !alreadyInspected) {
     void enrichReadOnlySession(sessionId, { fetchHolder });
   }

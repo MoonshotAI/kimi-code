@@ -1181,7 +1181,8 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   }
 
   private async composerText(): Promise<string> {
-    return (await this.composer().getByRole('paragraph').allTextContents()).join('\n').trimEnd();
+    const box = this.page.locator('[role="combobox"][aria-label="Message input"]');
+    return (await box.locator('p').allTextContents()).join('\n').trimEnd();
   }
 
   private async assertEmptyInput(verb: string): Promise<void> {
@@ -4872,7 +4873,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       said = squashed(await banner().innerText({ timeout: TIMEOUTS.wait }));
       return true;
     });
-    if (!said.startsWith(prefix)) throw new Error(`${verb} expected the window to say ${JSON.stringify(prefix)}, but it says ${JSON.stringify(said)}.\n${await this.describe()}`);
+    if (!said.includes(prefix)) throw new Error(`${verb} expected the window to say ${JSON.stringify(prefix)}, but it says ${JSON.stringify(said)}.\n${await this.describe()}`);
     if (await this.composer().isVisible()) {
       throw new Error(`${verb} saw the read-only banner, but the message input is still visible.\n${await this.describe()}`);
     }

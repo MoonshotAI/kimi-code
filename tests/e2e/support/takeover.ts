@@ -51,6 +51,7 @@ export async function busyTerminal(
   const terminal = await secondTerminal();
   await terminal.send('Get ready.');
   await terminal.waitIdle();
+  await idleSessionsReleased();
   await product.restart();
   await product.expectTranscript('Ready.');
   await idleSessionsReleased();

@@ -100,6 +100,23 @@ describe('session takeover single-lifecycle orchestration', () => {
     expect(takeoverSessionLock).toHaveBeenCalledExactlyOnceWith('s1', { mode: 'inspect' });
   });
 
+  it('keeps the takeover reason when the new holder lock push and session reads arrive after handoff', async () => {
+    setupApi({
+      takeoverSessionLock: vi.fn(async () => ({ takenOver: false, status: 'inspected' as const, available: true, activity: 'busy' as const, backgroundTasks: [] })),
+    });
+    handleSessionAccessChanged({ sessionId: 's1', writable: false, reason: 'takeover', holder });
+    expect(sessionAccessStore().readOnlyBySession['s1']).toMatchObject({ reason: 'takeover', holder });
+
+    handleSessionAccessChanged({ sessionId: 's1', writable: false, reason: 'acquired', holder });
+    expect(sessionAccessStore().readOnlyBySession['s1']?.reason).toBe('takeover');
+
+    syncSessionAccessFromDetail({ id: 's1', sessionAccess: { writable: false, holder } } as never);
+    expect(sessionAccessStore().readOnlyBySession['s1']?.reason).toBe('takeover');
+
+    markSessionOccupied('s1', occupiedError());
+    expect(sessionAccessStore().readOnlyBySession['s1']?.reason).toBe('takeover');
+  });
+
   it('routes 40932 with a session into the same read-only banner without an isolated toast', async () => {
     setupApi({
       getSession: vi.fn(async () => ({ id: 's1', sessionAccess: { writable: false, holder } })),
@@ -219,7 +236,7 @@ describe('session takeover single-lifecycle orchestration', () => {
     expect(sessionAccessStore().isReadOnly('s1')).toBe(false);
   });
 
-  it('keeps read-only when reload finds the session still occupied', async () => {
+  it('keeps takeover read-only when reload finds the session still occupied by the new holder', async () => {
     setupApi({
       reloadSession: vi.fn(async () => ({ id: 's1', sessionAccess: { writable: false, holder } })),
       takeoverSessionLock: vi.fn(async () => ({ takenOver: false, status: 'inspected' as const, available: false })),
@@ -227,7 +244,7 @@ describe('session takeover single-lifecycle orchestration', () => {
     sessionAccessStore().setReadOnly('s1', { reason: 'takeover' });
 
     await expect(reloadSessionAccessForSession('s1')).resolves.toBe(false);
-    expect(sessionAccessStore().readOnlyBySession['s1']).toMatchObject({ reason: 'in-use', holder });
+    expect(sessionAccessStore().readOnlyBySession['s1']).toMatchObject({ reason: 'takeover', holder });
   });
 
   it.each([

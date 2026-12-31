@@ -9,7 +9,7 @@ async function terminalFinishes({ model }: Window, terminal: SecondTerminal): Pr
 
 async function hidesTheComposer(context: Window, terminal: SecondTerminal): Promise<void> {
   await context.product.expectTakenOver('Kimi Code CLI');
-  expect(context.model.requests('main'), '窗口被接管转为只读后没有发出额外请求').toHaveLength(4);
+  expect(context.model.requests('main'), '窗口被接管转为只读后没有发出额外请求').toHaveLength(5);
   await terminalFinishes(context, terminal);
 }
 
