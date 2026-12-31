@@ -1,7 +1,8 @@
 import type { SyncDescriptor } from '#/_base/di/descriptors';
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
+import type { IDisposable } from '#/_base/di/lifecycle';
 import type { IAgentScopeHandle } from '#/_base/di/scope';
-import type { Event, IWaitUntil } from '#/_base/event';
+import type { Event } from '#/_base/event';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
 import type { BindAgentInput, ProfileBindingSnapshot } from '#/features/agentProfile/agent/profile';
 import type { AgentMeta } from '#/session/sessionMetadata/sessionMetadata';
@@ -16,13 +17,15 @@ export interface AgentScopeCreatedEvent {
   readonly meta?: AgentMeta;
 }
 
-export interface AgentOpeningHookEvent extends IWaitUntil {
+export interface AgentOpeningHookEvent {
   readonly agentId: string;
   readonly meta: AgentMeta;
   readonly source: AgentOpenSource;
   readonly reopened: boolean;
   contributeSeed<T>(id: ServiceIdentifier<T>, value: T | SyncDescriptor<T>): void;
 }
+
+export type AgentOpeningHook = (event: AgentOpeningHookEvent) => void;
 
 export interface AgentOpenedEvent {
   readonly context: AgentContext;
@@ -33,12 +36,14 @@ export interface AgentOpenedEvent {
   readonly reopened: boolean;
 }
 
-export interface AgentClosingHookEvent extends AgentContext, IWaitUntil {
+export interface AgentClosingHookEvent extends AgentContext {
   readonly context: AgentContext;
   readonly handle?: IAgentScopeHandle;
   readonly loop?: Loop;
   readonly reason: AgentCloseReason;
 }
+
+export type AgentClosingHook = (event: AgentClosingHookEvent) => void;
 
 export interface AgentClosedEvent extends AgentContext {
   readonly context: AgentContext;
@@ -75,11 +80,12 @@ export interface AgentListFilter {
 export interface IAgentLifecycleService {
   readonly _serviceBrand: undefined;
 
-  readonly onAgentOpening: Event<AgentOpeningHookEvent>;
+  registerOpeningHook(hook: AgentOpeningHook): IDisposable;
+  registerClosingHook(hook: AgentClosingHook): IDisposable;
+
   readonly onDidCreate: Event<AgentContext>;
   readonly onDidCreateScope: Event<AgentScopeCreatedEvent>;
   readonly onAgentOpened: Event<AgentOpenedEvent>;
-  readonly onAgentClosing: Event<AgentClosingHookEvent>;
   readonly onAgentClosed: Event<AgentClosedEvent>;
 
   create(opts?: CreateAgentOptions): Promise<AgentContext>;

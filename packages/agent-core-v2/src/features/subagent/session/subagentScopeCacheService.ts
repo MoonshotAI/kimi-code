@@ -72,7 +72,7 @@ export class SessionSubagentScopeCacheService
       }),
     );
     this._register(
-      this.agentLifecycle.onAgentClosing((agent) => {
+      this.agentLifecycle.registerClosingHook((agent) => {
         this.closing.add(agent.agentId);
       }),
     );

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
-  AgentOpening,
+  AgentOpened,
   ensureMainAgent,
   getLiveSessionById,
   IAgentLifecycleService,
@@ -124,7 +124,7 @@ describe('memory dispatcher specifics', () => {
     await ensureMainAgent(session);
 
     const received: Array<{ readonly type: string; readonly agentId?: string; readonly source?: string; readonly reason?: string }> = [];
-    const types = ['agent.opening', 'agent.opened', 'agent.closing', 'agent.closed'] as const;
+    const types = ['agent.opened', 'agent.closed'] as const;
     const track = (agentId: string) =>
       types.map((type) =>
         klient.session(sessionId).agent(agentId).events.on(type, (payload) => {
@@ -144,7 +144,7 @@ describe('memory dispatcher specifics', () => {
       await lifecycle.remove(child, { reason: 'session_close' });
       await vi.waitFor(() => {
         const sequence = received.filter((e) => e.agentId === 'agent-lifecycle').map((e) => `${e.type}:${e.reason ?? e.source ?? ''}`);
-        expect(sequence).toEqual(['agent.opened:subagent', 'agent.closing:session_close', 'agent.closed:session_close']);
+        expect(sequence).toEqual(['agent.opened:subagent', 'agent.closed:session_close']);
       });
 
       const mainBus = lifecycle.handleOf('main')!.accessor.get(IEventBus);
@@ -154,9 +154,9 @@ describe('memory dispatcher specifics', () => {
         await vi.waitFor(() => {
           expect(subscribeSpy.mock.calls.some(([agent, arg]) => agent.agentId === 'main' && typeof arg === 'function')).toBe(true);
         });
-        mainBus.publish(new AgentOpening({ agentId: 'main', source: 'resume', reopened: true }));
+        mainBus.publish(new AgentOpened({ agentId: 'main', source: 'resume', reopened: true }));
         await vi.waitFor(() => {
-          expect(received).toContainEqual(expect.objectContaining({ type: 'agent.opening', agentId: 'main', source: 'resume', reopened: true }));
+          expect(received).toContainEqual(expect.objectContaining({ type: 'agent.opened', agentId: 'main', source: 'resume', reopened: true }));
         });
       } finally {
         subscribeSpy.mockRestore();

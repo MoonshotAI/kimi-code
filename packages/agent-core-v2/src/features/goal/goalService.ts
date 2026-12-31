@@ -1337,7 +1337,7 @@ const goalEffects = fromCallback(({
   });
   const disposables: IDisposable[] = [deadline];
   if (input.runtime.agent.agentId === MAIN_AGENT_ID) {
-    disposables.push(input.runtime.get(IAgentLifecycleService).onAgentClosing(handlers.closing));
+    disposables.push(input.runtime.get(IAgentLifecycleService).registerClosingHook(handlers.closing));
     disposables.push(new GoalInjection(
       handlers.injection,
       reminderOf(input.runtime),

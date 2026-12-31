@@ -91,7 +91,7 @@ function watchSession(handle: ISessionScopeHandle): SessionSample {
     subscriptions.add(lifecycle.onDidCreateScope(({ context, handle: agent }) => {
       add(context.agentId, context.generation, agent);
     }));
-    subscriptions.add(lifecycle.onAgentClosing(({ agentId, generation }) => {
+    subscriptions.add(lifecycle.registerClosingHook(({ agentId, generation }) => {
       const agent = agents.get(agentId);
       if (agent?.generation === generation) agent.state = 'closing';
     }));

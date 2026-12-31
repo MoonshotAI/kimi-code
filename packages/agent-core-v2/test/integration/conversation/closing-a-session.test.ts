@@ -7,7 +7,7 @@ import { join, normalize } from 'pathe';
 import { afterEach, expect, test as base, vi } from 'vitest';
 
 import { IModelSystemPromptService } from '#/features/systemPrompt/model/modelSystemPrompt';
-import { AgentClosed, AgentClosing, AgentOpened, AgentOpening, bootstrap, ensureMainAgentHandle, IAgentGoalService, IAgentLifecycleService, IAgentLoopService, IEventBus, ISessionManager, logSeed, resolveLoggingConfig, type Scope, onLoopEvent } from '#/index';
+import { AgentClosed, AgentOpened, bootstrap, ensureMainAgentHandle, IAgentGoalService, IAgentLifecycleService, IAgentLoopService, IEventBus, ISessionManager, logSeed, resolveLoggingConfig, type Scope, onLoopEvent } from '#/index';
 import { ISessionEventBus } from '#/app/event/eventBus';
 
 import { stubClientIdentity } from '../../app/bootstrap/stubs';
@@ -247,7 +247,7 @@ test('agent open/close lifecycle wraps scope init, precedes the MCP barrier and 
     if (lifecycleNames.has(event.type)) busOrder.push(event.type);
   });
   const watch = (target: typeof lifecycle) => {
-    target.onAgentOpening((event) => {
+    target.registerOpeningHook((event) => {
       expect(target.handleOf(event.agentId)).toBeUndefined();
       timeline.push(`opening:${event.agentId}:${event.source}:${String(event.reopened)}`);
     });
@@ -256,7 +256,7 @@ test('agent open/close lifecycle wraps scope init, precedes the MCP barrier and 
       openedLoop = event.loop;
       event.loop.subscribe((e) => loopTypes.push(e.type));
     });
-    target.onAgentClosing((event) => timeline.push(`closing:${event.agentId}:${event.reason}`));
+    target.registerClosingHook((event) => timeline.push(`closing:${event.agentId}:${event.reason}`));
     target.onAgentClosed((event) => timeline.push(`closed:${event.agentId}:${event.reason}`));
   };
   watch(lifecycle);
@@ -288,7 +288,7 @@ test('agent open/close lifecycle wraps scope init, precedes the MCP barrier and 
     'closing:main:session_close',
     'closed:main:session_close',
   ]);
-  expect(busOrder).toEqual(['agent.opening', 'agent.opened', 'agent.closing', 'agent.closed']);
+  expect(busOrder).toEqual(['agent.opened', 'agent.closed']);
   expect((await saved(testHome)).some(({ type }) => lifecycleNames.has(type))).toBe(false);
 
   const reopenedSession = await sessions.resume(ID);
@@ -308,7 +308,7 @@ test('agent open/close lifecycle wraps scope init, precedes the MCP barrier and 
   const handle = await ensureMainAgentHandle(reopenedSession!, { binding: { profile: 'agent' } });
   expect(handle).toBeDefined();
   expect(timeline).toEqual(['opening:main:resume:true', 'opened:main']);
-  expect(busOrder).toEqual(['agent.opening', 'agent.opened']);
+  expect(busOrder).toEqual(['agent.opened']);
 
   model.script(say('Two.'));
   const reopenedLoop = handle!.accessor.get(IAgentLoopService);
@@ -326,10 +326,5 @@ test('agent open/close lifecycle wraps scope init, precedes the MCP barrier and 
     'closing:main:session_close',
     'closed:main:session_close',
   ]);
-  expect([AgentOpening.type, AgentOpened.type, AgentClosing.type, AgentClosed.type]).toEqual([
-    'agent.opening',
-    'agent.opened',
-    'agent.closing',
-    'agent.closed',
-  ]);
+  expect([AgentOpened.type, AgentClosed.type]).toEqual(['agent.opened', 'agent.closed']);
 });

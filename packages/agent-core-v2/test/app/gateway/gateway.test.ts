@@ -70,11 +70,11 @@ describe('RestGateway', () => {
     const agentContext = stubAgentContext('main', 1);
     const agents: IAgentLifecycleService = {
       _serviceBrand: undefined,
-      onAgentOpening: () => ({ dispose: () => {} }),
+      registerOpeningHook: () => ({ dispose: () => {} }),
       onDidCreate: () => ({ dispose: () => {} }),
       onDidCreateScope: () => ({ dispose: () => {} }),
       onAgentOpened: () => ({ dispose: () => {} }),
-      onAgentClosing: () => ({ dispose: () => {} }),
+      registerClosingHook: () => ({ dispose: () => {} }),
       onAgentClosed: () => ({ dispose: () => {} }),
       create: () => Promise.resolve(agentContext),
       fork: () => Promise.resolve(agentContext),

@@ -296,7 +296,7 @@ class FakeLifecycle {
     this.createHandlers.push(h);
     return { dispose: () => {} };
   }
-  onAgentClosing(h: (context: AgentContext) => void) {
+  registerClosingHook(h: (context: AgentContext) => void) {
     this.disposeHandlers.push(h);
     return { dispose: () => {} };
   }

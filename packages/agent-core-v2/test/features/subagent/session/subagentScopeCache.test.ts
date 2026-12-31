@@ -900,11 +900,11 @@ describe('SessionSubagentScopeCacheService eviction guards', () => {
     });
     ix.stub(IAgentLifecycleService, {
       _serviceBrand: undefined,
-      onAgentOpening: Event.None,
+      registerOpeningHook: () => ({ dispose: () => {} }),
       onDidCreate: Event.None,
       onDidCreateScope: Event.None,
       onAgentOpened: Event.None,
-      onAgentClosing: willClose.event,
+      registerClosingHook: willClose.event,
       onAgentClosed: didClose.event,
       create: vi.fn(),
       fork: vi.fn(),

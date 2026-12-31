@@ -68,7 +68,7 @@ export class SessionAgentFeed implements IDisposable {
       agents.onDidCreate((agent) => {
         this.watch(agent.agentId, true);
       }),
-      agents.onAgentClosing((agent) => {
+      agents.registerClosingHook((agent) => {
         this.watches.get(agent.agentId)?.captureBeforeClose();
       }),
       agents.onAgentClosed((agent) => {

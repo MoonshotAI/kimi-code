@@ -140,8 +140,8 @@ export const agentOpenSourceSchema = z.enum(['startup', 'resume', 'fork', 'subag
 
 export const agentCloseReasonSchema = z.enum(['remove', 'session_close', 'evicted', 'open_failed']);
 
-export const agentOpeningEventSchema = z.object({
-  type: z.literal('agent.opening'),
+export const agentOpenedEventSchema = z.object({
+  type: z.literal('agent.opened'),
   agentId: z.string(),
   time: z.number(),
   source: agentOpenSourceSchema,
@@ -151,19 +151,11 @@ export const agentOpeningEventSchema = z.object({
   profile: z.string().optional(),
 });
 
-export const agentOpenedEventSchema = agentOpeningEventSchema.extend({
-  type: z.literal('agent.opened'),
-});
-
-export const agentClosingEventSchema = z.object({
-  type: z.literal('agent.closing'),
+export const agentClosedEventSchema = z.object({
+  type: z.literal('agent.closed'),
   agentId: z.string(),
   time: z.number(),
   reason: agentCloseReasonSchema,
-});
-
-export const agentClosedEventSchema = agentClosingEventSchema.extend({
-  type: z.literal('agent.closed'),
 });
 
 export interface AgentEventPayloads {
@@ -188,9 +180,7 @@ export interface AgentEventPayloads {
   error: z.infer<typeof errorEventSchema>;
   warning: z.infer<typeof warningEventSchema>;
   'agent.status.updated': z.infer<typeof agentStatusUpdatedEventSchema>;
-  'agent.opening': z.infer<typeof agentOpeningEventSchema>;
   'agent.opened': z.infer<typeof agentOpenedEventSchema>;
-  'agent.closing': z.infer<typeof agentClosingEventSchema>;
   'agent.closed': z.infer<typeof agentClosedEventSchema>;
 }
 
@@ -252,8 +242,6 @@ export const agentEvents = {
     type: 'agent.status.updated',
     schema: agentStatusUpdatedEventSchema,
   },
-  'agent.opening': { kind: 'stream', name: 'events', type: 'agent.opening', schema: agentOpeningEventSchema },
   'agent.opened': { kind: 'stream', name: 'events', type: 'agent.opened', schema: agentOpenedEventSchema },
-  'agent.closing': { kind: 'stream', name: 'events', type: 'agent.closing', schema: agentClosingEventSchema },
   'agent.closed': { kind: 'stream', name: 'events', type: 'agent.closed', schema: agentClosedEventSchema },
 } satisfies Record<AgentEventName, AgentEventRegistration>;
