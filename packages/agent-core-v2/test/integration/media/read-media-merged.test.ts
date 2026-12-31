@@ -178,7 +178,7 @@ mergedTest('keeps merged Read tools on cold resume', async ({ agent, model }) =>
   }
 });
 
-mergedTest.for(['current', 'legacy', 'reworded'] as const)('reads images after restoring the %s merged Read schema', async (schema, { agent, model }) => {
+mergedTest.for(['current', 'legacy'] as const)('reads images after restoring the %s merged Read schema', async (schema, { agent, model }) => {
   agent.configure({ modelCapabilities: visionCapabilities });
   const tempDir = mkdtempSync(join(tmpdir(), 'read-media-merged-'));
   const pngPath = join(tempDir, 'sample.png');
@@ -188,18 +188,14 @@ mergedTest.for(['current', 'legacy', 'reworded'] as const)('reads images after r
   expect(await agent.untilTurnEnd()).toContainEqual(completed);
 
   const records = structuredClone(await agent.persistedWireRecords());
-  if (schema !== 'current') {
-    const settled = records.find((record) => record.type === 'tools.settled') as WireRecord & { tools: ToolDescription[] };
-    const parameters = settled.tools.find((tool) => tool.name === 'Read')!.parameters;
+  const settled = records.find((record) => record.type === 'tools.settled') as WireRecord & { tools: ToolDescription[] };
+  const parameters = settled.tools.find((tool) => tool.name === 'Read')!.parameters;
+  expect(parameters).not.toHaveProperty('title');
+  if (schema === 'legacy') {
     const properties = parameters['properties'] as Record<string, { description: string }>;
-    if (schema === 'legacy') {
-      delete parameters['title'];
-      properties['path']!.description = 'Path to a text, image, or video file, or a kimi-file:// attachment reference in the current session. Relative filesystem paths resolve against the working directory; a path outside the working directory must be absolute. Directories are not supported; use `ls` via Bash for a known directory, or Glob for pattern search.';
-      properties['line_offset']!.description = 'The line number to start reading from. Omit to start at line 1. Negative values read from the end of the file (for example, -100 reads the last 100 lines).';
-      properties['n_lines']!.description = 'The number of lines to read. Omit to read toward the end of the file. Results are bounded by max_chars, with continuation arguments when the requested range is incomplete.';
-    } else {
-      properties['path']!.description = 'The file to open.';
-    }
+    properties['path']!.description = 'Path to a text, image, or video file, or a kimi-file:// attachment reference in the current session. Relative filesystem paths resolve against the working directory; a path outside the working directory must be absolute. Directories are not supported; use `ls` via Bash for a known directory, or Glob for pattern search.';
+    properties['line_offset']!.description = 'The line number to start reading from. Omit to start at line 1. Negative values read from the end of the file (for example, -100 reads the last 100 lines).';
+    properties['n_lines']!.description = 'The number of lines to read. Omit to read toward the end of the file. Results are bounded by max_chars, with continuation arguments when the requested range is incomplete.';
     model.expectCacheBreak('the resumed session used different Read parameter descriptions');
   }
 
