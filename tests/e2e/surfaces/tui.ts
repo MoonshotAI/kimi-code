@@ -16,11 +16,11 @@ import {
   until,
   WaitTimeoutError,
 } from '@moonshot-ai/testkit/fixtures';
-import { FAKE_PROVIDER_DEFAULTS, PLAIN_MODEL, type ModelRequest } from '@moonshot-ai/testkit/model';
+import { FAKE_PROVIDER_DEFAULTS, PLAIN_MODEL } from '@moonshot-ai/testkit/model';
 import type { IPty } from 'node-pty';
 
 import type { DriverEvidence } from '../support/record-data';
-import { saidIn, toolsUsed, turnsProblem, type Said, type ShownConversation, type ShownEntry, type ShownTurn } from '../support/shown-turns';
+import { turnsProblem, type ShownTurn } from '../support/shown-turns';
 import {
   APPROVAL_PENDING,
   APPROVAL_SUBAGENT,
@@ -234,7 +234,7 @@ const READ_GROUP = /^Read(?:ing)? \d+ files?…?(?: · .*)?$/;
 const TOOL_CARD =
   /^(?:(?:Used|Using|Truncated) [A-Za-z][\w.-]*(?: \(.*\))?|Ran a command|Running a command|Read(?:ing)? \d+ files?…?|Collected your answers|Waiting for your input|Could not collect your input|Start(?:ed|ing) background question|(?:Waiting for (?:any )?background task|Waited for (?:a )?background task|Wait interrupted by new input|Wait timed out)(?: \([^)]*\))?|No background tasks running)(?: · .*)?$/;
 const MENTION_CHOICE = /^│\s*(→ )?([^\s│]+)(?:\s{2,}([^\s│]+(?: [^\s│]+)*))?\s*│$/;
-const GROUP_MEMBER_LINE = /^[├└]─ (.+?)(?: · (.+))?$/;
+const READ_GROUP_FILE = /^[├└]─ (.+?)(?: · (.+))?$/;
 const READ_GROUP_PENDING = 'reading…';
 const READ_GROUP_FAILED = 'failed';
 const TURN_COMPLETED = 'Worked for ';
@@ -285,7 +285,6 @@ const TWO_CELL_BMP_CHARACTERS = /[\u1100-\u115f\u2329\u232a\u2e80-\u303e\u3040-\
 const JUMP_TO_BOTTOM = '↓ Jump to bottom';
 const WELCOME = 'Welcome to Kimi Code!';
 const MAX_SCROLLED_PAGES = 200;
-const PAGES_COMPARED = 5;
 const GROUPED_TOOLS: Readonly<Record<GroupedTool, GroupedKind>> = {
   Bash: { title: '$', row: 'Bash', past: 'ran', present: 'running', noun: 'command', distinct: false },
   Read: { title: 'Read', row: 'Read', past: 'read', present: 'reading', noun: 'file', distinct: true },
@@ -352,8 +351,6 @@ const SESSION_TABS_HINT = 'Tab switch';
 /** The terminal UI shows only the latest turns of a conversation it resumes. */
 const TURNS_SHOWN_AFTER_RESUME = 10;
 const SENT_PICTURE = /\s*\[image\]$/;
-const AGENT_CARD = /^(?:Used Agent|(?:.* )?(?:Sub)?Agent \w+) \((.*)\)(?: · |$)/;
-const BACKGROUND_AGENT_CARD = /^.*\bagent started in background \((?:[^·()]+ · ){0,2}(.*)\)$/;
 const SESSION_TAB_COUNT = 3;
 const SESSION_PICKER_CANCEL = 'Esc cancel';
 const SESSION_SEARCH = 'Search: ';
@@ -485,7 +482,6 @@ interface Screen {
   readonly viewport: readonly string[];
   readonly input: 'editor' | 'approval' | 'question' | 'none';
   readonly transcript: readonly string[];
-  readonly foregrounds?: readonly (string | undefined)[];
   readonly status: readonly string[];
   readonly panel: readonly string[];
   readonly startedSession: string | undefined;
@@ -1806,28 +1802,15 @@ function scrolledRows(screen: Screen): readonly string[] {
   return jump < 0 ? rows : rows.slice(0, jump);
 }
 
-function overlapSize(upper: readonly string[], lower: readonly string[]): number {
+function stitchRows(upper: readonly string[], lower: readonly string[]): readonly string[] {
   for (let overlap = Math.min(upper.length, lower.length) - 1; overlap > 0; overlap -= 1) {
-    if (upper.slice(-overlap).every((row, index) => row === lower[index])) return overlap;
+    if (upper.slice(-overlap).every((row, index) => row === lower[index])) return [...upper, ...lower.slice(overlap)];
   }
-  return 0;
-}
-
-export function joinedTranscript(pages: readonly Screen[]): Pick<Screen, 'transcript' | 'foregrounds'> {
-  const transcript: string[] = [];
-  const foregrounds: (string | undefined)[] = [];
-  for (const page of pages) {
-    const rows = scrolledRows(page);
-    const overlap = overlapSize(transcript, rows);
-    transcript.push(...rows.slice(overlap));
-    // scrolledRows leaves out the pinned row at the top of each page.
-    if (page.foregrounds) foregrounds.push(...page.foregrounds.slice(1 + overlap, 1 + rows.length));
-  }
-  return { transcript: ['', ...transcript], ...(foregrounds.length ? { foregrounds: [undefined, ...foregrounds] } : {}) };
+  return [...upper, ...lower];
 }
 
 export function acrossPages(pages: readonly Screen[]): readonly string[] {
-  return joinedTranscript(pages).transcript;
+  return ['', ...pages.map(scrolledRows).reduce((upper, lower) => stitchRows(upper, lower))];
 }
 
 function showsTurnStart(screen: Screen, steered: readonly string[]): boolean {
@@ -1849,7 +1832,7 @@ function groupedReads(screen: Screen): GroupedRead[] {
     .filter((block) => READ_GROUP.test(block.head))
     .flatMap((block) => block.text.split('\n'))
     .flatMap((line): GroupedRead[] => {
-      const file = GROUP_MEMBER_LINE.exec(line);
+      const file = READ_GROUP_FILE.exec(line);
       if (file?.[1] === undefined) return [];
       if (file[2] === READ_GROUP_PENDING) return [{ path: file[1], status: undefined }];
       return [{ path: file[1], status: file[2] === READ_GROUP_FAILED ? 'failed' : 'done' }];
@@ -1884,120 +1867,6 @@ export function replyCount(screen: Screen, text: string, isGroup: IsGroup = noGr
 
 function conversationBlocks(screen: Screen, isGroup: IsGroup = noGroups): Block[] {
   return blocksOf(screen).filter((block) => block.mark === USER_MARK || SWARM_CARD.test(block.head) || isReply(block, isGroup));
-}
-
-export function withForegrounds(page: Screen, getCell: (x: number, y: number) => { fgMode: number; fg: number }): Screen {
-  const foregrounds = page.transcript.map((row, y) => {
-    const column = row.search(/\S/);
-    if (column < 3) return undefined;
-    const { fgMode, fg } = getCell(column, y);
-    return fgMode === 0 ? 'default' : `${fgMode}:${fg}`;
-  });
-  return { ...page, foregrounds };
-}
-
-// Parallel agents can finish in a different order from their replay. Only a
-// complete group has enough evidence to compare its members without their timers.
-function finishedAgents(title: string, rows: readonly string[], index: number): string | undefined {
-  const count = /^(\d+) (?:.+ )?agents finished(?: · |$)/.exec(title)?.[1];
-  if (count === undefined) return undefined;
-  const members: string[] = [];
-  for (const row of rows.slice(index + 1)) {
-    const line = row.trim();
-    const detail = GROUP_MEMBER_LINE.exec(line)?.[2];
-    if (!detail) return undefined;
-    const fields = detail.split(' · ');
-    const status = fields.at(-1);
-    const tools = fields.findLastIndex((field) => /^\d+ tools?$/.test(field));
-    if (tools < 1 || (status !== '✓ Completed' && status !== '✗ Failed')) return undefined;
-    // A live card can add the model and effort before its statistics.
-    const model = fields.findIndex((field, at) => at > 0 && at < tools && COMMON_MODELS.some((name) => name === field));
-    const description = fields.slice(0, model < 0 ? tools : model).join(' · ');
-    members.push(`${description} · ${status}`);
-    if (line.startsWith('└─ ')) return members.length === Number(count) ? JSON.stringify(members.toSorted()) : undefined;
-  }
-  return undefined;
-}
-
-const REPLY_BOUNDARIES = [...TRANSCRIPT_NOTES, ...PLAN_NOTICES, SESSION_RESUMED, TURN_COMPLETED, '◦ '];
-
-type TranscriptRequest = Pick<ModelRequest, 'step' | 'userTextsSinceReply'> & Partial<Pick<ModelRequest, 'view'>>;
-
-// Reloading drops the clipboard number and dimensions, but keeps the image marker.
-function shownPrompt(line: string, requests: readonly TranscriptRequest[]): string {
-  const at = line.lastIndexOf(' [image #');
-  if (at < 0 || !IMAGE_PLACEHOLDER.test(line.slice(at + 1))) return line;
-  const prompt = line.slice(0, at);
-  const attached = requests.some(({ view }) => view?.messages.some(({ role, parts }) =>
-    role === 'user' && parts[0]?.type === 'text' && parts[0].text.trimEnd() === prompt && parts.some(part => part.type === 'image')));
-  return attached ? `${prompt} [image]` : line;
-}
-
-/** Leaves out the notices and the cards that the terminal UI words differently after a restart. */
-export function shownEntries(screen: Screen, said: Said, requests: readonly TranscriptRequest[] = [], stoppedBeforeRequest: readonly boolean[] = []): ShownEntry[] {
-  const markers = screen.transcript.filter((row) => row.trim() === TURN_STOPPED).length;
-  let stop = 0;
-  const thought = saidIn(requests.flatMap(({ step }) => step?.kind === 'reply' ? step.parts.flatMap((part) => part.type === 'think' ? [part.text] : []) : []));
-  const entries: { readonly from: ShownEntry['from']; text: string }[] = [];
-  let open: (typeof entries)[number] | undefined;
-  for (const [index, row] of screen.transcript.entries()) {
-    const mark = TRANSCRIPT_MARKS.find((candidate) => row.startsWith(`${ENTRY_INDENT}${candidate} `));
-    const line = row.trim().slice(mark?.length ?? 0).trim();
-    if (line === '') continue;
-    // In scrollback the preview stays above the interruption even when the call was never submitted.
-    const last = entries.at(-1);
-    if (mark === undefined && line === TURN_STOPPED && last?.from === 'tools' && last.text.startsWith('Using ') && TOOL_CARD.test(last.text)) entries.pop();
-    // A partial history may not contain every interruption. Keep the prompts if the counts differ.
-    if (mark === undefined && line === TURN_STOPPED && markers === stoppedBeforeRequest.length) {
-      if (stoppedBeforeRequest[stop] && last?.from === 'user') entries.pop();
-      stop += 1;
-    }
-    if (mark === undefined && line === '… 1 messages' && last?.from === 'user') {
-      const matching = requests.filter((request) => request.userTextsSinceReply.at(-1) === last.text);
-      const step = matching.length === 1 ? matching[0]?.step : undefined;
-      if (step?.kind === 'reply' && step.ending.type === 'complete') {
-        const text = step.parts.flatMap((part) => part.type === 'text' ? [part.text] : []).join('');
-        if (text) entries.push({ from: 'model', text });
-      }
-    }
-    if (mark === DONE_MARK && !said(line) && (thought(line) || Object.values(SWARM_MARKERS).includes(line) || /^Goal (paused|resumed)( by the user\.)?$/.test(line) || line.startsWith('bash task started in background ('))) {
-      open = undefined;
-      continue;
-    }
-    const command = mark === DONE_MARK ? /^Ran a command · \$ (.+?)(?: · \d+ more lines?)?$/.exec(line)?.[1] : undefined;
-    if (command !== undefined) {
-      entries.push({ from: 'command', text: command });
-      open = undefined;
-      continue;
-    }
-    const agents = mark === DONE_MARK ? finishedAgents(line, screen.transcript, index) : undefined;
-    if (agents) {
-      entries.push({ from: 'agents', text: agents });
-      open = undefined;
-      continue;
-    }
-    const agent = mark === undefined ? undefined : (AGENT_CARD.exec(line) ?? BACKGROUND_AGENT_CARD.exec(line))?.[1];
-    const tools = agent !== undefined ? `Agent (${agent})` : mark === SHELL_MARK ? line : GROUP_SUMMARY.test(line) || (mark === DONE_MARK && TOOL_CARD.test(line)) ? toolsUsed(line) : undefined;
-    // The terminal also indents status messages. Use the foreground only as
-    // evidence for extra text. A known continuation can change style freely.
-    const previous = screen.transcript[index - 1]?.trimEnd();
-    const color = screen.foregrounds?.[index];
-    const continuation = open?.from === 'model' && row.startsWith('   ') && previous
-      && (!screen.foregrounds || color === 'default' || (color !== undefined && color === screen.foregrounds[index - 1]))
-      && !REPLY_BOUNDARIES.some((prefix) => line.startsWith(prefix)) && !/^Worked \d+ turns? over /.test(line);
-    if (tools === undefined && mark === undefined && open !== undefined && (continuation || said(line))) {
-      open.text += `\n${line}`;
-      continue;
-    }
-    open = undefined;
-    if (tools === '') continue;
-    if (tools !== undefined) entries.push({ from: 'tools', text: tools });
-    else if (mark === USER_MARK || mark === DONE_MARK) {
-      open = mark === USER_MARK ? { from: 'user', text: shownPrompt(line, requests) } : { from: 'model', text: line };
-      entries.push(open);
-    }
-  }
-  return entries;
 }
 
 export function transcriptCount(screen: Screen, text: string, isGroup: IsGroup = noGroups): number {
@@ -5114,24 +4983,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     return this.wait(`${label}: the dialog that opened meanwhile to point at ${JSON.stringify(first)} again`, (screen) => (dialogChoice(screen) === first ? screen : undefined));
   }
 
-  async shownConversation(said: Said, main: readonly ModelRequest[], stoppedBeforeRequest?: readonly boolean[]): Promise<ShownConversation> {
-    let pages = 0;
-    let sawPrompt = false;
-    const capture = (page: Screen) => withForegrounds(page, (x, y) => this.terminal.getBufferCell(x, y));
-    const screen = capture(await this.read());
-    const enough = (page: Screen): boolean => {
-      if (showsConversationStart(page)) return true;
-      // A long reply can fill every page in the usual sample with unmarked continuation lines.
-      sawPrompt ||= showsTurnStart(page, []);
-      return (pages += 1) > PAGES_COMPARED && sawPrompt;
-    };
-    const read = this.fullscreen ? await this.readAcrossPages(screen, enough, capture) : screen;
-    const entries = shownEntries(read, said, main, this.prompted ? stoppedBeforeRequest : undefined);
-    if (!showsConversationStart(read)) return { entries: entries.slice(1), whole: false };
-    return { entries, whole: entries.filter(({ from }) => from === 'user').length < TURNS_SHOWN_AFTER_RESUME };
-  }
-
-  private async readAcrossPages(bottom: Screen, reached: (page: Screen) => boolean, capture?: (page: Screen) => Screen): Promise<Screen> {
+  private async readAcrossPages(bottom: Screen, reached: (page: Screen) => boolean): Promise<Screen> {
     if (reached(bottom)) return bottom;
     const pages = [bottom];
     const backAtEnd = async (): Promise<void> => {
@@ -5143,14 +4995,14 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
         if (pages.length > MAX_SCROLLED_PAGES) throw this.failure(`The transcript did not reach what the check needs within ${MAX_SCROLLED_PAGES} pages.`, bottom);
         const page = await this.pressAndSettle(KEYS.pageUp, 'the transcript to scroll up a page', top, (screen) => screen.transcript.join('\n'), true);
         if (page === undefined) break;
-        pages.unshift(capture ? capture(page) : page);
+        pages.unshift(page);
       }
     } catch (error) {
       await backAtEnd().catch(() => undefined);
       throw error;
     }
     await backAtEnd();
-    return { ...bottom, ...joinedTranscript(pages) };
+    return { ...bottom, transcript: acrossPages(pages) };
   }
 
   private async missingGroupedRead(expectation: TargetedToolExpectation, wanted: string): Promise<Screen | undefined> {

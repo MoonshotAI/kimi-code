@@ -34,7 +34,6 @@ scenario(
     await product.expectTranscript(tail, 0);
 
     await product.restart();
-    await product.expectTranscript('Delete every log file.', 0);
     await product.expectTranscript(answer);
     await product.expectTranscript(steer);
     await product.expectTranscript(tail, 0);

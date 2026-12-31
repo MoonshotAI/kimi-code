@@ -6,7 +6,7 @@ import type { BrowserContext, Page } from '@playwright/test';
 
 import type { FirstSendObserver } from '../support/first-send';
 import type { DriverEvidence } from '../support/record-data';
-import type { ShownConversation, ShownTurn } from '../support/shown-turns';
+import type { ShownTurn } from '../support/shown-turns';
 import type { ApprovalExpectation, ApproveOptions, ChangesBaseAnswer, ChangesCommentLines, ChangesCommentPlace, ChangesFreshness, ChangesScope, ChangesWidth, ClickBeforeTyping, Control, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalControl, GoalState, InstallPluginOptions, KimiAccount, PermissionMode, PictureColor, PlanModeState, ProviderEdit, ReopenState, ReplyFeedback, ReplyRating, RetryingOptions, SessionBadge, SessionListView, SignInEnding, SubagentConversation, SubagentExpectation, SurfaceDriver, SwarmMemberStatus, SwarmModeState, SwitchOptions, TakeOverAnswer, TaskExpectation, TaskPanelExpectation, ThinkingTime, TodoItem, ToolExpectation, TurnChanges, UiExtensionsState, WorktreeRecovery } from '../support/verbs';
 import { REPLAY_TYPES, TRACE, type Recording } from '../support/replay';
 import type { NoticeWindow } from './notices';
@@ -923,10 +923,6 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     await dialog.waitFor({ state: 'visible', timeout: TIMEOUTS.server });
     await dialog.getByRole('button', { name: 'Trust project' }).click({ timeout: TIMEOUTS.wait });
     await dialog.waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
-  }
-
-  shownConversation(): Promise<ShownConversation> {
-    return this.window().shownConversation();
   }
 
   protected async awaitResumed(lastPrompt: string | undefined): Promise<void> {

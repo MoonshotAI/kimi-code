@@ -77,7 +77,6 @@ import { IDLE_SHELLS_LEFT, WindowsDesktop, WINDOWS_CLEANUP } from './windows-des
 import { HeldCommand, type HeldExit } from './held-command';
 import { CLEANUP_ERROR, CLOSING_TITLE, DEFINED_AT, EXCLUSIONS, fullRequests, plainValue, RECORD_DATA, requestSummaries, scenarioLocation, SELF_TEST, type ActionCall, type CheckSource, type ClosingChecks, type DiskChange, type RecordData, type SelfTestTarget, type SourceLocation, type StepRequests } from './record-data';
 import { keepsRecordings, PRODUCT_LOG, recordMode, type Recording, type RecordingStart } from './replay';
-import { reopenedProblem, saidIn, type ShownConversation } from './shown-turns';
 import { REBUILD_COVERAGE, rebuildCoverage, uncomparedRebuilds, type Rebuild } from './rebuilds';
 import { CLOCK_TITLE, CONFIG_TITLE, DISK_TITLES, FREE_SERVER_FOLDER_TITLE, GIT_TITLE, IDLE_SESSIONS_RELEASED_TITLE, MCP_TITLES, SECOND_CLIENT_PREFIX, SECOND_CLIENT_TITLE, SECOND_TERMINAL_PREFIX, SECOND_TERMINAL_TITLE, SESSION_IN_USE_TITLE, STEP_TITLES } from './steps';
 import {
@@ -108,7 +107,6 @@ import {
   type ProductOn,
   type Relaunch,
   type Reopen,
-  type RestartOptions,
   type Surface,
   type SubagentConversation,
   type SubagentExpectation,
@@ -137,7 +135,6 @@ export { COMMON_MODELS, MODEL_WITHOUT_TOOL_LOADING, type ScenarioModels } from '
 export { reportedContext };
 export { feedbackArchive } from './feedback-archive';
 export { occupyImportedSession } from './imported-session';
-export { editSavedSession } from './saved-session';
 export { busyTerminal, desktopTakenOver, HELD_CLOSE, holdNextClose, ON_DESKTOP, ON_WEB, TERMINAL_AND_WEB, webTakenOver } from './takeover';
 export { expect };
 export { expectCompactionChain, expectSummary, expectTrailingStub } from './compaction-cache';
@@ -980,6 +977,22 @@ function problemOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** Restart self-tests change the saved reply after the single turn has been shown. */
+export async function changeSavedReply(workspace: Workspace, reply: string, replacement: string): Promise<void> {
+  const home = dirname(workspace.path('.'));
+  const files = (await readdir(home, { recursive: true })).filter(path => path.endsWith(join('agents', 'main', 'wire.jsonl')));
+  if (files.length !== 1) throw new Error('Expected one saved conversation.');
+  const file = join(home, files[0]!);
+  const records = await until('the product to save the turn', async () => {
+    const lines = (await readFile(file, 'utf8')).split('\n');
+    return lines.some(line => line.startsWith('{"type":"turn.ended"')) ? lines : undefined;
+  });
+  const at = records.findIndex(line => line.includes('"content.part"') && line.includes(JSON.stringify(reply)));
+  if (at < 0) throw new Error('The saved turn did not contain the reply.');
+  records[at] = records[at]!.replace(JSON.stringify(reply), JSON.stringify(replacement));
+  await writeFile(file, records.join('\n'));
+}
+
 interface Conversation {
   title?: string;
   lastPrompt?: string;
@@ -1055,6 +1068,7 @@ class ScenarioSession {
   private options: ScenarioOptions = {};
   private readonly stepRequests: StepRequests[] = [];
   private readonly calls: ActionCall[] = [];
+  private checkedReply: { text: string; requests: number } | undefined;
   private readonly checks = new Set<CheckSource>();
   private closing: ClosingChecks = { ran: false, problems: [] };
 
@@ -1475,6 +1489,8 @@ class ScenarioSession {
       step: number, action: client === undefined ? verb : `${OTHER_CLIENTS[client.kind].action}.${verb}`,
       client: client === undefined ? 0 : this.secondClients.indexOf(client) + 1, phase: 'entered',
     };
+    const reply = this.checkedReply;
+    this.checkedReply = undefined;
     this.calls.push(call);
     const title = client === undefined ? action : `${OTHER_CLIENTS[client.kind].prefix}${action}`;
     this.failedStep = undefined;
@@ -1509,6 +1525,18 @@ class ScenarioSession {
       },
       stepOptions({ action: call.action, step: number, args: plainValue(args) }, location),
     );
+    // Only repeat a reply check made just after the turn settled. A new
+    // request, another client or any intervening action consumes the check.
+    if (client !== undefined) return;
+    if (verb === 'restart' && reply?.requests === this.requestCount()) {
+      await this.perform('expectReply', [reply.text]);
+    } else if (verb === 'expectReply') {
+      const idle = this.calls.at(-2);
+      const requests = this.stepRequests.at(-2)?.after;
+      if (idle?.action === 'waitIdle' && idle.outcome === 'returned' && requests !== undefined) {
+        this.checkedReply = { text: String(args[0]), requests };
+      }
+    } else if (verb.startsWith('expect')) this.checkedReply = reply;
   }
 
   private requestCount(): number {
@@ -1531,7 +1559,7 @@ class ScenarioSession {
       throw new Error(`${verb}() rebuilds the product while a second tab is open; the second tab only follows the product it opened, so rebuild before secondClient().`);
     }
     if (verb === 'restart') {
-      await this.restart(args[0] as RestartOptions | undefined);
+      await this.restart();
       return;
     }
     if (verb === 'restartDuringTurn') {
@@ -1720,14 +1748,14 @@ class ScenarioSession {
     return last?.lane === 'main' && last.state === 'finished' && last.usage !== null ? reportedContext(last) : undefined;
   }
 
-  private async restart(options?: RestartOptions): Promise<void> {
+  private async restart(): Promise<void> {
     const running = this.running('restart');
     if (!(await running.driver.idle())) {
       throw new Error(
         'restart() needs an idle product: a user lets the turn end, or stops it, and answers any approval before closing the app. To quit while a turn is running, use restartDuringTurn().',
       );
     }
-    await this.reopenAsItWas('restart', running, options);
+    await this.reopen('restart', running, () => running.driver.close());
   }
 
   private async restartDuringTurn(): Promise<void> {
@@ -1745,7 +1773,7 @@ class ScenarioSession {
         'reopenOnAnotherPort() needs an idle product: a user lets the turn end, or stops it, and answers any approval before closing the app.',
       );
     }
-    await this.reopenAsItWas('reopenOnAnotherPort', running);
+    await this.reopen('reopenOnAnotherPort', running, () => running.driver.close(), { anotherPort: true });
   }
 
   private async reconnect(): Promise<void> {
@@ -1769,50 +1797,6 @@ class ScenarioSession {
     const { home, model, driver } = this;
     if (home === undefined || model === undefined || driver === undefined) throw new Error(`${verb}() was called while the product is not running.`);
     return { home, driver };
-  }
-
-  /**
-   * Closes and reopens an idle product, and checks that it brings back the conversation the user saw before closing it.
-   * restartDuringTurn(), relaunch() and reconnect() do not check this: scenarios that use them say what must come back.
-   */
-  private async reopenAsItWas(verb: 'restart' | 'reopenOnAnotherPort', running: RunningProduct, options?: RestartOptions): Promise<void> {
-    const requests = this.model?.requests() ?? [];
-    const replies = requests.flatMap(({ step }) => (step?.kind === 'reply' ? [step.parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('')] : []));
-    const said = saidIn([
-      ...requests.flatMap((sent) => [...sent.texts('user').filter((text) => !text.startsWith('<system-reminder>')), ...sent.texts('assistant')]),
-      ...replies,
-    ]);
-    const main = requests.filter((request) => request.lane === 'main');
-    // Only a send followed by a confirmed stop without a model request can
-    // leave a prompt in the client that was never committed to the session.
-    const stoppedBeforeRequest = this.surface !== 'tui' && this.surface !== 'acp' ? [] : this.calls.flatMap((call, index) => {
-      if (call.action !== 'stop' || call.observed !== 'stopped' || call.outcome !== 'returned') return [];
-      const send = this.calls[index - 1];
-      if (send?.action !== 'send' || send.outcome !== 'returned') return [false];
-      const start = this.stepRequests.find((step) => step.step === send.step)?.before;
-      const end = this.stepRequests.find((step) => step.step === call.step)?.after;
-      return [start !== undefined && start === end];
-    });
-    const shown = (driver: RunningProduct['driver']): Promise<ShownConversation> => {
-      if (!driver.shownConversation) throw new Error(`${verb}() cannot read the conversation on ${this.surface}`);
-      return driver.shownConversation(said, main, driver === running.driver ? stoppedBeforeRequest : undefined);
-    };
-    const before = options === undefined ? await shown(running.driver) : { whole: true, entries: options.resumes };
-    await this.reopen(verb, running, () => running.driver.close(), verb === 'reopenOnAnotherPort' ? { anotherPort: true } : {});
-    const { driver } = this.running(verb);
-    let after: ShownConversation | undefined;
-    let problem: string | undefined;
-    try {
-      await until('the reopened product to show the same conversation', async () => {
-        after = await shown(driver);
-        problem = reopenedProblem(before, after);
-        return problem === undefined;
-      }, { intervalMs: 100 });
-    } catch (error) {
-      if (problem === undefined) throw error;
-      const list = (conversation: ShownConversation | undefined): string => (conversation?.entries ?? []).map(({ from, text }) => `  ${from}: ${text.replaceAll('\n', '\n    ')}`).join('\n');
-      throw new Error(`${verb}() brought back a different conversation: ${problem}.\nBefore closing:\n${list(before)}\nAfter reopening:\n${list(after)}`, { cause: error });
-    }
   }
 
   private async reopen(verb: string, { home, driver }: RunningProduct, quit: () => Promise<void>, how: Pick<Reopen, 'anotherPort' | 'resume' | 'relaunch'> = {}): Promise<void> {

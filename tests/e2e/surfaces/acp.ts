@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { open, readFile, writeFile } from 'node:fs/promises';
 import { basename, extname, isAbsolute, join, normalize, relative, sep } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
 
 import {
   client,
@@ -36,11 +36,11 @@ import {
   type WriteTextFileRequest,
 } from '@agentclientprotocol/sdk';
 import { killProcessTree, kimiCliCommand, kimiCliEnv, TestProcess, TIMEOUTS, until, type TestHome } from '@moonshot-ai/testkit/fixtures';
-import { FAKE_PROVIDER_DEFAULTS, type ModelRequest } from '@moonshot-ai/testkit/model';
+import { FAKE_PROVIDER_DEFAULTS } from '@moonshot-ai/testkit/model';
 
 import type { DriverEvidence } from '../support/record-data';
 import { recordMode, REPLAY_TYPES, WireRecorder, type Recording } from '../support/replay';
-import { turnsProblem, type Said, type ShownConversation, type ShownEntry, type ShownMessage, type ShownTurn } from '../support/shown-turns';
+import { turnsProblem, type ShownMessage, type ShownTurn } from '../support/shown-turns';
 import { quote, TOOL_STATUS_WORDS } from '../support/steps';
 import {
   APPROVAL_PENDING,
@@ -195,7 +195,6 @@ interface ToolView {
   status: ToolStatus | undefined;
   path: string | undefined;
   command: string | undefined;
-  backgroundPrompt?: string;
   questions: readonly string[];
   shownText: string;
 }
@@ -239,8 +238,6 @@ function toolsOf(updates: readonly SessionUpdate[]): ToolView[] {
     if (location !== undefined) tool.path = location;
     const command = property(update.rawInput, 'command');
     if (typeof command === 'string') tool.command = command;
-    const prompt = property(update.rawInput, 'prompt');
-    if (typeof prompt === 'string' && property(update.rawInput, 'run_in_background') === true) tool.backgroundPrompt = prompt;
     const questions = questionsOf(update.rawInput);
     if (questions.length > 0) tool.questions = questions;
     const parts = update.content ?? [];
@@ -358,114 +355,11 @@ export function repliesOf(updates: readonly SessionUpdate[]): string[] {
   return entriesOf(updates).flatMap((entry) => (entry.kind === 'reply' ? [entry.text] : []));
 }
 
-type TaskEvidence = Pick<ModelRequest, 'view' | 'userTextsSinceReply'>;
-
-function startedTask(text: string): string | undefined {
-  return /^status: running$/m.test(text) ? /^task_id: (\S+)$/m.exec(text)?.[1] : undefined;
-}
-
-// Loading a conversation renumbers the turns but preserves the original call ID.
-const originalCallId = (tool: ToolView): string => tool.id.replace(/^(?:replayed:)?\d+:/, '');
-const agentId = (text: string): string | undefined => /^agent_id: (\S+)$/m.exec(text)?.[1];
-
-// A live background card follows the task. Loading the session replays the
-// launch receipt. Match the two only with evidence from the model's requests.
-function backgroundTasks(requests: readonly TaskEvidence[]) {
-  const launches = new Map<string, { id: string; target: string; agent: string | undefined } | null>();
-  const outcomes = new Map<string, { status: 'done' | 'failed'; agent: string | undefined }>();
-  for (const { view, userTextsSinceReply } of requests) {
-    for (const text of userTextsSinceReply) {
-      const [header, id, outcome] = /^<notification id="task:([^"]+):(completed|killed|failed|timed_out)" [^>\n]*>/m.exec(text) ?? [];
-      if (id && header?.includes('source_kind="background_task"') && header.includes(`source_id="${id}"`)) {
-        const agent = / agent_id="([^"]+)"/.exec(header)?.[1];
-        outcomes.set(id, { status: outcome === 'completed' ? 'done' : 'failed', agent });
-      }
-    }
-    for (const result of view.messages) {
-      if (result.role !== 'tool' || !result.callId) continue;
-      const id = startedTask(result.text);
-      if (!id) continue;
-      const [call, duplicate] = view.messages.flatMap((message) => message.calls).filter((candidate) => candidate.id === result.callId);
-      if ((call?.name !== 'Bash' && call?.name !== 'Agent') || duplicate) continue;
-      let input: unknown;
-      try {
-        input = JSON.parse(call.arguments);
-      } catch {
-        continue;
-      }
-      const target = property(input, call.name === 'Agent' ? 'prompt' : 'command');
-      if (typeof target !== 'string' || property(input, 'run_in_background') !== true) continue;
-      const agent = call.name === 'Agent' ? agentId(result.text) : undefined;
-      if (call.name === 'Agent' && !agent) continue;
-      // Later model requests repeat earlier receipts. Conflicting receipts prove no identity.
-      const known = launches.get(call.id);
-      if (known === undefined) launches.set(call.id, { id, target, agent });
-      else if (known?.id !== id || known.target !== target || known.agent !== agent) launches.set(call.id, null);
-    }
-  }
-  return (tool: ToolView, live: boolean): string | undefined => {
-    const callId = originalCallId(tool);
-    const launch = launches.get(callId);
-    if (!launch) return undefined;
-    const { id, target, agent } = launch;
-    const outcome = outcomes.get(id);
-    if (agent) {
-      if (tool.name !== 'Agent' || tool.backgroundPrompt !== target) return undefined;
-      if (live) {
-        if (tool.status !== (outcome?.status ?? 'running')) return undefined;
-        if (outcome && (outcome.agent !== agent || agentId(tool.shownText) !== agent)) return undefined;
-      } else if (tool.status !== 'done' || startedTask(tool.shownText) !== id || agentId(tool.shownText) !== agent) return undefined;
-      return `Agent ${callId} ${agent} ${id}`;
-    }
-    if (tool.name !== 'Bash' || target !== tool.command || !outcome) return undefined;
-    if (live) return tool.status === outcome.status ? id : undefined;
-    return tool.status === 'done' && startedTask(tool.shownText) === id ? id : undefined;
-  };
-}
-
-function hasToolInput(update: SessionUpdate): boolean {
-  return 'toolCallId' in update && update.rawInput !== undefined && update.rawInput !== null;
-}
-
-function localFeedback(update: SessionUpdate): boolean {
-  return update.sessionUpdate === 'agent_message_chunk' && /^local_[0-9a-f-]{36}$/.test(update.messageId ?? '');
-}
-
-// ACP cannot retract a streamed draft. Only the message immediately before a retry
-// in this prompt is superseded. Earlier answers may contain exactly the same words.
-function retriedChunks(updates: readonly SessionUpdate[], prompts: readonly { readonly at: number }[]): Set<SessionUpdate> {
-  const starts = new Set(prompts.map(({ at }) => at));
-  const retried = new Set<SessionUpdate>();
-  const retry = /^Model request failed; retrying \(attempt \d+\)/;
-  let message: Extract<SessionUpdate, { sessionUpdate: 'agent_message_chunk' }>[] = [];
-  for (const [index, update] of updates.entries()) {
-    // A pending tool preview can belong to the very attempt that is about to fail.
-    if (starts.has(index) || update.sessionUpdate === 'user_message_chunk' || hasToolInput(update)) message = [];
-    const notice = update.sessionUpdate === 'notice' ? update.title
-      : update.sessionUpdate === 'agent_message_chunk' && !update.messageId && update.content.type === 'text' ? update.content.text.trimStart() : '';
-    if (retry.test(notice)) {
-      for (const chunk of message) retried.add(chunk);
-      retried.add(update);
-      message = [];
-    } else if (update.sessionUpdate === 'agent_message_chunk') {
-      if (message.at(-1)?.messageId !== update.messageId) message = [];
-      message.push(update);
-    }
-  }
-  return retried;
-}
-
 function shownMessagesOf(updates: readonly SessionUpdate[]): ShownMessage[] {
   return updates.flatMap((update): ShownMessage[] => {
     if ((update.sessionUpdate !== 'user_message_chunk' && update.sessionUpdate !== 'agent_message_chunk') || update.content.type !== 'text') return [];
     return [{ from: update.sessionUpdate === 'user_message_chunk' ? 'user' : 'model', text: update.content.text }];
   });
-}
-
-// The editor sends a file URI. The replay shows its decoded path with URL separators.
-export function mentionedFile(uri: string, windows = process.platform === 'win32'): string {
-  const path = fileURLToPath(uri, { windows });
-  return windows ? path.replaceAll('\\', '/') : path;
 }
 
 export function userTextsOf(updates: readonly SessionUpdate[]): string[] {
@@ -564,7 +458,7 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
   private receivedUpdates = 0;
   private decodedUpdates = 0;
   private sentPrompts = 0;
-  private prompts: { readonly text: string; readonly at: number; readonly link?: string; readonly turn?: Turn }[] = [];
+  private prompts: string[] = [];
   private sessionId = '';
   private openedMode: string | undefined;
   private openedConfig: readonly SessionConfigOption[] = [];
@@ -794,7 +688,7 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
   }
 
   private conversation(): string[] {
-    return [...userTextsOf(this.updates).map((text) => `user: ${text}`), ...this.prompts.map(({ text }) => `user: ${text}`), ...repliesOf(this.updates).map((text) => `assistant: ${text}`)];
+    return [...userTextsOf(this.updates).map((text) => `user: ${text}`), ...this.prompts.map((text) => `user: ${text}`), ...repliesOf(this.updates).map((text) => `assistant: ${text}`)];
   }
 
   async send(text: string): Promise<void> {
@@ -848,15 +742,14 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     if (property(answer, 'outcome') !== 'injected') {
       throw new Error(`steer() sent ${JSON.stringify(text)}, but the agent did not take it into the running turn; it answered ${JSON.stringify(answer)}.\n${this.describe()}`);
     }
-    this.prompts.push({ text, at: this.updates.length });
+    this.prompts.push(text);
   }
 
   private async prompt(text: string, prompt: ContentBlock[]): Promise<void> {
     const turn: Turn = { prompt: text, updates: this.updates.length, timeline: this.timeline.length, stopReason: undefined, rejection: undefined, done: false };
     this.turn = turn;
     this.restored = false;
-    const link = prompt.find((block) => block.type === 'resource_link');
-    this.prompts.push({ text, turn, at: this.updates.length, ...(link === undefined ? {} : { link: mentionedFile(link.uri) }) });
+    this.prompts.push(text);
     const sent = this.sentPrompts;
     void this.connection.agent.request(methods.agent.session.prompt, { sessionId: this.sessionId, prompt }).then(
       (response) => {
@@ -1160,55 +1053,6 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
   private describeSessions(sessions: readonly SessionInfo[]): string {
     if (sessions.length === 0) return 'no sessions';
     return sessions.map((session) => `${JSON.stringify(session.title ?? null)}${session.sessionId === this.sessionId ? ' (open)' : ''}`).join(', ');
-  }
-
-  /** The agent does not send the user's own prompts back while the editor has them, only when it reopens the session. */
-  async shownConversation(_said?: Said, main: readonly TaskEvidence[] = [], stoppedBeforeRequest: readonly boolean[] = []): Promise<ShownConversation> {
-    await this.wait('the agent to send every session/update it announced', () => (this.decodedUpdates >= this.receivedUpdates ? true : undefined));
-    const entries: { readonly from: ShownEntry['from']; text: string }[] = [];
-    const add = (from: 'user' | 'model', text: string): void => {
-      const last = entries.at(-1);
-      if (last?.from === from) last.text += text;
-      else if (text.trim() !== '') entries.push({ from, text });
-    };
-    const addPrompt = ({ text, link = '' }: (typeof this.prompts)[number]): void => add('user', `${link}${text}`);
-    // The product keeps no record of a call that the user stopped before the model had finished writing it.
-    const written = new Set(this.updates.flatMap((update) => ('toolCallId' in update && hasToolInput(update) ? [update.toolCallId] : [])));
-    const tools = new Map(toolsOf(this.updates).filter(({ id }) => written.has(id)).map((tool) => [tool.id, tool]));
-    const cancelled = this.prompts.filter(({ turn }) => turn?.stopReason === 'cancelled');
-    const unsubmitted = cancelled.length === stoppedBeforeRequest.length ? cancelled.filter((_, index) => stoppedBeforeRequest[index]) : [];
-    const prompts = this.prompts.filter((prompt, index) => {
-      if (unsubmitted.includes(prompt)) return false;
-      const { text, at } = prompt;
-      if (!text.startsWith('/')) return true;
-      // Skill and plugin invocations enter the conversation. Local commands only return feedback.
-      const updates = this.updates.slice(at, this.prompts[index + 1]?.at);
-      return !updates.some(localFeedback) || updates.some((update) =>
-        update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'agent_thought_chunk' ||
-        (update.sessionUpdate === 'agent_message_chunk' && !localFeedback(update)));
-    });
-    const background = new Set(this.updates.flatMap((update) => ('toolCallId' in update && cardStage(update) === 'background' ? [update.toolCallId] : [])));
-    for (const tool of tools.values()) if (tool.name === 'Agent' && tool.backgroundPrompt !== undefined) background.add(tool.id);
-    const taskOf = background.size > 0 ? backgroundTasks(main) : undefined;
-    const liveFrom = this.prompts[0]?.at ?? Infinity;
-    const retried = retriedChunks(this.updates, prompts);
-    for (const [index, update] of this.updates.entries()) {
-      while (prompts[0] !== undefined && prompts[0].at <= index) addPrompt(prompts.shift()!);
-      if (retried.has(update)) continue;
-      if (localFeedback(update)) continue;
-      for (const { from, text } of shownMessagesOf([update])) add(from, text);
-      if (update.sessionUpdate !== 'tool_call') continue;
-      const tool = tools.get(update.toolCallId);
-      if (tool === undefined || !tools.delete(tool.id)) continue;
-      const task = background.has(tool.id) ? taskOf?.(tool, index >= liveFrom) : undefined;
-      if (task) entries.push({ from: 'task', text: task });
-      else {
-        const name = tool.name === 'Agent' ? [tool.name, originalCallId(tool), agentId(tool.shownText), startedTask(tool.shownText)].filter(Boolean).join(' ') : tool.name;
-        entries.push({ from: 'tools', text: `${name} ${tool.status ?? 'running'}` });
-      }
-    }
-    for (const prompt of prompts) addPrompt(prompt);
-    return { entries, whole: true };
   }
 
   private async load(sessionId: string): Promise<void> {

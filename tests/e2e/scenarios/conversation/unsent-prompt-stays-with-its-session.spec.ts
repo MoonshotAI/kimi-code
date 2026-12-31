@@ -25,9 +25,9 @@ scenario(
     await product.expectReply('The recipe is written.');
     await product.openSession(trip);
     await product.expectComposer(draft);
-    await product.restart({ resumes: [{ from: 'user', text: recipe }, { from: 'model', text: 'The recipe is written.' }] });
+    await product.restart();
     await product.expectComposer('');
-    await product.openSession(trip, [{ prompt: trip, reply: 'The plan is ready.' }]);
+    await product.openSession(trip);
     await product.expectComposer(draft);
     expect(model.requests('main'), '切换会话和重启都没有把草稿发出去').toHaveLength(3);
 

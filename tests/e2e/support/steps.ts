@@ -200,7 +200,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   expectError: (text) => `检查回合失败了，错误里有${quote(text)}`,
   expectAbsent: (text) => `检查回复里没有${quote(text)}`,
   continue: () => '用户点「继续」，让失败的回合接着做',
-  restart: (options) => options ? `用户关掉产品再打开，回到最近活动的会话${quote(options.resumes[0].text)}` : '用户关掉产品再打开，回到原来的会话',
+  restart: () => '用户关掉产品再打开，回到原来的会话',
   restartDuringTurn: () => '用户在回合进行中关掉产品，再打开，回到原来的会话',
   undo: (prompt) => (prompt === undefined ? '用户撤销最近一条消息' : `用户撤销到${quote(prompt)}这条消息`),
   recallPrevious: () => '用户在输入框里按上键，调回上一条提示',
