@@ -5273,6 +5273,9 @@ describe('state lock recovery and prepared writes', () => {
     await store.registerAgent(
       rosterEntry({ name: 'rev-b', kind: 'reviewer', reviewTarget: mission.branch }),
     );
+    await store.registerAgent(
+      rosterEntry({ name: 'rev-c', kind: 'reviewer', reviewTarget: mission.branch }),
+    );
     const lockPath = `${store.abs(STATE_FILE)}.lock`;
     const observed: boolean[] = [];
     const original = TowerStore.prototype.reviewsFor;
@@ -5283,18 +5286,19 @@ describe('state lock recovery and prepared writes', () => {
       },
     );
     try {
-      await Promise.all([cleanReview('rev-a', mission.branch), cleanReview('rev-b', mission.branch)]);
+      await cleanReview('rev-a', mission.branch);
       expect(observed.length).toBeGreaterThan(0);
       expect(observed).not.toContain(true);
-      const reviews = await store.reviewsFor(mission.branch);
-      expect(reviews.map((review) => review.seq)).toEqual([1, 2]);
-      expect(reviews.map((review) => review.round)).toEqual([1, 1]);
-      expect(new Set(reviews.map((review) => review.file)).size).toBe(2);
-      const messages = await store.readInbox('tower', 20);
-      expect(messages.filter((item) => item.action === 'review-result')).toHaveLength(2);
     } finally {
       spy.mockRestore();
     }
+    await Promise.all([cleanReview('rev-b', mission.branch), cleanReview('rev-c', mission.branch)]);
+    const reviews = await store.reviewsFor(mission.branch);
+    expect(reviews.map((review) => review.seq)).toEqual([1, 2, 3]);
+    expect(reviews.map((review) => review.round)).toEqual([1, 1, 1]);
+    expect(new Set(reviews.map((review) => review.file)).size).toBe(3);
+    const messages = await store.readInbox('tower', 20);
+    expect(messages.filter((item) => item.action === 'review-result')).toHaveLength(3);
   });
 
   it('keeps retrying prepared commits beyond eight snapshot conflicts', async () => {
