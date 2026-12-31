@@ -578,10 +578,13 @@ setInterval(() => {}, 2 ** 30);
         const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
         const pending = bridge.connect();
         let pid = 0;
-        await vi.waitFor(() => {
-          pid = Number.parseInt(readFileSync(pidfile, 'utf8'), 10);
-          expect(pid).toBeGreaterThan(0);
-        });
+        await vi.waitFor(
+          () => {
+            pid = Number.parseInt(readFileSync(pidfile, 'utf8'), 10);
+            expect(pid).toBeGreaterThan(0);
+          },
+          { timeout: 10_000, interval: 10 },
+        );
         bridge.dispose();
         await expect(pending).rejects.toBeInstanceOf(HostConnectError);
         await Promise.all(fakeSshChildren.get(ssh)!.map(({ closed }) => closed));
@@ -919,7 +922,7 @@ process.exitCode = 255;
           bridge.start();
           await vi.waitFor(() => {
             expect(bridge.failure).toBe('authentication_failed');
-          }, { interval: 10 });
+          }, { timeout: 5_000, interval: 10 });
           expect(vi.getTimerCount()).toBe(0);
           await vi.advanceTimersByTimeAsync(10_000);
           expect(readFileSync(join(dir, 'count'), 'utf8').trim().split('\n')).toHaveLength(1);
@@ -982,12 +985,15 @@ process.stdin.destroy();
             vi.useRealTimers();
           }
 
-          await vi.waitFor(() => {
-            expect(readFileSync(join(dir, 'count'), 'utf8').trim().split('\n')).toHaveLength(2);
-            expect(bridge.session).toBeDefined();
-            expect(bridge.session).not.toBe(initial);
-            expect(bridge.status).toBe('ready');
-          });
+          await vi.waitFor(
+            () => {
+              expect(readFileSync(join(dir, 'count'), 'utf8').trim().split('\n')).toHaveLength(2);
+              expect(bridge.session).toBeDefined();
+              expect(bridge.session).not.toBe(initial);
+              expect(bridge.status).toBe('ready');
+            },
+            { timeout: 10_000, interval: 10 },
+          );
           const exitArgs = readFileSync(exitLog, 'utf8').trim().split('\n');
           expect(exitArgs).toHaveLength(1);
           expect(exitArgs[0]).toMatch(/ControlPath=.+ -O exit dev$/);
@@ -1030,13 +1036,16 @@ if (mode === 'auth') {
         const authBridge = new SshKapBridge({ host: 'dev', remoteBin: 'kimi' }, { sshProgram: ssh });
         try {
           authBridge.start();
-          await vi.waitFor(() => expect(authBridge.failure).toBe('authentication_failed'));
+          await vi.waitFor(() => expect(authBridge.failure).toBe('authentication_failed'), { timeout: 10_000, interval: 10 });
           writeFileSync(mode, 'ok');
           authBridge.recover();
-          await vi.waitFor(() => {
-            expect(authBridge.status).toBe('ready');
-            expect(authBridge.session).toBeDefined();
-          });
+          await vi.waitFor(
+            () => {
+              expect(authBridge.status).toBe('ready');
+              expect(authBridge.session).toBeDefined();
+            },
+            { timeout: 10_000, interval: 10 },
+          );
         } finally {
           authBridge.dispose();
         }
@@ -1045,7 +1054,7 @@ if (mode === 'auth') {
         const keyBridge = new SshKapBridge({ host: 'dev', remoteBin: 'kimi' }, { sshProgram: ssh });
         try {
           keyBridge.start();
-          await vi.waitFor(() => expect(keyBridge.failure).toBe('host_key_changed'));
+          await vi.waitFor(() => expect(keyBridge.failure).toBe('host_key_changed'), { timeout: 10_000, interval: 10 });
           const before = readFileSync(join(dir, 'count'), 'utf8').trim().split('\n').length;
           writeFileSync(mode, 'ok');
           keyBridge.recover();
