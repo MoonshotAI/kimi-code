@@ -491,6 +491,7 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
 
   private notifyUpdatedTools(live: readonly ToolSelectTool[], signal?: AbortSignal): void {
     const liveByName = new Map(live.map((tool) => [tool.name, tool]));
+    const pending: Array<{ readonly name: string; readonly signature: string }> = [];
     for (const active of this.modelState().current) {
       const next = liveByName.get(active.name);
       if (next === undefined) continue;
@@ -499,12 +500,15 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
       if (!this.toolPolicy.isToolActive(active.name, active.source)) continue;
       const signature = JSON.stringify([active.name, parametersSignature]);
       if (this.notifiedUpdates.has(signature)) continue;
-      signal?.throwIfAborted();
-      const content = `Tool "${active.name}" has an update, but the update is not applied in this session. ` +
-        'Continue using the currently registered version.';
-      this.notifiedUpdates.set(signature, content);
-      this.reminder.notify(content, { variant: 'tool_update_pending' });
+      pending.push({ name: active.name, signature });
     }
+    if (pending.length === 0) return;
+    signal?.throwIfAborted();
+    const content = toolUpdatePendingReminder(pending.map((update) => update.name));
+    for (const update of pending) {
+      this.notifiedUpdates.set(update.signature, content);
+    }
+    this.reminder.notify(content, { variant: 'tool_update_pending' });
   }
 
   private defaultToolsForDisclosure(disclosure: boolean): readonly Tool[] {
@@ -944,6 +948,16 @@ function suggestToolNames(name: string, pool: readonly string[]): readonly strin
     }
   }
   return [...matches].toSorted((a, b) => a.localeCompare(b)).slice(0, 3);
+}
+
+function toolUpdatePendingReminder(names: readonly string[]): string {
+  if (names.length === 1) {
+    return `Tool "${names[0]}" has an update, but the update is not applied in this session. ` +
+      'Continue using the currently registered version.';
+  }
+  const listed = names.map((name) => `"${name}"`).join(', ');
+  return `Tools ${listed} have updates, but the updates are not applied in this session. ` +
+    'Continue using the currently registered versions.';
 }
 
 function schemaUpdateReloadToolOutput(name: string): string {

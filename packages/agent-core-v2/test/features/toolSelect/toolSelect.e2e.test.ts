@@ -79,15 +79,16 @@ const DISCLOSURE_CAPABILITIES = {
 
 class StubMcpTool implements AgentCoreTool<Record<string, unknown>> {
   description: string;
-  readonly parameters: Record<string, unknown> = {
-    type: 'object',
-    properties: { query: { type: 'string' } },
-    additionalProperties: false,
-  };
+  readonly parameters: Record<string, unknown>;
   calls = 0;
 
-  constructor(readonly name: string) {
+  constructor(readonly name: string, parameters?: Record<string, unknown>) {
     this.description = `${name} desc`;
+    this.parameters = parameters ?? {
+      type: 'object',
+      properties: { query: { type: 'string' } },
+      additionalProperties: false,
+    };
   }
 
   prepare(): ToolPreparation<AgentToolPrepared> {
@@ -452,6 +453,56 @@ describe('progressive tool disclosure end-to-end', () => {
       expect(model.requests('main')).toHaveLength(1);
       ready.resolve();
     });
+  });
+
+  it('batches simultaneous inline tool parameter updates into one reminder and keeps the frozen baseline', async () => {
+    const registry = ctx.get(IAgentToolRegistryService);
+    const firstRegistration = registry.register(new StubMcpTool('mcp__srv__first'), { source: 'mcp', disclosure: 'inline' });
+    const secondRegistration = registry.register(new StubMcpTool('mcp__srv__second'), { source: 'mcp', disclosure: 'inline' });
+    try {
+      model.script(say('seeded'));
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'seed baseline' }] });
+      await ctx.untilTurnEnd();
+      const frozenTools = model.requests('main')[0]!.view.tools;
+      const initialSelectTools = ctx.get(IAgentStateService).get(toolSelectKey).initial ?? [];
+      expect(toolNames(initialSelectTools)).toEqual(expect.arrayContaining(['mcp__srv__first', 'mcp__srv__second']));
+
+      firstRegistration.dispose();
+      secondRegistration.dispose();
+      registry.register(
+        new StubMcpTool('mcp__srv__first', { type: 'object', properties: { firstId: { type: 'string' } } }),
+        { source: 'mcp', disclosure: 'inline' },
+      );
+      registry.register(
+        new StubMcpTool('mcp__srv__second', { type: 'object', properties: { secondId: { type: 'string' } } }),
+        { source: 'mcp', disclosure: 'inline' },
+      );
+
+      model.script(say('after updates'));
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'continue after updates' }] });
+      await ctx.untilTurnEnd();
+
+      const pending = () => ctx.get(IAgentLoopService).messages().filter((message) => {
+        const origin = message.attributes?.origin as PromptOrigin | undefined;
+        return origin?.kind === 'injection' && origin.variant === 'tool_update_pending';
+      });
+      expect(pending()).toHaveLength(1);
+      expect(historyText(pending())).toContain(
+        'Tools "mcp__srv__first", "mcp__srv__second" have updates, but the updates are not applied in this session. Continue using the currently registered versions.',
+      );
+      const secondWire = model.requests('main')[1]!;
+      expect(secondWire.view.tools).toEqual(frozenTools);
+      expect(viewText(secondWire)).toContain('Tools "mcp__srv__first", "mcp__srv__second" have updates');
+
+      model.script(say('no repeat'));
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'continue without changes' }] });
+      await ctx.untilTurnEnd();
+      expect(pending()).toHaveLength(1);
+      expect(model.requests('main')[2]!.view.tools).toEqual(frozenTools);
+    } finally {
+      registry.unregister('mcp__srv__first');
+      registry.unregister('mcp__srv__second');
+    }
   });
 
   it('announces, loads, preserves schemas through replacements and restore, and keeps the baseline stable', async () => {

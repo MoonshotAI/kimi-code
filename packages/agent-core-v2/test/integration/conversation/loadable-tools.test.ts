@@ -88,8 +88,10 @@ const announced = (request: ModelRequest) => request.texts('user').flatMap((text
 });
 const EMPTY = 'No tools are currently available for dynamic loading in this session.';
 const saysEmpty = (request: ModelRequest) => request.texts('user').filter((text) => text.includes(EMPTY)).length;
-const updates = (request: ModelRequest) => request.texts('user').flatMap((text) =>
-  /Tool "(.+)" has an update, but the update is not applied in this session\. Continue using the currently registered version\./.exec(text)?.[1] ?? []);
+const updateReminders = (request: ModelRequest) => request.texts('user').filter((text) =>
+  text.includes('not applied in this session.'));
+const updates = (request: ModelRequest) => updateReminders(request).flatMap((text) =>
+  [...text.matchAll(/"([^"]+)"/g)].map((match) => match[1]!));
 
 interface Definition { readonly name: string; readonly description: string; readonly parameters: { readonly required: readonly string[] } }
 interface SentMessage { readonly tools?: readonly { readonly function: Definition }[]; readonly unload_tools?: readonly string[] }
@@ -282,15 +284,22 @@ it('a tool the model already has keeps its definition, and the model hears once 
   await connect('crm', true);
   expect(await ask(select('mcp__crm__quote'))).toEqual([usable('mcp__crm__quote')]);
   expect(updates(last())).toEqual(['mcp__crm__lookup', 'mcp__crm__report']);
+  expect(updateReminders(last())).toEqual([
+    expect.stringContaining('Tools "mcp__crm__lookup", "mcp__crm__report" have updates, but the updates are not applied in this session. Continue using the currently registered versions.'),
+  ]);
   await turnOff();
   await ask();
   expect(updates(last())).toEqual(['mcp__crm__lookup', 'mcp__crm__report', 'mcp__crm__merge']);
+  expect(updateReminders(last())).toHaveLength(2);
   expect(announced(last())).toEqual(['added mcp__docs__write']);
 
   await compact();
   await ask();
   await ask();
   expect(updates(last())).toEqual(['mcp__crm__lookup', 'mcp__crm__merge', 'mcp__crm__report']);
+  expect(updateReminders(last())).toEqual([
+    expect.stringContaining('Tools "mcp__crm__lookup", "mcp__crm__merge", "mcp__crm__report" have updates, but the updates are not applied in this session. Continue using the currently registered versions.'),
+  ]);
 
   await change('crm', (server) => { server.addTool(tool('invoice')); server.removeTool('quote'); });
   expect(await ask(select('mcp__crm__invoice'), use('mcp__crm__invoice'))).toEqual(['Loaded: mcp__crm__invoice', 'invoice ran']);
@@ -519,6 +528,9 @@ it('a model that cannot load tools gets them all up front and never sees the loa
   expect(announced(last())).toEqual(['removed mcp__docs__search']);
   expect(last().texts('user').filter((text) => text.includes('<tools_unavailable>\nmcp__docs__archive\n</tools_unavailable>'))).toHaveLength(1);
   expect(updates(last())).toEqual(['mcp__crm__lookup']);
+  expect(updateReminders(last())).toEqual([
+    expect.stringContaining('Tool "mcp__crm__lookup" has an update, but the update is not applied in this session. Continue using the currently registered version.'),
+  ]);
   const cannotLoad = 'The current model cannot load runtime tool additions with select_tools. Do not call select_tools. Use the tool definitions provided in this request.';
   expect(last().texts('user').filter((text) => text.includes(cannotLoad))).toHaveLength(1);
 

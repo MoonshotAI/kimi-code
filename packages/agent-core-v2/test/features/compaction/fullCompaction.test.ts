@@ -2811,17 +2811,20 @@ describe('FullCompaction', () => {
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
-      tools: [...SNAPSHOT_VISIBLE_TOOLS, 'mcp__demo__alpha'],
+      tools: [...SNAPSHOT_VISIBLE_TOOLS, 'mcp__demo__alpha', 'mcp__demo__beta'],
     });
     await ctx.restorePersisted();
     const registry = ctx.get(IAgentToolRegistryService);
     registry.register(mcpTool('mcp__demo__alpha', {}), { source: 'mcp' });
+    registry.register(mcpTool('mcp__demo__beta', {}), { source: 'mcp' });
     await ctx.get(IAgentToolSelectService).prepareForRequest();
-    registry.unregister('mcp__demo__alpha');
-    registry.register(
-      mcpTool('mcp__demo__alpha', { type: 'object', properties: { query: { type: 'string' } } }),
-      { source: 'mcp' },
-    );
+    for (const [name, param] of [['mcp__demo__alpha', 'query'], ['mcp__demo__beta', 'limit']] as const) {
+      registry.unregister(name);
+      registry.register(
+        mcpTool(name, { type: 'object', properties: { [param]: { type: 'string' } } }),
+        { source: 'mcp' },
+      );
+    }
     ctx.appendExchange(1, 'old user one', 'old assistant one', 20);
     const completed = ctx.once('compaction.completed');
     model().lane('compaction').script(say('Compacted summary.'));
@@ -2832,12 +2835,14 @@ describe('FullCompaction', () => {
     const events = ctx.newEvents();
     expect(countEvents(events, 'full_compaction.complete')).toBe(1);
     expect(countEvents(events, 'full_compaction.cancel')).toBe(0);
-    expect(ctx.context.messages().at(-1)?.attributes?.origin).toMatchObject({
-      kind: 'injection',
-      variant: 'tool_update_pending',
+    const pending = ctx.context.messages().filter((message) => {
+      const origin = message.attributes?.origin as PromptOrigin | undefined;
+      return origin?.kind === 'injection' && origin.variant === 'tool_update_pending';
     });
+    expect(pending).toHaveLength(1);
+    expect(ctx.context.messages().at(-1)).toBe(pending[0]);
     expect(ctx.compactHistory().at(-1)?.text).toContain(
-      'Tool "mcp__demo__alpha" has an update',
+      'Tools "mcp__demo__alpha", "mcp__demo__beta" have updates, but the updates are not applied in this session. Continue using the currently registered versions.',
     );
     await ctx.expectResumeMatches();
   });
