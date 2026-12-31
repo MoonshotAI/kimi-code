@@ -240,6 +240,7 @@ describe('/undo limits', () => {
 
   it.each([
     { name: 'text the app added', history: [prompt, answer, { role: 'user', origin: { kind: 'injection' } }], reason: '' },
+    { name: 'an empty engine wake-up', history: [prompt, answer, { role: 'user', content: [], origin: { kind: 'user' } }], reason: '' },
     { name: 'a skill the model ran', history: [prompt, { role: 'user', origin: { kind: 'skill_activation', trigger: 'model-tool' } }], reason: '' },
     { name: 'a background result', history: [prompt, { role: 'user', origin: { kind: 'background_task' } }], reason: '' },
     { name: 'a prompt before the last compaction', history: [prompt, { role: 'user', origin: { kind: 'compaction_summary' } }, prompt, answer], reason: ' after the last compaction' },

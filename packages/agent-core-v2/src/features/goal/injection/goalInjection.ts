@@ -52,9 +52,11 @@ export class GoalInjection extends Service {
     const disclosure = goalDisclosure(goal, taskOutputEnabled);
     const full =
       goal.status !== 'active' || needsFullGoalReminder(injection, disclosure, this.context.messages());
+    const ownerPromptId = this.context.snapshot().activePromptId;
     return {
       content: buildGoalReminder(goal, taskOutputEnabled, full),
       disclosure,
+      ...(ownerPromptId === undefined ? {} : { ownerPromptId }),
     };
   }
 }

@@ -31,9 +31,7 @@ export function isUndoAnchorOrigin(origin: UndoPromptOrigin | undefined): boolea
 
 export function isUndoAnchorTurnPrompt(prompt: TurnPromptAnchorInput): boolean {
   if (prompt.trigger === 'continue') return false;
-  if (prompt.trigger === undefined && prompt.promptId === undefined && prompt.input?.length === 0) {
-    return false;
-  }
+  if (prompt.input?.length === 0 && prompt.trigger !== 'normal') return false;
   return isUndoAnchorOrigin(prompt.origin);
 }
 

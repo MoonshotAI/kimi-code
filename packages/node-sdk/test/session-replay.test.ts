@@ -134,11 +134,11 @@ test('shows the goal the user set and that it was completed', async ({ harness, 
   model.script(say('Started.'), updateGoal('complete'), say('All done.'));
   const session = await harness.createSession({ workDir: testHome.workspace, permission: 'yolo' });
   await session.createGoal({ objective: 'Ship it' });
-  // One turn starts on the goal, one completes it and one says so.
+  // One turn starts on the goal; the continuation completes it and says so in the same turn.
   let turns = 0;
   const finished = new Promise<void>((resolve) => {
     session.onEvent((event) => {
-      if (event.type === 'turn.ended' && ++turns === 3) resolve();
+      if (event.type === 'turn.ended' && ++turns === 2) resolve();
     });
   });
   await session.prompt('Ship it');

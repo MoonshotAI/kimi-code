@@ -14,7 +14,7 @@ scenario(
     await product.send('Set a goal to check the travel budget and report the balance.');
     await product.approve();
     await product.waitIdle();
-    await product.waitForUsageUpdates(3);
+    await product.waitForUsageUpdates(2);
     await product.expectTranscript(progress);
     await product.expectTranscript(summary);
     const requests = model.requests('main');

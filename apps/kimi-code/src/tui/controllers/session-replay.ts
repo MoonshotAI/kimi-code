@@ -468,6 +468,7 @@ export class SessionReplayRenderer {
       this.renderBundledPrompt(context, message);
       return;
     }
+    if (message.content.length === 0) return;
     this.advanceTurn(context);
     this.renderHookParts(context, message);
     this.host.appendTranscriptEntry(

@@ -634,6 +634,19 @@ describe('KimiTUI resume message replay', () => {
     expect(transcript).toContain('Working on it.');
   });
 
+  it('does not replay an empty engine wake-up as a user message', async () => {
+    const driver = await replayIntoDriver([
+      message('user', [{ type: 'text', text: 'Write the release notes' }]),
+      message('user', [], { origin: { kind: 'user' } }),
+      message('assistant', [{ type: 'text', text: 'The notes are done.' }]),
+    ]);
+
+    expect(driver.state.transcriptEntries.filter((entry) => entry.kind === 'user')).toHaveLength(1);
+    const transcript = stripAnsi(driver.state.transcriptContainer.render(140).join('\n'));
+    expect(transcript).toContain('Write the release notes');
+    expect(transcript).toContain('The notes are done.');
+  });
+
   it('does not replay the model-blocked lifecycle marker when the follow-up is replayed', async () => {
     const driver = await replayIntoDriver([
       goalReplay(
