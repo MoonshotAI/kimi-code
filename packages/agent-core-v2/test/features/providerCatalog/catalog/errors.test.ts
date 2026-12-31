@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   APIConnectionError,
@@ -501,14 +501,26 @@ describe('error hierarchy instanceof checks', () => {
 });
 
 describe('parseRetryAfterMs', () => {
-  it('converts integer retry-after seconds to milliseconds', () => {
-    expect(parseRetryAfterMs(new Headers({ 'retry-after': '12' }))).toBe(12_000);
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
-  it('ignores an HTTP-date retry-after value', () => {
+  it('converts integer and fractional retry-after seconds to milliseconds', () => {
+    expect(parseRetryAfterMs(new Headers({ 'retry-after': '12' }))).toBe(12_000);
+    expect(parseRetryAfterMs(new Headers({ 'retry-after': '1.9' }))).toBe(1_900);
+  });
+
+  it('parses a future HTTP-date retry-after value and clamps elapsed dates to zero', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-10-21T07:27:55.000Z'));
     expect(
       parseRetryAfterMs(new Headers({ 'retry-after': 'Wed, 21 Oct 2026 07:28:00 GMT' })),
-    ).toBeNull();
+    ).toBe(5_000);
+
+    vi.setSystemTime(new Date('2026-10-21T07:28:05.000Z'));
+    expect(
+      parseRetryAfterMs(new Headers({ 'retry-after': 'Wed, 21 Oct 2026 07:28:00 GMT' })),
+    ).toBe(0);
   });
 
   it('ignores missing or malformed header containers', () => {
