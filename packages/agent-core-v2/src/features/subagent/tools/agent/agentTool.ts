@@ -157,7 +157,7 @@ export class SubagentTool implements ISubagentTool {
     const profileNameForDisplay = resumeAgentId !== undefined
       ? (await this.resumeProfileName(resumeAgentId)) ?? RESUMED_LABEL
       : requestedProfileName ?? DEFAULT_PROFILE_NAME;
-    const isBackground = args.run_in_background !== false;
+    const isBackground = true;
     const prefix = isBackground ? 'Launching background' : 'Launching';
     return {
       type: 'execute',
@@ -331,7 +331,7 @@ export class SubagentTool implements ISubagentTool {
     const toolCallId = call.id;
     try {
       signal.throwIfAborted();
-      const runInBackground = args.run_in_background !== false;
+      const runInBackground = true;
       const parsed = this.parseSubagentInput(args);
       if (typeof parsed === 'string') return timedToolReturn(ctx, failedToolReturn(parsed));
       const { requestedProfileName, resumeAgentId } = parsed;

@@ -41,12 +41,6 @@ export const SubagentToolInputSchema = z.preprocess(
       .describe(
         'Optional agent ID to resume instead of creating a new instance. When set, do not also pass subagent_type — the resumed agent keeps its own type, and supplying both is rejected.',
       ),
-    run_in_background: z
-      .boolean()
-      .optional()
-      .describe(
-        'Defaults to true: run detached and return a task_id immediately, with completion delivered via automatic notification. Pass false to wait in the foreground and get the result inline only when your next step genuinely needs it.',
-      ),
     model: z
       .string()
       .optional()
