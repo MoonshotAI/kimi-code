@@ -1,5 +1,5 @@
 import { nextTick, watch, type Ref } from 'vue';
-import { useLayoutTransition, type LayoutMotion } from '@moonshot-ai/app-client/composables';
+import { useLayoutTransition, type LayoutMotion } from '../client/composables';
 
 export type PanelDock = 'hidden' | 'docked' | 'expanded';
 

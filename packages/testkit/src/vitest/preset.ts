@@ -3,18 +3,21 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { clearTimeout, setTimeout } from 'node:timers';
 
-import { afterAll, afterEach, aroundEach, beforeEach, type TestContext, vi } from 'vitest';
+import { afterAll, afterEach, aroundAll, aroundEach, beforeEach, type TestContext, vi } from 'vitest';
 
 import { TestkitError } from '#/errors';
 import { isolateProcessEnv } from '#/fixtures/env';
 import { osHomeEnv, REMOVE_RETRY_BUDGET_MS, removeDirectory, UNUSUAL_PATH_PART } from '#/fixtures/home';
 import { installNetworkGuard, type NetworkGuardOptions } from '#/fixtures/network';
+import { checkModels } from '#/model/verification';
 
 export interface IsolatedTestProcessOptions {
   readonly keep?: readonly string[];
   readonly set?: Readonly<Record<string, string | undefined>>;
   readonly network?: NetworkGuardOptions;
 }
+
+const FILE_WATCHING_ENV: Readonly<Record<string, string>> = process.platform === 'darwin' ? { KIMI_CODE_WATCH: '0' } : {};
 
 export function useIsolatedTestProcess(options: IsolatedTestProcessOptions = {}): void {
   const systemTemp = tmpdir();
@@ -24,7 +27,7 @@ export function useIsolatedTestProcess(options: IsolatedTestProcessOptions = {})
   const homeEnv = osHomeEnv(root);
   for (const appData of [homeEnv.APPDATA, homeEnv.LOCALAPPDATA]) mkdirSync(appData, { recursive: true });
   const tempEnv = { TMPDIR: temp, TMP: temp, TEMP: temp };
-  const restoreEnv = isolateProcessEnv({ keep: options.keep, set: { ...homeEnv, ...tempEnv, ...options.set } });
+  const restoreEnv = isolateProcessEnv({ keep: options.keep, set: { ...homeEnv, ...tempEnv, ...FILE_WATCHING_ENV, ...options.set } });
   afterAll(async () => {
     restoreEnv();
     const removals = await Promise.allSettled([removeProcessDirectory(temp), removeProcessDirectory(root)]);
@@ -38,9 +41,17 @@ export function useIsolatedTestProcess(options: IsolatedTestProcessOptions = {})
     }
   });
   useNetworkGuard(options.network);
+  aroundAll(runSuite => checkModels(runSuite));
+  aroundEach((runTest, { task }) => checkModels(runTest, () => task.result?.state === 'pass'));
   beforeEach(restoreStubs);
   afterEach(restoreStubs);
   afterEach(failPassingRetry);
+}
+
+export function useFileWatching(): void {
+  beforeEach(() => {
+    vi.stubEnv('KIMI_CODE_WATCH', undefined);
+  });
 }
 
 async function removeProcessDirectory(path: string): Promise<void> {

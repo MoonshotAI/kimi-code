@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createApp, h, nextTick } from 'vue';
 
-import Select from '../../../../packages/app-ui/src/components/ui/Select.vue';
+import Select from '../../src/renderer/ui/components/ui/Select.vue';
 
 let app: ReturnType<typeof createApp> | undefined;
 let host: HTMLDivElement | undefined;

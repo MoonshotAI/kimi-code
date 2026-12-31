@@ -1,18 +1,20 @@
-import type { BrowserTabCommand } from '../../shared/browser';
-import type { BrowserSiteInfo, BrowserSitePermission, BrowserSitePermissionSetting } from '../../shared/browser-sites';
-import type { BrowserSiteAutoplay } from '../../shared/browser-autoplay';
-import type { BrowserSiteSound } from '../../shared/browser-sound';
-import type { BrowserPanelSession } from '@moonshot-ai/app-core/browser-panel-state';
-import type { BrowserBounds, BrowserId, BrowserState } from '../../shared/browser';
+import type { BrowserBounds, BrowserId, BrowserSetOccluded, BrowserState, BrowserTabCommand } from '../../shared/browser';
+import type { BrowserSiteBridgeMethods } from '../../shared/browser-sites';
+import type { BrowserToastEvent, BrowserToastSync } from '../../shared/browser-toast';
+import type { BrowserPanelSession } from '../core/client/browserPanelState';
 import type { BrowserDeviceModeRequest } from '../../shared/browser-device';
-import type { BrowserDataSnapshot, BrowserDownloadAction, BrowserDownloadItem, BrowserPreferencesPatch } from '../../shared/browser-data';
+import type { BrowserDataBridgeMethods, BrowserDataSnapshot } from '../../shared/browser-data';
 import type { BrowserUiRequest, BrowserUiResponse } from '../../shared/browser-automation';
+import type { BrowserPolicySnapshot } from '../../shared/browser-policy';
 
-export interface NativeBrowserBridge {
+export interface NativeBrowserBridge extends BrowserDataBridgeMethods, BrowserSiteBridgeMethods {
   browserGetSessions: () => Promise<BrowserPanelSession[]>;
   browserSaveSessions: (sessions: BrowserPanelSession[]) => Promise<void>;
   browserSuspend: (browserId: BrowserId) => void;
+  browserSetOccluded: BrowserSetOccluded;
   getBrowserState: (browserId: BrowserId) => Promise<BrowserState>;
+  browserGetPolicy: () => Promise<BrowserPolicySnapshot>;
+  onBrowserPolicyChanged: (cb: (policy: BrowserPolicySnapshot) => void) => () => void;
   browserNavigate: (browserId: BrowserId, address: string) => Promise<BrowserState>;
   browserBack: (browserId: BrowserId) => Promise<BrowserState>;
   browserForward: (browserId: BrowserId) => Promise<BrowserState>;
@@ -32,28 +34,10 @@ export interface NativeBrowserBridge {
   ) => Promise<BrowserState>;
   browserCaptureScreenshot: (browserId: BrowserId) => Promise<boolean>;
   browserFocusChrome: () => Promise<void>;
-  browserGetSites: () => Promise<BrowserSiteInfo[]>;
-  browserGetSite: (url: string) => Promise<BrowserSiteInfo>;
-  browserSetSitePermission: (origin: string, permission: BrowserSitePermission, setting: BrowserSitePermissionSetting) => Promise<BrowserSiteInfo>;
-  browserSetSiteAutoplay: (origin: string, setting: BrowserSiteAutoplay) => Promise<BrowserSiteInfo>;
-  browserSetSiteSound: (origin: string, setting: BrowserSiteSound) => Promise<BrowserSiteInfo>;
-  browserClearSiteData: (origin: string) => Promise<BrowserSiteInfo>;
-  browserGetSystemPermissionStates: () => Promise<BrowserSitePermission[]>;
-  browserOpenSystemPermissionSettings: (permission: BrowserSitePermission) => Promise<void>;
-  browserGetData: () => Promise<BrowserDataSnapshot>;
-  browserUpdatePreferences: (patch: BrowserPreferencesPatch) => Promise<BrowserDataSnapshot>;
   browserChooseAgentDownloadDirectory?: () => Promise<BrowserDataSnapshot>;
   browserCheckDownloadsAccess?: () => Promise<BrowserDataSnapshot>;
-  browserClearHistory: () => Promise<BrowserDataSnapshot>;
-  browserClearDownloads: () => Promise<BrowserDataSnapshot>;
-  browserOpenDownload: (id: string, action: BrowserDownloadAction['action']) => Promise<boolean>;
-  browserGetDownloads: () => Promise<BrowserDownloadItem[]>;
-  browserRemoveDownload: (id: string) => Promise<boolean>;
-  browserWatchDownloads: (watch: boolean) => void;
-  onBrowserDownloads: (cb: (downloads: BrowserDownloadItem[]) => void) => () => void;
   browserClearData: (browserId: BrowserId) => Promise<BrowserState>;
   browserSetBounds: (browserId: BrowserId, bounds: BrowserBounds) => void;
-  browserSetOccluded: (browserId: BrowserId, occluded: boolean) => Promise<void>;
   browserSetFocusEmulation: (browserId: BrowserId, enabled: boolean) => Promise<BrowserState>;
   browserSetVisible: (browserId: BrowserId, visible: boolean) => void;
   browserClose: (browserId: BrowserId) => void;
@@ -75,6 +59,8 @@ export function getNativeBrowserBridge(): NativeBrowserBridge | null {
   const bridge = bridgeCandidate();
   if (
     typeof bridge?.getBrowserState !== 'function' ||
+    typeof bridge.browserGetPolicy !== 'function' ||
+    typeof bridge.onBrowserPolicyChanged !== 'function' ||
     typeof bridge.browserNavigate !== 'function' ||
     typeof bridge.browserBack !== 'function' ||
     typeof bridge.browserForward !== 'function' ||
@@ -145,4 +131,29 @@ export function getNativeBrowserAutomationBridge(): NativeBrowserAutomationBridg
     return null;
   }
   return bridge as NativeBrowserAutomationBridge;
+}
+
+export interface BrowserToastHostBridge {
+  browserToastSync: (payload: BrowserToastSync) => void;
+  onBrowserToastEvent: (cb: (payload: BrowserToastEvent) => void) => () => void;
+}
+
+export function getBrowserToastBridge(): BrowserToastHostBridge | null {
+  if (typeof window === 'undefined') return null;
+  const candidate = (
+    window as {
+      kimiDesktop?: Partial<BrowserToastHostBridge> & { browserOverlaySupported?: boolean };
+    }
+  ).kimiDesktop;
+  if (
+    candidate?.browserOverlaySupported !== true ||
+    typeof candidate.browserToastSync !== 'function' ||
+    typeof candidate.onBrowserToastEvent !== 'function'
+  ) {
+    return null;
+  }
+  return {
+    browserToastSync: candidate.browserToastSync,
+    onBrowserToastEvent: candidate.onBrowserToastEvent,
+  };
 }

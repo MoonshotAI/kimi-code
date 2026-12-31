@@ -11,7 +11,7 @@ import * as control from '../../../src/main/browser/browser-control';
 import * as sites from '../../../src/main/browser/browser-sites';
 import { cancelBrowserDialog, configureBrowserDialogs, hasPendingBrowserEvents, pushBrowserNotice, listBrowserDialogHistory, listBrowserDialogs, resetBrowserDialogsForTest, respondBrowserDialog, takeBrowserDialogRecords, takeBrowserNotices } from '../../../src/main/browser/browser-dialogs';
 import { installBrowserPageDialogs, watchBrowserNavigationRequests } from '../../../src/main/browser/browser-page-dialogs';
-import { browserEn } from '@moonshot-ai/app-i18n/browser';
+import { browserEn } from '../../../src/renderer/i18n/browser';
 import { BROWSER_ANNOTATION_WORLD } from '../../../src/main/browser/browser-annotation-script';
 import { BROWSER_LINK_CLICK_QUERY_TIMEOUT_MS, browserLinkClickedScript, browserLinkClickTrackingScript } from '../../../src/main/browser/browser-link-click-script';
 
@@ -374,9 +374,7 @@ vi.mock('../../../src/main/browser/browser-sites', async importOriginal => {
     },
   };
 });
-const overlayViews = vi.hoisted(() => new WeakSet<object>());
 vi.mock('../../../src/main/browser/browser-overlay-state', () => ({
-  isBrowserOverlayView: (view: object) => overlayViews.has(view),
   requestBrowserAnnotationOverlayRefresh: vi.fn(),
   observeBrowserOverlayOutsidePointer: mocks.observeBrowserOverlayOutsidePointer,
 }));
@@ -415,7 +413,6 @@ import {
   setLocalPagesPolicy,
   setBrowserOccluded,
   isBrowserOccluded,
-  browserHostLayerOrder,
   isAllowedBrowserUrl,
   keepBrowserPageRendering,
   navigateBrowser,
@@ -435,6 +432,7 @@ import {
   waitForBrowserLoad,
 } from '../../../src/main/browser/browser-view';
 import { setContextMenuLocale } from '../../../src/main/shell/context-menu';
+import { windowViewStack } from '../../../src/main/window/window-view-stack';
 import { setAutomaticDownloadPath } from '../../../src/main/browser/downloads';
 import { noteBrowserDownloadsFailure } from '../../../src/main/browser/browser-data';
 import { configureBrowserSitePermissions } from '../../../src/main/browser/browser-sites';
@@ -4350,8 +4348,9 @@ describe('raising the app renderer above browser pages while a dialog occludes t
     const host = createHost();
     const renderer = host.hostView;
     const overlay = {};
-    overlayViews.add(overlay);
-    host.contentView.children.push(renderer, overlay);
+    const stack = windowViewStack(host as never);
+    stack.setHostView(renderer as never);
+    stack.setOverlayView(overlay as never);
     mocks.fromPartition.mockReturnValue(new mocks.FakeSession());
     attachBrowserWindow(host as never);
     await navigateBrowser('occluded-page', 'https://example.com');
@@ -4369,7 +4368,7 @@ describe('raising the app renderer above browser pages while a dialog occludes t
     setBrowserOccluded('occluded-page', true);
     expect(isBrowserOccluded()).toBe(true);
     expect(host.contentView.children).toEqual([page, renderer, overlay]);
-    expect(browserHostLayerOrder(host as never, true)).toEqual([page, renderer, overlay]);
+    expect(windowViewStack(host as never).desiredOrder()).toEqual([page, renderer, overlay]);
     expect(page.visible).toBe(true);
     setBrowserOccluded('occluded-page', false);
     expect(isBrowserOccluded()).toBe(false);
@@ -4424,6 +4423,24 @@ describe('raising the app renderer above browser pages while a dialog occludes t
     host.webContents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false });
     expect(isBrowserOccluded()).toBe(false);
     expect(host.contentView.children[0]).toBe(renderer);
+  });
+
+  it('raises the host view above pages without stealing or restoring page keyboard focus when preserveFocus is true', async () => {
+    const { host, renderer, overlay, page } = await layered();
+    mocks.focusedWebContents = page.webContents;
+
+    setBrowserOccluded('occluded-page', true, true);
+    expect(isBrowserOccluded()).toBe(true);
+    expect(host.contentView.children).toEqual([page, renderer, overlay]);
+    expect(host.webContents.focus).not.toHaveBeenCalled();
+
+    mocks.focusedWebContents = host.webContents;
+    page.webContents.focus.mockClear();
+    setBrowserOccluded('occluded-page', false);
+    expect(isBrowserOccluded()).toBe(false);
+    expect(host.contentView.children).toEqual([renderer, page, overlay]);
+    expect(page.webContents.focus).not.toHaveBeenCalled();
+    mocks.focusedWebContents = null;
   });
 });
 
@@ -4487,9 +4504,9 @@ describe('rendering hidden pages for captures', () => {
     expect(nursery.contentView.children).toContain(view);
     expect(view.visible).toBe(true);
     expect(view.bounds).toEqual({ x: 0, y: 0, width: 600, height: 400 });
-    expect(view.webContents.beginFrameSubscription).not.toHaveBeenCalled();
+    expect(view.webContents.beginFrameSubscription).toHaveBeenCalledTimes(1);
     release();
-    expect(view.webContents.endFrameSubscription).not.toHaveBeenCalled();
+    expect(view.webContents.endFrameSubscription).toHaveBeenCalledTimes(1);
     host.visible = true;
     setBrowserVisible('parked-capture', true);
     expect(host.contentView.children).toEqual([renderer, view, overlay]);
@@ -4502,20 +4519,28 @@ describe('rendering hidden pages for captures', () => {
     expect(view.visible).toBe(false);
   });
 
-  it('leaves pages alone when they already render', async () => {
+  it('leaves a page alone while it is on screen', async () => {
     const { host, view } = await shown('shown-capture');
     keepBrowserPageRendering(view.webContents as never)();
+    keepBrowserPageRendering({} as never)();
+    expect(view.webContents.beginFrameSubscription).not.toHaveBeenCalled();
+    expect(view.visible).toBe(true);
     expect(host.contentView.children).toContain(view);
+    expect(host.contentView.removeChildView).not.toHaveBeenCalled();
+    expect(host.contentView.addChildView).not.toHaveBeenCalled();
+    expect(windowListeners(host)).toBe(0);
+  });
+
+  it('keeps a page that was never shown producing frames while it is captured, without moving it', async () => {
+    const { host } = await shown('front-page');
     await navigateBrowser('never-shown-capture', 'https://example.com/other');
     const parked = mocks.FakeWebContentsView.instances.at(-1)!;
-    keepBrowserPageRendering(parked.webContents as never)();
-    keepBrowserPageRendering({} as never)();
-    for (const candidate of [view, parked]) {
-      expect(candidate.webContents.beginFrameSubscription).not.toHaveBeenCalled();
-      expect(candidate.visible).toBe(true);
-    }
+    const release = keepBrowserPageRendering(parked.webContents as never);
+    expect(parked.webContents.beginFrameSubscription).toHaveBeenCalledTimes(1);
+    expect(parked.visible).toBe(true);
     expect(host.contentView.children).not.toContain(parked);
-    expect(host.contentView.removeChildView).not.toHaveBeenCalled();
+    release();
+    expect(parked.webContents.endFrameSubscription).toHaveBeenCalledTimes(1);
     expect(host.contentView.addChildView).not.toHaveBeenCalled();
     expect(windowListeners(host)).toBe(0);
   });
@@ -4540,7 +4565,8 @@ describe('rendering hidden pages for captures', () => {
     expect(nursery.contentView.children).not.toContain(view);
     expect(view.visible).toBe(true);
     expect(view.bounds).toEqual({ x: 10, y: 20, width: 600, height: 400 });
-    expect(view.webContents.beginFrameSubscription).not.toHaveBeenCalled();
+    expect(view.webContents.beginFrameSubscription).toHaveBeenCalledTimes(1);
+    expect(view.webContents.endFrameSubscription).toHaveBeenCalledTimes(1);
     expect(windowListeners(host)).toBe(0);
   });
 
@@ -4564,6 +4590,8 @@ describe('rendering hidden pages for captures', () => {
     host.emit('minimize');
     release();
     expect(host.contentView.children).toEqual([renderer, view, overlay]);
+    expect(view.webContents.beginFrameSubscription).toHaveBeenCalledTimes(1);
+    expect(view.webContents.endFrameSubscription).toHaveBeenCalledTimes(1);
     expect(windowListeners(host)).toBe(0);
     host.emit('minimize');
     expect(host.contentView.children).toEqual([renderer, view, overlay]);
@@ -4597,7 +4625,9 @@ describe('rendering hidden pages for captures', () => {
     const second = keepBrowserPageRendering(view.webContents as never);
     first();
     expect(host.contentView.children).toEqual([renderer, overlay]);
+    expect(view.webContents.endFrameSubscription).not.toHaveBeenCalled();
     second();
+    expect(view.webContents.endFrameSubscription).toHaveBeenCalledTimes(1);
     expect(host.contentView.children).toEqual([renderer, view, overlay]);
     const third = keepBrowserPageRendering(view.webContents as never);
     expect(host.contentView.children).toEqual([renderer, overlay]);

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { handleUpgrade } from '#/cli/sub/upgrade';
+import { NpmActivationError } from '#/cli/update/preflight';
 import type { InstallPromptChoiceValue } from '#/cli/update/prompt';
 import type {
   ActionableUpdatePlan,
@@ -242,6 +243,22 @@ describe('handleUpgrade', () => {
       source: 'npm-global',
     }));
     expect(yesRun.stdout.join('')).toContain('Updated @moonshot-ai/kimi-code to 0.5.0');
+  });
+
+  it('shows a local recovery hint without reporting an inactive command as updated or tracking local paths', async () => {
+    const { stdout, stderr, writable } = captureOutput();
+    const hint = 'PATH selects /home/example/.local/bin/kimi';
+    const deps = createDeps({
+      latest: '0.5.0',
+      source: 'npm-global',
+      installUpdate: vi.fn().mockRejectedValue(new NpmActivationError(hint)),
+    });
+    await expect(handleUpgrade('0.4.0', { ...deps, ...writable })).resolves.toBe(1);
+    expect(stdout.join('')).not.toContain('Updated');
+    expect(stderr.join('')).toContain(hint);
+    expect(deps.track).toHaveBeenCalledWith('upgrade_command_failed', expect.objectContaining({
+      reason: 'npm finished but the new kimi command is not ready.',
+    }));
   });
 
   it('returns a failing exit code when the foreground install fails', async () => {

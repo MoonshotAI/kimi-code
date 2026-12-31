@@ -11,7 +11,7 @@ The `type` field in the `providers` table determines which protocol implementati
 | [`kimi`](#kimi) | OpenAI-compatible | Kimi Code managed service, Kimi Platform API key |
 | [`anthropic`](#anthropic) | Anthropic Messages | Claude model family |
 | [`openai`](#openai) | OpenAI Chat Completions | OpenAI and compatible services, DeepSeek, Qwen, etc. |
-| [`openai_responses`](#openai_responses) | OpenAI Responses API | OpenAI's newer Responses interface |
+| [`openai_responses`](#openai-responses) | OpenAI Responses API | OpenAI's newer Responses interface |
 | [`bedrock`](#bedrock) | Anthropic Messages / OpenAI-compatible (per model) | Amazon Bedrock |
 | [`google-genai`](#google-genai) | Google GenAI | Gemini API |
 | [`vertexai`](#vertexai) | Google GenAI on Vertex | Google Cloud Vertex AI |
@@ -86,6 +86,8 @@ api_key = "sk-xxxxx"
 ```
 
 > When using the Kimi Code managed service, running `/login` automatically configures `base_url` and credentials, so no manual setup is needed.
+
+If you point `base_url` at a self-hosted gateway or a compatible third-party service, Kimi Code no longer includes your device ID, hostname, or other device details in model requests sent there. Headers you set in `custom_headers` still apply.
 
 ## `anthropic`
 

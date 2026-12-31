@@ -1,7 +1,7 @@
 import { stripVTControlCharacters } from 'node:util';
 
 import type { KimiWorktree } from '@moonshot-ai/kimi-code-sdk';
-import { TuiAltScreen, type TuiMouseEvent } from '@moonshot-ai/pi-tui';
+import { TuiAltScreen, TuiDomScreen, visibleWidth, type TuiMouseEvent } from '@moonshot-ai/pi-tui';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { VirtualTerminal } from '../../../../../../packages/pi-tui/test/virtual-terminal';
@@ -17,6 +17,9 @@ import {
   WorktreePanelComponent,
   type WorktreePanelRow,
 } from '#/tui/components/dialogs/worktree-panel';
+import { setLocale } from '#/tui/i18n';
+import { currentTheme } from '#/tui/theme';
+import { documentTheme } from '#/tui/theme/dom-color';
 
 const ENTER = '\r';
 const ESC = '\u001B';
@@ -117,6 +120,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  setLocale('en');
 });
 
 describe('suggestWorktreeName', () => {
@@ -306,6 +310,31 @@ describe('WorktreePanelComponent', () => {
     expect(handlers.onCancel).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['目录不存在', 'missing'])(
+    'finds a worktree in the Chinese panel by the status beside its name: %s',
+    (query) => {
+      setLocale('zh');
+      const { panel, text } = makePanel();
+      for (const ch of query) panel.handleInput(ch);
+
+      expect(text()).toContain('gone');
+      expect(text()).toContain('1 / 4');
+      expect(text()).not.toContain('fix-login');
+    },
+  );
+
+  it.each(['分离头指针', 'detached'])(
+    'finds a worktree without a branch in the Chinese panel: %s',
+    (query) => {
+      setLocale('zh');
+      const { panel, text } = makePanel();
+      for (const ch of query) panel.handleInput(ch);
+
+      expect(text()).toContain('fix-login');
+      expect(text()).not.toContain('feat-ui');
+    },
+  );
+
   it('shows a notice under the hint and closes on Esc', () => {
     const { panel, handlers, text } = makePanel();
     panel.setNotice({ text: 'Deleted gone.', tone: 'success' });
@@ -345,6 +374,7 @@ describe('WorktreePanelComponent', () => {
     const { panel, handlers } = makePanel('source', { layout: { maxBodyRows: 3 } });
     const vt = new VirtualTerminal(100, 14);
     const ui = new TuiAltScreen(vt);
+    if (ui instanceof TuiDomScreen) ui.document.theme = documentTheme(currentTheme.palette);
     ui.setLayoutRoot(panel);
     ui.start();
     ui.setFocus(panel);
@@ -506,6 +536,7 @@ describe('WorktreeFormComponent', () => {
     const form = new WorktreeFormComponent({ canMoveSession: true, ...handlers });
     const vt = new VirtualTerminal(90, 12);
     const ui = new TuiAltScreen(vt);
+    if (ui instanceof TuiDomScreen) ui.document.theme = documentTheme(currentTheme.palette);
     ui.setLayoutRoot(form);
     ui.start();
     await vt.waitForRender();
@@ -550,6 +581,39 @@ describe('WorktreeFormComponent', () => {
         sessionAction: 'move',
       });
       expect(handlers.onSubmit).toHaveBeenCalledTimes(2);
+    } finally {
+      ui.stop();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('chooses the Chinese Session option that is clicked', async () => {
+    setLocale('zh');
+    let now = 10_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const onSubmit = vi.fn();
+    const form = new WorktreeFormComponent({ canMoveSession: true, onSubmit, onCancel: vi.fn() });
+    const vt = new VirtualTerminal(90, 12);
+    const ui = new TuiAltScreen(vt);
+    if (ui instanceof TuiDomScreen) ui.document.theme = documentTheme(currentTheme.palette);
+    ui.setLayoutRoot(form);
+    ui.start();
+    await vt.waitForRender();
+    const sessionRow = (): string => stripVTControlCharacters(vt.getViewport()[3]!);
+    const clickOn = async (option: string): Promise<void> => {
+      const row = sessionRow();
+      const column = visibleWidth(row.slice(0, row.indexOf(option))) + 1;
+      vt.sendInput(`\u001B[<0;${String(column)};4M`);
+      vt.sendInput(`\u001B[<0;${String(column)};4m`);
+      await vt.waitForRender();
+    };
+    try {
+      now += 500;
+      await clickOn('新建会话');
+      expect(sessionRow()).toContain('[ 新建会话 ]');
+      await clickOn('移动当前会话');
+      expect(sessionRow()).toContain('[ 移动当前会话 ]');
+      expect(onSubmit).not.toHaveBeenCalled();
     } finally {
       ui.stop();
       vi.restoreAllMocks();

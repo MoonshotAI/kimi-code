@@ -1,0 +1,36 @@
+.ui-dialog.plugins-dialog {
+  width: min(420px, calc(100vw - 32px));
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-xl);
+}
+
+.plugins-dialog .ui-dialog__head {
+  padding: 20px 20px 12px;
+}
+
+.plugins-dialog .ui-dialog__close {
+  margin-top: 0;
+}
+
+.plugins-dialog .ui-dialog__body {
+  padding: 0 20px;
+}
+
+.plugins-dialog .ui-dialog__foot {
+  gap: var(--space-2);
+  padding: 16px 20px 16px;
+}
+
+.plugins-dialog .ui-dialog__foot .ui-button {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: var(--radius-button);
+  font-size: var(--text-sm);
+}
+
+@media (max-width: 640px) {
+  .ui-dialog.plugins-dialog {
+    width: 100%;
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  }
+}

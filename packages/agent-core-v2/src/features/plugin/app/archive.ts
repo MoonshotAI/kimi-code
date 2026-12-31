@@ -1,11 +1,49 @@
 import { createWriteStream } from 'node:fs';
-import { chmod, mkdir, readdir, stat } from 'node:fs/promises';
+import { chmod, mkdir, readdir, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 
 import { type Entry, fromBuffer as yauzlFromBuffer } from 'yauzl';
+import { ZipFile } from 'yazl';
 
 import { Error2, ErrorCodes } from '#/errors';
+
+export const PLUGIN_EXPORT_MAX_BYTES = 20 * 1024 * 1024;
+
+const HTML_PREFIX_RE = /^(?:<!doctype\s+html\b|<html\b|<head\b|<body\b|<meta\b|<title\b|<script\b|<!--[\s\S]*?<html\b)/i;
+
+export function hasZipMagicBytes(buffer: Buffer): boolean {
+  return (
+    buffer.byteLength >= 4 &&
+    buffer[0] === 0x50 &&
+    buffer[1] === 0x4b &&
+    ((buffer[2] === 0x03 && buffer[3] === 0x04) ||
+      (buffer[2] === 0x05 && buffer[3] === 0x06) ||
+      (buffer[2] === 0x07 && buffer[3] === 0x08))
+  );
+}
+
+export function looksLikeHtmlPayload(buffer: Buffer): boolean {
+  if (buffer.byteLength === 0 || hasZipMagicBytes(buffer)) return false;
+  const sample = buffer
+    .subarray(0, Math.min(buffer.byteLength, 2048))
+    .toString('utf8')
+    .replace(/^\uFEFF/, '')
+    .trimStart();
+  return HTML_PREFIX_RE.test(sample);
+}
+
+export function assertValidZipBuffer(buffer: Buffer, sourceUrl?: string): void {
+  if (hasZipMagicBytes(buffer)) return;
+  if (looksLikeHtmlPayload(buffer)) {
+    const prefix = sourceUrl === undefined ? 'URL' : `URL ${sourceUrl}`;
+    throw new Error2(
+      ErrorCodes.PLUGIN_LOAD_FAILED,
+      `${prefix} returned an HTML page (possibly a login page or repository web page) instead of a .zip archive`,
+      { details: sourceUrl === undefined ? undefined : { url: sourceUrl } },
+    );
+  }
+}
 
 export async function downloadZip(
   url: string,
@@ -32,6 +70,7 @@ export async function downloadZip(
 }
 
 export async function extractZip(buffer: Buffer, destDir: string): Promise<string> {
+  assertValidZipBuffer(buffer);
   await mkdir(destDir, { recursive: true });
   const destDirResolved = path.resolve(destDir);
   let settled = false;
@@ -169,4 +208,120 @@ async function isFile(p: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+export function shouldSkipPluginExportEntry(name: string): boolean {
+  if (
+    name === '.git' ||
+    name === 'node_modules' ||
+    name === '.DS_Store' ||
+    name === 'ui-secrets.json'
+  ) {
+    return true;
+  }
+  if (name === '.env') return true;
+  if (name.startsWith('.env.') && name !== '.env.example') return true;
+  return false;
+}
+
+function isWithinDirectory(candidate: string, root: string): boolean {
+  const rel = path.relative(root, candidate);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+export async function packPluginDirectoryToZip(
+  rootDir: string,
+  maxBytes = PLUGIN_EXPORT_MAX_BYTES,
+): Promise<Buffer> {
+  const rootReal = await realpath(rootDir);
+  const files: Array<{
+    readonly realPath: string;
+    readonly zipPath: string;
+    readonly mode: number;
+    readonly mtime: Date;
+  }> = [];
+
+  async function walk(
+    currentDir: string,
+    relPrefix: string,
+    activeAncestors: ReadonlySet<string>,
+  ): Promise<void> {
+    const entries = (await readdir(currentDir, { withFileTypes: true })).toSorted((a, b) =>
+      a.name.localeCompare(b.name),
+    );
+    for (const entry of entries) {
+      if (shouldSkipPluginExportEntry(entry.name)) continue;
+      const lexicalPath = path.join(currentDir, entry.name);
+      const zipPath = relPrefix.length > 0 ? `${relPrefix}/${entry.name}` : entry.name;
+      const targetReal = await realpath(lexicalPath).catch(() => undefined);
+      if (targetReal === undefined || !isWithinDirectory(targetReal, rootReal)) {
+        continue;
+      }
+      const targetStat = await stat(targetReal).catch(() => undefined);
+      if (targetStat === undefined) continue;
+      if (targetStat.isDirectory()) {
+        if (activeAncestors.has(targetReal)) continue;
+        const nextAncestors = new Set(activeAncestors);
+        nextAncestors.add(targetReal);
+        await walk(lexicalPath, zipPath, nextAncestors);
+      } else if (targetStat.isFile()) {
+        files.push({
+          realPath: targetReal,
+          zipPath,
+          mode: targetStat.mode,
+          mtime: targetStat.mtime,
+        });
+      }
+    }
+  }
+
+  await walk(rootReal, '', new Set([rootReal]));
+
+  const zip = new ZipFile();
+  for (const item of files) {
+    zip.addFile(item.realPath, item.zipPath, {
+      mtime: item.mtime,
+      mode: item.mode,
+    });
+  }
+  zip.end();
+
+  const chunks: Buffer[] = [];
+  let totalBytes = 0;
+
+  await new Promise<void>((resolve, reject) => {
+    const stream = zip.outputStream;
+    let settled = false;
+    const fail = (err: Error): void => {
+      if (settled) return;
+      settled = true;
+      (stream as NodeJS.ReadableStream & { destroy?: () => void }).destroy?.();
+      reject(err);
+    };
+    zip.on('error', (err: Error) => fail(err));
+    stream.on('data', (chunk: Buffer | Uint8Array) => {
+      if (settled) return;
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      totalBytes += buf.byteLength;
+      if (totalBytes > maxBytes) {
+        fail(
+          new Error2(
+            ErrorCodes.FS_TOO_LARGE,
+            `Exported plugin package exceeds the ${Math.round(maxBytes / (1024 * 1024))} MB limit`,
+            { details: { maxBytes } },
+          ),
+        );
+        return;
+      }
+      chunks.push(buf);
+    });
+    stream.on('error', (err: Error) => fail(err));
+    stream.on('end', () => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    });
+  });
+
+  return Buffer.concat(chunks, totalBytes);
 }

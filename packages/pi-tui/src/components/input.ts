@@ -47,7 +47,7 @@ export class Input implements Component, Focusable {
 	private isInPaste: boolean = false;
 
 	// Kill ring for Emacs-style kill/yank operations
-	private killRing = new KillRing();
+	private killRing = new KillRing<string>((first, second) => first + second);
 	private lastAction: "kill" | "yank" | "type-word" | null = null;
 
 	// Undo support

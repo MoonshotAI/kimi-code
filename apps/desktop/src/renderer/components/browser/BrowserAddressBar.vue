@@ -3,15 +3,17 @@ import { v4 as randomUUID } from 'uuid';
 import { onMounted, onUnmounted, ref } from 'vue';
 import { nextBrowserMenuIndex } from '../../lib/browserMenuNavigation';
 import { useI18n } from 'vue-i18n';
-import { Icon, Input } from '@moonshot-ai/app-ui';
-import { isMacosDesktop } from '@moonshot-ai/app-core/lib';
+import { Icon, Input } from '../../ui';
+import { isMacosDesktop } from '../../core/lib';
 import type { BrowserHistoryEntry } from '../../../shared/browser-data';
 import { getNativeBrowserBridge } from '../../lib/nativeBrowser';
 import { registerBrowserOverlayMenu, type BrowserOverlayMenuRegistration } from '../../lib/browserOverlayMenu';
 import { browserSuggestionDisplayDifference, browserSuggestionVisibleChars, clipBrowserSuggestionDisplay, distinguishBrowserSuggestionUrls, groupBrowserHistorySuggestions, matchBrowserHistorySuggestions, type BrowserAddressSuggestion, type BrowserAddressSuggestionGroup, type BrowserSuggestionClip } from '../../lib/browserAddressSuggestions';
 import { browserQueryTerms, findBrowserCommonRange, findBrowserTextMatches, foldBrowserText, type BrowserTextRange } from '../../lib/browserTextHighlight';
 
-const props = defineProps<{ modelValue: string; url: string }>();
+const props = withDefaults(defineProps<{ modelValue: string; url: string; readonly?: boolean }>(), {
+  readonly: false,
+});
 const emit = defineEmits<{ 'update:modelValue': [value: string]; navigate: []; focus: []; blur: [] }>();
 const { t } = useI18n();
 const root = ref<HTMLElement>();
@@ -122,6 +124,7 @@ function resizeSuggestions(): void {
 }
 
 function update(value: string): void {
+  if (props.readonly) return;
   pendingArrowSteps = [];
   emit('update:modelValue', value);
   if (history === null) void requestSuggestions();
@@ -129,6 +132,7 @@ function update(value: string): void {
 }
 
 function navigate(value: string): void {
+  if (props.readonly) return;
   menu.close();
   selected = -1;
   pendingArrowSteps = [];
@@ -187,7 +191,7 @@ function onPointerRelease(): void {
 }
 
 async function onFocus(): Promise<void> {
-  if (focused.value) return;
+  if (props.readonly || focused.value) return;
   focused.value = true;
   history = null;
   emit('focus');
@@ -213,6 +217,10 @@ function clearFocus(): void {
 }
 
 function onKeydown(event: KeyboardEvent): void {
+  if (props.readonly) {
+    if (event.key === 'Enter' || event.key === 'ArrowDown' || event.key === 'ArrowUp') event.preventDefault();
+    return;
+  }
   if (event.isComposing) return;
   if (event.key === 'Enter') {
     event.preventDefault();
@@ -257,6 +265,7 @@ onUnmounted(() => {
   menu.dispose();
 });
 function focusProgrammatic(): void {
+  if (props.readonly) return;
   pointerFocus = false;
   selected = -1;
   pendingArrowSteps = [];
@@ -269,7 +278,7 @@ defineExpose({ focus: focusProgrammatic, select: () => input.value?.select() });
 <template>
   <div ref="root" class="browser-address" :class="{ 'is-focused': focused }" @mousedown="onMouseDown">
     <slot name="site"><Icon name="globe" size="sm" /></slot>
-    <Input ref="input" :model-value="modelValue" embedded size="sm" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" :aria-expanded="menu.open.value" :aria-label="t('browser.addressAria')" :placeholder="t('browser.addressPlaceholder')" autocomplete="off" autocapitalize="off" spellcheck="false" @update:model-value="update" @focus="onFocus" @blur="onBlur" @keydown="onKeydown" />
+    <Input ref="input" :model-value="modelValue" :readonly="readonly" variant="borderless" size="sm" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" :aria-expanded="menu.open.value" :aria-label="t('browser.addressAria')" :placeholder="t('browser.addressPlaceholder')" autocomplete="off" autocapitalize="off" spellcheck="false" @update:model-value="update" @focus="onFocus" @blur="onBlur" @keydown="onKeydown" />
   </div>
 </template>
 

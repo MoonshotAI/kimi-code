@@ -18,9 +18,9 @@ import { HostProcessService } from '#/os/backends/node-local/hostProcessService'
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import type { MCPClient, MCPContentBlock, MCPToolResult } from '#/mcpCore/types';
 import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
-import { sniffImageDimensions } from '#/agent/media/file-type';
-import type { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
-import { SessionMediaStoreService } from '#/agent/media/sessionMediaStoreService';
+import { sniffImageDimensions } from '#/features/media/file-type';
+import type { ISessionMediaStore } from '#/features/media/sessionMediaStore';
+import { SessionMediaStoreService } from '#/features/media/sessionMediaStoreService';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { JsonAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
 import { makeSessionContext } from '#/session/sessionContext/sessionContext';
@@ -124,6 +124,14 @@ describe('convertMCPContentBlock', () => {
     expect(convertMCPContentBlock(block)).toEqual({
       type: 'image_url',
       imageUrl: media('data:image/png;base64,AAA'),
+    });
+  });
+
+  test('names a resource that arrives without any content', () => {
+    const block = { type: 'resource', resource: { uri: 'file:///notes.txt' } } as unknown as MCPContentBlock;
+    expect(convertMCPContentBlock(block)).toMatchObject({
+      type: 'text',
+      text: expect.stringContaining('resource (uri: file:///notes.txt) carried no text or blob payload.'),
     });
   });
 
@@ -894,6 +902,29 @@ describe('createMcpTool', () => {
     }).wait();
     expect(settled.outcome).toMatchObject({ type: 'aborted', error: { data: reason } });
     expect(calls).toBe(1);
+  });
+
+  test('shows the model what a failing tool said and marks the call as failed', async () => {
+    const client = {
+      async listTools() {
+        return [];
+      },
+      async callTool() {
+        return { content: [{ type: 'text', text: 'repository not found' }], isError: true };
+      },
+      async ping() {},
+    } satisfies MCPClient;
+    const tool = createMcpTool(
+      'mcp__server__tool',
+      { name: 'tool', description: 'Tool', parameters: {} },
+      client,
+      { attachmentStore: testMediaStore() },
+    );
+
+    await expect(runNativeTool(tool, { turnId: 1, toolCallId: 'call_mcp', args: {} })).resolves.toMatchObject({
+      output: 'repository not found',
+      isError: true,
+    });
   });
 
   test('omits truncated when the MCP output was not truncated', async () => {

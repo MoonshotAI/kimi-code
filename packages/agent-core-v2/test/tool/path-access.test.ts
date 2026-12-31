@@ -158,3 +158,17 @@ describe('resolvePathAccess shell path bridge', () => {
     expect(result).toEqual({ path: 'C:/Temp/notes.txt', outsideWorkspace: true });
   });
 });
+
+describe('resolvePathAccessPath on Windows', () => {
+  const env = { pathClass: 'win32' as const, homeDir: 'C:/Users/test' };
+  const workspace = { workspaceDir: 'C:/repo', additionalDirs: [] };
+  const resolve = (path: string) => resolvePathAccessPath(path, { env, workspace, operation: 'read' });
+
+  it('opens a home path written with a backslash', () => {
+    expect(resolve('~\\notes\\todo.md')).toBe('C:/Users/test/notes/todo.md');
+  });
+
+  it.each(['C:notes.md', 'd:docs\\notes.md'])('refuses the drive-relative path %s instead of guessing its directory', (path) => {
+    expect(() => resolve(path)).toThrow(/drive-relative Windows path/);
+  });
+});

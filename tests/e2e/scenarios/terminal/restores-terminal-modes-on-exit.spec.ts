@@ -7,7 +7,7 @@ scenario(
   {
     onlyOn: ['tui'],
     reason: 'Only the terminal UI runs inside the user’s own shell and changes its terminal modes.',
-    exceptPlatforms: { win32: 'The driver cannot read the Windows console input modes back after the CLI exits yet.' },
+    windowsConsole: true,
   },
   async ({ product, model }) => {
     model.script(say('All done here.'));

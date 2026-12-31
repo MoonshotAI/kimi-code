@@ -6,6 +6,66 @@ outline: 2
 
 本页记录 Kimi Code CLI 每个版本的变更内容。
 
+## 2.12.0（2026-12-30）
+
+### 新功能
+
+- 终端界面支持简体中文，可在 `/settings` 的 `Language` 中切换
+- 终端界面默认开启提示词预测
+
+### 优化
+
+- 全屏终端界面加载期间显示输入框并保留已输入的内容
+- 新会话直接用 `Read` 读取图片和视频，原指向 `ReadMediaFile` 的权限规则与 hook 匹配规则需改为 `Read`
+- 会话锁接管改为协作式交接请求，结束其他实例的后台任务前需经确认
+- `/reload` 不再重载 `tui.toml` 和插件，分别改用 `/reload-tui` 和 `/plugins reload`
+- 在 macOS 和 Linux 上，会话关闭或退出时停止通过 `&` 或 `nohup` 启动的后台进程
+
+### 修复
+
+- 修复使用 `kimi acp` 的编辑器中 `/compact` 在压缩完成前提前结束或忽略取消操作的问题
+- 修复在编辑器中通过 `kimi acp` 重开会话后工具卡片卡住、上下文用量缺失或消息过期的问题
+- 修复 `kimi acp` 编辑器中报错仅显示 `Internal error` 以及权限配置错误或 MCP 连接异常缺少告警的问题
+- 修复终端中 `/undo` 删除的会话内容超出所选提示词范围的问题
+- 修复 Windows 下更新、Shell 命令执行与停止、路径处理及并发登录刷新等多项兼容性问题
+- 修复了一些已知问题，并做了若干细节优化。更详细的变更记录见 [GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md)
+
+## 2.11.1（2026-12-27）
+
+### 优化
+
+- 优化提示词
+
+## 2.11.0（2026-12-23）
+
+### 优化
+
+- 优化子智能体模型配置规则和交互，可用 /secondary-model 命令配置
+- kimi -p 新增 --stdin 和 --file 参数，支持从标准输入或 UTF-8 文件读取提示词
+- /plugins install 支持从 Git 仓库地址或 GitHub、GitLab 仓库子目录安装插件
+- kimi acp 支持在回合运行期间接收并插入后续消息
+- 后台 Bash 任务取消默认 10 分钟超时
+- theme = auto 时终端界面跟随终端深浅色切换自动更换主题
+- /goal resume 支持在回合或前台 ! 命令运行期间执行，待其结束后继续目标
+- config.toml 支持通过 [model_overrides] stream = false 开启非流式模型请求
+- 减少长会话大量工具流式输出时的内存占用
+- 实验性：新增「工具审批复核」，在「必要时询问」和「完全自动」模式下由独立模型审核 Bash 和 MCP 工具调用
+- 实验性：在 /lab 开启 New fullscreen renderer（Beta），提供弹窗式模型与状态面板并改进鼠标交互与图片预览
+
+### 修复
+
+- 修复 MCP 工具分页加载不全，以及回复丢失或结果异常时工具被重复调用的问题
+- 修复工具调用中断后触发压缩的会话在重开或分叉时丢失最新指令的问题
+- 修复网关返回非 JSON 错误页时报错为空及请求过大未自动精简图片重发的问题
+- 修复 Windows 下回复刚结束退出 CLI 偶发崩溃与 Alt+V 粘贴图片像素错位的问题
+- 修复了一些已知问题，并做了若干细节优化。更详细的变更记录见 [GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md)
+## 2.10.2（2026-12-21）
+
+### 修复
+
+- 修复接近上下文窗口上限时回复被截断或反复重试空回复的问题。
+- 修复了一些已知问题，并做了若干细节优化。更详细的变更记录见 [GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md)。
+
 ## 2.10.1（2026-12-15）
 
 ### 优化
@@ -448,7 +508,7 @@ outline: 2
 - Web 版会话的 AI 标题功能默认开启：首轮对话后自动生成标题，并可在重命名输入框中重新生成。
 - 会话选择器中可删除会话：在目标会话上按 `Ctrl-X`，再按 `y` 确认。
 - `kimi upgrade`（别名 `kimi update`）新增 `-y, --yes` 选项，跳过确认提示直接安装更新。
-- 新增 `loop_control.compaction_max_attempts` 配置项，可设置压缩请求失败后的最大总尝试次数（默认 5 次），详见 [`loop_control`](../configuration/config-files.md#loop_control)。
+- 新增 `loop_control.compaction_max_attempts` 配置项，可设置压缩请求失败后的最大总尝试次数（默认 5 次），详见 [`loop_control`](../configuration/config-files.md#loop-control)。
 
 ### 优化
 

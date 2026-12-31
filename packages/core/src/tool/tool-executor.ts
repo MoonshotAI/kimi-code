@@ -17,6 +17,7 @@ import type {
   AfterExecuteHookContext,
   ExecutableTool,
   ExternalToolOutput,
+  ToolAbandonHandler,
   ToolAbortType,
   ToolAcknowledgement,
   ToolCall,
@@ -193,12 +194,14 @@ class CallControl<TContext> {
   private readonly total: TimeSpan;
   private execution: TimeSpan | undefined;
   private log: ToolOutput | undefined;
+  private unsubscribeOutput: (() => void) | undefined;
   private currentPhase: ToolPhase = 'resolve';
   private currentArgs: unknown;
   private outcome: ToolOutcome | undefined;
   private settledResult: ToolResult | undefined;
   private structured: Record<string, unknown> = {};
   private stopping: ((reason: unknown) => void) | undefined;
+  private abandonHandler: ToolAbandonHandler | undefined;
   private detachedAck: ToolDetachAck | undefined;
   private externalOutput: ExternalToolOutput | undefined;
   private detachAck: ((reason: unknown) => ToolAcknowledgement) | undefined;
@@ -334,6 +337,17 @@ class CallControl<TContext> {
         throw failure;
       }
       result = this.errorResult(error, [{ type: 'text', text: error.reason }]);
+    } finally {
+      const unsubscribe = this.unsubscribeOutput;
+      this.unsubscribeOutput = undefined;
+      try {
+        unsubscribe?.();
+      } catch (error) {
+        log.warn({
+          ...this.logContext('tool.output_unsubscribe_failed'),
+          reason: errorMessage(error),
+        }, 'tool event');
+      }
     }
     this.change(() => {
       this.settledResult = result;
@@ -396,6 +410,9 @@ class CallControl<TContext> {
         ...this.view,
         detach: (reason, acknowledgement) => this.detach(reason, acknowledgement),
         onDetach: (acknowledge) => this.onDetach(acknowledge),
+        onAbandon: (handler) => {
+          if (!this.frozen) this.abandonHandler = handler;
+        },
         write: (text) => this.write(text),
         useOutputFile: () => this.useOutputFile(),
         flush: () => this.flush(),
@@ -580,6 +597,10 @@ class CallControl<TContext> {
 
   write(text: string): number | undefined {
     if (text.length === 0 || this.frozen) return undefined;
+    return this.appendOutput(text);
+  }
+
+  private appendOutput(text: string): number | undefined {
     const log = this.outputLog();
     const offset = log.append(text);
     if (offset !== undefined && log.onAppend === undefined) this.emit({ type: 'output', offset, text });
@@ -589,7 +610,7 @@ class CallControl<TContext> {
   private outputLog(): ToolOutput {
     if (this.log === undefined) {
       this.log = this.store.open(this.taskId);
-      this.log.onAppend?.((chunk, offset) => {
+      this.unsubscribeOutput = this.log.onAppend?.((chunk, offset) => {
         this.emit({ type: 'output', offset, text: chunk });
       });
     }
@@ -703,6 +724,7 @@ class CallControl<TContext> {
   seal(): void {
     this.task.seal();
     this.stopping = undefined;
+    this.abandonHandler = undefined;
     this.detachAck = undefined;
     this.execution?.end();
   }
@@ -800,7 +822,20 @@ class CallControl<TContext> {
       ...this.logContext('tool.abandoned'),
       reason: stopReasonText(stopped.reason),
     }, 'tool event');
-    const { value, durationMs } = this.pendingAbandon ?? {};
+    const { durationMs } = this.pendingAbandon ?? {};
+    let value = this.pendingAbandon?.value;
+    if (value === undefined && this.abandonHandler !== undefined) {
+      try {
+        const final = this.abandonHandler(stopped.reason);
+        value = final?.result;
+        if (final?.appendOutput) this.appendOutput(final.appendOutput);
+      } catch (error) {
+        log.warn({
+          ...this.logContext('tool.abandon_handler_failed'),
+          reason: errorMessage(error),
+        }, 'tool event');
+      }
+    }
     const error = abortedError(this.call, this.currentPhase, 'abandoned', stopped.reason);
     const measured = durationMs ?? value?.durationMs ??
       (this.pendingAbandon === undefined && this.execution !== undefined && !this.execution.ended

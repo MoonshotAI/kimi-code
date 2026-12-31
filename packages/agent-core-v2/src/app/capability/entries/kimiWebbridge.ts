@@ -3,11 +3,8 @@ import { access, chmod, copyFile, mkdir, mkdtemp, rename, rm } from 'node:fs/pro
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import {
-  kimiCdnContentUrl,
-  kimiRegionProfile,
-  resolveKimiRegion,
-} from '@moonshot-ai/kimi-code-account';
+import { kimiCdnContentUrl, kimiRegionProfile } from '#/features/serviceRegion/profile';
+import { resolveKimiRegion } from '#/features/serviceRegion/resolve';
 
 import { Error2 } from '#/errors';
 import { installResolvedMarketplacePlugin } from '#/features/plugin/app/pluginService';
@@ -403,6 +400,7 @@ export function createKimiWebbridgeEntry(ctx: CapabilityEntryContext): Capabilit
     description:
       'Control your real browser (with your login sessions) — navigate, click, type, read pages, and screenshot any website.',
     supported,
+    ...(supported ? {} : { unsupportedReason: { code: 'platform' as const } }),
     detect,
     install,
   };

@@ -164,6 +164,19 @@ describe('resolveCommandPath (win32)', () => {
     expect(resolveCommandPath('bun', cwd)).toBe(shim);
   });
 
+  it('searches every directory of a semicolon-separated PATH and takes the first hit', () => {
+    mockPlatform('win32');
+    const empty = makeTempDir('kimi-resolve-empty-');
+    const first = makeTempDir('kimi-resolve-first-');
+    const second = makeTempDir('kimi-resolve-second-');
+    const cwd = makeTempDir('kimi-resolve-cwd-');
+    for (const dir of [first, second]) writeFileSync(join(dir, 'npm.CMD'), '@echo off\r\n');
+    vi.stubEnv('PATH', [empty, first, second].join(';'));
+    vi.stubEnv('PATHEXT', '.COM;.EXE;.BAT;.CMD');
+
+    expect(resolveCommandPath('npm', cwd)).toBe(join(first, 'npm.CMD'));
+  });
+
   it('refuses a hit inside the current working directory', () => {
     mockPlatform('win32');
     const cwd = makeTempDir('kimi-resolve-cwd-');

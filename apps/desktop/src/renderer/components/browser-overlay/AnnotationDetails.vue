@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
-import { Icon, IconButton, MetricBadge } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, MetricBadge } from '../../ui';
 import type { BrowserAnnotationDetails } from '../../../shared/browser-annotation-details';
 import AnnotationSection from './AnnotationSection.vue';
 import AnnotationScroll from './AnnotationScroll.vue';

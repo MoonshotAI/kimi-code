@@ -1,4 +1,4 @@
-import type { Message, ToolCall } from '@moonshot-ai/core/llm/message';
+import { createUserMessage, type AssistantMessage, type Message, type ToolCall, type UserMessage } from '@moonshot-ai/core/llm/message';
 import { skillActivationPart } from '@moonshot-ai/core/llm/origin';
 import { appendContext } from './stubs';
 import { say } from '@moonshot-ai/testkit/model';
@@ -10,7 +10,7 @@ import {
   estimateTextTokens as estimateTokens,
 } from '@moonshot-ai/core/llm/context-usage';
 import { grandTotal } from '@moonshot-ai/core/llm/usage';
-import { buildImageCompressionCaption } from '#/agent/media/image-compress';
+import { buildImageCompressionCaption } from '#/features/media/image-compress';
 import {
   buildContextCompactionShape,
   COMPACT_USER_MESSAGE_HEAD_TOKENS,
@@ -18,6 +18,7 @@ import {
   COMPACTION_ELISION_VARIANT,
   COMPACTION_SUFFIX_ELISION_VARIANT,
   HEAD_TAIL_RETENTION_STRATEGY_ID,
+  isCompactionSummaryMessage,
   selectCompactionUserMessages,
   truncatePendingUserMessage,
   type CompactionRetentionInput,
@@ -31,6 +32,7 @@ import {
   readContextCompactionShapeInput,
 } from '#/agent/contextMemory/contextOps';
 import { type ContextMessage } from '#/agent/contextMemory/types';
+import { contextFromHistoryEntry, historyFromContextPreservingToolNotes } from '#/wire/v1x/index';
 import {
   closeTrailingOpenToolExchange,
   INHERITED_IN_FLIGHT_TOOL_OUTPUT,
@@ -85,7 +87,7 @@ describe('Agent context', () => {
       },
     );
 
-    expect(context.history().map(({ role, origin }) => ({ role, origin }))).toEqual([
+    expect(context.messages().map(({ role, attributes }) => ({ role, origin: attributes?.origin }))).toEqual([
       { role: 'user', origin: { kind: 'user' } },
       { role: 'user', origin: { kind: 'injection', variant: 'host' } },
       { role: 'assistant', origin: undefined },
@@ -271,7 +273,7 @@ describe('Agent context', () => {
       },
     );
 
-    expect(context.history()).toHaveLength(4);
+    expect(context.messages()).toHaveLength(4);
     expect(ctx.project()).toEqual([
       {
         role: 'user',
@@ -320,7 +322,7 @@ describe('Agent context', () => {
     );
     ctx.appendUserMessage([{ type: 'text', text: 'safe followup' }]);
 
-    expect(context.history()).toHaveLength(3);
+    expect(context.messages()).toHaveLength(3);
     expect(ctx.project()).toEqual([
       {
         role: 'user',
@@ -354,7 +356,7 @@ describe('Agent context', () => {
     await ctx.untilTurnEnd();
     expect(lastModelInput(model())).toMatchInlineSnapshot(`
       system: <system-prompt>
-      tools: Agent, AgentSwarm, AskUserQuestion, Bash, CreateGoal, CronCreate, CronDelete, CronList, Edit, ExitPlanMode, FetchURL, GetGoal, Glob, Grep, Read, SetGoalBudget, Skill, TaskList, TaskOutput, TaskStop, TodoList, UpdateGoal, Write
+      tools: Agent, AgentSwarm, AskUserQuestion, Bash, CreateGoal, CronCreate, CronDelete, CronList, Edit, ExitPlanMode, FetchURL, GetGoal, Glob, Grep, Read, select_tools, SetGoalBudget, Skill, TaskList, TaskOutput, TaskStop, TodoList, UpdateGoal, Write
       messages:
         user: text "user before step 1"
         assistant: text "earlier assistant"
@@ -382,7 +384,7 @@ describe('Agent context', () => {
     await ctx.untilTurnEnd();
     expect(lastModelInput(model())).toMatchInlineSnapshot(`
       system: <system-prompt>
-      tools: Agent, AgentSwarm, AskUserQuestion, Bash, CreateGoal, CronCreate, CronDelete, CronList, Edit, ExitPlanMode, FetchURL, GetGoal, Glob, Grep, Read, SetGoalBudget, Skill, TaskList, TaskOutput, TaskStop, TodoList, UpdateGoal, Write
+      tools: Agent, AgentSwarm, AskUserQuestion, Bash, CreateGoal, CronCreate, CronDelete, CronList, Edit, ExitPlanMode, FetchURL, GetGoal, Glob, Grep, Read, select_tools, SetGoalBudget, Skill, TaskList, TaskOutput, TaskStop, TodoList, UpdateGoal, Write
       messages:
         user: text "<system-reminder>\\nRemember the previous environment.\\n</system-reminder>"
         user: text "<system-reminder>\\nRemember the current environment.\\n</system-reminder>"
@@ -415,7 +417,7 @@ describe('Agent context', () => {
       },
     );
 
-    expect(context.history().map((message) => message.role)).toEqual(['user', 'assistant', 'user']);
+    expect(context.messages().map((message) => message.role)).toEqual(['user', 'assistant', 'user']);
     expect(ctx.project().map((message) => message.role)).toEqual([
       'user',
       'assistant',
@@ -465,12 +467,11 @@ describe('Agent context', () => {
     const dispatched = vi.spyOn(ctx.dispatcher, 'dispatch');
     try {
       await ctx.rpc.clearContext({});
-      expect(context.history()).toEqual([]);
+      expect(context.messages()).toEqual([]);
       expect(tokenCounting.get()).toMatchObject({ size: 0, measured: 0 });
       expect(dispatched.mock.calls.map(([event]) => event.type)).toEqual([
         'context.clear',
         'agent.status.updated',
-        'context.spliced',
       ]);
     } finally {
       dispatched.mockRestore();
@@ -483,7 +484,7 @@ describe('Agent context', () => {
     await ctx.untilTurnEnd();
     expect(lastModelInput(model())).toMatchInlineSnapshot(`
       system: <system-prompt>
-      tools: Agent, AgentSwarm, AskUserQuestion, Bash, CreateGoal, CronCreate, CronDelete, CronList, Edit, ExitPlanMode, FetchURL, GetGoal, Glob, Grep, Read, SetGoalBudget, Skill, TaskList, TaskOutput, TaskStop, TodoList, UpdateGoal, Write
+      tools: Agent, AgentSwarm, AskUserQuestion, Bash, CreateGoal, CronCreate, CronDelete, CronList, Edit, ExitPlanMode, FetchURL, GetGoal, Glob, Grep, Read, select_tools, SetGoalBudget, Skill, TaskList, TaskOutput, TaskStop, TodoList, UpdateGoal, Write
       messages:
         user: text "fresh prompt"
     `);
@@ -495,7 +496,7 @@ describe('Agent context', () => {
 
     ctx.appendUserMessage([{ type: 'text', text: 'next user prompt'.repeat(20) }]);
 
-    const pendingMessages = context.history().slice(-1);
+    const pendingMessages = context.messages().slice(-1);
     expect(tokenCounting.get().size).toBe(
       tokenCounting.get().measured + estimateTokensForMessages(pendingMessages),
     );
@@ -526,7 +527,7 @@ describe('Agent context', () => {
       },
     );
 
-    const pendingMessages = context.history().slice(-1);
+    const pendingMessages = context.messages().slice(-1);
     expect(tokenCounting.get().measured).toBe(1_280);
     expect(tokenCounting.get().size).toBe(
       1_280 + estimateTokensForMessages(pendingMessages),
@@ -552,7 +553,7 @@ describe('Agent context', () => {
     ctx.appendUserMessage([{ type: 'text', text: 'pending one'.repeat(20) }]);
     ctx.appendUserMessage([{ type: 'text', text: 'pending two'.repeat(20) }]);
 
-    const messages = context.history();
+    const messages = context.messages();
     const tailEstimate = estimateTokensForMessages(messages.slice(2));
 
     expect(tokenCounting.get()).toEqual({
@@ -615,7 +616,7 @@ describe('Agent context', () => {
 
     await ctx.undoHistory(1);
 
-    const surviving = context.history();
+    const surviving = context.messages();
     expect(surviving.map((m) => m.role)).toEqual(['user', 'assistant']);
     expect(tokenCounting.get()).toEqual({ size: 1_000, measured: 1_000, estimated: 0 });
   });
@@ -627,7 +628,7 @@ describe('Agent context', () => {
 
     await ctx.undoHistory(1);
 
-    expect(context.history().map((m) => m.role)).toEqual(['user', 'assistant']);
+    expect(context.messages().map((m) => m.role)).toEqual(['user', 'assistant']);
     expect(tokenCounting.get()).toEqual({ size: 1_000, measured: 1_000, estimated: 0 });
   });
 
@@ -648,7 +649,7 @@ describe('Agent context', () => {
       },
     );
 
-    expect(context.history().map((m) => m.role)).toEqual([
+    expect(context.messages().map((m) => m.role)).toEqual([
       'user',
       'assistant',
       'user',
@@ -658,7 +659,7 @@ describe('Agent context', () => {
 
     await ctx.undoHistory(1);
 
-    expect(context.history().map((m) => m.role)).toEqual(['user', 'assistant']);
+    expect(context.messages().map((m) => m.role)).toEqual(['user', 'assistant']);
   });
 
   it('keeps un-owned injection messages from the undone turn in the rebuilt context', async () => {
@@ -681,7 +682,7 @@ describe('Agent context', () => {
 
     await ctx.undoHistory(1);
 
-    expect(context.history()).toEqual([
+    expect(context.messages().map((entry) => contextFromHistoryEntry(entry))).toEqual([
       expect.objectContaining({
         role: 'user',
         content: [{ type: 'text', text: 'earlier question' }],
@@ -709,10 +710,12 @@ describe('Agent context', () => {
     });
     await ctx.untilTurnEnd();
 
-    expect(context.history()).toMatchObject([
+    expect(context.messages()).toMatchObject([
       {
-        origin: { kind: 'user' },
-        id: expect.any(String),
+        attributes: {
+          origin: { kind: 'user' },
+          promptId: expect.any(String),
+        },
         content: [{ type: 'text', text: `inspect this image ${caption}` }],
       },
       { role: 'assistant' },
@@ -720,7 +723,7 @@ describe('Agent context', () => {
 
     await ctx.undoHistory(1);
 
-    expect(context.history()).toEqual([]);
+    expect(context.messages()).toEqual([]);
   });
 
   describe('notification projection', () => {
@@ -814,10 +817,11 @@ describe('Agent context', () => {
     });
 
     it('falls back to a zero tokensAfter', () => {
-      const history = [userMessage('u1'), {
+      const history: Message[] = [userMessage('u1'), {
         role: 'assistant',
         content: [{ type: 'text', text: 'a1' }],
-      } as ContextMessage];
+        toolCalls: [],
+      }];
 
       const shape = buildContextCompactionShape(
         history,
@@ -827,16 +831,16 @@ describe('Agent context', () => {
 
       expect(shape.tokensAfter).toBe(0);
       expect(shape.messages.map((m) => m.role)).toEqual(['user', 'user', 'user']);
-      expect(shape.messages[1]?.origin?.kind).toBe('compaction_summary');
-      expect(shape.messages[2]?.origin).toEqual({ kind: 'injection', variant: 'compaction_continuation' });
+      expect(originOf(shape.messages[1]!)?.kind).toBe('compaction_summary');
+      expect(originOf(shape.messages[2]!)).toEqual({ kind: 'injection', variant: 'compaction_continuation' });
     });
 
     it('projects tokensAfter from the compacted message history', () => {
-      const history = [userMessage('u1'), {
+      const history: Message[] = [userMessage('u1'), {
         role: 'assistant',
         content: [{ type: 'text', text: 'a1' }],
         toolCalls: [],
-      } as ContextMessage];
+      }];
 
       const shape = buildContextCompactionShape(history, {
         summary: 'summary',
@@ -849,11 +853,12 @@ describe('Agent context', () => {
     });
 
     it('uses a post-cut assistant usage anchor when the suffix carries one', () => {
-      const anchor: ContextMessage = {
+      const usage = { inputOther: 4_000, output: 100, inputCacheCreation: 0 };
+      const anchor: AssistantMessage = {
         role: 'assistant',
         content: [{ type: 'text', text: 'post-cut reply' }],
         toolCalls: [],
-        usage: { inputOther: 4_000, output: 100, inputCacheCreation: 0 },
+        attributes: { usage },
       };
       const history = [userMessage('u1'), userMessage('u2'), anchor, userMessage('pending')];
 
@@ -866,18 +871,19 @@ describe('Agent context', () => {
       expect(shape.messages).toHaveLength(5);
       expect(shape.messages[3]).toBe(anchor);
       expect(shape.tokensAfter).toBe(
-        grandTotal(anchor.usage!) + estimateTokensForMessages(shape.messages.slice(4)),
+        grandTotal(usage) + estimateTokensForMessages(shape.messages.slice(4)),
       );
     });
 
     it('keeps messages appended after the compacted prefix verbatim and drops reminders inside it', () => {
-      const history = [
+      const history: Message[] = [
         userMessage('u1'),
         userMessage('old reminder', { kind: 'injection', variant: 'host' }),
         {
           role: 'assistant',
           content: [{ type: 'text', text: 'a1' }],
-        } as ContextMessage,
+          toolCalls: [],
+        },
         userMessage('new reminder', { kind: 'injection', variant: 'tool_update_pending' }),
         userMessage('new user'),
       ];
@@ -890,7 +896,7 @@ describe('Agent context', () => {
 
       expect(shape.messages).toHaveLength(4);
       expect(textOf(shape.messages[0]!)).toBe('u1');
-      expect(shape.messages[1]?.origin?.kind).toBe('compaction_summary');
+      expect(originOf(shape.messages[1]!)?.kind).toBe('compaction_summary');
       expect(shape.messages[2]).toBe(history[3]);
       expect(shape.messages[3]).toBe(history[4]);
       expect(shape.messages.map(textOf)).not.toContain('old reminder');
@@ -898,10 +904,11 @@ describe('Agent context', () => {
     });
 
     it('counts injections appended after the compacted prefix into tokensAfter', () => {
-      const base = [userMessage('u1'), {
+      const base: Message[] = [userMessage('u1'), {
         role: 'assistant',
         content: [{ type: 'text', text: 'a1' }],
-      } as ContextMessage];
+        toolCalls: [],
+      }];
       const appended = userMessage('new reminder', { kind: 'injection', variant: 'host' });
 
       const without = buildContextCompactionShape(base, {
@@ -922,13 +929,13 @@ describe('Agent context', () => {
   });
 
   describe('compaction handoff with an inclusive cut point', () => {
-    const anchor: ContextMessage = {
+    const anchor: AssistantMessage = {
       role: 'assistant',
       content: [{ type: 'text', text: 'latest reply' }],
       toolCalls: [],
-      usage: { inputOther: 899_000, output: 1_000, inputCacheRead: 0, inputCacheCreation: 0 },
+      attributes: { usage: { inputOther: 899_000, output: 1_000, inputCacheRead: 0, inputCacheCreation: 0 } },
     };
-    const prefix: ContextMessage[] = [
+    const prefix: Message[] = [
       userMessage('u1'),
       { role: 'assistant', content: [{ type: 'text', text: 'a1' }], toolCalls: [] },
       userMessage('u2'),
@@ -943,8 +950,8 @@ describe('Agent context', () => {
       const shape = buildContextCompactionShape([...prefix, anchor], cutInput);
 
       expect(shape.messages.map(textOf).slice(0, 2)).toEqual(['u1', 'u2']);
-      expect(shape.messages[2]?.origin?.kind).toBe('compaction_summary');
-      expect(shape.messages[3]?.origin).toEqual({ kind: 'injection', variant: 'compaction_continuation' });
+      expect(originOf(shape.messages[2]!)?.kind).toBe('compaction_summary');
+      expect(originOf(shape.messages[3]!)).toEqual({ kind: 'injection', variant: 'compaction_continuation' });
       expect(shape.messages).toHaveLength(4);
       expect(shape.messages.some((message) => message.role === 'assistant')).toBe(false);
       expect(shape.anchorInputTokens).toBeUndefined();
@@ -963,15 +970,54 @@ describe('Agent context', () => {
         keptUserMessageCount: live.keptUserMessageCount,
       };
       expect(readContextCompactionShapeInput(record).anchorInputTokens).toBeUndefined();
-      const replayed = applyContextCompactionRecord([...prefix, anchor], record);
+      const replayed = applyContextCompactionRecord([...prefix, anchor].map((message) => contextFromHistoryEntry(message)), record);
 
-      expect(replayed).toEqual(live.messages);
+      expect(historyFromContextPreservingToolNotes(replayed)).toEqual(live.messages);
+    });
+
+    it('preserves top-level usage on post-cut assistant messages during 1.x replay', () => {
+      const compactedAnchor: ContextMessage = {
+        role: 'assistant',
+        content: [{ type: 'text', text: 'old reply' }],
+        toolCalls: [],
+        usage: { inputOther: 10_000, output: 50, inputCacheCreation: 0 },
+      };
+      const retainedAnchor: ContextMessage = {
+        role: 'assistant',
+        content: [{ type: 'text', text: 'retained reply' }],
+        toolCalls: [],
+        usage: { inputOther: 20_000, output: 80, inputCacheCreation: 0 },
+      };
+      const history: ContextMessage[] = [
+        contextFromHistoryEntry(userMessage('first', { kind: 'user' })),
+        compactedAnchor,
+        retainedAnchor,
+        contextFromHistoryEntry(userMessage('pending question', { kind: 'user' })),
+      ];
+      const live = buildContextCompactionShape(historyFromContextPreservingToolNotes(history), {
+        summary: 'summary',
+        compactedCount: 2,
+        tokensBefore: 20_080,
+      });
+      const replayed = applyContextCompactionRecord(history, {
+        type: 'context.apply_compaction',
+        agentId: 'main',
+        summary: live.summary,
+        compactedCount: live.compactedCount,
+        tokensBefore: live.tokensBefore,
+        tokensAfter: live.tokensAfter,
+        keptUserMessageCount: live.keptUserMessageCount,
+      });
+
+      expect(historyFromContextPreservingToolNotes(replayed)).toEqual(live.messages);
+      expect(replayed.find((message) => message.role === 'assistant')?.usage).toEqual(retainedAnchor.usage);
+      expect(replayed.at(-1)?.origin).toEqual({ kind: 'user' });
     });
 
     it('puts the continuation reminder before late injections and omits it before real user input', () => {
       const late = userMessage('late note', { kind: 'injection', variant: 'host' });
       const withInjection = buildContextCompactionShape([...prefix, anchor, late], cutInput);
-      expect(withInjection.messages.slice(3).map((message) => message.origin)).toEqual([
+      expect(withInjection.messages.slice(3).map(originOf)).toEqual([
         { kind: 'injection', variant: 'compaction_continuation' },
         { kind: 'injection', variant: 'host' },
       ]);
@@ -982,8 +1028,8 @@ describe('Agent context', () => {
 
     it('keeps post-cut tool exchanges intact and never inserts continuation inside an open exchange', () => {
       const call: ToolCall = { type: 'function', id: 'call_post', name: 'Lookup', arguments: '{}' };
-      const postAssistant: ContextMessage = { role: 'assistant', content: [], toolCalls: [call] };
-      const postResult: ContextMessage = { role: 'tool', toolCallId: 'call_post', content: [{ type: 'text', text: 'done' }] };
+      const postAssistant: AssistantMessage = { role: 'assistant', content: [], toolCalls: [call] };
+      const postResult: Message = { role: 'tool', toolCallId: 'call_post', content: [{ type: 'text', text: 'done' }] };
       const late = userMessage('late note', { kind: 'injection', variant: 'host' });
 
       const postQuestion = userMessage('post question');
@@ -994,7 +1040,7 @@ describe('Agent context', () => {
       expect(closed.messages[3]).toBe(postQuestion);
       expect(closed.messages[4]).toBe(postAssistant);
       expect(closed.messages[5]).toBe(postResult);
-      expect(closed.messages[6]?.origin).toEqual({ kind: 'injection', variant: 'compaction_continuation' });
+      expect(originOf(closed.messages[6]!)).toEqual({ kind: 'injection', variant: 'compaction_continuation' });
       expect(closed.messages[7]).toBe(late);
       expect(closed.messages).toHaveLength(8);
 
@@ -1002,7 +1048,7 @@ describe('Agent context', () => {
         [...prefix, anchor, postQuestion, postAssistant, late],
         cutInput,
       );
-      expect(open.messages.slice(3).map((message) => message.origin?.kind)).toEqual([
+      expect(open.messages.slice(3).map((message) => originOf(message)?.kind)).toEqual([
         undefined,
         undefined,
         'injection',
@@ -1014,7 +1060,7 @@ describe('Agent context', () => {
 
     it('ignores in-flight empty assistant placeholders from journal replay so live and replay shapes match', () => {
       const pendingQuestion = userMessage('new question');
-      const placeholder: ContextMessage = { role: 'assistant', content: [], toolCalls: [], partial: true };
+      const placeholder: AssistantMessage = { role: 'assistant', content: [], toolCalls: [], attributes: { partial: true } };
       const live = buildContextCompactionShape([...prefix, anchor, pendingQuestion], cutInput);
       const replayed = buildContextCompactionShape([...prefix, anchor, pendingQuestion, placeholder], {
         ...cutInput,
@@ -1027,13 +1073,13 @@ describe('Agent context', () => {
   });
 
   describe('compaction handoff replaying dev records with anchorInputTokens', () => {
-    const anchor: ContextMessage = {
+    const anchor: AssistantMessage = {
       role: 'assistant',
       content: [{ type: 'text', text: 'latest reply' }],
       toolCalls: [],
-      usage: { inputOther: 899_000, output: 1_000, inputCacheRead: 0, inputCacheCreation: 0 },
+      attributes: { usage: { inputOther: 899_000, output: 1_000, inputCacheRead: 0, inputCacheCreation: 0 } },
     };
-    const prefix: ContextMessage[] = [
+    const prefix: Message[] = [
       userMessage('u1'),
       { role: 'assistant', content: [{ type: 'text', text: 'a1' }], toolCalls: [] },
       userMessage('u2'),
@@ -1054,19 +1100,22 @@ describe('Agent context', () => {
       };
       const input = readContextCompactionShapeInput(record);
       expect(input.anchorInputTokens).toBe(anchorInputTokens);
-      const replayed = applyContextCompactionRecord([...prefix, anchor], record);
+      const replayed = applyContextCompactionRecord([...prefix, anchor].map((message) => contextFromHistoryEntry(message)), record);
 
       expect(replayed.map(textOf).slice(0, 2)).toEqual(['u1', 'u2']);
       expect(replayed[2]?.origin?.kind).toBe('compaction_summary');
       expect(replayed[3]).toEqual({
-        ...anchor,
+        role: 'assistant',
+        content: anchor.content,
+        toolCalls: [],
         usage: { inputOther: anchorInputTokens, output: 1_000, inputCacheCreation: 0, source: 'partial' },
       });
       expect(replayed[4]?.origin).toEqual({ kind: 'injection', variant: 'compaction_continuation' });
     });
 
     it('keeps a fully estimated dev anchor marked as estimated during replay', () => {
-      const estimated: ContextMessage = { ...anchor, usage: { ...anchor.usage!, source: 'estimated' } };
+      const usage = anchor.attributes!.usage!;
+      const estimated: AssistantMessage = { ...anchor, attributes: { usage: { ...usage, source: 'estimated' } } };
       const shape = buildContextCompactionShape([...prefix, estimated], {
         summary: 'summary',
         compactedCount: prefix.length,
@@ -1074,8 +1123,8 @@ describe('Agent context', () => {
         anchorInputTokens: 14_500,
       });
 
-      expect(shape.messages[3]?.usage?.source).toBe('estimated');
-      expect(shape.messages[3]?.usage?.output).toBe(1_000);
+      expect(usageOf(shape.messages[3])?.source).toBe('estimated');
+      expect(usageOf(shape.messages[3])?.output).toBe(1_000);
     });
   });
 
@@ -1095,17 +1144,17 @@ describe('Agent context', () => {
   describe('compaction retention strategy', () => {
     const summary = 'condensed work';
     const summaryTokens = (s: ReturnType<typeof buildContextCompactionShape>) =>
-      estimateTokensForMessages(s.messages.filter((message) => message.origin?.kind === 'compaction_summary'));
-    const nonExemptTokens = (messages: readonly ContextMessage[], protectedTailStart?: number) => {
-      const committed = messages.filter((message) => message.partial !== true);
+      estimateTokensForMessages(s.messages.filter(isCompactionSummaryMessage));
+    const nonExemptTokens = (messages: readonly Message[], protectedTailStart?: number) => {
+      const committed = messages.filter((message) => message.attributes?.partial !== true);
       const end = protectedTailStart ?? committed.length;
       return estimateTokensForMessages(committed.slice(0, end));
     };
-    const anchor = (tokens: number): ContextMessage => ({
+    const anchor = (tokens: number): AssistantMessage => ({
       role: 'assistant',
       content: [{ type: 'text', text: 'reply' }],
       toolCalls: [],
-      usage: { inputOther: tokens - 50, output: 50, inputCacheCreation: 0 },
+      attributes: { usage: { inputOther: tokens - 50, output: 50, inputCacheCreation: 0 } },
     });
 
     it('matches the unbounded shape when the budget comfortably fits the kept prefix and suffix', () => {
@@ -1144,8 +1193,14 @@ describe('Agent context', () => {
       expect(shape.messages.map(textOf)).toContain('newest pending question');
       expect(shape.messages.map(textOf).join('\n')).not.toContain('older pending');
       expect(shape.messages.map(textOf).join('\n')).not.toContain('mid bbb');
-      expect(shape.messages.some((message) => message.origin?.kind === 'injection' && message.origin.variant === COMPACTION_ELISION_VARIANT)).toBe(true);
-      expect(shape.messages.some((message) => message.origin?.kind === 'injection' && message.origin.variant === COMPACTION_SUFFIX_ELISION_VARIANT)).toBe(true);
+      expect(shape.messages.some((message) => {
+        const origin = originOf(message);
+        return origin?.kind === 'injection' && origin.variant === COMPACTION_ELISION_VARIANT;
+      })).toBe(true);
+      expect(shape.messages.some((message) => {
+        const origin = originOf(message);
+        return origin?.kind === 'injection' && origin.variant === COMPACTION_SUFFIX_ELISION_VARIANT;
+      })).toBe(true);
       expect(nonExemptTokens(shape.messages)).toBeLessThanOrEqual(budget);
       expect(summaryTokens(shape)).toBeGreaterThan(0);
     });
@@ -1167,7 +1222,10 @@ describe('Agent context', () => {
 
         expect(shape.messages[0]).toBe(hugeFirst);
         expect(shape.messages.map(textOf)).not.toContain(textOf(middle));
-        const elision = shape.messages.find((message) => message.origin?.kind === 'injection' && message.origin.variant === COMPACTION_ELISION_VARIANT);
+        const elision = shape.messages.find((message) => {
+          const origin = originOf(message);
+          return origin?.kind === 'injection' && origin.variant === COMPACTION_ELISION_VARIANT;
+        });
         expect(elision).toBeDefined();
         expect(textOf(elision!)).toContain('the messages above this note are the oldest user input');
         expect(textOf(elision!)).toContain('covered by the compaction summary');
@@ -1189,7 +1247,10 @@ describe('Agent context', () => {
 
       expect(shape.messages[0]).toBe(unsummarizedFirst);
       expect(shape.messages.map(textOf).join('\n')).not.toContain('summarized-later');
-      const elision = shape.messages.find((message) => message.origin?.kind === 'injection' && message.origin.variant === COMPACTION_ELISION_VARIANT);
+      const elision = shape.messages.find((message) => {
+        const origin = originOf(message);
+        return origin?.kind === 'injection' && origin.variant === COMPACTION_ELISION_VARIANT;
+      });
       expect(textOf(elision!)).toContain('covered by the compaction summary');
     });
 
@@ -1198,8 +1259,8 @@ describe('Agent context', () => {
         { type: 'function', id: 'call_1', name: 'Read', arguments: '{}' },
         { type: 'function', id: 'call_2', name: 'Read', arguments: '{}' },
       ];
-      const legacyAssistant: ContextMessage = { role: 'assistant', content: [], toolCalls: calls };
-      const legacyTools: ContextMessage[] = calls.map((call) => ({
+      const legacyAssistant: AssistantMessage = { role: 'assistant', content: [], toolCalls: calls };
+      const legacyTools: Message[] = calls.map((call) => ({
         role: 'tool',
         toolCallId: call.id,
         content: [{ type: 'text', text: 'y'.repeat(8_000) }],
@@ -1223,8 +1284,8 @@ describe('Agent context', () => {
 
     it('drops a trailing legacy tool exchange whole when no pending user input exists and budget is tight', () => {
       const call: ToolCall = { type: 'function', id: 'call_only', name: 'Read', arguments: '{}' };
-      const legacyAssistant: ContextMessage = { role: 'assistant', content: [{ type: 'text', text: 'reading file' }], toolCalls: [call] };
-      const legacyTool: ContextMessage = { role: 'tool', toolCallId: 'call_only', content: [{ type: 'text', text: 'w'.repeat(8_000) }] };
+      const legacyAssistant: AssistantMessage = { role: 'assistant', content: [{ type: 'text', text: 'reading file' }], toolCalls: [call] };
+      const legacyTool: Message = { role: 'tool', toolCallId: 'call_only', content: [{ type: 'text', text: 'w'.repeat(8_000) }] };
       const first = userMessage('first prompt', { kind: 'user' });
       const shape = buildContextCompactionShape([first, anchor(50_000), legacyAssistant, legacyTool], {
         summary,
@@ -1237,14 +1298,17 @@ describe('Agent context', () => {
       expect(shape.messages[0]).toBe(first);
       expect(shape.messages.some((message) => message.role === 'assistant')).toBe(false);
       expect(shape.messages.some((message) => message.role === 'tool')).toBe(false);
-      const suffixElision = shape.messages.find((message) => message.origin?.kind === 'injection' && message.origin.variant === COMPACTION_SUFFIX_ELISION_VARIANT);
+      const suffixElision = shape.messages.find((message) => {
+        const origin = originOf(message);
+        return origin?.kind === 'injection' && origin.variant === COMPACTION_SUFFIX_ELISION_VARIANT;
+      });
       expect(textOf(suffixElision!)).toContain('no post-cut messages could be retained');
     });
 
     it('bounds a single oversized pending input with an explicit notice and media placeholders', () => {
-      const pending: ContextMessage = {
+      const pending: UserMessage = {
         role: 'user',
-        origin: { kind: 'user' },
+        attributes: { origin: { kind: 'user' } },
         content: [
           { type: 'image_url', imageUrl: { url: 'data:image/png;base64,AAAA' } },
           { type: 'text', text: `analyze this log: ${'z'.repeat(60_000)} END_OF_LOG` },
@@ -1305,7 +1369,8 @@ describe('Agent context', () => {
       };
       expect(readContextCompactionShapeInput(record)).toMatchObject(input);
       const placeholder: ContextMessage = { role: 'assistant', content: [], toolCalls: [], partial: true };
-      expect(applyContextCompactionRecord([...history, placeholder], record)).toEqual(live.messages);
+      const legacyHistory = [...history.map((message) => contextFromHistoryEntry(message)), placeholder];
+      expect(historyFromContextPreservingToolNotes(applyContextCompactionRecord(legacyHistory, record))).toEqual(live.messages);
     });
 
     it('delegates retention to the injected strategy with the full committed history', () => {
@@ -1331,7 +1396,7 @@ describe('Agent context', () => {
       expect(seen?.compactedCount).toBe(2);
       expect(seen?.droppedCount).toBe(1);
       expect(seen?.maxTokens).toBe(1_234);
-      expect(shape.messages.map((message) => message.origin?.kind)).toEqual(['compaction_summary', 'injection']);
+      expect(shape.messages.map((message) => originOf(message)?.kind)).toEqual(['compaction_summary', 'injection']);
     });
 
     it('replays unversioned pre-strategy records with the original truncated fragments so later cut points stay aligned', () => {
@@ -1350,7 +1415,7 @@ describe('Agent context', () => {
         keptHeadUserMessageCount: 2,
       };
 
-      const replayed = applyContextCompactionRecord(history, unversionedRecord);
+      const replayed = applyContextCompactionRecord(history.map((message) => contextFromHistoryEntry(message)), unversionedRecord);
       const texts = replayed.map(textOf);
       expect(replayed).toHaveLength(7);
       expect(texts[0]).toBe(textOf(first));
@@ -1364,7 +1429,7 @@ describe('Agent context', () => {
 
       const laterUser = userMessage('follow-up after upgrade', { kind: 'user' });
       const laterAnchor = anchor(25_000);
-      const afterSecond = applyContextCompactionRecord([...replayed, laterUser, laterAnchor], {
+      const afterSecond = applyContextCompactionRecord([...replayed, laterUser, laterAnchor].map((message) => contextFromHistoryEntry(message)), {
         type: 'context.apply_compaction',
         agentId: 'main',
         summary: 'second sum',
@@ -1390,15 +1455,18 @@ describe('Agent context', () => {
       });
 
       expect(shape.messages[0]).toBe(originalTask);
-      expect(shape.messages.some((message) => message.origin?.kind === 'injection' && message.origin.variant === COMPACTION_ELISION_VARIANT)).toBe(false);
+      expect(shape.messages.some((message) => {
+        const origin = originOf(message);
+        return origin?.kind === 'injection' && origin.variant === COMPACTION_ELISION_VARIANT;
+      })).toBe(false);
     });
 
     it('spends the pending-input excerpt budget on user text instead of repeating preserved hook and skill parts', () => {
       const skill = skillActivationPart(`SKILL-BLOCK ${'s'.repeat(2_000)}`, 'act-1');
       const hook = userPromptSubmitHookPart('<hook_result hook_event="UserPromptSubmit">\nhook note\n</hook_result>');
-      const pending: ContextMessage = {
+      const pending: UserMessage = {
         role: 'user',
-        origin: { kind: 'user' },
+        attributes: { origin: { kind: 'user' } },
         content: [skill, hook, { type: 'text', text: `ACTUAL-QUESTION ${'q'.repeat(8_000)} QUESTION-END` }],
       };
 
@@ -1436,13 +1504,44 @@ describe('Agent context', () => {
   });
 
   describe('legacy compaction layout', () => {
+    const recordOf = (fields: Record<string, unknown>) => ({ type: 'context.apply_compaction', agentId: 'main', ...fields });
+    const summaryMessage = {
+      role: 'assistant',
+      content: [{ type: 'text', text: 'what happened ' }, { type: 'think', think: 'private' }, { type: 'text', text: 'so far' }],
+      toolCalls: [],
+      origin: { kind: 'compaction_summary' },
+    };
+
+    it.each([
+      { saved: 'a plain summary', fields: { summary: 'so far', compactedCount: 1 }, first: 'so far' },
+      { saved: 'the number of compacted messages as count', fields: { summary: 'so far', count: 1 }, first: 'so far' },
+      { saved: 'the summary as contextSummary', fields: { contextSummary: 'so far', compactedCount: 1 }, first: 'so far' },
+      { saved: 'the summary as a message', fields: { summary: summaryMessage, compactedCount: 1 }, first: 'what happened so far' },
+    ])('opens a session whose compaction was saved with $saved', ({ fields, first }) => {
+      const replayed = applyContextCompactionRecord([userMessage('old'), userMessage('tail')], recordOf(fields));
+
+      expect(replayed).toHaveLength(2);
+      expect(textOf(replayed[0]!)).toContain(first);
+      expect(replayed[0]?.origin?.kind).toBe('compaction_summary');
+      expect(textOf(replayed[1]!)).toBe('tail');
+    });
+
+    it.each([
+      { missing: 'compactedCount', fields: { summary: 'so far' } },
+      { missing: 'summary', fields: { compactedCount: 1 } },
+      { missing: 'summary', fields: { compactedCount: 1, summary: { text: 'so far' } } },
+    ])('names what is missing in a damaged compaction record: $fields', ({ missing, fields }) => {
+      expect(() => applyContextCompactionRecord([userMessage('old')], recordOf(fields)))
+        .toThrow(`Invalid context.apply_compaction record: missing ${missing}`);
+    });
+
     it('keeps the verbatim summary followed by the uncompacted tail', () => {
       const history = [userMessage('old'), userMessage('tail')];
-      const legacySummary: ContextMessage = {
+      const legacySummary: AssistantMessage = {
         role: 'assistant',
         content: [{ type: 'text', text: 'legacy summary' }],
         toolCalls: [],
-        origin: { kind: 'compaction_summary' },
+        attributes: { origin: { kind: 'compaction_summary' } },
       };
       const input = {
         summary: 'legacy summary',
@@ -1462,12 +1561,16 @@ describe('Agent context', () => {
   });
 });
 
-function userMessage(text: string, origin?: ContextMessage['origin']): ContextMessage {
-  return {
-    role: 'user',
-    content: [{ type: 'text', text }],
-    origin,
-  };
+function userMessage(text: string, origin?: ContextMessage['origin']): UserMessage {
+  return createUserMessage(text, origin === undefined ? undefined : { origin });
+}
+
+function originOf(message: Message): ContextMessage['origin'] {
+  return message.attributes?.origin as ContextMessage['origin'];
+}
+
+function usageOf(message: Message | undefined) {
+  return message?.role === 'assistant' ? message.attributes?.usage : undefined;
 }
 
 function textOf(message: Message): string {
@@ -1478,10 +1581,7 @@ function textOf(message: Message): string {
 }
 
 describe('closeTrailingOpenToolExchange', () => {
-  const user: ContextMessage = {
-    role: 'user',
-    content: [{ type: 'text', text: 'hi' }],
-  };
+  const user = userMessage('hi');
   const readCall: ToolCall = { type: 'function', id: 'call_read', name: 'Read', arguments: '{}' };
   const agentCall: ToolCall = { type: 'function', id: 'call_agent', name: 'Agent', arguments: '{}' };
 
@@ -1495,7 +1595,7 @@ describe('closeTrailingOpenToolExchange', () => {
   });
 
   it('keeps a fully answered trailing exchange unchanged', () => {
-    const history: ContextMessage[] = [
+    const history: Message[] = [
       user,
       { role: 'assistant', content: [], toolCalls: [readCall] },
       {
@@ -1508,7 +1608,7 @@ describe('closeTrailingOpenToolExchange', () => {
   });
 
   it('closes an unanswered trailing call with a synthetic in-flight result', () => {
-    const assistant: ContextMessage = {
+    const assistant: AssistantMessage = {
       role: 'assistant',
       content: [{ type: 'text', text: 'delegating the follow-up' }],
       toolCalls: [agentCall],
@@ -1525,15 +1625,19 @@ describe('closeTrailingOpenToolExchange', () => {
   });
 
   it('seals a partial assistant when closing an unanswered trailing call', () => {
-    const assistant: ContextMessage = {
+    const assistant: AssistantMessage = {
       role: 'assistant',
       content: [{ type: 'text', text: 'delegating the follow-up' }],
       toolCalls: [agentCall],
-      partial: true,
+      attributes: { partial: true },
     };
     const seed = closeTrailingOpenToolExchange([user, assistant]);
 
-    expect(seed[1]).toMatchObject({ role: 'assistant', partial: undefined });
+    expect(seed[1]).toEqual({
+      role: 'assistant',
+      content: [{ type: 'text', text: 'delegating the follow-up' }],
+      toolCalls: [agentCall],
+    });
     expect(seed[2]).toMatchObject({
       role: 'tool',
       toolCallId: 'call_agent',
@@ -1541,13 +1645,30 @@ describe('closeTrailingOpenToolExchange', () => {
     });
   });
 
+  it('preserves other assistant attributes when sealing a partial assistant', () => {
+    const assistant: AssistantMessage = {
+      role: 'assistant',
+      content: [],
+      toolCalls: [agentCall],
+      attributes: { partial: true, messageId: 'msg-1' },
+    };
+    const seed = closeTrailingOpenToolExchange([assistant]);
+
+    expect(seed[0]).toEqual({
+      role: 'assistant',
+      content: [],
+      toolCalls: [agentCall],
+      attributes: { messageId: 'msg-1' },
+    });
+  });
+
   it('fills only the unanswered calls of a partially answered parallel batch', () => {
-    const assistant: ContextMessage = {
+    const assistant: AssistantMessage = {
       role: 'assistant',
       content: [],
       toolCalls: [readCall, agentCall],
     };
-    const answered: ContextMessage = {
+    const answered: Message = {
       role: 'tool',
       toolCallId: 'call_read',
       content: [{ type: 'text', text: 'contents' }],

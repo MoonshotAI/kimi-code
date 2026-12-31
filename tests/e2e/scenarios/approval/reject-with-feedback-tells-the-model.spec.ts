@@ -4,7 +4,10 @@ import { expect, scenario } from '../../support/scenario';
 
 scenario(
   'tells the model why the user rejected a file write',
-  { except: { acp: 'ACP permission options carry only an option id, so an editor cannot send a reason with a rejection.' } },
+  {
+    outsideGit: 'A write can be rejected only when it asks.',
+    except: { acp: 'ACP permission options carry only an option id, so an editor cannot send a reason with a rejection.' },
+  },
   async ({ product, model, workspace }) => {
     const reason = 'Put it in README instead';
     model.script(write({ path: 'docs/d.md', content: '# Draft\n' }), say('Understood, I will use the README.'));

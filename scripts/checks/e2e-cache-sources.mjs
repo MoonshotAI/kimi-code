@@ -2,7 +2,7 @@ export const WIRE_MANIFEST = 'packages/agent-core-v2/docs/wire-manifest.d.ts';
 export const CONFIG_MANIFEST = 'packages/agent-core-v2/docs/config-manifest.toml';
 export const COMMAND_TABLES = [
   { file: 'apps/kimi-code/src/tui/commands/registry.ts', table: 'BUILTIN_SLASH_COMMANDS', surface: 'TUI' },
-  { file: 'packages/app-core/src/lib/slashCommands.ts', table: 'SLASH_COMMANDS', surface: 'Desktop and Web' },
+  { file: 'apps/desktop/src/renderer/core/lib/slashCommands.ts', table: 'SLASH_COMMANDS', surface: 'Desktop and Web' },
   { file: 'packages/acp-server/src/builtin-commands.ts', table: 'ACP_BUILTIN_SLASH_COMMANDS', surface: 'ACP' },
   { file: 'apps/vscode/src/handlers/slash-command.ts', table: 'HOST_COMMANDS', surface: 'VS Code' },
 ];
@@ -10,7 +10,7 @@ export const COMMAND_TABLES = [
 const PRODUCT_CODE = /^(packages|apps)\/[^/]+\/src\/.+\.(ts|mts|cts|tsx)$/;
 const NOT_PRODUCT = /\.(test|spec)\.[cm]?tsx?$|\.d\.ts$/;
 const POLICY_CALL = /\b(addResolver|addRecovery)\s*\(/g;
-const REBUILDS = ['restoreLoopJournal', 'initializeHistory', 'replaceHistory'];
+const REBUILDS = ['decode1xRecords', 'decode1xEntries', 'initializeHistory', 'replaceHistory'];
 const REBUILD_CALL = new RegExp(`\\b(${REBUILDS.join('|')})\\s*\\(`, 'g');
 const DECLARATION_PREFIX = /^(?:.*[;{}])?[ \t]*(?:(?:export|default|async|function|private|protected|public|static|override|readonly)\s+)*$/;
 const CLOSERS = { '(': ')', '[': ']', '{': '}' };

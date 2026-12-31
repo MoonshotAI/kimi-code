@@ -4,7 +4,7 @@ import { expect, scenario } from '../../support/scenario';
 
 scenario(
   'takes two steers in a row while the model is still thinking, and shows each prompt and the final reply once, also after a restart',
-  { except: { acp: 'ACP has no way to send a message while a turn runs: the editor waits for the session/prompt answer before it sends the next one.' } },
+  {},
   async ({ product, model }) => {
     const ask = 'Plan the database migration.';
     const first = 'Keep the old columns for a week.';

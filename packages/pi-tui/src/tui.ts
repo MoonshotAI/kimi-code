@@ -5,6 +5,7 @@
 import { performance } from "node:perf_hooks";
 import { type AnimationClock, AnimationFrameScheduler } from "./animation-frame.ts";
 import { isKeyRelease, matchesKey } from "./keys.ts";
+import { isKeyPressOrPaste } from "./stdin-buffer.ts";
 import type { Terminal } from "./terminal.ts";
 import {
 	parseOscColorResponse,
@@ -598,6 +599,7 @@ export interface TUI extends Component {
 	children: Component[];
 	terminal: Terminal;
 	onDebug?: () => void;
+	recoverTerminalFocus?: () => void;
 	readonly fullRedraws: number;
 	addChild(component: Component): void;
 	removeChild(component: Component): void;
@@ -682,6 +684,7 @@ export abstract class TuiBase extends Container implements TUI {
 
 	/** Global callback for debug key (Shift+Ctrl+D). Called before input is forwarded to focused component. */
 	public onDebug?: () => void;
+	public recoverTerminalFocus?: () => void;
 	private suspendSignalHandler: (() => void) | undefined;
 	private readonly suspendSignalListener = (): void => this.suspendSignalHandler?.();
 	// From start() until stop(). Unlike `stopped`, false before the first start().
@@ -1265,7 +1268,11 @@ export abstract class TuiBase extends Container implements TUI {
 		process.nextTick(() => this.scheduleRender());
 	}
 
-	private requestImmediateRender(): void {
+	protected dispatchKeyboardInput(_data: string): boolean {
+		return false;
+	}
+
+	protected requestImmediateRender(): void {
 		this.contentChanged = true;
 		this.cancelRenderTimer();
 		this.renderRequested = true;
@@ -1317,6 +1324,8 @@ export abstract class TuiBase extends Container implements TUI {
 			return;
 		}
 
+		if (this.recoverTerminalFocus && isKeyPressOrPaste(data)) this.recoverTerminalFocus();
+
 		if (this.inputListeners.size > 0) {
 			let current = data;
 			for (const listener of this.inputListeners) {
@@ -1342,6 +1351,10 @@ export abstract class TuiBase extends Container implements TUI {
 		// Global debug key handler (Shift+Ctrl+D)
 		if (matchesKey(data, "shift+ctrl+d") && this.onDebug) {
 			this.onDebug();
+			return;
+		}
+
+		if (this.dispatchKeyboardInput(data)) {
 			return;
 		}
 

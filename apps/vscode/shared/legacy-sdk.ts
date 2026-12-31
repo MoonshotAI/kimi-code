@@ -1,5 +1,10 @@
 export type ApprovalResponse = 'approve' | 'approve_for_session' | 'reject';
 
+export interface ApprovalResponseDetail {
+  selectedLabel?: string;
+  feedback?: string;
+}
+
 export type ContentPart =
   | { type: 'text'; text: string }
   | { type: 'think'; think: string; encrypted?: string | null }
@@ -30,13 +35,25 @@ export interface ShellBlock {
   command: string;
 }
 
+export interface PlanOption {
+  label: string;
+  description: string;
+}
+
+export interface PlanBlock {
+  type: 'plan';
+  plan: string;
+  path?: string;
+  options?: PlanOption[];
+}
+
 export interface UnknownBlock {
   type: string;
   data?: Record<string, unknown>;
   [key: string]: unknown;
 }
 
-export type DisplayBlock = BriefBlock | DiffBlock | TodoBlock | ShellBlock | UnknownBlock;
+export type DisplayBlock = BriefBlock | DiffBlock | TodoBlock | ShellBlock | PlanBlock | UnknownBlock;
 
 export interface ToolCall {
   type: 'function';
@@ -124,6 +141,7 @@ export interface SubagentEvent {
 
 export type LegacyWireEvent =
   | { type: 'TurnBegin'; payload: TurnBegin & { forkable?: boolean } }
+  | { type: 'TurnContinue'; payload: Record<string, never> }
   | { type: 'TurnEnd'; payload: Record<string, never> }
   | { type: 'StepBegin'; payload: { n: number } }
   | { type: 'StepInterrupted'; payload: Record<string, never> }
@@ -141,6 +159,7 @@ export type LegacyWireEvent =
 export type StreamEvent =
   | LegacyWireEvent
   | { type: 'ApprovalRequest'; payload: ApprovalRequestPayload }
+  | { type: 'ApprovalWithdrawn'; payload: { id: string } }
   | { type: 'QuestionRequest'; payload: QuestionRequest }
   | { type: 'error'; code: string; message: string; raw?: string };
 

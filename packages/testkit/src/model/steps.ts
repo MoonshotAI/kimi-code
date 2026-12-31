@@ -1,4 +1,6 @@
 import { TestkitError } from '#/errors';
+import { KIMI_ERRORS } from '#/model/kimi-answers';
+import { sseData } from '#/model/protocols/codec';
 import type {
   ErrorSpec,
   ErrorStep,
@@ -27,6 +29,10 @@ export function say(text: string | readonly string[], options: SayOptions = {}):
   };
 }
 
+export function saySigned(text: string, signature: string): ReplyStep {
+  return replyOf([{ type: 'text', text }, { type: 'text', text: '', signature }], `saySigned(${JSON.stringify(text)})`);
+}
+
 export function think(text: string | readonly string[], then?: ReplyStep): ReplyStep {
   const chunks = typeof text === 'string' ? [text] : text;
   return prepend(
@@ -38,6 +44,10 @@ export function think(text: string | readonly string[], then?: ReplyStep): Reply
 
 export function thinkSigned(text: string, signature: string, then?: ReplyStep): ReplyStep {
   return prepend([{ type: 'think', text, signature }], `thinkSigned(${JSON.stringify(text)})`, then);
+}
+
+export function thinkRedacted(data: string, then?: ReplyStep): ReplyStep {
+  return prepend([{ type: 'redacted_think', data }], `thinkRedacted(${JSON.stringify(data)})`, then);
 }
 
 export interface CallOptions {
@@ -143,6 +153,10 @@ export function streamError(step: ReplyStep, options: HttpErrorOptions & { reado
   };
 }
 
+export function cutShort(step: ReplyStep): ReplyStep {
+  return { ...step, ending: { type: 'cut-short' }, label: `cutShort(${step.label})` };
+}
+
 export interface DisconnectOptions {
   readonly afterUsage?: boolean;
 }
@@ -176,9 +190,25 @@ export function rawResponse(options: RawResponseOptions): RawStep {
   };
 }
 
+export interface ChatChunksOptions {
+  readonly finish: string;
+  readonly error?: { readonly code: number; readonly message: string };
+}
+
+export function chatChunks(deltas: readonly Readonly<Record<string, unknown>>[], { finish, error }: ChatChunksOptions): RawStep {
+  const chunk = (delta: Readonly<Record<string, unknown>>, finishReason: string | null, rest: object = {}): string =>
+    sseData({ id: 'testkit-gateway', object: 'chat.completion.chunk', created: 0, model: 'testkit-model', choices: [{ index: 0, delta, finish_reason: finishReason }], ...rest });
+  return {
+    ...rawResponse({
+      chunks: [': PROCESSING\n\n', chunk({ role: 'assistant', content: '' }, null), ...deltas.map((delta) => chunk(delta, null)), chunk({ content: '' }, finish, error === undefined ? {} : { error }), 'data: [DONE]\n\n'],
+    }),
+    label: `chatChunks(${deltas.length} deltas, ${JSON.stringify(finish)})`,
+  };
+}
+
 export function unitsOf(step: ScriptedStep): number {
   if (step.kind !== 'reply') return 0;
-  return step.parts.reduce((total, part) => total + (part.type === 'call' ? 1 + argumentChunkCount(part.call) : 1), 0);
+  return step.parts.reduce((total, part) => total + (part.type === 'call' ? 1 + argumentChunkCount(part.call) : part.type === 'think' && part.unscripted === true ? 0 : 1), 0);
 }
 
 export function argumentChunkCount(call: ToolCallSpec): number {
@@ -213,7 +243,7 @@ function errorSpec(status: number, options: HttpErrorOptions): ErrorSpec {
   if (options.traceId !== undefined) headers['x-trace-id'] = options.traceId;
   return {
     status,
-    message: options.message ?? `testkit error ${status}`,
+    message: options.message ?? KIMI_ERRORS[status]?.message ?? `testkit error ${status}`,
     type: options.type,
     code: options.code,
     body: options.body,

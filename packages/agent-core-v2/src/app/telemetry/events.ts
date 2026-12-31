@@ -150,6 +150,10 @@ export interface ToolCallEvent {
   dup_type: 'normal' | 'same_step' | 'cross_step';
   error_type?: 'cancelled' | 'error';
   request_id?: string;
+  mcp_name?: string;
+  plugin_id?: string;
+  origin?: 'marketplace' | 'custom';
+  error_code?: number;
 }
 
 export interface ApiErrorEvent {
@@ -171,6 +175,9 @@ export interface ApiErrorEvent {
 export interface SkillInvokedEvent {
   skill_name: string;
   trigger: 'user-slash' | 'model-tool';
+  plugin_id?: string;
+  origin?: 'marketplace' | 'custom' | 'builtin';
+  outcome?: 'ok' | 'error';
 }
 
 export interface FlowInvokedEvent {
@@ -318,6 +325,7 @@ export interface PluginToggleEvent {
   plugin_id: string;
   enabled: boolean;
   enabled_plugins?: string;
+  origin?: 'marketplace' | 'custom';
 }
 
 export interface PredictionRequestedEvent {
@@ -353,6 +361,7 @@ export interface CompactionFinishedEvent {
   source: 'manual' | 'auto';
   tokens_before: number;
   tokens_after: number;
+  summary_chars: number;
   duration_ms: number;
   compacted_count: number;
   dropped_count?: number;
@@ -402,6 +411,14 @@ export interface BackgroundTaskCompletedEvent {
   status: 'running' | 'completed' | 'failed' | 'timed_out' | 'killed' | 'lost';
 }
 
+export interface TaskOutputCompletedEvent {
+  outcome: 'completed' | 'snapshot' | 'timed_out' | 'task_not_found' | 'aborted' | 'interrupted';
+  timeout_ms: number;
+  waited_ms: number;
+  has_task_id: boolean;
+  extra_completed_count: number;
+}
+
 export interface WaitForCompletedEvent {
   outcome: 'completed' | 'timed_out' | 'task_not_found' | 'aborted' | 'interrupted';
   timeout_ms: number;
@@ -410,8 +427,37 @@ export interface WaitForCompletedEvent {
   extra_completed_count: number;
 }
 
+export interface DeprecatedToolCalledEvent {
+  turn_id?: number;
+  tool_call_id: string;
+  tool_name: string;
+  request_id?: string;
+}
+
+export interface BashCommandExecutedEvent {
+  turn_id?: number;
+  tool_call_id: string;
+  request_id?: string;
+  run_in_background: boolean;
+  nonsense_kind: 'raw_sleep' | 'no_output' | 'noop_only' | 'sleep_with_output';
+  sleep_seconds?: number;
+  output_length: number;
+}
+
 export interface ModelSwitchEvent {
   model: string;
+}
+
+export interface ModelSystemPromptAppliedEvent {
+  model: string;
+  config_version?: number;
+}
+
+export interface ClientConfigRefreshEvent {
+  name: string;
+  outcome: 'success' | 'missing' | 'http_error' | 'timeout' | 'network_error' | 'invalid_schema';
+  status?: number;
+  duration_ms: number;
 }
 
 export interface ThinkingToggleEvent {
@@ -1099,6 +1145,10 @@ export const telemetryEventDefinitions = {
       error_type: 'Error category when the call failed',
       request_id:
         'Trace id of the LLM request that produced this tool call; absent for non-Kimi protocols',
+      mcp_name: 'MCP server name; only set for MCP tool calls',
+      plugin_id: 'Id or name of the plugin providing the MCP server; only set for plugin MCP tool calls',
+      origin: 'marketplace for plugin-bundled MCP servers, custom for custom-plugin or user-configured MCP servers; only set for MCP tool calls',
+      error_code: 'Numeric backend error code when the call failed with one',
     },
   }),
   api_error: defineAgentTelemetryEvent<ApiErrorEvent>({
@@ -1127,6 +1177,9 @@ export const telemetryEventDefinitions = {
     properties: {
       skill_name: 'Skill name',
       trigger: 'How the skill was triggered',
+      plugin_id: 'Id or name of the plugin providing the skill; absent for standalone skills',
+      origin: 'marketplace for marketplace plugin skills, custom for custom plugin or standalone custom skills, builtin for built-in skills',
+      outcome: 'Whether the skill activation succeeded',
     },
   }),
   flow_invoked: defineAgentTelemetryEvent<FlowInvokedEvent>({
@@ -1322,6 +1375,7 @@ export const telemetryEventDefinitions = {
       enabled: 'Whether the plugin is enabled after the toggle',
       enabled_plugins:
         'Comma-separated sorted ids of enabled, loaded plugins after the toggle commits; empty string for a known empty set',
+      origin: 'marketplace for marketplace plugins, custom for custom plugins',
     },
   }),
   prediction_requested: defineAgentTelemetryEvent<PredictionRequestedEvent>({
@@ -1366,6 +1420,7 @@ export const telemetryEventDefinitions = {
       source: 'Whether compaction was triggered manually or automatically',
       tokens_before: 'Token count before compaction',
       tokens_after: 'Token count after compaction',
+      summary_chars: 'Length of the accepted handoff summary in UTF-16 code units, never its text',
       duration_ms: 'Compaction wall-clock time in milliseconds',
       compacted_count: 'Number of entries compacted',
       dropped_count: 'Number of entries dropped',
@@ -1411,6 +1466,21 @@ export const telemetryEventDefinitions = {
       vacuous_dropped: 'Messages dropped because every recorded part serialized to nothing',
     },
   }),
+  bash_command_executed: defineAgentTelemetryEvent<BashCommandExecutedEvent>({
+    owner: 'kimi-code',
+    comment: 'A Bash tool call with a sleep command or a no-op-only command such as true settles execution.',
+    properties: {
+      turn_id: 'Per-agent turn index (main or subagent); pair with agent_id to locate a turn within a session',
+      tool_call_id: 'Provider-assigned tool call id',
+      request_id: 'Trace id of the LLM request that produced this tool call; absent for non-Kimi protocols',
+      run_in_background: 'Whether the command was launched with run_in_background=true',
+      nonsense_kind:
+        'raw_sleep for sleep-only commands, no_output for sleep plus no-op commands (true, :, exit 0), noop_only for no-op-only commands without sleep (such as bare true), and sleep_with_output for other sleep-containing commands',
+      sleep_seconds: 'Parsed total duration in seconds of sleep segment duration arguments when present',
+      output_length:
+        'Length in UTF-16 code units of the settled text output after joining text parts with newline; 0 when output is empty; raw output text is not reported',
+    },
+  }),
   background_task_created: defineAgentTelemetryEvent<BackgroundTaskCreatedEvent>({
     owner: 'kimi-code',
     comment: 'A background task is created.',
@@ -1429,9 +1499,21 @@ export const telemetryEventDefinitions = {
       status: 'Terminal task status',
     },
   }),
+  task_output_completed: defineAgentTelemetryEvent<TaskOutputCompletedEvent>({
+    owner: 'kimi-code',
+    comment: 'A TaskOutput tool call returns.',
+    properties: {
+      outcome:
+        'How the call ended: non-blocking snapshot, the task finished, the wait timed out, the task id was unknown, or the wait was aborted',
+      timeout_ms: 'Timeout argument in milliseconds',
+      waited_ms: 'Actual wall-clock wait time in milliseconds',
+      has_task_id: 'Whether a specific task id was given',
+      extra_completed_count: 'Number of additional tasks that finished within the wait window',
+    },
+  }),
   wait_for_completed: defineAgentTelemetryEvent<WaitForCompletedEvent>({
     owner: 'kimi-code',
-    comment: 'A WaitFor tool call returns.',
+    comment: 'A legacy WaitFor tool call returns in a session created before WaitFor was retired.',
     properties: {
       outcome:
         'How the wait ended: the waited task finished, the wait timed out, the task id was unknown, or the wait was aborted',
@@ -1441,10 +1523,41 @@ export const telemetryEventDefinitions = {
       extra_completed_count: 'Number of additional tasks that finished within the wait window',
     },
   }),
+  deprecated_tool_called: defineAgentTelemetryEvent<DeprecatedToolCalledEvent>({
+    owner: 'kimi-code',
+    comment: 'A retired built-in tool starts executing in a restored legacy session.',
+    properties: {
+      turn_id: 'Per-agent turn index (main or subagent); pair with agent_id to locate a turn within a session',
+      tool_call_id: 'Provider-assigned tool call id',
+      tool_name: 'Retired tool name',
+      request_id: 'Trace id of the LLM request that produced the tool call; absent for non-Kimi protocols',
+    },
+  }),
   model_switch: defineAgentTelemetryEvent<ModelSwitchEvent>({
     owner: 'kimi-code',
     comment: 'The active model is bound or switched.',
     properties: { model: 'Model alias' },
+  }),
+  model_system_prompt_applied: defineAgentTelemetryEvent<ModelSystemPromptAppliedEvent>({
+    owner: 'kimi-code',
+    comment:
+      'The main agent system prompt uses cloud built-in instructions from the model_system_prompt client config at session bind.',
+    properties: {
+      model: 'Model alias',
+      config_version: 'version field of the model_system_prompt config; absent when the config omits it',
+    },
+  }),
+  client_config_refresh: defineTelemetryEvent<ClientConfigRefreshEvent>({
+    owner: 'kimi-code',
+    comment: 'A client config refresh with the Kimi Code OAuth identity finished. A batch reports one event per config.',
+    properties: {
+      name: 'Client config name, such as business_system_prompt or model_system_prompt',
+      outcome:
+        'How the fetch ended: success, missing for an unconfigured entry in a successful batch, http_error for a non-OK status, timeout, network_error for other transport failures, or invalid_schema for an unusable payload',
+      status:
+        'HTTP status code for http_error. A single-config 404 means the config is not configured on the server.',
+      duration_ms: 'Fetch duration in milliseconds',
+    },
   }),
   thinking_toggle: defineAgentTelemetryEvent<ThinkingToggleEvent>({
     owner: 'kimi-code',

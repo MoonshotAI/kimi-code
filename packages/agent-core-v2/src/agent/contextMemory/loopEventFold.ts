@@ -42,8 +42,10 @@ export type LoopRecordedEvent =
       readonly providerFinishReason?: FinishReason;
       readonly rawFinishReason?: string;
       readonly provider?: string;
+      readonly protocol?: string;
       readonly model?: string;
       readonly requestId?: string;
+      readonly thinkingEffort?: string;
     }
   | {
       readonly type: 'content.part';
@@ -96,6 +98,7 @@ export interface LoopEventFoldSink {
 }
 
 export interface LoopEventFold {
+  readonly hasBufferedMessages: boolean;
   appendMessage(message: ContextMessage, time?: number): void;
   loopEvent(event: LoopRecordedEvent, time?: number): void;
   settle(time?: number): void;
@@ -130,6 +133,10 @@ export function createLoopEventFold(sink: LoopEventFoldSink): LoopEventFold {
   return createLoopEventFoldWithState(sink);
 }
 
+interface ReplayFold extends LoopEventFold {
+  readonly hasBufferedMessages: boolean;
+}
+
 interface InitialFoldState {
   readonly openHasToolCalls: boolean;
   readonly openVacuous: boolean;
@@ -139,7 +146,7 @@ interface InitialFoldState {
 function createLoopEventFoldWithState(
   sink: LoopEventFoldSink,
   initial?: InitialFoldState,
-): LoopEventFold {
+): ReplayFold {
   let openStepUuid: string | null | undefined = initial === undefined ? undefined : null;
   let openHasToolCalls = initial?.openHasToolCalls ?? false;
   let openVacuous = initial?.openVacuous ?? true;
@@ -223,6 +230,9 @@ function createLoopEventFoldWithState(
   };
 
   return {
+    get hasBufferedMessages() {
+      return deferred.length > 0 || heldResults.size > 0;
+    },
     appendMessage(message, time) {
       if (pending.size > 0 || heldResults.size > 0) {
         deferred.push({ message, time });
@@ -250,8 +260,11 @@ function createLoopEventFoldWithState(
         }
         case 'content.part': {
           if (!acceptsOpenStep(event.stepUuid)) return;
-          sink.appendOpenContent(event.part);
-          openVacuous = openVacuous && isVacuousContentPart(event.part);
+          const part = event.part as ContentPart | null | undefined;
+          if (part === null || typeof part !== 'object') return;
+          if (part.type !== 'text' && part.type !== 'think' && part.type !== 'image_url' && part.type !== 'audio_url' && part.type !== 'video_url') return;
+          sink.appendOpenContent(part);
+          openVacuous = openVacuous && isVacuousContentPart(part);
           return;
         }
         case 'tool.call': {
@@ -306,7 +319,7 @@ interface FoldSink extends LoopEventFoldSink {
 }
 
 interface BoundFold {
-  readonly fold: LoopEventFold;
+  readonly fold: ReplayFold;
   readonly sink: FoldSink;
 }
 
@@ -334,6 +347,13 @@ export function foldLoopEvent(
   return bind(bound, bound.sink.current());
 }
 
+export function foldBeforeCompaction(state: readonly ContextMessage[]): readonly ContextMessage[] {
+  // A compaction can replace the fold before step.begin drains an interrupted
+  // tool batch. Leave unbuffered steps alone: legacy cuts count the open frame.
+  const bound = boundOf(state, false);
+  return bound.fold.hasBufferedMessages ? foldSettle(state) : state;
+}
+
 export function foldSettle(state: readonly ContextMessage[]): readonly ContextMessage[] {
   const bound = boundOf(state, false);
   bound.fold.settle(undefined);
@@ -342,7 +362,7 @@ export function foldSettle(state: readonly ContextMessage[]): readonly ContextMe
 
 export function resetFold(state: readonly ContextMessage[]): readonly ContextMessage[] {
   const sink = createFoldSink(state, false);
-  boundFoldMap.set(state, { fold: createLoopEventFold(sink), sink });
+  boundFoldMap.set(state, { fold: createLoopEventFoldWithState(sink), sink });
   return state;
 }
 

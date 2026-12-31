@@ -79,7 +79,7 @@ vi.mock('../../../src/main/app/ui-state', async (importOriginal) => ({
 }));
 vi.mock('../../../src/main/app/protocol', () => ({
   registerAppSchemes: vi.fn(),
-  registerRendererProtocol: vi.fn(),
+  serveFirstPageFromDisk: vi.fn(),
 }));
 vi.mock('../../../src/main/server/connect', () => ({
   connect: mocks.connect,
@@ -223,6 +223,28 @@ describe('app second-instance routing', () => {
     mocks.listeners.get('second-instance')!({}, ['desktop', 'kimi-code://sessions/session_2']);
     expect(mocks.sendLaunchAction).toHaveBeenLastCalledWith({ action: 'open-session', sessionId: 'session_2' });
     expect(mocks.sendToRenderer).not.toHaveBeenCalled();
+  });
+
+  it('routes plugin install links as plugin-install launch actions from cold start, open-url and second-instance', async () => {
+    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true });
+    main();
+    const event = { preventDefault: vi.fn() };
+    mocks.listeners.get('open-url')!(
+      event,
+      'kimi-code://plugin-install?source=https%3A%2F%2Fplugins.example.com%2Fdemo-1.0.0.zip',
+    );
+    expect(mocks.sendLaunchAction).not.toHaveBeenCalled();
+    mocks.ready();
+    await vi.waitFor(() => expect(mocks.sendLaunchAction).toHaveBeenCalledWith({
+      action: 'plugin-install', source: 'https://plugins.example.com/demo-1.0.0.zip',
+    }));
+    mocks.listeners.get('second-instance')!({}, ['desktop', 'kimi-code://plugin-install?id=official-plugin']);
+    expect(mocks.sendLaunchAction).toHaveBeenLastCalledWith({ action: 'plugin-install', catalogId: 'official-plugin' });
+    mocks.sendLaunchAction.mockClear();
+    mocks.showMainWindow.mockClear();
+    mocks.listeners.get('second-instance')!({}, ['desktop', 'kimi-code://plugin-install?source=%2Ftmp%2Fevil-plugin']);
+    expect(mocks.sendLaunchAction).not.toHaveBeenCalled();
+    expect(mocks.showMainWindow).not.toHaveBeenCalled();
   });
 
   it('routes canary PR preview links as pr-preview launch actions and ignores unknown canary paths', async () => {
@@ -417,6 +439,15 @@ describe('app second-instance routing', () => {
       process.execPath,
       [process.argv[1] ?? '.'],
     );
+  });
+
+  it('ends the engine child processes when the app exits without the quit sequence', () => {
+    main();
+
+    mocks.listeners.get('quit')!({}, 0);
+
+    expect(mocks.killServerChildProcessesSync).toHaveBeenCalledOnce();
+    expect(mocks.closeServerHandle).toHaveBeenCalledTimes(0);
   });
 
   it('holds quit until the embedded server has closed', async () => {
@@ -766,6 +797,7 @@ describe('app startup telemetry', () => {
     expect(mocks.trackDesktopEvent).toHaveBeenCalledWith('startup_timing', {
       phase: 'main_ready',
       duration_ms: expect.any(Number),
+      engine_process: 'utility',
     });
   });
 
@@ -860,15 +892,19 @@ describe('app startup telemetry', () => {
     expect(mocks.powerMonitor.off).toHaveBeenCalledWith('unlock-screen', mocks.recoverServerHosts);
   });
 
-  it('wires the buttons on the startup and failure screens to their actions', () => {
+  it('wires the buttons on the startup and failure screens to their actions', async () => {
     main();
     expect(mocks.setScreenActionHandler).toHaveBeenCalledWith(runScreenAction);
     const win = {} as never;
+    const { reloadMainWindow } = await import('../../../src/main/window/main-window');
+    vi.mocked(reloadMainWindow).mockClear();
 
     runScreenAction('retry-connection', win);
     expect(mocks.showStartupScreen).toHaveBeenCalledWith(win);
     expect(mocks.connect).toHaveBeenCalledWith(win);
     expect(mocks.showStartupScreen.mock.invocationCallOrder[0]).toBeLessThan(mocks.connect.mock.invocationCallOrder[0]!);
+    runScreenAction('reload-renderer', win);
+    expect(reloadMainWindow).toHaveBeenCalledOnce();
     runScreenAction('export-diagnostics', win);
     expect(mocks.exportDiagnostics).toHaveBeenCalledWith('en');
     runScreenAction('open-logs-folder', win);

@@ -1,14 +1,15 @@
 import { homedir as osHomedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 
+import { homeRelativePath } from '@moonshot-ai/agent-core-v2/_base/utils/paths';
 import {
+  isRemoteOrGitPluginSource,
   log,
   type CapabilityStatus,
   type PluginInfo,
   type PluginSummary,
   type Session,
 } from '@moonshot-ai/kimi-code-sdk/lite';
-import { Spacer } from '@moonshot-ai/pi-tui';
 
 import { Markdown } from '#/tui/components/markdown/markdown';
 
@@ -25,9 +26,10 @@ import {
   type PluginsPanelSelection,
   type PluginsPanelTabId,
 } from '../components/dialogs/plugins-selector';
+import { BlankLineComponent } from '../components/messages/blank-line';
 import {
-  buildPluginsInfoLines,
-  buildPluginsListLines,
+  pluginsInfoParts,
+  pluginsListParts,
 } from '../components/messages/plugins-status-panel';
 import { UsagePanelComponent } from '../components/messages/usage-panel';
 import { createMarkdownTheme } from '../theme/pi-tui-theme';
@@ -39,6 +41,7 @@ import {
   isCapabilityPluginId,
 } from '../utils/capability-marketplace';
 import {
+  describePluginSource,
   formatPluginSourceLabel,
   isOfficialPluginInstall,
   isOfficialPluginSource,
@@ -47,6 +50,7 @@ import {
   KIMI_CODE_PLUGIN_MARKETPLACE_URL_ENV,
   QUOTA_CONSUMING_PLUGIN_IDS,
 } from '#/constant/app';
+import { t, type LocalizedText } from '#/tui/i18n';
 import {
   loadPluginMarketplace,
   withMarketplaceLatestVersions,
@@ -57,7 +61,6 @@ import {
   pluginMembershipUpgradeUrl,
   probePluginInstallMembership,
 } from '#/utils/plugin-membership';
-import { toTerminalHyperlink } from '#/utils/terminal-hyperlink';
 import type { SlashCommandHost } from './dispatch';
 
 interface ShowPluginsPickerOptions {
@@ -70,14 +73,8 @@ interface ShowPluginsPickerOptions {
   readonly marketplaceSource?: string;
 }
 
-interface PluginMcpServerHint {
-  readonly server: string;
-  readonly text: string;
-}
-
 interface ShowPluginMcpPickerOptions {
   readonly selectedServer?: string;
-  readonly serverHint?: PluginMcpServerHint;
 }
 
 type PluginApi = Pick<
@@ -123,19 +120,38 @@ export async function handlePluginsCommand(host: SlashCommandHost, rawArgs: stri
     if (sub === 'install') {
       const source = rest.join(' ').trim();
       if (source.length === 0) {
-        host.showError('Usage: /plugins install <local-path-or-zip-url>');
+        host.showError(
+          t({
+            en: 'Usage: /plugins install <local-path-or-zip-url>',
+            zh: '用法：/plugins install <本地路径或 zip URL>',
+          }),
+        );
         return;
       }
       if (!(await confirmInstallTrust(host, source, isOfficialPluginSource(source)))) {
-        host.showStatus('Install cancelled.');
+        host.showStatus(t({ en: 'Install cancelled.', zh: '已取消安装。' }));
         return;
       }
-      const spinner = host.showProgressSpinner(`Installing plugin from ${truncateForStatus(source)}…`);
+      const spinner = host.showProgressSpinner(
+        t({
+          en: `Installing plugin from ${truncateForStatus(source)}…`,
+          zh: `正在从 ${truncateForStatus(source)} 安装插件…`,
+        }),
+      );
       try {
         await installPluginFromSource(host, source);
-        spinner.stop({ ok: true, label: `Install finished — see details below.` });
+        spinner.stop({
+          ok: true,
+          label: t({ en: `Install finished — see details below.`, zh: `安装完成，详情见下方。` }),
+        });
       } catch (error) {
-        spinner.stop({ ok: false, label: `Install failed: ${formatErrorMessage(error)}` });
+        spinner.stop({
+          ok: false,
+          label: t({
+            en: `Install failed: ${formatErrorMessage(error)}`,
+            zh: `安装失败：${formatErrorMessage(error)}`,
+          }),
+        });
         throw error;
       }
       return;
@@ -162,12 +178,23 @@ export async function handlePluginsCommand(host: SlashCommandHost, rawArgs: stri
       const id = rest[1];
       const server = rest[2];
       if ((action !== 'enable' && action !== 'disable') || id === undefined || server === undefined) {
-        host.showError('Usage: /plugins mcp enable|disable <id> <server>');
+        host.showError(
+          t({
+            en: 'Usage: /plugins mcp enable|disable <id> <server>',
+            zh: '用法：/plugins mcp enable|disable <id> <server>',
+          }),
+        );
         return;
       }
       await session.setPluginMcpServerEnabled(id, server, action === 'enable');
       host.showStatus(
-        `${action === 'enable' ? 'Enabled' : 'Disabled'} MCP server ${server} for ${id}. Run /reload or /new to apply.`,
+        t({
+          en: `${action === 'enable' ? 'Enabled' : 'Disabled'} MCP server ${server} for ${id}.`,
+          zh:
+            action === 'enable'
+              ? `已启用 ${id} 的 MCP 服务器 ${server}。`
+              : `已停用 ${id} 的 MCP 服务器 ${server}。`,
+        }),
       );
       return;
     }
@@ -183,11 +210,11 @@ export async function handlePluginsCommand(host: SlashCommandHost, rawArgs: stri
     if (sub === 'remove') {
       const id = rest[0];
       if (id === undefined) {
-        host.showError('Usage: /plugins remove <id>');
+        host.showError(t({ en: 'Usage: /plugins remove <id>', zh: '用法：/plugins remove <id>' }));
         return;
       }
       if (!(await confirmRemovePlugin(host, id))) {
-        host.showStatus(`Remove cancelled: ${id}.`);
+        host.showStatus(t({ en: `Remove cancelled: ${id}.`, zh: `已取消移除 ${id}。` }));
         return;
       }
       await removePlugin(host, id);
@@ -202,9 +229,19 @@ export async function handlePluginsCommand(host: SlashCommandHost, rawArgs: stri
       await renderPluginInfo(host, sub);
       return;
     }
-    host.showError(`Unknown /plugins action: ${sub}. Run /plugins to choose interactively.`);
+    host.showError(
+      t({
+        en: `Unknown /plugins action: ${sub}. Run /plugins to choose interactively.`,
+        zh: `未知的 /plugins 操作：${sub}。运行 /plugins 可以在面板中选择。`,
+      }),
+    );
   } catch (error) {
-    host.showError(`/plugins ${sub ?? ''} failed: ${formatErrorMessage(error)}`);
+    host.showError(
+      t({
+        en: `/plugins ${sub ?? ''} failed: ${formatErrorMessage(error)}`,
+        zh: `/plugins ${sub ?? ''} 执行失败：${formatErrorMessage(error)}`,
+      }),
+    );
   }
 }
 
@@ -245,7 +282,12 @@ async function showPluginsPicker(
   try {
     plugins = await (await resolvePluginApi(host)).listPlugins();
   } catch (error) {
-    host.showError(`Failed to load plugins: ${formatErrorMessage(error)}`);
+    host.showError(
+      t({
+        en: `Failed to load plugins: ${formatErrorMessage(error)}`,
+        zh: `加载插件失败：${formatErrorMessage(error)}`,
+      }),
+    );
     return;
   }
 
@@ -286,7 +328,12 @@ async function showPluginsPicker(
           ? panel.marketplaceSource()
           : undefined,
       ).catch((error: unknown) => {
-        host.showError(`/plugins failed: ${formatErrorMessage(error)}`);
+        host.showError(
+          t({
+            en: `/plugins failed: ${formatErrorMessage(error)}`,
+            zh: `/plugins 执行失败：${formatErrorMessage(error)}`,
+          }),
+        );
       });
     },
     onCancel: () => {
@@ -356,7 +403,12 @@ async function showPluginMcpPicker(
   try {
     info = await (await resolvePluginApi(host)).getPluginInfo(id);
   } catch (error) {
-    host.showError(`Failed to load plugin MCP servers: ${formatErrorMessage(error)}`);
+    host.showError(
+      t({
+        en: `Failed to load plugin MCP servers: ${formatErrorMessage(error)}`,
+        zh: `加载插件的 MCP 服务器失败：${formatErrorMessage(error)}`,
+      }),
+    );
     return;
   }
 
@@ -364,10 +416,14 @@ async function showPluginMcpPicker(
     new PluginMcpSelectorComponent({
       info,
       selectedServer: options?.selectedServer,
-      serverHint: options?.serverHint,
       onSelect: (selection) => {
         void handlePluginMcpSelection(host, selection).catch((error: unknown) => {
-          host.showError(`/plugins mcp failed: ${formatErrorMessage(error)}`);
+          host.showError(
+            t({
+              en: `/plugins mcp failed: ${formatErrorMessage(error)}`,
+              zh: `/plugins mcp 执行失败：${formatErrorMessage(error)}`,
+            }),
+          );
         });
       },
       onCancel: () => {
@@ -432,14 +488,23 @@ async function confirmMembershipPluginInstall(
   const membership = await probePluginInstallMembership();
   if (membership.kind === 'signed-out') {
     host.restoreEditor();
-    host.showStatus('Kimi Code membership required. Run /login to log in.', 'warning');
+    host.showStatus(
+      t({
+        en: 'Kimi Code membership required. Run /login to log in.',
+        zh: '需要 Kimi Code 会员。运行 /login 登录。',
+      }),
+      'warning',
+    );
     return 'blocked';
   }
   if (!membership.codeMember) {
     const url = pluginMembershipUpgradeUrl();
     host.restoreEditor();
     host.showStatus(
-      `Kimi Code membership required. Upgrade: ${toTerminalHyperlink(url, url)}`,
+      [
+        t({ en: 'Kimi Code membership required. Upgrade: ', zh: '需要 Kimi Code 会员。升级：' }),
+        { text: url, href: url },
+      ],
       'warning',
     );
     return 'blocked';
@@ -515,7 +580,12 @@ async function installCapabilityFromPanel(
     log.warn('capability install failed to start', { capabilityId, error });
     panel.clearInstalling();
     host.state.ui.requestRender();
-    host.showError(`Failed to install ${label}: ${formatErrorMessage(error)}`);
+    host.showError(
+      t({
+        en: `Failed to install ${label}: ${formatErrorMessage(error)}`,
+        zh: `安装 ${label} 失败：${formatErrorMessage(error)}`,
+      }),
+    );
     host.restoreEditor();
     return;
   }
@@ -531,7 +601,7 @@ async function installCapabilityFromPanel(
       });
       if (!confirmed) {
         host.restoreEditor();
-        host.showStatus(`Install cancelled: ${label}.`);
+        host.showStatus(t({ en: `Install cancelled: ${label}.`, zh: `已取消安装 ${label}。` }));
         return;
       }
       panel.setInstalling(truncateForStatus(label));
@@ -541,7 +611,12 @@ async function installCapabilityFromPanel(
       } catch (error) {
         panel.clearInstalling();
         host.restoreEditor();
-        host.showError(`Failed to install ${label}: ${formatErrorMessage(error)}`);
+        host.showError(
+          t({
+            en: `Failed to install ${label}: ${formatErrorMessage(error)}`,
+            zh: `安装 ${label} 失败：${formatErrorMessage(error)}`,
+          }),
+        );
         return;
       }
       result = await pollCapabilityInstall(host, capabilityId);
@@ -553,19 +628,38 @@ async function installCapabilityFromPanel(
   panel.clearInstalling();
   host.restoreEditor();
   if (result === undefined) {
-    host.showStatus(`${label} installation is still running in the background.`);
+    host.showStatus(
+      t({
+        en: `${label} installation is still running in the background.`,
+        zh: `${label} 仍在后台安装。`,
+      }),
+    );
     return;
   }
   logCapabilityStatus(result);
   if (result.install.confirmationRequired !== undefined) {
     host.showError(
-      `${label} installation did not complete. Processes are still running; install again from /plugins.`,
+      t({
+        en: `${label} installation did not complete. Processes are still running; install again from /plugins.`,
+        zh: `${label} 安装未完成，相关进程仍在运行。运行 /plugins 重新安装。`,
+      }),
     );
     return;
   }
   if (result.install.error !== undefined) {
-    host.showError(`${label} installation failed: ${result.install.error}`);
-    host.showStatus('Fix the reported error, then install again from /plugins.', 'warning');
+    host.showError(
+      t({
+        en: `${label} installation failed: ${result.install.error}`,
+        zh: `${label} 安装失败：${result.install.error}`,
+      }),
+    );
+    host.showStatus(
+      t({
+        en: 'Fix the reported error, then install again from /plugins.',
+        zh: '解决上面的错误后，运行 /plugins 重新安装。',
+      }),
+      'warning',
+    );
     return;
   }
   if (result.state !== 'ready') {
@@ -574,22 +668,27 @@ async function installCapabilityFromPanel(
       result.steps.some((step) => step.id.startsWith('permissions.') && step.state !== 'ok');
     if (permissionsRequired) {
       host.showStatus(
-        'Grant Accessibility and Screen Recording in System Settings → Privacy & Security.',
+        t({
+          en: 'Grant Accessibility and Screen Recording in System Settings → Privacy & Security.',
+          zh: '在「系统设置 → 隐私与安全性」中开启「辅助功能」和「屏幕录制」权限。',
+        }),
         'warning',
       );
     } else {
       host.showError(
-        `${label} installation did not complete. Check the logs and install again from /plugins.`,
+        t({
+          en: `${label} installation did not complete. Check the logs and install again from /plugins.`,
+          zh: `${label} 安装未完成。查看日志后，运行 /plugins 重新安装。`,
+        }),
       );
     }
-    host.showStatus(PLUGIN_RELOAD_HINT, 'warning');
     return;
   }
   if (capabilityId === 'kimi-webbridge') {
-    host.showNotice(`${label} is installed.`);
-    host.state.transcriptContainer.addChild(new Spacer(1));
+    host.showNotice(t({ en: `${label} is installed.`, zh: `已安装 ${label}。` }));
+    host.state.transcriptContainer.addChild(new BlankLineComponent());
     host.state.transcriptContainer.addChild(
-      new Markdown(WEBBRIDGE_POST_INSTALL_MARKDOWN, 2, 0, createMarkdownTheme(), undefined, {
+      new Markdown(webbridgePostInstallMarkdown(), 2, 0, createMarkdownTheme(), undefined, {
         ...createMarkdownOptions(),
         copySource: true,
       }),
@@ -597,8 +696,7 @@ async function installCapabilityFromPanel(
     host.state.ui.requestRender();
     return;
   }
-  host.showStatus(`${label} is installed.`);
-  host.showStatus(PLUGIN_RELOAD_HINT, 'warning');
+  host.showStatus(t({ en: `${label} is installed.`, zh: `已安装 ${label}。` }));
 }
 
 async function installFromPanel(
@@ -610,14 +708,19 @@ async function installFromPanel(
   trustAlreadyConfirmed = false,
 ): Promise<void> {
   if (!trustAlreadyConfirmed && !(await confirmInstallTrust(host, label, official))) {
-    host.showStatus(`Install cancelled: ${label}.`);
+    host.showStatus(t({ en: `Install cancelled: ${label}.`, zh: `已取消安装 ${label}。` }));
     host.restoreEditor();
     return;
   }
   if (official) {
     panel.setInstalling(truncateForStatus(label));
   } else {
-    host.showStatus(`Installing or updating ${label} from marketplace…`);
+    host.showStatus(
+      t({
+        en: `Installing or updating ${label} from marketplace…`,
+        zh: `正在从插件市场安装或更新 ${label}…`,
+      }),
+    );
   }
   host.state.ui.requestRender();
   try {
@@ -629,7 +732,12 @@ async function installFromPanel(
     } else {
       host.mountEditorReplacement(panel);
     }
-    host.showError(`Failed to install ${label}: ${formatErrorMessage(error)}`);
+    host.showError(
+      t({
+        en: `Failed to install ${label}: ${formatErrorMessage(error)}`,
+        zh: `安装 ${label} 失败：${formatErrorMessage(error)}`,
+      }),
+    );
     return;
   }
   host.restoreEditor();
@@ -644,7 +752,10 @@ async function installMarketplaceEntryFromPanel(
 ): Promise<void> {
   if (entry.id === 'kimi-webbridge') {
     throw new Error(
-      'Marketplace plugin "kimi-webbridge" is legacy; install "kimi-browser-extension" instead',
+      t({
+        en: 'Marketplace plugin "kimi-webbridge" is legacy; install "kimi-browser-extension" instead',
+        zh: '插件市场中的「kimi-webbridge」是旧版插件，请改用「kimi-browser-extension」',
+      }),
     );
   }
   const official = isOfficialPluginSource(entry.source);
@@ -661,7 +772,12 @@ async function installMarketplaceEntryFromPanel(
       const outcome = await confirmMembershipPluginInstall(host, entry.displayName, official);
       if (outcome === 'blocked') return;
       if (outcome === 'cancelled') {
-        host.showStatus(`Install cancelled: ${entry.displayName}.`);
+        host.showStatus(
+          t({
+            en: `Install cancelled: ${entry.displayName}.`,
+            zh: `已取消安装 ${entry.displayName}。`,
+          }),
+        );
         return;
       }
       membershipConfirmed = true;
@@ -692,7 +808,7 @@ async function applyPluginEnabled(
   id: string,
   enabled: boolean,
   showStatus = true,
-): Promise<string> {
+): Promise<string | undefined> {
   const session = await resolvePluginApi(host);
   await session.setPluginEnabled(id, enabled);
   let info: PluginInfo | undefined;
@@ -701,15 +817,25 @@ async function applyPluginEnabled(
   } catch {
     info = undefined;
   }
-  const mcpHint =
-    enabled && info !== undefined && info.mcpServerCount > info.enabledMcpServerCount
-      ? ` Some MCP servers are disabled; re-enable with /plugins mcp enable ${id} <server>.`
-      : '';
+  const hasDisabledMcp =
+    enabled && info !== undefined && info.mcpServerCount > info.enabledMcpServerCount;
+  const mcpHint = hasDisabledMcp
+    ? t({
+        en: ` Some MCP servers are disabled; re-enable with /plugins mcp enable ${id} <server>.`,
+        zh: `部分 MCP 服务器已停用，运行 /plugins mcp enable ${id} <server> 重新启用。`,
+      })
+    : '';
   if (showStatus) {
-    host.showStatus(`${enabled ? 'Enabled' : 'Disabled'} ${id}. Run /reload or /new to apply.${mcpHint}`);
+    host.showStatus(
+      t({
+        en: `${enabled ? 'Enabled' : 'Disabled'} ${id}.${mcpHint}`,
+        zh: `${enabled ? '已启用' : '已停用'} ${id}。${mcpHint}`,
+      }),
+    );
   }
-  const inlineMcpHint = mcpHint.length > 0 ? ' · MCP servers disabled' : '';
-  return `${pluginInlineChangeHint()}${inlineMcpHint}`;
+  return hasDisabledMcp
+    ? t({ en: 'MCP servers disabled', zh: '部分 MCP 服务器已停用' })
+    : undefined;
 }
 
 async function handlePluginsPanelSelection(
@@ -725,13 +851,15 @@ async function handlePluginsPanelSelection(
       await showPluginsPicker(host, {
         initialTab: 'installed',
         selectedId: selection.id,
-        pluginHint: { id: selection.id, text: hint },
+        ...(hint === undefined ? {} : { pluginHint: { id: selection.id, text: hint } }),
       });
       return;
     }
     case 'remove':
       if (!(await confirmRemovePlugin(host, selection.id))) {
-        host.showStatus(`Remove cancelled: ${selection.id}.`);
+        host.showStatus(
+          t({ en: `Remove cancelled: ${selection.id}.`, zh: `已取消移除 ${selection.id}。` }),
+        );
         await showPluginsPicker(host, { initialTab: 'installed', selectedId: selection.id });
         return;
       }
@@ -781,10 +909,6 @@ async function handlePluginMcpSelection(
       ).setPluginMcpServerEnabled(selection.pluginId, selection.server, selection.enabled);
       await showPluginMcpPicker(host, selection.pluginId, {
         selectedServer: selection.server,
-        serverHint: {
-          server: selection.server,
-          text: pluginInlineChangeHint(),
-        },
       });
       return;
     case 'back':
@@ -795,14 +919,15 @@ async function handlePluginMcpSelection(
 
 async function removePlugin(host: SlashCommandHost, id: string): Promise<void> {
   await (await resolvePluginApi(host)).removePlugin(id);
-  host.showStatus(`Removed ${id}.`);
+  host.showStatus(t({ en: `Removed ${id}.`, zh: `已移除 ${id}。` }));
   if (isCapabilityPluginId(id)) {
     host.showStatus(
-      'Note: the runtime binaries were left untouched, but Kimi Code plugin wiring is disabled for new sessions. Restart Kimi Code before reinstalling from the Official tab.',
+      t({
+        en: 'Note: the runtime binaries were left untouched, but Kimi Code plugin wiring is disabled for new sessions. Restart Kimi Code before reinstalling from the Official tab.',
+        zh: '注意：插件的程序文件仍然保留，但新会话不再使用这个插件。要重新安装，先重启 Kimi Code，再到「官方」标签页安装。',
+      }),
     );
-    return;
   }
-  host.showStatus(PLUGIN_RELOAD_HINT, 'warning');
 }
 
 async function renderPluginsList(
@@ -810,9 +935,12 @@ async function renderPluginsList(
   plugins?: readonly PluginSummary[],
 ): Promise<void> {
   const currentPlugins = plugins ?? (await (await resolvePluginApi(host)).listPlugins());
-  const title = ` Plugins (${currentPlugins.length}) `;
+  const title = t({
+    en: ` Plugins (${currentPlugins.length}) `,
+    zh: ` 插件（${currentPlugins.length}） `,
+  });
   const panel = new UsagePanelComponent(
-    () => buildPluginsListLines({ plugins: currentPlugins }),
+    () => pluginsListParts({ plugins: currentPlugins }),
     'primary',
     title,
   );
@@ -823,7 +951,7 @@ async function renderPluginsList(
 async function renderPluginInfo(host: SlashCommandHost, id: string): Promise<void> {
   const info = await (await resolvePluginApi(host)).getPluginInfo(id);
   const panel = new UsagePanelComponent(
-    () => buildPluginsInfoLines({ info }),
+    () => pluginsInfoParts({ info }),
     'primary',
     ` ${info.id} `,
   );
@@ -837,8 +965,10 @@ async function installPluginFromSource(
 ): Promise<void> {
   const session = await resolvePluginApi(host);
   const beforeList = await session.listPlugins();
+  const resolvedSource = resolvePluginInstallSource(source, host.state.appState.workDir);
   const summary = await session.installPlugin({
-    source: resolvePluginInstallSource(source, host.state.appState.workDir),
+    source: resolvedSource,
+    ...(isRemoteOrGitPluginSource(resolvedSource) ? {} : { grantPermissions: true }),
   });
   showPluginInstallResult(host, beforeList, summary);
 }
@@ -866,20 +996,21 @@ async function installPluginFromMarketplace(
   showPluginInstallResult(host, beforeList, summary, isMembershipCreditPluginEntry(entry));
 }
 
-const PLUGIN_RELOAD_HINT = 'Run /new or /reload to apply plugin changes.';
-
-const WEBBRIDGE_POST_INSTALL_MARKDOWN = [
-  '*Two steps left to use Kimi Browser Extension:*',
-  '1. Install the browser extension',
+const webbridgePostInstallMarkdown = (): string => [
+  t({
+    en: '*One step left to use Kimi Browser Extension: install the browser extension.*',
+    zh: '*还差一步就能使用 Kimi Browser Extension：安装浏览器扩展。*',
+  }),
   '',
-  '   - [Chrome Web Store](https://chromewebstore.google.com/detail/kimi-webbridge/fldmhceldgbpfpkbgopacenieobmligc)',
-  '   - [Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/kimi-webbridge/bnlffdbcfnanfbknnlaflhlhkocccckg)',
-  '   - [Manual installation guide](https://www.kimi.com/code/docs/kimi-code-cli/customization/plugins.html#install-the-browser-extension)',
-  '',
-  '2. Run `/reload` or `/new` to apply it.',
+  '- [Chrome Web Store](https://chromewebstore.google.com/detail/kimi-webbridge/fldmhceldgbpfpkbgopacenieobmligc)',
+  '- [Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/kimi-webbridge/bnlffdbcfnanfbknnlaflhlhkocccckg)',
+  `- [${t({ en: 'Manual installation guide', zh: '手动安装指南' })}](https://www.kimi.com/code/docs/kimi-code-cli/customization/plugins.html#install-the-browser-extension)`,
 ].join('\n');
 
-const PLUGIN_QUOTA_NOTE = 'Note: This plugin consumes membership credits based on usage.';
+const PLUGIN_QUOTA_NOTE: LocalizedText = {
+  en: 'Note: This plugin consumes membership credits based on usage.',
+  zh: '注意：这个插件会按用量消耗会员额度。',
+};
 
 function showPluginInstallResult(
   host: SlashCommandHost,
@@ -891,45 +1022,53 @@ function showPluginInstallResult(
   const serverWord = summary.mcpServerCount === 1 ? 'server' : 'servers';
   const mcpHint =
     summary.mcpServerCount > 0
-      ? ` Declares ${summary.mcpServerCount} MCP ${serverWord}; enabled by default and configurable from /plugins.`
+      ? t({
+          en: ` Declares ${summary.mcpServerCount} MCP ${serverWord}; enabled by default and configurable from /plugins.`,
+          zh: `包含 ${summary.mcpServerCount} 个 MCP 服务器，默认启用，可在 /plugins 中设置。`,
+        })
       : '';
-  const action = describeInstallAction(previous, summary);
-  host.showStatus(`${action} (${summary.id}).${mcpHint}`);
-  host.showStatus(PLUGIN_RELOAD_HINT, 'warning');
+  host.showStatus(`${describeInstall(previous, summary)}${mcpHint}`);
   if (
     (consumesMembershipCredits || QUOTA_CONSUMING_PLUGIN_IDS.includes(summary.id)) &&
     isOfficialPluginInstall(summary)
   ) {
-    host.showStatus(PLUGIN_QUOTA_NOTE, 'warning');
+    host.showStatus(t(PLUGIN_QUOTA_NOTE), 'warning');
   }
 }
 
-function describeInstallAction(
-  previous: PluginSummary | undefined,
-  next: PluginSummary,
-): string {
-  const sourceLabel = formatPluginSourceLabel(next);
+function describeInstall(previous: PluginSummary | undefined, next: PluginSummary): string {
+  const { displayName, id } = next;
+  const source = describePluginSource(next);
+  const sourcePhrase = source.viaHost ? `via ${source.name}` : `from ${source.name}`;
   const versionFromTo = (prev?: string, cur?: string): string => {
     if (prev === undefined || prev === cur) return cur === undefined ? '' : ` ${cur}`;
     return ` ${prev} → ${cur ?? '-'}`;
   };
+  const version = versionFromTo(previous?.version, next.version);
   if (previous === undefined) {
-    return `Installed ${next.displayName}${versionFromTo(undefined, next.version)} ${sourcePhrase(sourceLabel)}`;
+    return t({
+      en: `Installed ${displayName}${version} ${sourcePhrase} (${id}).`,
+      zh: `已安装 ${displayName}${version}（${id}），来源：${source.name}。`,
+    });
   }
   if (sourceIdentity(previous) !== sourceIdentity(next)) {
-    const prevSourceLabel = formatPluginSourceLabel(previous);
-    return `Migrated ${next.displayName}: ${prevSourceLabel} → ${sourceLabel}${versionFromTo(previous.version, next.version)}`;
+    return t({
+      en: `Migrated ${displayName}: ${formatPluginSourceLabel(previous)} → ${formatPluginSourceLabel(next)}${version} (${id}).`,
+      zh: `已迁移 ${displayName}${version}（${id}），来源：${describePluginSource(previous).name} → ${source.name}。`,
+    });
   }
-  return `Updated ${next.displayName}${versionFromTo(previous.version, next.version)} ${sourcePhrase(sourceLabel)}`;
-}
-
-function sourcePhrase(sourceLabel: string): string {
-  return sourceLabel.startsWith('via ') ? sourceLabel : `from ${sourceLabel}`;
+  return t({
+    en: `Updated ${displayName}${version} ${sourcePhrase} (${id}).`,
+    zh: `已更新 ${displayName}${version}（${id}），来源：${source.name}。`,
+  });
 }
 
 function sourceIdentity(plugin: PluginSummary): string {
   if (plugin.source === 'github' && plugin.github !== undefined) {
     return `github:${plugin.github.owner}/${plugin.github.repo}`;
+  }
+  if (plugin.source === 'git') {
+    return `git:${plugin.originalSource ?? plugin.id}`;
   }
   return plugin.source;
 }
@@ -941,20 +1080,24 @@ function truncateForStatus(input: string): string {
 
 async function reloadPlugins(host: SlashCommandHost): Promise<void> {
   const summary = await (await resolvePluginApi(host)).reloadPlugins();
-  const line = `Reload: +${summary.added.length} -${summary.removed.length}` +
-    (summary.errors.length > 0 ? ` (${summary.errors.length} errors)` : '');
-  host.showStatus(line);
+  host.showStatus(
+    t({
+      en:
+        `Reload: +${summary.added.length} -${summary.removed.length}` +
+        (summary.errors.length > 0 ? ` (${summary.errors.length} errors)` : ''),
+      zh:
+        summary.errors.length > 0
+          ? `插件已重新加载：新增 ${summary.added.length} 个，移除 ${summary.removed.length} 个，${summary.errors.length} 个出错`
+          : `插件已重新加载：新增 ${summary.added.length} 个，移除 ${summary.removed.length} 个`,
+    }),
+  );
   await host.refreshPluginCommands(host.session);
 }
 
 function resolvePluginInstallSource(source: string, workDir: string): string {
   const trimmed = source.trim();
-  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) return trimmed;
-  if (trimmed === '~') return osHomedir();
-  if (trimmed.startsWith('~/')) return join(osHomedir(), trimmed.slice(2));
+  if (isRemoteOrGitPluginSource(trimmed)) return trimmed;
+  const inHome = homeRelativePath(trimmed, osHomedir());
+  if (inHome !== undefined) return join(osHomedir(), inHome);
   return isAbsolute(trimmed) ? trimmed : resolve(workDir, trimmed);
-}
-
-function pluginInlineChangeHint(): string {
-  return 'run /reload or /new to apply';
 }

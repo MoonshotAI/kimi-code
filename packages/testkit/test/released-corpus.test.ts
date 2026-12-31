@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 
 import { expect, it, onTestFinished } from 'vitest';
 
@@ -46,6 +46,29 @@ it('installs released product data with relocated paths and keeps expected snaps
   expect(JSON.parse(expected)).toBeInstanceOf(Array);
   expect(expected).not.toMatch(/\{\{(?:DATA_DIR|WORKSPACE|HOME)\}\}/);
   expect(expected).toContain(JSON.stringify(home.dataDir).slice(1, -1));
+});
+
+it('writes a Windows path into recorded tool arguments so that they stay valid JSON', async () => {
+  const corpus = await releasedCorpus('2.10.2');
+  const home = await createTestHome('released-corpus-windows');
+  onTestFinished(() => home.remove());
+  const dataDir = String.raw`D:\a\_temp\kimi-code-home`;
+  const requests = JSON.parse(await installedCorpusText(corpus, 'expected/last-sent.json', { ...home, dataDir })) as { calls?: { arguments: string }[] }[];
+  const paths = requests.flatMap((message) => message.calls ?? []).map((sent) => (JSON.parse(sent.arguments) as { path?: string }).path ?? '');
+  expect(paths.filter((path) => path.startsWith(dataDir))).toHaveLength(1);
+});
+
+it('names the installed project after its folder, as the product did when it wrote the session', async () => {
+  for (const corpus of await releasedCorpora()) {
+    const home = await createTestHome('released-corpus-name');
+    onTestFinished(() => home.remove());
+    await installCorpus(corpus, home);
+    const list = Object.keys(corpus.manifest.files).find((file) => file === 'projects.json' || file === 'workspaces.json');
+    if (list === undefined) throw new Error(`Released corpus ${corpus.version} has no project list`);
+    const written = JSON.parse(await readFile(join(home.dataDir, list), 'utf8')) as Record<'projects' | 'workspaces', Record<string, { root: string; name: string }> | undefined>;
+    const projects = Object.values(written.projects ?? written.workspaces ?? {}).map(({ root, name }) => ({ root, name }));
+    expect(projects, corpus.version).toEqual([{ root: home.workspace, name: basename(home.workspace) }]);
+  }
 });
 
 function corpusOf(version: string, recipe?: CorpusRecipe): ReleasedCorpus {

@@ -2,8 +2,8 @@ import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 
-import type { BashParseResult, BashSyntaxNode } from '#/app/bashParser/bashParser';
-import { normalizeBashCommandName as normalizeCommandName } from '#/app/bashParser/bashParser';
+import type { BashParseResult, BashSyntaxNode } from '#/features/bash/parser/bashParser';
+import { normalizeBashCommandName as normalizeCommandName } from '#/features/bash/parser/bashParser';
 
 import { COMMS_DIR, TOWER_ROOT, WORKTREES_DIR } from './protocol/paths';
 

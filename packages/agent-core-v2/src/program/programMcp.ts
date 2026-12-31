@@ -6,7 +6,7 @@ import type { IProjectMcpService } from '#/project/projectMcp/projectMcp';
 import { ProjectMcpService } from '#/project/projectMcp/projectMcpService';
 import type { McpDirs } from '#/project/projectMcpConfig/projectMcpConfig';
 import { ProjectMcpConfigService } from '#/project/projectMcpConfig/projectMcpConfigService';
-import type { IProjectTrust } from '#/project/projectTrust/projectTrust';
+import type { IProjectTrust } from '#/features/managedPolicy/trust/projectTrust';
 
 import type { ProgramDependencies } from './programDependencies';
 
@@ -63,9 +63,9 @@ export class ProgramMcp {
   }
 
   private open(): McpSet {
-    const { bootstrap, config, configStore, identity, log, oauth, plugins, telemetry } = this.dependencies;
+    const { bootstrap, capabilities, config, configStore, identity, log, oauth, plugins, telemetry } = this.dependencies;
     const mcpConfig = new ProjectMcpConfigService(this.dirs, bootstrap, plugins, log, config, this.hostFs, this.trust, configStore, oauth);
-    const service = new ProjectMcpService(this.dirs, this.environments, mcpConfig, oauth, log, telemetry, identity);
+    const service = new ProjectMcpService(this.dirs, this.environments, mcpConfig, oauth, log, telemetry, identity, capabilities, plugins);
     return { config: mcpConfig, service, references: 0 };
   }
 

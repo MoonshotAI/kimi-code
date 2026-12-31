@@ -15,7 +15,7 @@ const processTest = base.extend<HomeFixtures & ModelFixtures>({ ...homeFixtures(
 
 processTest('continues after a crash at the second approval without repeating an earlier write or approving the pending one', { timeout: 90_000 }, async ({ testHome, model }) => {
   await model.listen();
-  await writeKimiConfig(testHome.dataDir, { ...fakeModelConfig(model, { type: 'openai' }), defaultPermissionMode: 'manual' });
+  await writeKimiConfig(testHome.dataDir, { ...{ ...fakeModelConfig(model, { type: 'openai' }), defaultPermissionMode: 'manual' }, promptPrediction: { enabled: false } });
   const file = join(testHome.workspace, 'entries.txt');
   const prompt = 'Append the receipt and then the delivery.';
   const receipt = bash("printf 'receipt\\n' >> entries.txt; cat entries.txt");
@@ -115,7 +115,7 @@ test('keeps the original instruction, latest summary and subsequent tool result 
   const resumed = model.requests('main').at(-1)!;
   const user = resumed.texts('user');
   expect(user.filter(text => text === longSessionTurn(25).prompt)).toHaveLength(1);
-  expect(resumed.texts('assistant').filter(Boolean)).toEqual(['Turn 25: next comes turn 26.']);
+  expect(resumed.texts('assistant').filter(Boolean)).toEqual(['Turn 24: next comes turn 25.', 'Turn 25: next comes turn 26.']);
   expect(user.filter(text => text === longSessionTurn(1).prompt)).toHaveLength(1);
   expect(user.join('\n').split(final)).toHaveLength(2);
   expect(user.join('\n')).not.toContain(draft);

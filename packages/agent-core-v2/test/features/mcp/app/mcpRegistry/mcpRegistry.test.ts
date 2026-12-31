@@ -1,5 +1,5 @@
-import { stubManagedPolicyService } from '../../../../app/managedPolicy/stubs';
-import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
+import { stubManagedPolicyService } from '../../../managedPolicy/stubs';
+import { IManagedPolicyService } from '#/features/managedPolicy/managedPolicy';
 import { mkdtempSync, realpathSync } from 'node:fs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -34,12 +34,12 @@ import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
-import { WORKSPACE_TRUST_SECTION } from '#/project/projectTrust/configSection';
-import { TRUST_WORKSPACE_ENV } from '#/project/projectTrust/projectTrustService';
+import { WORKSPACE_TRUST_SECTION } from '#/features/managedPolicy/trust/configSection';
+import { TRUST_WORKSPACE_ENV } from '#/features/managedPolicy/trust/projectTrustService';
 import {
   IProjectTrustStore,
   ProjectTrustStore,
-} from '#/project/projectTrust/projectTrustStore';
+} from '#/features/managedPolicy/trust/projectTrustStore';
 
 import { linkedWorktree, mainCheckout } from '../../../../app/git/checkoutLayouts';
 

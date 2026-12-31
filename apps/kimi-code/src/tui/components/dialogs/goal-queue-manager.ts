@@ -1,12 +1,19 @@
 import {
-  Container,
   Key,
   matchesKey,
   CURSOR_MARKER,
   truncateToWidth,
   visibleWidth,
-  type Focusable,
+  type TuiMouseEvent,
+  type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
+import {
+  Box,
+  Span,
+  TextArea,
+  TextBlock,
+  themeColor,
+} from '@moonshot-ai/pi-tui/dom';
 import chalk from 'chalk';
 
 import { SELECT_POINTER } from '#/tui/constant/symbols';
@@ -15,9 +22,30 @@ import type {
   GoalQueueSnapshot,
   UpcomingGoal,
 } from '#/tui/goal-queue-store';
-import { currentTheme } from '#/tui/theme';
+import { t, type LocalizedText } from '#/tui/i18n';
+import { currentTheme, type ColorToken } from '#/tui/theme';
+import { focusOnUnfocusedMouse } from '#/tui/utils/mouse-hit-test';
 import { printableChar } from '#/tui/utils/printable-key';
-import { SearchableList } from '#/tui/utils/searchable-list';
+import { moreBelowLabel, SearchableList } from '#/tui/utils/searchable-list';
+
+import {
+  blankRow,
+  DECORATION,
+  ElementDialog,
+  indented,
+  listView,
+  ONE_ROW,
+  PointerPressTracker,
+  pointerSpan,
+  revealRow,
+  RULED_FRAME_STYLE,
+  showChoice,
+  singleLine,
+  span,
+} from './dialog-elements';
+import { isMultilineSubmitKey, renderFramedCard, scrollingFrame, SingleFieldCardDialog } from './form-elements';
+import { HintRow, KeyHints } from './key-hints';
+import { TextField, type LegacyTextInput } from './text-field';
 
 const MAX_GOAL_OBJECTIVE_LENGTH = 4000;
 const MAX_EDIT_INPUT_LINES = 8;
@@ -57,14 +85,35 @@ export interface GoalQueueEditDialogOptions {
   readonly onDone: (result: GoalQueueEditResult) => void;
 }
 
-export class GoalQueueManagerComponent extends Container implements Focusable {
-  focused = false;
+interface GoalRow {
+  readonly goal: UpcomingGoal;
+  readonly element: Box;
+  readonly pointer: Span;
+  readonly text: Span;
+  readonly state: TextBlock;
+}
 
+interface ManagerElements {
+  readonly root: Box;
+  readonly hint: KeyHints;
+  readonly rows: Box;
+  readonly more: Box;
+  readonly moreNote: HintRow;
+  shown: GoalRow[] | undefined;
+  firstRow: number;
+}
+
+const NO_UPCOMING_GOALS: LocalizedText = { en: 'No upcoming goals.', zh: '还没有后续目标。' };
+const MOVING_STATE: LocalizedText = { en: '  selected', zh: '  已选中' };
+
+export class GoalQueueManagerComponent extends ElementDialog<ManagerElements> {
   private readonly opts: GoalQueueManagerOptions;
   private goals: readonly UpcomingGoal[];
   private list: SearchableList<UpcomingGoal>;
   private movingGoalId: string | undefined;
   private busy = false;
+  private readonly shownAt = Date.now();
+  private readonly press = new PointerPressTracker();
 
   constructor(opts: GoalQueueManagerOptions) {
     super();
@@ -73,7 +122,12 @@ export class GoalQueueManagerComponent extends Container implements Focusable {
     this.list = this.createList(opts.selectedGoalId);
   }
 
-  handleInput(data: string): void {
+  handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (this.elements?.root.isConnected !== true) return undefined;
+    return this.focused ? undefined : focusOnUnfocusedMouse(event);
+  }
+
+  protected applyInput(data: string): void {
     if (this.busy) return;
     if (matchesKey(data, Key.escape)) {
       this.opts.onCancel();
@@ -83,7 +137,7 @@ export class GoalQueueManagerComponent extends Container implements Focusable {
     const selected = this.selectedGoal();
     const decoded = printableChar(data);
     if (matchesKey(data, Key.space) || decoded === ' ') {
-      this.movingGoalId = this.movingGoalId === selected?.id ? undefined : selected?.id;
+      this.toggleMoving();
       return;
     }
 
@@ -111,20 +165,17 @@ export class GoalQueueManagerComponent extends Container implements Focusable {
     if (this.list.handleKey(data)) return;
   }
 
-  override render(width: number): string[] {
+  render(width: number): string[] {
     const view = this.list.view();
-    const hint = this.movingGoalId === undefined
-      ? '↑↓ navigate · Space select · E edit · D delete · Esc cancel'
-      : '↑↓ reorder · Space done · E edit · D delete · Esc cancel';
     const lines: string[] = [
       currentTheme.fg('primary', '─'.repeat(width)),
-      currentTheme.boldFg('primary', ' Upcoming goals'),
-      currentTheme.fg('textMuted', ` ${hint}`),
+      currentTheme.boldFg('primary', t({ en: ' Upcoming goals', zh: ' 后续目标' })),
+      currentTheme.fg('textMuted', ` ${this.hint()}`),
       '',
     ];
 
     if (this.goals.length === 0) {
-      lines.push(currentTheme.fg('textMuted', '  No upcoming goals.'));
+      lines.push(currentTheme.fg('textMuted', `  ${t(NO_UPCOMING_GOALS)}`));
     } else {
       for (let i = view.page.start; i < view.page.end; i++) {
         const goal = view.items[i];
@@ -135,7 +186,7 @@ export class GoalQueueManagerComponent extends Container implements Focusable {
       const below = view.items.length - view.page.end;
       if (below > 0) {
         lines.push('');
-        lines.push(currentTheme.fg('textMuted', ` ▼ ${String(below)} more`));
+        lines.push(currentTheme.fg('textMuted', ` ${moreBelowLabel(below)}`));
       }
     }
 
@@ -149,7 +200,7 @@ export class GoalQueueManagerComponent extends Container implements Focusable {
     const pointer = selected ? SELECT_POINTER : ' ';
     const prefix = currentTheme.fg(selected ? 'primary' : 'textDim', `  ${pointer} `);
     const labelPrefix = `${String(index + 1)}. `;
-    const stateLabel = moving ? '  selected' : '';
+    const stateLabel = moving ? t(MOVING_STATE) : '';
     const labelWidth = visibleWidth(labelPrefix);
     const stateWidth = visibleWidth(stateLabel);
     const objectiveWidth = Math.max(1, width - 5 - labelWidth - stateWidth);
@@ -164,6 +215,104 @@ export class GoalQueueManagerComponent extends Container implements Focusable {
     let line = prefix + textStyle(labelPrefix + objective);
     if (moving) line += currentTheme.fg('success', stateLabel);
     return line;
+  }
+
+  private hint(): string {
+    return this.movingGoalId === undefined
+      ? t({
+          en: '↑↓ navigate · Space select · E edit · D delete · Esc cancel',
+          zh: '↑↓ 移动 · Space 选中 · E 编辑 · D 删除 · Esc 取消',
+        })
+      : t({
+          en: '↑↓ reorder · Space done · E edit · D delete · Esc cancel',
+          zh: '↑↓ 调整顺序 · Space 完成 · E 编辑 · D 删除 · Esc 取消',
+        });
+  }
+
+  private toggleMoving(): void {
+    const selected = this.selectedGoal();
+    this.movingGoalId = this.movingGoalId === selected?.id ? undefined : selected?.id;
+  }
+
+  protected createElements(): ManagerElements {
+    const hint = new KeyHints('textMuted', { paddingLeft: 1 });
+    const moreNote = new HintRow({ ...ONE_ROW, color: themeColor('textMuted') }, { paddingLeft: 1 });
+    const more = new Box();
+    more.append(blankRow(), moreNote.element);
+    const elements: ManagerElements = {
+      root: scrollingFrame(RULED_FRAME_STYLE),
+      hint,
+      rows: listView(),
+      more,
+      moreNote,
+      shown: undefined,
+      firstRow: 0,
+    };
+    this.press.watch(elements.root);
+    elements.root.append(
+      indented(
+        1,
+        singleLine(t({ en: 'Upcoming goals', zh: '后续目标' }), {
+          color: themeColor('primary'),
+          bold: true,
+        }),
+      ),
+      hint.element,
+      blankRow(),
+      elements.rows,
+      more,
+      blankRow(),
+    );
+    return elements;
+  }
+
+  protected syncElements(elements: ManagerElements): void {
+    const view = this.list.view();
+    const shown = view.items.slice(view.page.start, view.page.end);
+    elements.hint.text = this.hint();
+    if (
+      elements.shown === undefined ||
+      elements.firstRow !== view.page.start ||
+      elements.shown.length !== shown.length ||
+      elements.shown.some((row, offset) => row.goal !== shown[offset])
+    ) {
+      const rows = shown.map((goal, offset) => {
+        const index = view.page.start + offset;
+        const row = goalRow(goal, index);
+        this.press.bind(row.element, {
+          active: () => this.focused && !this.busy,
+          selectOnHover: () => this.movingGoalId === undefined,
+          shownAt: this.shownAt,
+          select: () => {
+            if (this.list.view().selectedIndex !== index) {
+              this.list.moveTo(index);
+              this.updateElements();
+            }
+          },
+          activate: () => {
+            if (this.list.view().selectedIndex !== index) this.list.moveTo(index);
+            this.toggleMoving();
+            this.updateElements();
+          },
+        });
+        return row;
+      });
+      elements.firstRow = view.page.start;
+      elements.shown = rows;
+      elements.rows.replaceChildren(
+        ...(this.goals.length === 0
+          ? [indented(2, singleLine(t(NO_UPCOMING_GOALS), { color: themeColor('textMuted') }))]
+          : rows.map((row) => row.element)),
+      );
+    }
+    elements.shown.forEach(({ goal, pointer, text, state }, offset) => {
+      showChoice(pointer, text, view.page.start + offset === view.selectedIndex);
+      state.hidden = goal.id !== this.movingGoalId;
+    });
+    revealRow(elements.shown[view.selectedIndex - view.page.start]?.element);
+    const below = view.items.length - view.page.end;
+    elements.more.hidden = this.goals.length === 0 || below <= 0;
+    elements.moreNote.text = moreBelowLabel(below);
   }
 
   private selectedGoal(): UpcomingGoal | undefined {
@@ -185,6 +334,7 @@ export class GoalQueueManagerComponent extends Container implements Focusable {
     } finally {
       this.busy = false;
       this.invalidate();
+      this.updateElements();
     }
   }
 
@@ -200,114 +350,145 @@ export class GoalQueueManagerComponent extends Container implements Focusable {
   }
 }
 
-export class GoalQueueEditDialogComponent extends Container implements Focusable {
-  focused = false;
+function goalRow(goal: UpcomingGoal, index: number): GoalRow {
+  const pointer = pointerSpan();
+  const text = new Span();
+  text.append(span(`${String(index + 1)}. `, DECORATION), formatListObjective(goal.objective));
+  const label = singleLine('');
+  label.append(pointer, text);
+  const state = singleLine(t(MOVING_STATE), {
+    color: themeColor('success'),
+    flexShrink: 0,
+    userSelect: 'none',
+  });
+  const element = new Box();
+  Object.assign(element.style, { flexDirection: 'row', paddingRight: 1 });
+  element.append(label, state);
+  return { goal, element, pointer, text, state };
+}
 
-  private readonly input = new MultilineGoalInput();
+const EDIT_GOAL_TITLE: LocalizedText = { en: 'Edit upcoming goal', zh: '编辑后续目标' };
+const EDIT_GOAL_SUBTITLE: LocalizedText = {
+  en: 'Update the queued objective.',
+  zh: '修改排队中的目标内容。',
+};
+const EDIT_GOAL_FOOTER: LocalizedText = {
+  en: 'Enter submit · Shift-Enter/Ctrl-J newline · Esc cancel',
+  zh: 'Enter 提交 · Shift-Enter/Ctrl-J 换行 · Esc 取消',
+};
+
+export class GoalQueueEditDialogComponent extends SingleFieldCardDialog {
+  protected override readonly field: TextField<TextArea, MultilineGoalInput>;
   private readonly opts: GoalQueueEditDialogOptions;
-  private done = false;
   private error: string | undefined;
 
   constructor(opts: GoalQueueEditDialogOptions) {
     super();
     this.opts = opts;
-    this.input.setValue(opts.goal.objective);
-    this.input.onSubmit = (value) => {
-      this.submit(value);
+    this.field = new TextField(
+      {
+        element: () => this.createTextArea(),
+        legacy: () => new MultilineGoalInput(() => this.submit()),
+      },
+      opts.goal.objective,
+    );
+  }
+
+  get capturesViewportInput(): boolean {
+    return this.dom?.root.isConnected === true;
+  }
+
+  protected override cardTitle(): string {
+    return t(EDIT_GOAL_TITLE);
+  }
+
+  protected override cardFooter(): string {
+    return t(EDIT_GOAL_FOOTER);
+  }
+
+  protected override cardSubtitleState(): { readonly lines: readonly string[]; readonly tone: ColorToken } {
+    return {
+      lines: [this.error ?? t(EDIT_GOAL_SUBTITLE)],
+      tone: this.error === undefined ? 'textDim' : 'warning',
     };
   }
 
-  handleInput(data: string): void {
-    if (this.done) return;
-    if (
-      matchesKey(data, Key.escape) ||
-      matchesKey(data, Key.ctrl('c')) ||
-      matchesKey(data, Key.ctrl('d'))
-    ) {
-      this.done = true;
-      this.opts.onDone({ kind: 'cancel', goalId: this.opts.goal.id });
-      return;
-    }
+  protected override clearHint(): void {
     this.error = undefined;
-    this.input.handleInput(data);
   }
 
-  override invalidate(): void {
-    super.invalidate();
-    this.input.invalidate();
+  protected override isSubmitKey(data: string): boolean {
+    return isMultilineSubmitKey(data);
+  }
+
+  protected override cancel(): void {
+    this.done = true;
+    this.opts.onDone({ kind: 'cancel', goalId: this.opts.goal.id });
+  }
+
+  private createTextArea(): TextArea {
+    const textArea = new TextArea();
+    Object.assign(textArea.style, {
+      maxHeight: MAX_EDIT_INPUT_LINES,
+      scrollbarWidth: 'thin',
+    });
+    textArea.addEventListener('paste', (event) => {
+      const cleaned = event.text.replaceAll(ANSI_CSI, '');
+      if (cleaned === event.text) return;
+      event.preventDefault();
+      textArea.setRangeText(cleaned, undefined, undefined, 'end');
+      this.clearHint();
+      this.syncDom(false);
+    });
+    return textArea;
   }
 
   override render(width: number): string[] {
-    this.input.focused = this.focused && !this.done;
-
-    const safeWidth = Math.max(0, width);
-    if (safeWidth <= 0) return [''];
-    const innerWidth = Math.max(1, safeWidth - 4);
-    const pad = '  ';
-    const border = (s: string): string => currentTheme.fg('primary', s);
-    const title = truncateToWidth(
-      currentTheme.boldFg('textStrong', 'Edit upcoming goal'),
-      innerWidth,
-      ELLIPSIS,
-    );
-    const subtitle = truncateToWidth(
-      currentTheme.fg(
-        this.error === undefined ? 'textDim' : 'warning',
-        this.error ?? 'Update the queued objective.',
-      ),
-      innerWidth,
-      ELLIPSIS,
-    );
-    const inputLines = this.input.render(innerWidth);
-    const footer = truncateToWidth(
-      currentTheme.fg('textDim', 'Enter submit · Shift-Enter/Ctrl-J newline · Esc cancel'),
-      innerWidth,
-      ELLIPSIS,
-    );
-    const contentLines = [title, '', subtitle, '', ...inputLines, '', footer];
-    if (safeWidth < 4) {
-      return ['', ...contentLines.map((line) => truncateToWidth(line, safeWidth, ELLIPSIS))];
-    }
-
-    const lines = [
+    const input = this.field.legacy();
+    input.focused = this.isFocused && !this.done;
+    return renderFramedCard(width, (innerWidth) => [
+      truncateToWidth(currentTheme.boldFg('textStrong', t(EDIT_GOAL_TITLE)), innerWidth, ELLIPSIS),
       '',
-      border('╭' + '─'.repeat(safeWidth - 2) + '╮'),
-      border('│') + ' '.repeat(safeWidth - 2) + border('│'),
-    ];
-
-    for (const content of contentLines) {
-      const rightPad = Math.max(0, innerWidth - visibleWidth(content));
-      lines.push(border('│') + pad + content + ' '.repeat(rightPad) + border('│'));
-    }
-
-    lines.push(border('│') + ' '.repeat(safeWidth - 2) + border('│'));
-    lines.push(border('╰' + '─'.repeat(safeWidth - 2) + '╯'));
-    lines.push('');
-
-    return lines.map((line) => truncateToWidth(line, safeWidth, ELLIPSIS));
+      truncateToWidth(
+        currentTheme.fg(
+          this.error === undefined ? 'textDim' : 'warning',
+          this.error ?? t(EDIT_GOAL_SUBTITLE),
+        ),
+        innerWidth,
+        ELLIPSIS,
+      ),
+      '',
+      ...input.render(innerWidth),
+      '',
+      truncateToWidth(currentTheme.fg('textDim', t(EDIT_GOAL_FOOTER)), innerWidth, ELLIPSIS),
+    ]);
   }
 
-  private submit(value: string): void {
-    const objective = value.trim();
+  protected override submit(): void {
+    const objective = this.field.value.trim();
     if (objective.length === 0) {
-      this.error = 'Goal objective cannot be empty.';
+      this.error = t({ en: 'Goal objective cannot be empty.', zh: '目标内容不能为空。' });
       return;
     }
     if (objective.length > MAX_GOAL_OBJECTIVE_LENGTH) {
-      this.error = `Goal objective cannot exceed ${MAX_GOAL_OBJECTIVE_LENGTH} characters; put long content in a file and reference the file path.`;
+      this.error = t({
+        en: `Goal objective cannot exceed ${MAX_GOAL_OBJECTIVE_LENGTH} characters; put long content in a file and reference the file path.`,
+        zh: `目标内容不能超过 ${MAX_GOAL_OBJECTIVE_LENGTH} 个字符。把长内容放进文件，再引用文件路径。`,
+      });
       return;
     }
     this.opts.onDone({ kind: 'save', goalId: this.opts.goal.id, objective });
   }
 }
 
-class MultilineGoalInput {
+class MultilineGoalInput implements LegacyTextInput {
   focused = false;
-  onSubmit?: (value: string) => void;
 
   private value = '';
   private cursor = 0;
   private pasteBuffer: string | undefined;
+
+  constructor(private readonly onSubmit: () => void) {}
 
   getValue(): string {
     return this.value;
@@ -327,7 +508,7 @@ class MultilineGoalInput {
     }
 
     if (matchesKey(data, Key.enter) || matchesKey(data, Key.return)) {
-      this.onSubmit?.(this.value);
+      this.onSubmit();
       return;
     }
 
@@ -387,7 +568,15 @@ class MultilineGoalInput {
     const rendered: string[] = [];
 
     if (range.start > 0) {
-      rendered.push(padInputLine(`  ${ELLIPSIS} ${String(range.start)} previous`, safeWidth));
+      rendered.push(
+        padInputLine(
+          t({
+            en: `  ${ELLIPSIS} ${String(range.start)} previous`,
+            zh: `  ${ELLIPSIS} 前面还有 ${String(range.start)} 行`,
+          }),
+          safeWidth,
+        ),
+      );
     }
 
     for (let lineIndex = range.start; lineIndex < range.end; lineIndex++) {
@@ -402,7 +591,15 @@ class MultilineGoalInput {
 
     const remaining = logicalLines.length - range.end;
     if (remaining > 0) {
-      rendered.push(padInputLine(`  ${ELLIPSIS} ${String(remaining)} more`, safeWidth));
+      rendered.push(
+        padInputLine(
+          t({
+            en: `  ${ELLIPSIS} ${String(remaining)} more`,
+            zh: `  ${ELLIPSIS} 还有 ${String(remaining)} 行`,
+          }),
+          safeWidth,
+        ),
+      );
     }
 
     return rendered;

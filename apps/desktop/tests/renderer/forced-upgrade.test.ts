@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { nextTick, ref } from 'vue';
-import type { UpdateStatus } from '@moonshot-ai/app-client/composables';
+import type { UpdateStatus } from '../../src/renderer/client/composables';
 
 const mocks = vi.hoisted(() => ({ track: vi.fn() }));
 vi.mock('../../src/renderer/lib/track', () => ({ track: mocks.track }));
@@ -32,6 +32,13 @@ function setup(overrides: { checkVersion?: string; minimum?: string } = {}) {
     install,
     advance: (ms: number) => { now += ms; },
   };
+}
+
+async function settle(): Promise<void> {
+  for (let i = 0; i < 5; i += 1) {
+    await nextTick();
+    await Promise.resolve();
+  }
 }
 
 describe('forced upgrade controller', () => {
@@ -94,6 +101,36 @@ describe('forced upgrade controller', () => {
     controller.dispose();
   });
 
+  it('evaluates the policy without prompting until asked', async () => {
+    const required = setup({ minimum: '1.2.0' });
+    await expect(required.controller.evaluate()).resolves.toBe(true);
+    expect(required.controller.phase.value).toBe('idle');
+    required.controller.prompt();
+    expect(required.controller.phase.value).toBe('prompt');
+    required.controller.dispose();
+
+    const current = setup({ minimum: '1.0.0' });
+    await expect(current.controller.evaluate()).resolves.toBe(false);
+    current.controller.dispose();
+  });
+
+  it('is never required when forced upgrades are unsupported', async () => {
+    const fetchPolicy = vi.fn(async () => ({ desktopMinVersion: '9.0.0' }));
+    const controller = createForcedUpgradeController({
+      currentVersion: '1.1.0',
+      supported: false,
+      ready: ref(true),
+      status: ref<UpdateStatus>({ state: 'idle' }),
+      fetchPolicy,
+      check: async () => ({ outcome: 'latest' }),
+      download: vi.fn(),
+      install: vi.fn(),
+    });
+    await expect(controller.evaluate()).resolves.toBe(false);
+    expect(fetchPolicy).not.toHaveBeenCalled();
+    controller.dispose();
+  });
+
   it('waits for resolved config before evaluating the channel-specific policy', async () => {
     const status = ref<UpdateStatus>({ state: 'idle' });
     const ready = ref(false);
@@ -114,17 +151,15 @@ describe('forced upgrade controller', () => {
       install: vi.fn(),
     });
 
-    await controller.start();
+    const required = controller.evaluate();
+    await Promise.resolve();
     expect(fetchPolicy).not.toHaveBeenCalled();
-    expect(controller.phase.value).toBe('idle');
 
     channel.value = 'stable';
     ready.value = true;
-    await nextTick();
-    await Promise.resolve();
 
+    await expect(required).resolves.toBe(true);
     expect(fetchPolicy).toHaveBeenCalledOnce();
-    expect(controller.phase.value).toBe('prompt');
     expect(controller.minimumVersion.value).toBe('1.2.0');
     controller.dispose();
   });
@@ -153,14 +188,12 @@ describe('forced upgrade controller', () => {
     expect(controller.phase.value).toBe('idle');
 
     channel.value = 'stable';
-    await nextTick();
-    await Promise.resolve();
+    await settle();
     expect(controller.phase.value).toBe('prompt');
     expect(controller.minimumVersion.value).toBe('1.2.0');
 
     channel.value = 'latest';
-    await nextTick();
-    await Promise.resolve();
+    await settle();
     expect(controller.phase.value).toBe('idle');
     expect(controller.minimumVersion.value).toBe('1.0.0');
     expect(fetchPolicy).toHaveBeenCalledTimes(3);

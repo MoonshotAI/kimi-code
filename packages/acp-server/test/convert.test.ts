@@ -5,8 +5,11 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   acpBlocksToContentParts,
   acpMcpServersToConfigRecord,
+  displayBlockToAcpContent,
   materializePromptImageParts,
+  toolResultToAcpContent,
 } from '../src/convert';
+import { inferToolKind } from '../src/events-map';
 import { solidPng, solidPngBase64 } from './_helpers/png';
 
 describe('acpMcpServersToConfigRecord', () => {
@@ -86,6 +89,52 @@ describe('acpBlocksToContentParts', () => {
   });
 });
 
+describe('prompt blocks an editor can send', () => {
+  it('keeps the text around an audio clip and a binary attachment and leaves both out', () => {
+    expect(
+      acpBlocksToContentParts([
+        { type: 'text', text: 'before' },
+        { type: 'audio', mimeType: 'audio/wav', data: 'AAAA' },
+        { type: 'resource', resource: { uri: 'file:///tmp/a.bin', mimeType: 'application/octet-stream', blob: 'AAAA' } },
+        { type: 'text', text: 'after' },
+      ]),
+    ).toEqual([
+      { type: 'text', text: 'before' },
+      { type: 'text', text: 'after' },
+    ]);
+  });
+
+  it.each([
+    ['a file on a network share', 'file://server/share/notes.md#L3-L5', '//server/share/notes.md:3-5'],
+    ['a file on a Windows drive', 'file:///C:/work/a%20b.ts?lines=7', 'C:/work/a b.ts:7'],
+    ['a file with a broken escape', 'file:///tmp/%E0%A4%A', '<resource_link uri="file:///tmp/%E0%A4%A" name="link" />'],
+    ['something that is not a URL', 'notes & more', '<resource_link uri="notes &amp; more" name="link" />'],
+  ])('names %s so that the model can open it', (_what, uri, text) => {
+    expect(acpBlocksToContentParts([{ type: 'resource_link', uri, name: 'link' }])).toEqual([{ type: 'text', text }]);
+  });
+
+  it('shows a file write with both versions as a diff, and one without them as no content', () => {
+    const write = { kind: 'file_io', operation: 'write', path: 'src/a.ts' } as const;
+    expect(displayBlockToAcpContent({ ...write, before: 'old', after: 'new' })).toEqual({ type: 'diff', path: 'src/a.ts', oldText: 'old', newText: 'new' });
+    expect(displayBlockToAcpContent(write)).toBeNull();
+  });
+});
+
+describe('inferToolKind', () => {
+  it.each([
+    ['Read', 'read'],
+    ['Grep', 'search'],
+    ['Glob', 'search'],
+    ['Edit', 'edit'],
+    ['Bash', 'execute'],
+    ['WebFetch', 'fetch'],
+    ['WebSearch', 'fetch'],
+    ['mcp__notes__find', 'other'],
+  ])('files %s under %s so that the editor picks the right icon', (name, kind) => {
+    expect(inferToolKind(name)).toBe(kind);
+  });
+});
+
 describe('materializePromptImageParts', () => {
   function imagePart(url: string): ContentPart {
     return { type: 'image_url', imageUrl: { url } };
@@ -118,5 +167,23 @@ describe('materializePromptImageParts', () => {
     expect(put.mock.calls[0]![0]).toMatchObject({ mimeType: 'image/png', filename: 'image.png' });
     expect(Buffer.from(put.mock.calls[0]![0].bytes)).toEqual(original);
     expect(put.mock.calls[1]![0]).toMatchObject({ mimeType: 'image/heic' });
+  });
+});
+
+describe('toolResultToAcpContent', () => {
+  const shown = (output: unknown): unknown[] =>
+    toolResultToAcpContent({ type: 'tool.result', origin: 'loop', turnId: 1, toolCallId: 'call', output })
+      .map((part) => (part.type === 'content' ? part.content : part));
+
+  it.each([
+    { name: 'the reason a tool failed', output: [{ type: 'text', text: 'Timed out.' }], expected: [{ type: 'text', text: 'Timed out.' }] },
+    { name: 'nothing for an empty result', output: [], expected: [] },
+    { name: 'a placeholder for a picture that cannot be read', output: [{ type: 'text', text: '<image path="/a.png">' }, { type: 'image_url', imageUrl: { url: 'kimi-file://gone' } }, { type: 'text', text: '</image>' }], expected: [{ type: 'text', text: '[image_url]' }] },
+    { name: 'a link for a picture on the web', output: [{ type: 'text', text: '<mcp_tool_result name="mcp__docs__find">' }, { type: 'image_url', imageUrl: { url: 'https://example.com/a.png' } }, { type: 'text', text: '</mcp_tool_result>' }], expected: [{ type: 'resource_link', uri: 'https://example.com/a.png', name: 'https://example.com/a.png' }] },
+    { name: 'a placeholder for a recording', output: [{ type: 'text', text: 'Recorded.' }, { type: 'audio_url', audioUrl: { url: 'kimi-file://voice' } }], expected: [{ type: 'text', text: 'Recorded.' }, { type: 'text', text: '[audio_url]' }] },
+    { name: 'tags that do not wrap a picture as they are', output: [{ type: 'text', text: '<image path="/a.png">' }, { type: 'text', text: '</image>' }], expected: [{ type: 'text', text: '<image path="/a.png">' }, { type: 'text', text: '</image>' }] },
+    { name: 'JSON for a result of another shape', output: [{ rows: 2 }], expected: [{ type: 'text', text: '[{"rows":2}]' }] },
+  ])('shows $name', ({ output, expected }) => {
+    expect(shown(output)).toEqual(expected);
   });
 });

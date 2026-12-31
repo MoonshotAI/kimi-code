@@ -10,12 +10,12 @@ import { Error2, ErrorCodes } from '#/errors';
 import { generateHeroSlug } from '#/_base/utils/hero-slug';
 import type { ToolStartingDecision } from '@moonshot-ai/core/tool/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
+import { IAgentModeMutexService } from '#/features/permission/agent/modeMutex/modeMutex';
 import {
   IAgentPermissionGate,
   type ToolAuthorizationDecision,
-} from '#/agent/permissionGate/permissionGate';
-import { toPermissionPolicyContext } from '#/agent/permissionPolicy/context';
+} from '#/features/permission/agent/permissionGate/permissionGate';
+import { toPermissionPolicyContext } from '#/features/permission/agent/permissionPolicy/context';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { PlanModeInjection } from '#/features/plan/injection/planModeInjection';
 import { IHostEnvironment } from '#/os/interface/hostEnvironment';
@@ -24,7 +24,7 @@ import { IAgentStateService } from '#/agent/state/agentState';
 import {
   denyToolExecution,
   IAgentToolApprovalService,
-} from '#/agent/toolApproval/toolApproval';
+} from '#/features/permission/agent/toolApproval/toolApproval';
 import { IAgentToolExecutorService, type AgentToolDecisionContext } from '#/agent/toolExecutor/toolExecutor';
 import { rejectToolCall } from '#/agent/toolExecutor/toolResult';
 import { toolExecutionMetadata } from '#/agent/toolExecutor/toolPrepared';

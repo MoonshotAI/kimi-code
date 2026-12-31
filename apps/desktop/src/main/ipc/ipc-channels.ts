@@ -7,8 +7,10 @@ export const IPC = {
   serverCredential: 'kimi:server-credential',
   dialogOpen: 'kimi:dialog-open',
   dialogSave: 'kimi:dialog-save',
+  saveFile: 'kimi:save-file',
   openInList: 'kimi:open-in-list',
   openInApp: 'kimi:open-in',
+  openInRemote: 'kimi:open-in-remote',
   isFullscreen: 'kimi:is-fullscreen',
   menuAction: 'kimi:menu-action',
   menuPopup: 'kimi:menu-popup',
@@ -27,11 +29,14 @@ export const IPC = {
   canaryGetInfo: 'kimi:canary-get-info',
   canaryImportStableSettings: 'kimi:canary-import-stable-settings',
   prPreviewGetState: 'kimi:pr-preview-get-state',
+  prPreviewCheckUpdate: 'kimi:pr-preview-check-update',
   prPreviewStart: 'kimi:pr-preview-start',
+  prPreviewOpenWindow: 'kimi:pr-preview-open-window',
   prPreviewCancel: 'kimi:pr-preview-cancel',
   prPreviewExit: 'kimi:pr-preview-exit',
   prPreviewDismissRollback: 'kimi:pr-preview-dismiss-rollback',
   prPreviewProgress: 'kimi:pr-preview-progress',
+  prPreviewState: 'kimi:pr-preview-state',
   runtimeEnvironmentGetState: 'kimi:runtime-environment-get-state',
   runtimeEnvironmentSave: 'kimi:runtime-environment-save',
   trayAttention: 'kimi:tray-attention',
@@ -56,9 +61,12 @@ export const IPC = {
   linuxNativeTitleBar: 'kimi:linux-native-titlebar',
   showWindow: 'kimi:show-window',
   hideWindow: 'kimi:hide-window',
+  pluginDebugOpenWindow: 'kimi:plugin-debug-open-window',
+  pluginDebugToggleDevTools: 'kimi:plugin-debug-toggle-devtools',
   selectionContextMenu: 'kimi:selection-context-menu',
   rendererLog: 'kimi:renderer-log',
   startupMilestone: 'kimi:startup-milestone',
+  serverReachable: 'kimi:server-reachable',
   jumpList: 'kimi:jump-list',
   launchAction: 'kimi:launch-action',
   deepLinkAuth: 'kimi:deep-link-auth',
@@ -75,6 +83,8 @@ export const IPC = {
   browserSaveSessions: 'kimi:browser-save-sessions',
   browserSuspend: 'kimi:browser-suspend',
   browserGetState: 'kimi:browser-get-state',
+  browserGetPolicy: 'kimi:browser-get-policy',
+  browserPolicyChanged: 'kimi:browser-policy-changed',
   browserClone: 'kimi:browser-clone',
   browserTabCommand: 'kimi:browser-tab-command',
   browserNavigate: 'kimi:browser-navigate',
@@ -171,6 +181,11 @@ export const IPC = {
   browserOverlayHostConfirm: 'kimi:browser-overlay-host-confirm',
   browserOverlayHostConfirmRequest: 'kimi:browser-overlay-host-confirm-request',
   browserOverlayHostConfirmResult: 'kimi:browser-overlay-host-confirm-result',
+  browserToastSync: 'kimi:browser-toast-sync',
+  browserToastEvent: 'kimi:browser-toast-event',
+  browserToastReady: 'kimi:browser-toast-ready',
+  browserToastConfig: 'kimi:browser-toast-config',
+  browserToastMeasured: 'kimi:browser-toast-measured',
   screenshotCapture: 'kimi:screenshot-capture',
   screenshotCancel: 'kimi:screenshot-cancel',
   screenshotHotkey: 'kimi:screenshot-hotkey',
@@ -210,11 +225,7 @@ export interface WindowsMenuPopupRequest {
   y: number;
 }
 
-export type LaunchActionPayload =
-  | { action: 'new-chat' }
-  | { action: 'open-workspace'; root: string; newChat?: boolean }
-  | { action: 'open-session'; sessionId: string }
-  | { action: 'pr-preview'; pr: number };
+export type { LaunchActionPayload } from '../../shared/launch-action';
 
 export type RendererEventChannel =
   | typeof IPC.failureToast
@@ -225,6 +236,7 @@ export type RendererEventChannel =
   | typeof IPC.fullscreenChanged
   | typeof IPC.updateStatus
   | typeof IPC.prPreviewProgress
+  | typeof IPC.prPreviewState
   | typeof IPC.remoteControlRestoreFinished
   | typeof IPC.traySelectSession
   | typeof IPC.launchAction
@@ -232,6 +244,7 @@ export type RendererEventChannel =
   | typeof IPC.terminalOutput
   | typeof IPC.terminalExit
   | typeof IPC.browserState
+  | typeof IPC.browserPolicyChanged
   | typeof IPC.browserDownloads
   | typeof IPC.browserAutomationUiRequest
   | typeof IPC.browserOverlayAction
@@ -239,5 +252,6 @@ export type RendererEventChannel =
   | typeof IPC.browserOverlayDialogAction
   | typeof IPC.browserOverlayDialogClosed
   | typeof IPC.browserOverlayHostConfirm
+  | typeof IPC.browserToastEvent
   | typeof IPC.screenshotHotkey
   | typeof IPC.screenshotHotkeyResult;

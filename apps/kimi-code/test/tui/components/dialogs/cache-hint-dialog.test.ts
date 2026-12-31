@@ -1,8 +1,10 @@
-import { TuiAltScreen } from '@moonshot-ai/pi-tui';
+import { TuiAltScreen, TuiDomScreen } from '@moonshot-ai/pi-tui';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import { describe, expect, it, vi } from 'vitest';
 
 import { CacheHintDialogComponent } from '#/tui/components/dialogs/cache-hint-dialog';
+import { currentTheme } from '#/tui/theme';
+import { documentTheme } from '#/tui/theme/dom-color';
 
 const ANSI_SGR = /\[[0-9;]*m/g;
 
@@ -99,6 +101,7 @@ describe('CacheHintDialogComponent', () => {
     });
     const vt = new VirtualTerminal(100, 14);
     const ui = new TuiAltScreen(vt);
+    if (ui instanceof TuiDomScreen) ui.document.theme = documentTheme(currentTheme.palette);
     ui.setLayoutRoot(dialog);
     ui.start();
     await vt.waitForRender();

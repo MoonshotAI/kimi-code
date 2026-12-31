@@ -8,7 +8,9 @@ import type { PluginMarketplace } from './marketplace';
 import type {
   EnabledPluginSessionStart,
   EnabledPluginSystemPrompt,
+  ExportedPluginPackage,
   PluginAgentRoot,
+  PluginBackendRuntimeEntry,
   PluginCapabilities,
   PluginCommandDef,
   PluginInfo,
@@ -21,13 +23,21 @@ import type {
 } from './types';
 
 export type InstallPluginInput =
-  | { readonly source: string }
+  | {
+      readonly source: string;
+      readonly grantPermissions?: boolean;
+      readonly trustLocalProcess?: boolean;
+      readonly rejectIfInstalled?: boolean;
+    }
   | {
       readonly marketplaceId: string;
       readonly expectedVersion?: string;
       readonly expectedSha256?: string;
       readonly marketplaceSource?: string;
       readonly migrateFrom?: string;
+      readonly grantPermissions?: boolean;
+      readonly trustLocalProcess?: boolean;
+      readonly rejectIfInstalled?: boolean;
     };
 
 export interface SetPluginEnabledInput {
@@ -41,27 +51,50 @@ export interface SetPluginMcpServerEnabledInput {
   readonly enabled: boolean;
 }
 
+export interface ReloadInstalledPluginInput {
+  readonly id: string;
+  readonly grantPermissions?: boolean;
+  readonly trustLocalProcess?: boolean;
+}
+
 export interface RemovePluginInput {
   readonly id: string;
+  readonly deleteData?: boolean;
+}
+
+export interface ListPluginsInput {
+  readonly locale?: string;
 }
 
 export interface GetPluginInfoInput {
   readonly id: string;
   readonly locale?: string;
+  readonly refreshLocalModifications?: boolean;
 }
 
-export interface PreviewPluginInput {
-  readonly marketplaceId: string;
-  readonly expectedVersion?: string;
-  readonly expectedSha256?: string;
-  readonly locale?: string;
+export interface ExportPluginPackageInput {
+  readonly id: string;
 }
+
+export type PreviewPluginInput =
+  | {
+      readonly marketplaceId: string;
+      readonly expectedVersion?: string;
+      readonly expectedSha256?: string;
+      readonly locale?: string;
+    }
+  | {
+      readonly source: string;
+      readonly locale?: string;
+    };
 
 export interface IPluginService {
   readonly _serviceBrand: undefined;
 
-  listPlugins(): Promise<readonly PluginSummary[]>;
+  listPlugins(input?: ListPluginsInput): Promise<readonly PluginSummary[]>;
+  pluginOrigin(id: string): 'marketplace' | 'custom' | undefined;
   installPlugin(input: InstallPluginInput): Promise<PluginSummary>;
+  reloadPlugin?(input: ReloadInstalledPluginInput): Promise<PluginSummary>;
   setPluginEnabled(input: SetPluginEnabledInput): Promise<void>;
   setPluginMcpServerEnabled(input: SetPluginMcpServerEnabledInput): Promise<void>;
   removePlugin(input: RemovePluginInput): Promise<void>;
@@ -69,6 +102,7 @@ export interface IPluginService {
   withMcpServersSuspended<T>(id: string, task: () => Promise<T>): Promise<T>;
   reconcileAvailability(marketplace: PluginMarketplace): Promise<void>;
   getPluginInfo(input: GetPluginInfoInput): Promise<PluginInfo>;
+  exportPluginPackage?(input: ExportPluginPackageInput): Promise<ExportedPluginPackage>;
   previewPlugin(input: PreviewPluginInput): Promise<PluginCapabilities>;
   listPluginCommands(): Promise<readonly PluginCommandDef[]>;
   checkUpdates(): Promise<readonly PluginUpdateStatus[]>;
@@ -81,6 +115,7 @@ export interface IPluginService {
   enabledMcpServers(): Promise<Record<string, McpServerConfig>>;
   enabledManagedMcpServers(): Promise<Record<string, McpServerConfig>>;
   mcpServerEntries(): Promise<readonly PluginMcpServerEntry[]>;
+  backendEntry?(pluginId: string): Promise<PluginBackendRuntimeEntry | undefined>;
   enabledHooks(): Promise<readonly HookDef[]>;
   enabledManagedHooks(): Promise<readonly HookDef[]>;
   hasLoadedSnapshot(): boolean;

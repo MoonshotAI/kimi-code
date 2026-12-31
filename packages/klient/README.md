@@ -76,16 +76,28 @@ ships with the transport: `serveKlientIpc({ scope, socketPath })`.
 The same conformance suite runs against both transports in this
 package's tests (`test/helpers/conformance.ts` — one test file per transport).
 
-This package also hosts the e2e suites (the retired `server-e2e` package was
-folded in here):
+## KAP v1 regression cases
 
-- `test/e2e/legacy/` + `test/e2e/harness/` — the legacy `/api/v1` live suites
-  and their client harness (skip unless `KIMI_SERVER_URL` is set; the v1
-  surface has no in-memory equivalent, so these stay live-server-only).
+Run `pnpm -C packages/klient test:v1` from the repository root. The same
+[protocol cases](../../tests/scenarios/v1-compatibility.test.ts) run in regular
+Vitest shards. Each case starts a real server with an isolated testkit home,
+a scripted model and a fresh workspace. No developer daemon is probed.
 
-The docker e2e runner (`pnpm docker:e2e`) runs this whole vitest suite inside
-a container against a container-local server. See `AGENTS.md` for the testing
-rules.
+To check a dedicated local server, explicitly set `KIMI_SERVER_URL` for the
+`test:v1` command. Supply `KIMI_SERVER_TOKEN` for token authentication and
+`KIMI_SERVER_E2E_CWD` for a directory the server can use. This mode creates
+and archives sessions, uploads files and may incur model charges. Use a
+disposable test account and workspace. An unreachable server fails the run.
+The ordinary test command never opts into a live server.
+
+Each run writes an HTML timeline and structured JSON under a unique directory
+in `reports/kap-v1` or `KIMI_SERVER_E2E_REPORT_DIR`. Events contain protocol
+fields and identifiers. Headers, file bytes and message contents are omitted.
+
+`pnpm -C packages/klient docker:e2e` builds from tracked files and runs both
+the facade tests and the isolated v1 cases in a container with no external
+network. It needs no user home or credentials. Reports go to
+`reports/docker-kap` or `KIMI_SERVER_E2E_REPORT_DIR_HOST`.
 
 ## Scope
 

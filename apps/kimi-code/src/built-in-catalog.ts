@@ -1,6 +1,1 @@
-declare const __KIMI_CODE_BUILT_IN_CATALOG__: string | undefined;
-
-export const BUILT_IN_CATALOG_JSON: string | undefined =
-  typeof __KIMI_CODE_BUILT_IN_CATALOG__ === 'string'
-    ? __KIMI_CODE_BUILT_IN_CATALOG__
-    : undefined;
+export { BUILT_IN_MODELS_DEV_JSON as BUILT_IN_CATALOG_JSON } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/builtInModelsDev';

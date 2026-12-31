@@ -7,6 +7,7 @@ import {
   TuiDomScreen,
   visibleWidth,
   VStack,
+  type TerminalColorMode,
 } from '@moonshot-ai/pi-tui';
 import { DOM_ELEMENT, type DomComponent, renderElementToAnsiLines } from '@moonshot-ai/pi-tui/dom';
 import { VirtualTerminal, type VirtualTerminalCell } from '@moonshot-ai/pi-tui/testing';
@@ -28,6 +29,7 @@ import { UserMessageComponent } from '#/tui/components/messages/user-message';
 import { MESSAGE_INDENT } from '#/tui/constant/rendering';
 import { STATUS_BULLET, USER_MESSAGE_BULLET } from '#/tui/constant/symbols';
 import { currentTheme, darkColors, lightColors } from '#/tui/theme';
+import { documentTheme } from '#/tui/theme/dom-color';
 import { createMarkdownTheme } from '#/tui/theme/pi-tui-theme';
 import { createMarkdownOptions, setMarkdownAltScreenActive } from '#/tui/utils/markdown-options';
 
@@ -190,9 +192,17 @@ async function paintLines(lines: readonly string[], width: number): Promise<Cell
   return rowsOf(terminal, lines.map((line) => linksOf(line, width)));
 }
 
+const CHALK_COLOR_MODES: Readonly<Record<0 | 1 | 2 | 3, TerminalColorMode>> = {
+  0: 'none',
+  1: '16color',
+  2: '256color',
+  3: 'truecolor',
+};
+
 async function paintElements(message: DomComponent, width: number, height: number): Promise<Cell[][]> {
   const terminal = new VirtualTerminal(width, height, { matchVisibleWidth: true });
-  const screen = new TuiDomScreen(terminal);
+  const screen = new TuiDomScreen(terminal, { colorMode: CHALK_COLOR_MODES[chalk.level] });
+  screen.document.theme = documentTheme(currentTheme.palette);
   screen.setLayoutRoot(new VStack([{ component: message, basis: 'auto' }]));
   screen.start();
   screen.renderNow();

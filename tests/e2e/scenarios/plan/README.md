@@ -15,7 +15,7 @@
 
 ## 不在这里
 
-- 计划模式的开关、开关前后请求里的提醒：`set-plan-mode` 的自测；切换计划模式不破坏缓存前缀：`cache/plan-mode-keeps-the-prefix`。
+- 计划模式的开关、开关前后请求里的提醒，以及切换不破坏缓存前缀：`cache/plan-mode-keeps-the-prefix`。
 - 工具结果的各种措辞、不带意见的修改、Esc 取消审阅、计划文件为空时的报错：引擎的单元测试（`packages/agent-core-v2/test/features/plan/`）。
 - TUI 的 Reject（拒绝但留在计划模式）：只有 TUI 有，没有场景。
 - 审阅还没回答时重启产品：没有场景。

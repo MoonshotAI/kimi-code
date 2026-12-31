@@ -252,30 +252,33 @@ class GitDomainResolver {
 
   private async fetch(target: GitTarget): Promise<SessionGit | undefined> {
     try {
-      let status: Awaited<ReturnType<IGitService['status']>>;
       if (target.environmentId === LOCAL_ENVIRONMENT_ID) {
-        status = await this.core.accessor.get(IGitService).status(target.cwd);
-      } else {
-        const environments = this.core.accessor.get(IEnvironmentService);
-        const lease = environments.acquire({ environmentId: target.environmentId }, ['fs']);
-        try {
-          status = await new GitService(
-            environments,
-            lease.environment.fs!,
-            target.environmentId,
-          ).status(target.cwd);
-        } finally {
-          lease.dispose();
-        }
+        return await readSessionGit(this.core.accessor.get(IGitService), target.cwd);
       }
-      return {
-        branch: status.branch.length === 0 ? undefined : status.branch,
-        pull_request: mapPullRequest(status.pullRequest),
-      };
+      const environments = this.core.accessor.get(IEnvironmentService);
+      const lease = environments.acquire({ environmentId: target.environmentId }, ['fs']);
+      try {
+        return await readSessionGit(
+          new GitService(environments, lease.environment.fs!, target.environmentId),
+          target.cwd,
+        );
+      } finally {
+        lease.dispose();
+      }
     } catch (error) {
       return error instanceof EnvironmentError ? undefined : GIT_DOMAIN_UNAVAILABLE;
     }
   }
+}
+
+async function readSessionGit(git: IGitService, cwd: string): Promise<SessionGit> {
+  const branch = await git.currentBranch(cwd);
+  if (branch === null) return GIT_DOMAIN_UNAVAILABLE;
+  const { pullRequest } = await git.pullRequestLookup(cwd);
+  return {
+    branch: branch.length === 0 ? undefined : branch,
+    pull_request: mapPullRequest(pullRequest),
+  };
 }
 
 async function runBatchArchive(

@@ -60,6 +60,7 @@ Optional fields:
 | `deferred` | `boolean` | All | Set to `false` to put tools directly into the top-level list; defaults to global `default_deferred` (load on demand). See [Loading tools on demand](#loading-tools-on-demand) |
 | `startupTimeoutMs` | `number` | All | Connection timeout from `1` to `2147483647` ms; default `30000` |
 | `toolTimeoutMs` | `number` | All | Single tool-call timeout from `1` to `2147483647` ms |
+| `trustReadOnlyHint` | `boolean` | All | Trust this server's read-only declarations for [tool approval review](../configuration/config-files.md#auto-review). Defaults to `false`. |
 | `enabledTools` | `string[]` | All | Tool allowlist |
 | `disabledTools` | `string[]` | All | Tool blocklist |
 
@@ -68,6 +69,12 @@ Plugins can also declare MCP servers in their manifest, enabled by default. See 
 ::: warning Note
 stdio entries in a project-level `.kimi-code/mcp.json` execute commands when a session starts. Only enable them in repositories you trust.
 :::
+
+### Trusting read-only tools
+
+Set `"trustReadOnlyHint": true` on a server in `~/.kimi-code/mcp.json` only if you trust how it classifies its tools. The server must also declare `annotations.readOnlyHint: true` for the tool. Kimi Code then skips the review model for that tool when no explicit permission rule applies. Always Ask mode stays unchanged.
+
+Only a full user or organization-managed server entry can enable this setting. A project or plugin cannot grant itself trust, even if it uses the same server name. Check all arguments before enabling trust. For example, a screenshot tool may write a local file when given a filename.
 
 ### Authentication and OAuth
 
@@ -80,7 +87,7 @@ After you approve an MCP authentication tool call in chat, you still need to con
 Because a project-level `mcp.json` can run local commands, Kimi Code enables it only in trusted workspaces:
 
 - **Interactive sessions**: When Kimi Code finds MCP servers in an untrusted project, the terminal lists each server's transport and launch target. Review the command, arguments, or remote URL and choose `Trust and continue` to enable them, or `Exit` to quit without enabling them.
-- **Headless runs**: Commands such as `kimi -p` in CI cannot show a prompt, so project-level servers stay disabled in untrusted workspaces. Set [`KIMI_CODE_TRUST_WORKSPACE`](../configuration/env-vars.md#runtime-switches) to `1` to trust the current process, or set [`[workspace] require_trust = false`](../configuration/config-files.md#workspace-trust) in `config.toml` to disable the check globally only when every workspace is trusted.
+- **Headless runs**: Commands such as `kimi -p` in CI cannot show a prompt, so project-level servers stay disabled in untrusted workspaces. Set [`KIMI_CODE_TRUST_WORKSPACE`](../configuration/env-vars.md#environment-switches) to `1` to trust the current process, or set [`[workspace] require_trust = false`](../configuration/config-files.md#workspace-trust) in `config.toml` to disable the check globally only when every workspace is trusted.
 
 ## Connection, timeouts, and reconnection
 
@@ -102,6 +109,10 @@ Timeout precedence is: server field > environment variable > `config.toml` > bui
 **Startup waiting**: When the wait cap is reached, the session freezes its tool baseline with the tools already available and starts the conversation. Servers still starting keep connecting in the background up to their `startupTimeoutMs` before timing out. Once a slow server connects, its tools are announced in a reminder: models with dynamic tool loading can load and call them in subsequent steps, while models without dynamic tool loading do not receive them in the top-level tool list for the current session. Increase `[mcp] startup_wait_ms` if those models need a slow server's tools from the first request.
 
 **Automatic reconnection**: HTTP and SSE servers that fail at startup, as well as any server whose established connection drops unexpectedly, reconnect with exponential backoff up to the maximum delay. The delay starts over from the first reconnect delay only after a connection stays up for 60 seconds; a server that drops soon after connecting keeps backing off. On macOS and Linux, when a stdio server disconnects, its process and any child processes left in its process group are stopped before a new one is started. A stdio server that fails its initial startup stays `failed` because each attempt spawns a new child process; fix the issue and reconnect it manually from `/mcp`. Permanent failures such as an unknown command, invalid configuration, or rejected static credentials are never retried.
+
+If an MCP server returns a tool result that fails format validation, Kimi Code CLI reports the failure and does not automatically retry the call. The tool may already have written the data. Check the destination before repeating the operation.
+
+If the connection is already closed before a call, Kimi Code CLI tries to reconnect and send the request. If the connection drops or the call times out before a result arrives, the CLI does not automatically resend the request. It tells the model that the outcome is unknown, the tool may already have run, and retrying could duplicate its effects. The model can still choose to call the tool again.
 
 ## Running stdio servers in a remote environment
 
@@ -210,7 +221,7 @@ MCP tool results follow three rules: **text and structured data** go directly to
 ### Media and file attachments
 
 - **Originals preserved**: Attachments that cannot be delivered directly due to format or size limits are saved to the session's media storage. Embedded image, audio, and video originals are kept even when delivered unchanged, so later provider conversion or history reduction cannot lose them, and they are not evicted by the image cache.
-- **How they are read**: Originals have absolute paths and stable `kimi-file://` references. The agent passes a reference as `path` to `Read` or `ReadMediaFile` without needing workspace filesystem access, and pagination and forked sessions keep the reference valid.
+- **How they are read**: Originals have absolute paths and stable `kimi-file://` references. The agent passes a reference as `path` to `Read` without needing workspace filesystem access, and pagination and forked sessions keep the reference valid.
 - **Format handling**: Text attachments such as CSV, HTML, JSON, and plain SVG use readable extensions; for binary formats `Read` cannot open, the error includes a server-local path when available for external converters that can access that filesystem.
 - **Image reuse**: For providers that support image uploads and file references, later model requests reuse a newly returned MCP image after its first upload.
 

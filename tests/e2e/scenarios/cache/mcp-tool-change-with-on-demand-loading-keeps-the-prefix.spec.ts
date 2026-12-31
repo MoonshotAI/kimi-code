@@ -7,7 +7,7 @@ const LOOKUP = { name: 'lookup', description: 'Look up one page of the docs.', i
 
 scenario(
   'keeps the prompt cache prefix when a deferred MCP server adds a tool in the middle of a session with on-demand tool loading',
-  { provider: { capabilities: ['tool_use', 'dynamically_loaded_tools'] }, mcp: { docs: { tools: [SEARCH], deferred: true } } },
+  { mcp: { docs: { tools: [SEARCH], deferred: true } } },
   async ({ product, model, mcp }) => {
     model.script(say('The docs server is connected.'));
     await product.send('Is the docs server connected?');

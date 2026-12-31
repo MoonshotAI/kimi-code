@@ -4,7 +4,7 @@ import { expect, scenario } from '../../support/scenario';
 
 scenario(
   'gives the model the answer the user typed instead of picking an option',
-  { except: { acp: "ACP's permission request carries only option ids, so an editor cannot send a free-text answer." } },
+  { exceptVariants: { 'bare-editor': 'An editor without forms gets a permission request, which takes only the listed options.' } },
   async ({ product, model }) => {
     const question = 'Which database should we use?';
     const typed = 'Whatever the team already runs';

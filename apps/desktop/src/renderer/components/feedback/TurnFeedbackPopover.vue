@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useIsDark } from '@moonshot-ai/app-core/composables';
-import { Button, Checkbox, Icon, IconButton, Input, Menu, Pill, Skeleton, Textarea } from '@moonshot-ai/app-ui';
+import { useIsDark } from '../../core/composables';
+import { Button, Checkbox, Icon, IconButton, Input, Menu, Pill, Skeleton, Textarea } from '../../ui';
 import { parseFeedbackContact } from '@moonshot-ai/kap-server/protocol/feedback-contact';
 import { DesktopFeedbackKey, FEEDBACK_DESCRIPTION_LIMIT, type FeedbackForm, type TurnFeedbackTarget } from '../../composables/useDesktopFeedback';
 import { track } from '../../lib/track';
@@ -248,6 +248,7 @@ async function submit(): Promise<void> {
         <Textarea
           ref="editor"
           v-model="detail"
+          variant="borderless"
           :aria-label="t('feedback.detail')"
           :aria-invalid="overLimit"
           :aria-describedby="countId"
@@ -272,7 +273,7 @@ async function submit(): Promise<void> {
             size="sm"
             type="email"
             autocomplete="email"
-            embedded
+            variant="borderless"
             :aria-label="t('feedback.contact')"
             :placeholder="t('feedback.contactPlaceholder')"
             :error="contactInvalid"
@@ -412,10 +413,6 @@ async function submit(): Promise<void> {
   padding: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
   color: var(--color-text);
   font: inherit;
 }
@@ -483,15 +480,15 @@ async function submit(): Promise<void> {
   font-size: var(--ui-c1);
   line-height: 1.5;
 }
-.feedback-contact-field .ui-input::placeholder { color: var(--color-text-quaternary); }
-.feedback-contact-field .ui-input:focus,
+.feedback-contact-field .ui-input__control::placeholder { color: var(--color-text-quaternary); }
+.feedback-contact-field .ui-input:focus-within,
 .feedback-contact-field .ui-input.has-error,
-.feedback-contact-field .ui-input.has-error:focus {
+.feedback-contact-field .ui-input.has-error:focus-within {
   border: 0;
   outline: none;
   box-shadow: none;
 }
-.feedback-contact-field .ui-input:disabled { opacity: 1; }
+.feedback-contact-field .ui-input.is-disabled { opacity: 1; }
 .feedback-contact-clear {
   display: inline-flex;
   align-items: center;

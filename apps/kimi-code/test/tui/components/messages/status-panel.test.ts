@@ -3,7 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { SlashCommandHost } from '#/tui/commands/dispatch';
 import { showStatusReport } from '#/tui/commands/info';
-import { buildStatusReportLines } from '#/tui/components/messages/status-panel';
+import { statusReportParts } from '#/tui/components/messages/status-panel';
+import { styledPanelLine } from '#/tui/components/messages/usage-panel';
 import { AuthFlowController, type AuthFlowHost } from '#/tui/controllers/auth-flow';
 
 function strip(text: string): string {
@@ -12,7 +13,7 @@ function strip(text: string): string {
 
 describe('status panel report lines', () => {
   it('formats runtime status, context, and managed usage without account or AGENTS.md rows', () => {
-    const lines = buildStatusReportLines({
+    const lines = statusReportParts({
       version: '1.2.3',
       model: 'k2',
       workDir: '/tmp/project',
@@ -52,7 +53,7 @@ describe('status panel report lines', () => {
           },
         ],
       },
-    }).map(strip);
+    }).map(styledPanelLine).map(strip);
 
     const output = lines.join('\n');
     expect(output).toContain('>_ Kimi Code (v1.2.3)');
@@ -74,7 +75,7 @@ describe('status panel report lines', () => {
   });
 
   it('prefers the fetched status tower mode over the cached value', () => {
-    const lines = buildStatusReportLines({
+    const lines = statusReportParts({
       version: '1.2.3',
       model: 'k2',
       workDir: '/tmp/project',
@@ -99,13 +100,13 @@ describe('status panel report lines', () => {
         maxContextTokens: 0,
         contextUsage: 0,
       },
-    }).map(strip);
+    }).map(styledPanelLine).map(strip);
 
     expect(lines.join('\n')).toContain('Tower mode   on');
   });
 
   it('omits the tower mode row when the experiment is unavailable', () => {
-    const lines = buildStatusReportLines({
+    const lines = statusReportParts({
       version: '1.2.3',
       model: 'k2',
       workDir: '/tmp/project',
@@ -120,13 +121,13 @@ describe('status panel report lines', () => {
       contextTokens: 0,
       maxContextTokens: 0,
       availableModels: {},
-    }).map(strip);
+    }).map(styledPanelLine).map(strip);
 
     expect(lines.join('\n')).not.toContain('Tower mode');
   });
 
   it('formats extra usage section in status report', () => {
-    const lines = buildStatusReportLines({
+    const lines = statusReportParts({
       version: '1.2.3',
       model: 'k2',
       workDir: '/tmp/project',
@@ -152,7 +153,7 @@ describe('status panel report lines', () => {
           currency: 'USD',
         },
       },
-    }).map(strip);
+    }).map(styledPanelLine).map(strip);
 
     const output = lines.join('\n');
     expect(output).toContain('Extra Usage');
@@ -165,7 +166,7 @@ describe('status panel report lines', () => {
   });
 
   it('falls back to app state and shows status load errors as warnings', () => {
-    const lines = buildStatusReportLines({
+    const lines = statusReportParts({
       version: '1.2.3',
       model: '',
       workDir: '/tmp/project',
@@ -181,7 +182,7 @@ describe('status panel report lines', () => {
       maxContextTokens: 0,
       availableModels: {},
       statusError: 'No active session',
-    }).map(strip);
+    }).map(styledPanelLine).map(strip);
 
     const output = lines.join('\n');
     expect(output).toContain('Model        not set');
@@ -191,7 +192,7 @@ describe('status panel report lines', () => {
   });
 
   it('renders Workspace and Plan rows only when the account owns a business workspace', () => {
-    const enterpriseOutput = buildStatusReportLines({
+    const enterpriseOutput = statusReportParts({
       version: '1.2.3',
       model: 'k2',
       workDir: '/tmp/project',
@@ -218,14 +219,14 @@ describe('status panel report lines', () => {
         statusWorkspaceLine: 'Alice · Acme Corp',
         planLabel: 'Premium',
       },
-    })
+    }).map(styledPanelLine)
       .map(strip)
       .join('\n');
 
     expect(enterpriseOutput).toContain('Workspace    Alice · Acme Corp');
     expect(enterpriseOutput).toContain('Plan         Premium');
 
-    const personalOutput = buildStatusReportLines({
+    const personalOutput = statusReportParts({
       version: '1.2.3',
       model: 'k2',
       workDir: '/tmp/project',
@@ -243,7 +244,7 @@ describe('status panel report lines', () => {
       managedWorkspace: {
         hasBusinessWorkspace: false,
       },
-    })
+    }).map(styledPanelLine)
       .map(strip)
       .join('\n');
 
@@ -252,7 +253,7 @@ describe('status panel report lines', () => {
   });
 
   it('surfaces a live workspace lookup error instead of displaying stale cached workspace rows', () => {
-    const output = buildStatusReportLines({
+    const output = statusReportParts({
       version: '1.2.3',
       model: 'k2',
       workDir: '/tmp/project',
@@ -273,7 +274,7 @@ describe('status panel report lines', () => {
         planLabel: 'Premium',
       },
       managedWorkspaceError: 'Failed to fetch workspaces: HTTP 503',
-    })
+    }).map(styledPanelLine)
       .map(strip)
       .join('\n');
 

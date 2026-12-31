@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { coverageMarkdown, coverageReport, neverExecutedList, packageOf, testCounts } from './unit-coverage-summary.mjs';
+import { coverageMarkdown, coverageReport, lcovLines, mergeNodeCoverage, neverExecutedList, packageOf, testCounts, uncoveredList } from './unit-coverage-summary.mjs';
 
 const ROOT = join('/', 'repo');
 
@@ -52,6 +52,24 @@ await test('reports line coverage overall and per package, and counts the files 
 await test('reads the test counts from a Vitest JSON report, and none from anything else', () => {
   assert.deepEqual(testCounts({ numTotalTests: 10, numPassedTests: 7, numFailedTests: 1, numPendingTests: 2 }), { ran: 8, failed: 1 });
   assert.equal(testCounts({}), undefined);
+});
+
+await test('counts the lines a node:test suite ran and lists only the lines no suite ran', () => {
+  const path = join(ROOT, 'packages/pi-tui/src/editor.ts');
+  const other = join(ROOT, 'packages/core/src/loop.ts');
+  const entry = counts => ({
+    statementMap: Object.fromEntries(counts.map(([line], id) => [id, { start: { line, column: 0 }, end: { line, column: 9 } }])),
+    s: Object.fromEntries(counts.map(([, count], id) => [id, count])),
+  });
+  const detail = { [path]: entry([[3, 1], [4, 0], [5, 0], [8, 0], [9, 0], [12, 0]]), [other]: entry([[1, 2], [2, 0]]) };
+  const summary = { total: lines(8, 2), [path]: lines(6, 1), [other]: lines(2, 1) };
+  const lcov = 'TN:\nSF:src/editor.ts\nDA:1,1\nDA:3,0\nDA:4,7\nDA:5,0\nDA:8,2\nend_of_record\nSF:src/never-loaded-by-vitest.ts\nDA:1,1\nend_of_record\n';
+  const merged = mergeNodeCoverage(summary, detail, lcovLines(lcov, join(ROOT, 'packages/pi-tui')));
+
+  assert.deepEqual([merged.summary[path].lines.total, merged.summary[path].lines.covered], [6, 3]);
+  assert.deepEqual(merged.summary[other], summary[other]);
+  assert.equal(Object.keys(merged.summary).length, 3);
+  assert.equal(uncoveredList(merged.counts, ROOT), 'packages/pi-tui/src/editor.ts\t6\t3\t5,9-12\npackages/core/src/loop.ts\t2\t1\t2\n');
 });
 
 await test('the control must contain the same test on all original projects before a failure can be attributed', async () => {

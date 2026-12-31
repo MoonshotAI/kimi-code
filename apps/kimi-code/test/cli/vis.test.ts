@@ -1,6 +1,9 @@
-import { describe, it, expect, vi } from 'vitest';
+import { EventEmitter } from 'node:events';
 
-import { handleVis, type VisDeps } from '#/cli/sub/vis';
+import { Command } from 'commander';
+import { afterEach, describe, it, expect, vi } from 'vitest';
+
+import { handleVis, registerVisCommand, type VisDeps } from '#/cli/sub/vis';
 
 function makeDeps(over: Partial<VisDeps> = {}): {
   deps: VisDeps;
@@ -34,6 +37,10 @@ function makeDeps(over: Partial<VisDeps> = {}): {
   };
   return { deps, opened, out };
 }
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe('handleVis', () => {
   it('starts the server with the home dir + auto port and opens the browser', async () => {
@@ -100,5 +107,58 @@ describe('handleVis', () => {
     expect(deps.exit).toHaveBeenCalledWith(1);
     expect(opened).toEqual([]);
     expect(deps.waitForShutdown).not.toHaveBeenCalled();
+  });
+
+  it('passes the port, host and session of kimi vis on and gives the link when no browser opens', async () => {
+    const err: string[] = [];
+    const { deps, out } = makeDeps({
+      openUrl: async () => {
+        throw new Error('no browser');
+      },
+      stderr: { write: (chunk) => err.push(chunk) > 0 },
+    });
+    const program = new Command();
+    registerVisCommand(program, deps);
+
+    await program.parseAsync(['node', 'kimi', 'vis', '--port', '4321', '--host', '0.0.0.0', 'sess/1']);
+
+    expect(deps.startVisServer).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ homeDir: '/home/k', port: 4321, host: '0.0.0.0' }),
+    );
+    expect(err).toEqual([
+      'Could not open a browser; visit http://127.0.0.1:41234/sessions/sess%2F1 manually.\n',
+    ]);
+    expect(out).toContain('Press Ctrl-C to stop.\n');
+    expect(deps.exit).not.toHaveBeenCalled();
+  });
+
+  it('keeps kimi vis --no-open running until Ctrl-C, then closes the server', async () => {
+    const signals = new EventEmitter();
+    vi.spyOn(process, 'on').mockImplementation((event, listener) => {
+      signals.on(event, listener);
+      return process;
+    });
+    vi.spyOn(process, 'off').mockImplementation((event, listener) => {
+      signals.off(event, listener);
+      return process;
+    });
+    const close = vi.fn(async () => {});
+    const { deps, opened } = makeDeps({
+      startVisServer: async () => ({ port: 41234, host: '127.0.0.1', url: 'http://127.0.0.1:41234/', close }),
+    });
+    const program = new Command();
+    registerVisCommand(program, { ...deps, waitForShutdown: undefined });
+
+    const running = program.parseAsync(['node', 'kimi', 'vis', '--no-open']);
+    await vi.waitFor(() => {
+      expect(signals.listenerCount('SIGINT')).toBe(1);
+    });
+    expect(close).not.toHaveBeenCalled();
+    signals.emit('SIGINT');
+    await running;
+
+    expect(close).toHaveBeenCalledOnce();
+    expect(opened).toEqual([]);
+    expect(signals.listenerCount('SIGINT')).toBe(0);
   });
 });

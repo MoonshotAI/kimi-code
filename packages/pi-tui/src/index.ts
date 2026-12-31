@@ -106,6 +106,7 @@ export {
 // Keyboard input handling
 export {
 	decodeKittyPrintable,
+	decodePrintableKey,
 	isKeyRelease,
 	isKeyRepeat,
 	isKittyProtocolActive,
@@ -121,6 +122,7 @@ export { type RenderLatexOptions, renderLatex } from "./latex.ts";
 // Native platform integration
 export { getNativeClipboard, type NativeClipboard } from "./native-platform.ts";
 export { oklabToOkhslLightness } from "./oklab.ts";
+export { PasteBurst } from "./paste-burst.ts";
 // Program resume reporting (OSC 7577)
 export {
 	formatProgramResume,
@@ -131,6 +133,8 @@ export {
 } from "./program-resume.ts";
 // Program status reporting (OSC 7501)
 export { formatProgramStatus, type ProgramStatus } from "./program-status.ts";
+// Labels of the fullscreen screens
+export type { ScreenLabels } from "./screen-labels.ts";
 // Input buffering for batch splitting
 export { StdinBuffer, type StdinBufferEventMap, type StdinBufferOptions } from "./stdin-buffer.ts";
 // Terminal interface and implementations

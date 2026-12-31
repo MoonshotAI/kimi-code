@@ -62,8 +62,8 @@ describe('LLM retry boundaries', () => {
       'llm.ended',
     ]);
     expect(result.events.filter((event) => event.type === 'llm.requested')).toMatchObject([
-      { attempt: '1' },
-      { attempt: '2' },
+      { attempt: 1 },
+      { attempt: 2 },
     ]);
     const retry = result.events.findIndex((event) => event.type === 'llm.retry');
     expect(result.events[retry]).toMatchObject({
@@ -133,8 +133,8 @@ describe('LLM retry boundaries', () => {
       reason: 'recovery',
       strategy: 'test-recovery',
       action: 'rewrite',
-      message: { content: [{ type: 'text', text: 'partial' }] },
     });
+    expect(result.events[retry]).not.toHaveProperty('message');
     expect(result.events.slice(0, retry).some((event) => event.type === 'llm.delta.finish')).toBe(false);
     const requests = server().llm.getRequests();
     expect(requests).toHaveLength(2);

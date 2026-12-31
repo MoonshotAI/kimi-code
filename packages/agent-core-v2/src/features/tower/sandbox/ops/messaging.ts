@@ -113,7 +113,7 @@ function steerIntoRunningAgent(
             text: `[tower inbox] new message from ${item.from}: "${subject}" — read it now with tower.inbox.list() (via TowerExec) and act on it before continuing.`,
           },
         ],
-        origin: { kind: 'injection', variant: 'tower_inbox_steer' } as PromptOrigin,
+        attributes: { origin: { kind: 'injection', variant: 'tower_inbox_steer' } as PromptOrigin },
       },
     });
     return `\nnote: ${item.to} is mid-turn — the message was steered into its running turn; it sees the directive at its next step boundary.`;
@@ -213,7 +213,7 @@ export class TowerReviewOp implements AgentCoreTool<TowerReviewInput> {
         });
         if (pending.length > 0) {
           throw new TowerProtocolError(
-            `cannot submit a clean review for "${args.target}" while ${String(pending.length)} background task(s) are still running (${pending.join('; ')}) — wait for verification tasks to finish (WaitFor / TaskOutput) and confirm their exit codes, or stop tasks you no longer need (TaskStop), then retry tower.review`,
+            `cannot submit a clean review for "${args.target}" while ${String(pending.length)} background task(s) are still running (${pending.join('; ')}) — wait for verification tasks to finish (TaskOutput with a positive timeout) and confirm their exit codes, or stop tasks you no longer need (TaskStop), then retry tower.review`,
           );
         }
       }

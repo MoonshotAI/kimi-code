@@ -39,6 +39,10 @@ test('reads a reply from the side lane', async ({ model }) => {
 
 这两条断言分别检查 SDK 读到的回复和假模型收到的请求。这个请求没有工具，也没有 Kimi 的客户端元数据，所以走 `side`。如果把 `say('hello')` 排进 `model.script()`，SDK 会收到 `side` 的默认回复 `OK`，主通道的步骤会被留在队列。夹具会在用例结束时调用 `verify()` 并关闭模型。[两个通道的对照用例](../test/model.test.ts#L154)
 
+## 默认像真实的 Kimi 模型那样回答
+
+接到产品的测试（`fakeModelConfig(model)`、`startKap`、E2E 场景）默认用 `k3.1-pro`：100 万窗口、始终思考、能看图和视频、按需加载工具。请求里的模型名是 Kimi 的模型时，假模型按录下的真实样子回答：先思考再说话，分段的长短和这个模型一致，用量带思考和缓存命中的 token。剧本没写思考时会补一小段，它不算进挂起和分段的计数。上面的例子请求 `testkit-model`，不是 Kimi 的模型，所以剧本写什么就回什么。[和录音逐条比对的用例](../test/kimi-answers.test.ts) · [完整规则](../README.md#answers-of-a-kimi-model)
+
 ## 按模型请求安排脚本
 
 每个通道（lane）都有自己的队列，按请求到达顺序取出一步。同一用户回合可能产生多次模型请求，步数取决于要观察的行为。
@@ -60,18 +64,21 @@ test('reads a reply from the side lane', async ({ model }) => {
 
 ## 决定在哪一层断言
 
+测流式显示的积压时，可向 `createFakeModel` 传入 `onStreamUnit(request, unit)`。每个有数据的逻辑单元写入传输层后同步通知一次，序号从 0 开始。回调里只记录 `request.index`、序号和 `performance.now()`，耗时工作会直接影响下一次发送。中断后未写出的部分、非流式请求和结束标记不产生通知。这个时间只表示假模型一侧已写出，不能证明用户已经看到内容。
+
 `model.requests()` 和 `model.request(index)` 返回的记录带有 `receivedAt`：假模型开始处理完整请求时，测试进程的 `performance.now()` 值，单位为毫秒。它与测试进程使用同一个时钟，可用于测量发起操作到模型收到请求的耗时，不是日历时间。同一个时钟上还有 `replyStartedAt`（假模型为这个请求选定剧本步骤、开始回复的时刻）和 `settledAt`（请求进入 `finished`、`aborted`、`cut` 或 `failed` 的时刻）；还没到那一步时是 `undefined`。
 
 - **多个 provider 的共同行为**可以断言 `request.view.messages`、`view.tools`、`firstUserText` 或 `userTextsSinceReply`。例如，工具调用的下一次请求应包含一条具有匹配 `callId` 的 `role: 'tool'` 消息。[四种 provider 的同一条验收场景](../../../tests/scenarios/providers.test.ts)
 - **协议特有的字段和分块**可以断言 `request.body`、`rawBody` 或 SDK 解析出的事件。OpenAI 工具参数是字符串。Anthropic 流可携带分段参数文本，非流式的 `tool_use.input` 和 Google 的 `functionCall.args` 要求 JSON 对象。要构造畸形 SSE 或 JSON 文本，用 `rawResponse({ chunks: [...] })` 提供字符串块。[官方 SDK 的协议测试](../test/protocols.test.ts)
 - **验证 OpenAI 的思考签名**时，用 `thinkSigned('分析', 'sig-1', say('回答'))` 安排回复。流式请求读取 `choices[0].delta.reasoning_details`，非流式请求读取 `choices[0].message.reasoning_details`。在数组中找到 `type: 'encrypted'` 的项，再核对它的 `encrypted` 是否等于传入的签名。
 - **流的时序**可以用 `held('after-first', say(['A', 'B']), 1)` 把流停在第一块之后。发起流式请求后，等待 `model.hold('after-first').reached()`，确认模型已发出第一块。再从 SDK 流中读到文本 `A`，就能断言客户端也收到了它。调用 `release()` 后再读完余下的流，或用 `cut()` 测试服务端断流。客户端主动中止时请求记录为 `aborted`，脚本主动切断时记录为 `cut`。[命名挂起点用例](../test/model.test.ts#L177)
+- **挂起点等待超时**时，`model.holdTimeout(error)` 接受这次 `reached()` 抛出的原始错误，返回等待开始、定时器触发和挂起点到达时间，时钟与 `ModelRequest.receivedAt` 相同。调用时按剧本中的挂起点查找唯一请求。请求可能在报错后才到，收尾时可再读取。另一个模型、同名错误的副本、关闭引起的拒绝或有歧义的关联返回 `undefined`。读取不会释放挂起点。
 
 ## 读懂严格校验的失败
 
 在 Google 请求历史中，`functionCall` 和 `functionResponse` 可以省略 ID。两个同名调用都省略 ID 时，按它们出现的顺序配对无 ID 的结果。在 `request.view.messages` 中分别读取每条调用的 `id` 和结果的 `callId` 来断言配对关系。协议里显式给出的 ID 会原样保留，多出的结果或缺失的结果会被 `verify()` 报出。
 
-一条 Google user 内容可以先放普通 parts，再放 `functionResponse`。引擎把紧跟在工具结果后面的用户消息（例如回合中途压缩时的压缩指令）合并进这条内容时就是这个顺序，Gemini 也接受它。视图把这些开头的 parts 作为一条用户消息，排在紧随其后的那组工具结果之后，所以不会报 `arrives before the results`。内容里其他位置的 parts，例如两个结果之间的文字，仍按线上位置检查。
+引擎会把紧跟在工具结果后面的用户消息（例如提醒或回合中途的压缩指令）保留在独立的 `user` content 里，不并入 `functionResponse` 所在的轮次。如果线上 body 里某条 `user` 内容本身先放普通 parts、再放 `functionResponse`，视图仍会把这些开头的 parts 作为一条用户消息排在紧随其后的那组工具结果之后，不会报 `arrives before the results`。内容里其他位置的 parts，例如两个结果之间的文字，仍按线上位置检查。
 
 三个协议都要求同时等待结果的工具调用各有自己的 ID。若 `verify()` 报 `repeats pending tool call ID`，检查出错消息里的调用列表和之前尚未配对的调用。等前一次调用收到匹配结果后，后续调用可以重新使用这个 ID。
 
@@ -92,7 +99,7 @@ test('reads a reply from the side lane', async ({ model }) => {
 
 ## 检查 prompt 缓存前缀
 
-服务端只能复用请求开头那段与之前请求完全相同的内容。假模型按服务端缓存的顺序把每个请求切成段（模型、思考参数与结构化输出的 schema，system，tools，messages），记在 `model.promptCache()` 里：每个请求复用了多少估算 token、复用自哪个请求、主通道和压缩请求比上一个主请求在哪一段变了。这项检查默认开启，没有声明过的断点会让 `verify()` 失败，`checkPromptCache: false` 可以关掉。创建模型时传 `reportCachedTokens: true`，没写 usage 的步骤会把复用的 token 作为缓存读数报给客户端。
+服务端只能复用请求开头那段与之前请求完全相同的内容。假模型按服务端缓存的顺序把每个请求切成段（模型、思考参数与结构化输出的 schema，system，tools，messages），记在 `model.promptCache()` 里：每个请求复用了多少估算 token、复用自哪个请求、主通道和压缩请求比上一个主请求在哪一段变了。这项检查默认开启，没有声明过的断点会让 `verify()` 失败，`checkPromptCache: false` 可以关掉。Kimi 的模型在没写 usage 的步骤里会把复用的 token 作为缓存读数报给客户端，别的模型要在创建时传 `reportCachedTokens: true`。
 
 ```ts
 import { say } from '@moonshot-ai/testkit/model';

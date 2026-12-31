@@ -3,14 +3,60 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { KIMI_REGION_PROFILES, OAuthUnauthorizedError } from '@moonshot-ai/kimi-code-account';
+import { OAuthUnauthorizedError, RetryableRefreshError } from '@moonshot-ai/kimi-code-account';
+import type { ExperimentalSurface } from '#/app/flag/flagRegistry';
+import { KIMI_REGION_PROFILES } from '#/features/serviceRegion/profile';
 import { gt, valid } from 'semver';
 
+import { homeRelativePath } from '#/_base/utils/paths';
+
+import { isRemoteOrGitPluginSource } from './source';
+
 export function isMissingMarketplaceTokenError(error: unknown): boolean {
-  return (
-    error instanceof OAuthUnauthorizedError &&
-    /^No token for ".+"\. Run \/login to authenticate\.$/.test(error.message)
-  );
+  return error instanceof OAuthUnauthorizedError;
+}
+
+export class MarketplaceHttpError extends Error {
+  readonly status: number;
+
+  constructor(status: number) {
+    super(`Plugin marketplace returned HTTP ${status}`);
+    this.name = 'MarketplaceHttpError';
+    this.status = status;
+  }
+}
+
+const MARKETPLACE_NETWORK_ERROR_CODES = new Set([
+  'EAI_AGAIN',
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'ENOTFOUND',
+  'EPIPE',
+  'ETIMEDOUT',
+  'UND_ERR_BODY_TIMEOUT',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_HEADERS_TIMEOUT',
+  'UND_ERR_SOCKET',
+]);
+
+export function isMarketplaceNetworkError(error: unknown): boolean {
+  let current: unknown = error;
+  for (let depth = 0; depth < 6 && current !== null && typeof current === 'object'; depth += 1) {
+    if (current instanceof MarketplaceHttpError) {
+      if (current.status === 429 || current.status >= 500) return true;
+    } else if (current instanceof RetryableRefreshError) {
+      return true;
+    } else if (current instanceof TypeError && current.message === 'fetch failed') {
+      return true;
+    }
+    const { name, code, cause } = current as { name?: unknown; code?: unknown; cause?: unknown };
+    if (name === 'TimeoutError') return true;
+    if (typeof code === 'string' && MARKETPLACE_NETWORK_ERROR_CODES.has(code)) return true;
+    current = cause;
+  }
+  return false;
 }
 
 export const KIMI_CODE_PLUGIN_MARKETPLACE_URL_ENV = 'KIMI_CODE_PLUGIN_MARKETPLACE_URL';
@@ -18,22 +64,31 @@ export const KIMI_CODE_PLUGIN_MARKETPLACE_URL_ENV = 'KIMI_CODE_PLUGIN_MARKETPLAC
 export const PLUGIN_MARKETPLACE_CLASSIFICATIONS = ['official', 'third_party'] as const;
 export const PLUGIN_MARKETPLACE_TIERS = ['official', 'curated'] as const;
 export const PLUGIN_MARKETPLACE_PLATFORMS = ['macos', 'windows', 'linux', 'cloud'] as const;
-export const PLUGIN_MARKETPLACE_CLIENTS = ['desktop', 'cli'] as const;
+export const PLUGIN_MARKETPLACE_CLIENTS = ['desktop', 'web', 'cli'] as const;
 
 export type PluginMarketplaceClassification = (typeof PLUGIN_MARKETPLACE_CLASSIFICATIONS)[number];
 export type PluginMarketplaceTier = (typeof PLUGIN_MARKETPLACE_TIERS)[number];
 export type PluginMarketplacePlatform = 'darwin' | 'win32' | 'linux' | 'cloud';
 export type PluginClient = (typeof PLUGIN_MARKETPLACE_CLIENTS)[number];
 
-export function pluginClientForIdentity(identity: string): PluginClient {
-  return identity === 'kimi_code_desktop' ? 'desktop' : 'cli';
+export function pluginClientForIdentity(
+  identity: string,
+  surface?: ExperimentalSurface,
+): PluginClient {
+  if (identity === 'kimi_code_desktop' || surface === 'desktop') return 'desktop';
+  if (surface === 'web') return 'web';
+  return 'cli';
 }
 
 export function marketplaceEntrySupportsClient(
   entry: Pick<PluginMarketplaceEntry, 'clients'>,
   client: PluginClient,
 ): boolean {
-  return entry.clients === undefined || entry.clients.includes(client);
+  if (entry.clients === undefined) return true;
+  if (client === 'web') {
+    return entry.clients.includes('web') || entry.clients.includes('desktop');
+  }
+  return entry.clients.includes(client);
 }
 
 export function marketplaceEntryInstallableOnHost(
@@ -227,7 +282,7 @@ async function readMarketplaceText(
   }
   const response = await fetchImpl(location.resolved);
   if (!response.ok) {
-    throw new Error(`Plugin marketplace returned HTTP ${response.status}`);
+    throw new MarketplaceHttpError(response.status);
   }
   return response.text();
 }
@@ -370,27 +425,47 @@ function parseSha256sum(value: Record<string, unknown>, id: string): string | un
 }
 
 function deriveVersionFromGithubSource(source: string): string | undefined {
+  const hashIndex = source.indexOf('#');
+  if (hashIndex !== -1) {
+    const hash = source.slice(hashIndex + 1);
+    const colonIndex = hash.indexOf(':');
+    const rawRef = colonIndex === -1 ? hash : hash.slice(0, colonIndex);
+    if (rawRef.length > 0) {
+      const candidate = decodeSegmentSafe(rawRef).replace(/^v/i, '');
+      if (valid(candidate) !== null) return candidate;
+    }
+  }
   let url: URL;
   try {
     url = new URL(source);
   } catch {
     return undefined;
   }
+  const segments = url.pathname.split('/').filter(Boolean);
+  const dashIndex = segments.findIndex(
+    (segment, index) => segment === '-' && segments[index + 1] === 'tree',
+  );
+  if (dashIndex >= 1 && segments.length === dashIndex + 3) {
+    const candidate = decodeSegmentSafe(segments[dashIndex + 2]!).replace(/^v/i, '');
+    return valid(candidate) !== null ? candidate : undefined;
+  }
   if (url.hostname !== 'github.com' && url.hostname !== 'www.github.com') {
     return undefined;
   }
-  const [, , kind, a, b] = url.pathname.split('/').filter(Boolean);
+  const [, , kind, a, b] = segments;
   const ref =
     kind === 'releases' && a === 'tag' ? b : kind === 'tree' || kind === 'commit' ? a : undefined;
   if (ref === undefined) return undefined;
-  let decoded: string;
-  try {
-    decoded = decodeURIComponent(ref);
-  } catch {
-    decoded = ref;
-  }
-  const candidate = decoded.replace(/^v/i, '');
+  const candidate = decodeSegmentSafe(ref).replace(/^v/i, '');
   return valid(candidate) !== null ? candidate : undefined;
+}
+
+function decodeSegmentSafe(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
 }
 
 async function resolveLatestGithubRelease(
@@ -462,7 +537,7 @@ function parseLocale(value: unknown, id: string): PluginMarketplaceLocale | unde
       throw new TypeError(`Plugin marketplace entry ${id} locale "${key}" must be an object.`);
     }
     locale[key] = {
-      displayName: stringField(block, 'displayName'),
+      displayName: stringField(block, 'displayName') ?? stringField(block, 'name'),
       cliDescription: stringField(block, 'cliDescription'),
       longDescription: stringField(block, 'longDescription'),
       shortDescription: stringField(block, 'shortDescription'),
@@ -499,11 +574,11 @@ function numberField(
 
 function resolveEntrySource(source: string, location: MarketplaceLocation): string {
   const trimmed = source.trim();
-  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+  if (isRemoteOrGitPluginSource(trimmed)) {
     return trimmed;
   }
   if (trimmed.startsWith('file://')) return fileURLToPath(trimmed);
-  if (trimmed === '~' || trimmed.startsWith('~/')) {
+  if (homeRelativePath(trimmed, homedir()) !== undefined) {
     return resolveLocalPath(trimmed, '');
   }
   if (isAbsolute(trimmed)) return trimmed;
@@ -514,8 +589,8 @@ function resolveEntrySource(source: string, location: MarketplaceLocation): stri
 }
 
 function resolveLocalPath(input: string, workDir: string): string {
-  if (input === '~') return homedir();
-  if (input.startsWith('~/')) return join(homedir(), input.slice(2));
+  const inHome = homeRelativePath(input, homedir());
+  if (inHome !== undefined) return join(homedir(), inHome);
   return isAbsolute(input) ? input : resolve(workDir, input);
 }
 

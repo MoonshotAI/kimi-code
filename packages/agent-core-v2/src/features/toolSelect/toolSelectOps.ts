@@ -1,6 +1,7 @@
 /* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import { z } from 'zod';
 
+import { ContextApplyCompaction, ContextClear } from '#/agent/contextMemory/contextFoldEvents';
 import { AgentEvent2 } from '#/app/event/event2';
 import { defineState } from '#/state/state';
 import {
@@ -28,6 +29,7 @@ export interface ToolSelectModelState {
   readonly initial: readonly ToolSelectTool[] | undefined;
   readonly current: readonly ToolSelectTool[];
   readonly changes: readonly ToolSelectChange[];
+  readonly atCompaction?: readonly ToolSelectTool[];
 }
 
 export function toolSelectSchemaSignature(
@@ -98,4 +100,10 @@ export const toolSelectKey = defineState('toolSelect', (): ToolSelectModelState 
       added: e.added.map((tool) => ({ ...tool })),
       removed: e.removed.map((tool) => ({ ...tool })),
     });
+  })
+  .on(ContextApplyCompaction, (s) => {
+    s.atCompaction = s.initial === undefined ? undefined : s.current.map((tool) => ({ ...tool }));
+  })
+  .on(ContextClear, (s) => {
+    s.atCompaction = undefined;
   });

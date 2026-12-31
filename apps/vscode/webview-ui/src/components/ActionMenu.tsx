@@ -221,10 +221,10 @@ export function ActionMenu({ className, onAuthAction }: ActionMenuProps) {
   }, [open, isLoggedIn, loadAccountProfile]);
 
   useEffect(() => {
-    if (open && (!isLoggedIn || membershipRevokedOpen)) {
+    if (open && membershipRevokedOpen) {
       setOpen(false);
     }
-  }, [open, isLoggedIn, membershipRevokedOpen]);
+  }, [open, membershipRevokedOpen]);
 
   const primaryWorkspaces = useMemo(() => {
     if (workspaces.length <= INLINE_WORKSPACE_THRESHOLD) return workspaces;

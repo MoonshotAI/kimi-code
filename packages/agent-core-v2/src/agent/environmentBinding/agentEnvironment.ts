@@ -57,14 +57,14 @@ export function pinnedGeneration(environment: Environment): string | undefined {
 export async function withPinnedGenerationFs<T>(
   service: IAgentEnvironmentService,
   expectedGeneration: string | undefined,
-  run: (fs: IHostFileSystem) => Promise<T>,
+  run: (fs: IHostFileSystem, environment: Environment) => Promise<T>,
 ): Promise<T | { isError: true; output: string }> {
   const lease = await acquireOrWhenReady(service, ['fs']);
   try {
     if (expectedGeneration !== undefined && lease.environment.identity.generation !== expectedGeneration) {
       return { isError: true, output: 'Environment changed before execution. Retry the tool call.' };
     }
-    return await run(lease.environment.fs!);
+    return await run(lease.environment.fs!, lease.environment);
   } finally {
     lease.dispose();
   }

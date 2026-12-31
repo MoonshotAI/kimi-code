@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onUnmounted, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { confirmMessageText, useConfirmDialog } from '@moonshot-ai/app-client/composables';
+import { confirmMessageText, useConfirmDialog } from '../../client/composables';
 import { registerBrowserOverlayDialog } from '../../lib/browserOverlayDialog';
 
 const props = defineProps<{ active: boolean }>();

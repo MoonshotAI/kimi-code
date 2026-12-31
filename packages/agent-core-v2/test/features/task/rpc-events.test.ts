@@ -1,3 +1,4 @@
+import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { PassThrough, Readable } from 'node:stream';
 import type { Writable } from 'node:stream';
 import { join } from 'pathe';
@@ -7,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { IHostProcess } from '#/os/interface/hostProcess';
 import { type AgentTaskInfo, IAgentTaskService } from '#/features/task/agent/task';
-import { ContextAppendMessage } from '#/agent/contextMemory/contextEvents';
+import { ContextAppendMessage } from '#/agent/contextMemory/contextFoldEvents';
 import { IEventBus } from '#/app/event/eventBus';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -144,8 +145,11 @@ function startControlled(ctx: TestAgentContext, options: ControlledTaskOptions =
 }
 
 function taskNotifications(ctx: TestAgentContext, taskId?: string) {
-  return ctx.context.history().filter((message) =>
-    message.origin?.kind === 'task' && (taskId === undefined || message.origin.taskId === taskId)
+  return ctx.context.messages().filter((message) =>
+    {
+                                         const origin = message.attributes?.origin;
+                                         return origin?.kind === 'task' && (taskId === undefined || (origin as Extract<PromptOrigin, { kind: 'task' }>).taskId === taskId);
+                                       }
   );
 }
 
@@ -587,6 +591,7 @@ describe('AgentTaskService — notification delivery', () => {
         acquire: () => {
           throw sessionOccupiedError('test-session');
         },
+        inFlightCount: () => 0,
       }),
       { persistence: new InMemoryWireRecordPersistence(records) },
     );
@@ -620,6 +625,7 @@ describe('AgentTaskService — notification delivery', () => {
         acquire: () => {
           throw sessionOccupiedError('test-session');
         },
+        inFlightCount: () => 0,
       }),
       { persistence: new InMemoryWireRecordPersistence(records) },
     );
@@ -676,6 +682,7 @@ describe('AgentTaskService — notification delivery', () => {
         acquire: () => {
           throw sessionOccupiedError('test-session');
         },
+        inFlightCount: () => 0,
       }),
       { persistence: new InMemoryWireRecordPersistence(records) },
     );
@@ -704,6 +711,7 @@ describe('AgentTaskService — notification delivery', () => {
         begin: () => {},
         tryAcquire: () => ({ sessionId: 'test-session', release }),
         acquire: () => ({ sessionId: 'test-session', release }),
+        inFlightCount: () => 0,
       }),
       { persistence: new InMemoryWireRecordPersistence(records) },
     );

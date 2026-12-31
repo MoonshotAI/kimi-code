@@ -5,7 +5,7 @@ import {
   isMcpServerAllowedByPolicy,
   MANAGED_MCP_SOURCE_ID,
   type ManagedMcpPolicy,
-} from '#/app/managedPolicy/managedPolicy';
+} from '#/features/managedPolicy/managedPolicy';
 import { findGitWorkTree } from '#/app/git/workTree';
 import { resolvePath } from '#/_base/utils/paths';
 import { ErrorCodes, Error2 } from '#/errors';

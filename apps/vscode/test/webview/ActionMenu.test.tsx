@@ -117,6 +117,40 @@ describe("ActionMenu and BusinessMembershipRevokedDialog", () => {
     expect(screen.getByText("Sign out")).toBeTruthy();
   });
 
+  it("keeps the settings menu open for signed-out users and signs in from it", async () => {
+    useSettingsStore.setState({ isLoggedIn: false });
+
+    render(<ActionMenu />);
+    fireEvent.click(screen.getByRole("button", { name: "Settings and account" }));
+
+    expect(await screen.findByText("Working Directory")).toBeTruthy();
+    expect(screen.getByText("MCP Servers")).toBeTruthy();
+    expect(screen.getByText("General Config")).toBeTruthy();
+    expect(screen.getByText("Show Logs")).toBeTruthy();
+    expect(screen.getByText("Reset Kimi")).toBeTruthy();
+    expect(screen.queryByText("Workspace")).toBeNull();
+    expect(bridgeMock.getAccountProfile).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByText("Sign in"));
+
+    await waitFor(() => expect(bridgeMock.login).toHaveBeenCalledTimes(1));
+  });
+
+  it("closes the settings menu when the membership revoked dialog opens", async () => {
+    bridgeMock.getAccountProfile.mockResolvedValue({ kind: "ok", profile: PERSONAL_PROFILE });
+    useSettingsStore.setState({ accountProfile: PERSONAL_PROFILE });
+
+    render(<ActionMenu />);
+    fireEvent.click(screen.getByRole("button", { name: "Settings and account" }));
+    expect(await screen.findByText("Working Directory")).toBeTruthy();
+
+    act(() => {
+      useSettingsStore.setState({ membershipRevokedOpen: true });
+    });
+
+    await waitFor(() => expect(screen.queryByText("Working Directory")).toBeNull());
+  });
+
   it("renders Workspace section and Account plan row for business accounts and switches silently", async () => {
     const switchedProfile: AccountProfileSnapshot = {
       ...BUSINESS_PROFILE,

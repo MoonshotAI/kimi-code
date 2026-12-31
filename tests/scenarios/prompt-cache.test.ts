@@ -2,7 +2,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { fakeMcpServer } from '@moonshot-ai/testkit/fixtures';
-import { agent, bash, call, held, httpError, say, think, withUsage, type FakeModel, type ModelRequest, type ReplyStep } from '@moonshot-ai/testkit/model';
+import { agent, bash, call, FAKE_PROVIDER_DEFAULTS, held, httpError, kimiModelOptions, PLAIN_MODEL, say, selectTools, think, withUsage, type FakeModel, type ModelRequest, type ReplyStep } from '@moonshot-ai/testkit/model';
 import { describe, expect, test as base } from 'vitest';
 
 import { scenarioFixtures, type ScenarioFixtures, type ScenarioOptions } from './support/scenario';
@@ -22,20 +22,18 @@ const DOCS = fakeMcpServer('docs', {
   tools: [{ name: 'search', description: 'Search the docs.', inputSchema: { properties: { query: { type: 'string' } }, required: ['query'] }, reply: 'found 2 pages' }],
 });
 
-function withCapabilities(...capabilities: readonly string[]): ScenarioOptions {
-  return {
-    config: {
-      models: { testkit: { provider: 'testkit', model: 'testkit-model', maxContextSize: 262_144, capabilities } },
-    },
-  };
-}
-
 const PROFILES: readonly Profile[] = [
   {
-    name: 'the default setup',
-    options: {},
+    name: 'k3.1-pro',
+    options: { model: kimiModelOptions('k3.1-pro') },
     roleMetadata: true,
-    takesEffect: (first) => expect(first.protocol).toBe('openai'),
+    takesEffect: loadsToolsAndThinks('k3.1-pro'),
+  },
+  {
+    name: 'k3.2-flash',
+    options: { model: kimiModelOptions('k3.2-flash') },
+    roleMetadata: true,
+    takesEffect: loadsToolsAndThinks('k3.2-flash'),
   },
   {
     name: 'every experimental feature on',
@@ -45,35 +43,22 @@ const PROFILES: readonly Profile[] = [
         KIMI_CODE_EXPERIMENTAL_NOTIFY_USER: '1',
         KIMI_CODE_EXPERIMENTAL_SESSION_MENTIONS: '1',
         KIMI_CODE_EXPERIMENTAL_SIDEBAR_MULTI_TAB: '1',
-        KIMI_CODE_EXPERIMENTAL_WAIT_FOR: '1',
         KIMI_CODE_EXPERIMENTAL_TOWER: '1',
-      },
+        },
     },
     roleMetadata: true,
-    takesEffect: (first) => expect(first.tools).toEqual(expect.arrayContaining(['NotifyUser', 'WaitFor'])),
+    takesEffect: (first) => expect(first.tools).toEqual(expect.arrayContaining(['NotifyUser', 'TaskOutput'])),
   },
   {
-    name: 'progressive tool loading',
-    options: withCapabilities('tool_use', 'dynamically_loaded_tools'),
-    roleMetadata: true,
-    takesEffect: (first) => expect(first.tools).toContain('select_tools'),
-  },
-  {
-    name: 'thinking',
-    options: withCapabilities('tool_use', 'thinking'),
-    roleMetadata: true,
-    takesEffect: (first) => expect(first.body).toMatchObject({ thinking: { type: 'enabled' } }),
-  },
-  {
-    name: 'an MCP server',
-    options: { mcpServers: { docs: DOCS } },
+    name: 'an MCP server and a model that gets every tool up front',
+    options: { model: kimiModelOptions('kimi-for-coding-highspeed'), mcpServers: { docs: DOCS } },
     roleMetadata: true,
     mcp: 'listed',
     takesEffect: (first) => expect(first.tools).toContain(MCP_SEARCH),
   },
   {
-    name: 'a deferred MCP server behind progressive tool loading',
-    options: { ...withCapabilities('tool_use', 'dynamically_loaded_tools'), mcpServers: { docs: { ...DOCS, deferred: true } } },
+    name: 'an MCP server whose tools the model loads itself',
+    options: { mcpServers: { docs: DOCS } },
     roleMetadata: true,
     mcp: 'deferred',
     takesEffect: (first) => {
@@ -83,23 +68,24 @@ const PROFILES: readonly Profile[] = [
   },
   {
     name: 'an anthropic provider',
-    options: { provider: 'anthropic' },
+    options: { model: { type: 'anthropic' } },
     roleMetadata: false,
     takesEffect: (first) => expect(first.protocol).toBe('anthropic'),
   },
   {
     name: 'a google-genai provider',
-    options: { provider: 'google-genai' },
+    options: { model: { type: 'google-genai' } },
     roleMetadata: false,
     takesEffect: (first) => expect(first.protocol).toBe('google'),
   },
 ];
 
-const AUTO_COMPACTION_RATIO = 0.5;
-const PAST_THE_TRIGGER = { input: 160_000, output: 1 };
-
-function withAutoCompaction(options: ScenarioOptions): ScenarioOptions {
-  return { ...options, config: { ...options.config, loopControl: { compaction_trigger_ratio: AUTO_COMPACTION_RATIO } } };
+function loadsToolsAndThinks(modelName: string): Profile['takesEffect'] {
+  return (first) => {
+    expect(first.view.model).toBe(modelName);
+    expect(first.tools).toContain('select_tools');
+    expect(first.body).toMatchObject({ thinking: { type: 'enabled' } });
+  };
 }
 
 function answer(text: string): ReplyStep {
@@ -113,17 +99,17 @@ async function turn(kap: Kap, sessionId: string, text: string): Promise<void> {
 
 async function searchDocs(kap: Kap, model: FakeModel, sessionId: string, mcp: Profile['mcp']): Promise<void> {
   if (mcp === undefined) return;
-  const loaded = mcp === 'deferred' ? [call('select_tools', { names: [MCP_SEARCH] })] : [];
-  model.script(...loaded, call(MCP_SEARCH, { query: 'prompt cache' }, { invalid: mcp === 'deferred' }), answer('the docs have two pages'));
+  const loaded = mcp === 'deferred' ? [selectTools(MCP_SEARCH)] : [];
+  model.script(...loaded, call(MCP_SEARCH, { query: 'prompt cache' }), answer('the docs have two pages'));
   await turn(kap, sessionId, 'Search the docs for the prompt cache.');
   expect(model.requests('main').at(-1)?.texts('tool').join('\n')).toContain('found 2 pages');
 }
 
-async function runPastTheCompactionTrigger(kap: Kap, model: FakeModel, sessionId: string, roleMetadata: boolean): Promise<void> {
+async function runPastTheCompactionTrigger(kap: Kap, model: FakeModel, sessionId: string, window: number, roleMetadata: boolean): Promise<void> {
   const summary = say('Summary: four commands ran.');
   if (roleMetadata) model.lane('compaction').script(summary);
   else model.expectCacheBreak('without role metadata the request after compaction cannot be told apart from a rewritten history', { at: 'history' });
-  model.script(withUsage(PAST_THE_TRIGGER, bash('echo four')), ...(roleMetadata ? [] : [summary]), answer('fourth answer'), answer('continued after compacting'));
+  model.script(withUsage({ input: Math.round(0.9 * window), output: 1 }, bash('echo four')), ...(roleMetadata ? [] : [summary]), answer('fourth answer'), answer('continued after compacting'));
   await turn(kap, sessionId, 'Run one more command.');
   await turn(kap, sessionId, 'Carry on.');
   expect(model.requests('main').at(-1)?.texts('user').join('\n')).toContain('Summary: four commands ran.');
@@ -137,7 +123,7 @@ async function compact(kap: Kap, model: FakeModel, sessionId: string, summary: s
 }
 
 describe.each(PROFILES)('one session with $name', ({ options, roleMetadata, mcp, takesEffect }) => {
-  const test = base.extend<ScenarioFixtures>(scenarioFixtures({ ...withAutoCompaction(options), modelOptions: { reportCachedTokens: true } }));
+  const test = base.extend<ScenarioFixtures>(scenarioFixtures({ ...options, modelOptions: { reportCachedTokens: true } }));
 
   test('keeps every main request and every request of a subagent on the prompt cache prefix through a retry, compaction, a restart, an automatic compaction and a subagent', async ({ kap, model }) => {
     const session = await kap.createSession();
@@ -153,7 +139,7 @@ describe.each(PROFILES)('one session with $name', ({ options, roleMetadata, mcp,
     await turn(kap, session.id, 'What happened so far?');
 
     await kap.restart();
-    await runPastTheCompactionTrigger(kap, model, session.id, roleMetadata);
+    await runPastTheCompactionTrigger(kap, model, session.id, options.model?.maxContextSize ?? (options.model === undefined ? FAKE_PROVIDER_DEFAULTS : PLAIN_MODEL).maxContextSize, roleMetadata);
     await searchDocs(kap, model, session.id, mcp);
     if (roleMetadata) {
       model.script(agent({ prompt: 'look around the workspace', description: 'scout' }), answer('fifth answer'));
@@ -233,15 +219,18 @@ const CHANGES: readonly Change[] = [
     takesEffect: (applied) => expect(applied).toMatchObject({ agent: { permission_mode: 'manual' } }),
   },
   {
-    name: 'turning an experimental feature off and reloading the session',
+    name: 'turning a next-session experimental feature off and reloading the session',
     prepare: async (kap) => {
-      await kap.rest.post('/api/v1/config', { experimental: { cli: { wait_for: true } } });
+      await kap.rest.post('/api/v1/config', { experimental: { cli: { notify_user: true } } });
     },
     apply: async (kap, sessionId) => {
-      await kap.rest.post('/api/v1/config', { experimental: { cli: { wait_for: false } } });
+      await kap.rest.post('/api/v1/config', { experimental: { cli: { notify_user: false } } });
       return kap.rest.post(`/api/v1/sessions/${sessionId}:reload`);
     },
-    takesEffect: (_applied, next) => expect(next.remindersSinceReply.join('\n')).toMatch(/<tools_removed>\s*WaitFor\s*<\/tools_removed>/),
+    takesEffect: (_applied, next, first) => {
+      expect(first.view.tools.map((tool) => tool.name)).toContain('NotifyUser');
+      expect(next.view.tools.map((tool) => tool.name)).toEqual(first.view.tools.map((tool) => tool.name));
+    },
   },
   {
     name: 'enabling a plugin',

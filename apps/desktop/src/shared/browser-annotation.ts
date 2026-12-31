@@ -3,7 +3,7 @@ import { Type, type Static } from 'typebox';
 import { BrowserIdSchema } from './browser-schema';
 
 const ContextTargetId = Type.String({ pattern: '^[A-Za-z0-9_-]{1,128}$' });
-import type { BrowserCapture, BrowserCaptureRect } from '@moonshot-ai/app-core/browser-reference';
+import type { BrowserCapture, BrowserCaptureRect } from '../renderer/core/browserReference';
 
 const StyleValue = Type.String({ maxLength: 512 });
 export const BrowserAnnotationPickOptionsSchema = Type.Object({

@@ -9,6 +9,7 @@ import { detectInstallSource } from '#/cli/update/source';
 import {
   canAutoInstall,
   installCommandFor,
+  installFailureMessage,
   installUpdate as installUpdateForeground,
   renderInstallSuccessMessage,
   renderManualUpdateMessage,
@@ -153,10 +154,7 @@ export async function handleUpgrade(
       reason: formatErrorMessage(error),
     });
     logUpgradeWarn(deps.logger, 'manual upgrade install failed', { ...logBase, error });
-    deps.stderr.write(
-      `warning: failed to install @moonshot-ai/kimi-code@${target.version}: ` +
-        `${formatErrorMessage(error)}\n`,
-    );
+    deps.stderr.write(`warning: ${installFailureMessage(target.version, error)}\n`);
     return 1;
   }
 }

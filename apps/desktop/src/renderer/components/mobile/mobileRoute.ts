@@ -1,4 +1,4 @@
-import { readSessionIdFromLocation, stripRcDevicePrefix } from '@moonshot-ai/app-core/lib';
+import { isRcLocation, readSessionIdFromLocation, stripRcDevicePrefix } from '../../core/lib';
 
 export type MobileTabKey = 'sessions' | 'projects' | 'devices';
 
@@ -25,6 +25,7 @@ function isMobileTab(value: string | null): value is MobileTabKey {
 }
 
 function rootPathname(loc: MobileRouteLocation): string {
+  if (!isRcLocation(loc)) return '/';
   const clean = stripRcDevicePrefix(loc.pathname);
   const match = /^\/devices\/[^/]+/.exec(loc.pathname);
   if (match && clean !== loc.pathname) return `${match[0]}/`;

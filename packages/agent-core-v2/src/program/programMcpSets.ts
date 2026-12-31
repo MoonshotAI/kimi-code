@@ -6,7 +6,7 @@ import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { isHostFsNotDirectory, isHostFsNotFound } from '#/os/interface/hostFsErrors';
 import type { IProjectContext } from '#/project/projectContext/projectContext';
 import type { McpDirs } from '#/project/projectMcpConfig/projectMcpConfig';
-import type { IProjectTrust, ProjectTrustChange } from '#/project/projectTrust/projectTrust';
+import type { IProjectTrust, ProjectTrustChange } from '#/features/managedPolicy/trust/projectTrust';
 
 import type { ProgramDependencies } from './programDependencies';
 import { ProgramMcp, type ProgramMcpLease } from './programMcp';

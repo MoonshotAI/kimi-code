@@ -16,11 +16,18 @@ export function nonEmptyLines(text: string): string[] {
     .map((line) => line.trimEnd());
 }
 
-export function outcomeRow(head: string, text: string, tail: string): Component {
+export function outcomeRow(
+  head: string,
+  text: string,
+  tail: string,
+  unselectableTail = false,
+): Component {
   return new TruncatedHeaderLine({
     head,
+    unselectableHead: true,
     flex: { text, style: dimOutcomeStyle, keep: 'head' },
     tail: tail.length > 0 ? dimOutcomeStyle(tail) : '',
+    unselectableTail,
   });
 }
 
@@ -29,6 +36,7 @@ export function outcomeLine(text: string, more?: 'above' | 'below'): Component {
     more === 'above' ? `${OUTCOME_ROW_INDENT}${TRUNCATION_ELLIPSIS} ` : OUTCOME_ROW_INDENT,
     text,
     more === 'below' ? ` ${TRUNCATION_ELLIPSIS}` : '',
+    more === 'below',
   );
 }
 

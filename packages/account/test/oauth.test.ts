@@ -1,5 +1,4 @@
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-
+import { startOAuthServer } from '@moonshot-ai/testkit/services';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
@@ -19,88 +18,7 @@ import {
 } from '../src/oauth';
 import type { DeviceHeaders, OAuthFlowConfig } from '../src/types';
 
-interface FakeResponse {
-  status: number;
-  body: string | Record<string, unknown>;
-  drop?: boolean;
-}
-
-interface Recorded {
-  path: string;
-  method: string;
-  headers: Record<string, string>;
-  body: string;
-}
-
-class FakeOAuthServer {
-  private server: Server | undefined;
-  private responses: Map<string, FakeResponse[]> = new Map();
-  readonly recorded: Recorded[] = [];
-  host = '';
-
-  async start(): Promise<void> {
-    this.server = createServer((req, res) => {
-      this.handle(req, res);
-    });
-    await new Promise<void>((resolve) => {
-      this.server!.listen(0, '127.0.0.1', () => {
-        resolve();
-      });
-    });
-    const addr = this.server.address();
-    if (addr === null || typeof addr === 'string') {
-      throw new Error('no server address');
-    }
-    this.host = `http://127.0.0.1:${addr.port}`;
-  }
-
-  async stop(): Promise<void> {
-    await new Promise<void>((resolve) => {
-      this.server!.close(() => {
-        resolve();
-      });
-    });
-  }
-
-  enqueue(path: string, response: FakeResponse): void {
-    const key = `POST ${path}`;
-    const list = this.responses.get(key) ?? [];
-    list.push(response);
-    this.responses.set(key, list);
-  }
-
-  private handle(req: IncomingMessage, res: ServerResponse): void {
-    const chunks: Buffer[] = [];
-    req.on('data', (chunk: Buffer) => chunks.push(chunk));
-    req.on('end', () => {
-      const body = Buffer.concat(chunks).toString('utf-8');
-      const path = req.url ?? '';
-      this.recorded.push({
-        path,
-        method: req.method ?? '',
-        headers: req.headers as Record<string, string>,
-        body,
-      });
-      const key = `${req.method} ${path}`;
-      const queue = this.responses.get(key);
-      const next = queue?.shift();
-      if (!next) {
-        res.statusCode = 404;
-        res.end(JSON.stringify({ error: 'no fake response queued', key }));
-        return;
-      }
-      if (next.drop === true) {
-        req.socket.destroy();
-        return;
-      }
-      res.statusCode = next.status;
-      res.setHeader('content-type', 'application/json');
-      res.end(typeof next.body === 'string' ? next.body : JSON.stringify(next.body));
-    });
-  }
-}
-
-let server: FakeOAuthServer;
+let server: Awaited<ReturnType<typeof startOAuthServer>>;
 
 const TEST_DEVICE_HEADERS: DeviceHeaders = {
   'X-Msh-Platform': 'kimi_code_cli',
@@ -150,12 +68,11 @@ function refreshToken(
 }
 
 beforeEach(async () => {
-  server = new FakeOAuthServer();
-  await server.start();
+  server = await startOAuthServer();
 });
 
 afterEach(async () => {
-  await server.stop();
+  await server.close();
 });
 
 describe('requestDeviceAuthorization', () => {
@@ -645,17 +562,6 @@ describe('refreshAccessToken', () => {
 });
 
 describe('switchWorkspaceToken', () => {
-  let server: FakeOAuthServer;
-
-  beforeEach(async () => {
-    server = new FakeOAuthServer();
-    await server.start();
-  });
-
-  afterEach(async () => {
-    await server.stop();
-  });
-
   function flowConfig(): OAuthFlowConfig {
     return { name: 'kimi-code', oauthHost: server.host, clientId: 'cid-123' };
   }

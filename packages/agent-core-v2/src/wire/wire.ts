@@ -18,6 +18,8 @@ export interface WireTaskRestore {
 
 export interface IWireService extends IAgentJournal {
   readonly _serviceBrand: undefined;
+  readonly readOnly?: boolean;
+  beginClose?(): void;
 
   seal(): Promise<void>;
   open(): Promise<void>;
@@ -36,6 +38,7 @@ export interface IWireService extends IAgentJournal {
   lineCount(): number;
   lastContextClearLine(): number | undefined;
   journalPath(): string | undefined;
+  journalBytes?(): number | undefined;
   externallyModified(): boolean;
 }
 

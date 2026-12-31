@@ -1,9 +1,12 @@
-import type {
-  Interaction,
-  QuestionAnswers,
-  QuestionRequest,
-  SessionApprovalRequest as ApprovalRequest,
-  SessionApprovalResult as ApprovalResult,
+import type { RequestPermissionResponse } from '@agentclientprotocol/sdk';
+import {
+  MAIN_AGENT_ID,
+  type Interaction,
+  type QuestionAnswers,
+  type QuestionItem,
+  type QuestionRequest,
+  type SessionApprovalRequest as ApprovalRequest,
+  type SessionApprovalResult as ApprovalResult,
 } from '@moonshot-ai/agent-core-v2';
 import type { IDisposable, SessionHandle } from '@moonshot-ai/klient';
 
@@ -27,7 +30,10 @@ import {
 export class AcpInteractionBridge {
   private readonly inFlight = new Set<string>();
   private readonly queued = new Set<string>();
+  private readonly forms = new Map<string, AbortController>();
+  private readonly approvals = new Map<string, AbortController>();
   private readonly subscription: IDisposable;
+  private readonly resolutions: IDisposable;
   private disposed = false;
 
   constructor(
@@ -38,10 +44,15 @@ export class AcpInteractionBridge {
     private readonly schedule: (dispatch: () => void) => void = (dispatch) => {
       dispatch();
     },
+    private readonly cardOf: (turnId: number, toolCallId: string) => { readonly callId: string; readonly args?: unknown } = (_turnId, callId) => ({ callId }),
+    private readonly followSubagentCall: (agentId: string, turnId: number, toolCallId: string, cardId: string) => void = () => {},
   ) {
     this.subscription = session.events.on('interactions.changed', (pending) => {
       this.withdrawResolved(pending);
       this.onPendingChanged(pending);
+    });
+    this.resolutions = session.events.on('interactions.resolved', ({ id, response }) => {
+      if (isApprovalDecision(response)) this.approvals.get(id)?.abort();
     });
     void this.session.interactions.list().then(
       (pending) => {
@@ -60,14 +71,20 @@ export class AcpInteractionBridge {
     if (this.disposed) return;
     this.disposed = true;
     this.subscription.dispose();
+    this.resolutions.dispose();
     this.inFlight.clear();
     this.queued.clear();
+    for (const approval of this.approvals.values()) approval.abort();
+    this.approvals.clear();
   }
 
   private withdrawResolved(pending: readonly Interaction[]): void {
     const stillPending = new Set(pending.map((interaction) => interaction.id));
     for (const id of this.queued) {
       if (!stillPending.has(id)) this.queued.delete(id);
+    }
+    for (const [id, form] of this.forms) {
+      if (!stillPending.has(id)) form.abort();
     }
   }
 
@@ -89,13 +106,18 @@ export class AcpInteractionBridge {
       this.session.interactions.respond(interaction.id, response);
     try {
       if (interaction.kind === 'approval') {
-        const response = await this.handleApproval(interaction.payload as ApprovalRequest);
-        await respond(response);
+        const withdrawn = new AbortController();
+        this.approvals.set(interaction.id, withdrawn);
+        const response = await this.handleApproval(interaction.payload as ApprovalRequest, withdrawn.signal);
+        this.approvals.delete(interaction.id);
+        if (!withdrawn.signal.aborted) await respond(response);
         return;
       }
       if (interaction.kind === 'question') {
-        const result = await this.handleQuestion(interaction.payload as QuestionRequest);
-        await respond(result);
+        const form = new AbortController();
+        this.forms.set(interaction.id, form);
+        const result = await this.handleQuestion(interaction.payload as QuestionRequest, form.signal);
+        if (result !== 'taken over') await respond(result);
       }
     } catch (error) {
       log.warn('acp: interaction bridge dispatch failed', {
@@ -115,18 +137,36 @@ export class AcpInteractionBridge {
           error: respondError instanceof Error ? respondError.message : String(respondError),
         });
       });
+    } finally {
+      this.forms.delete(interaction.id);
+      this.approvals.delete(interaction.id);
     }
   }
 
-  private async handleApproval(req: ApprovalRequest): Promise<ApprovalResult> {
-    const toolCall = buildPermissionToolCallUpdate(req);
+  private async handleApproval(req: ApprovalRequest, withdrawn: AbortSignal): Promise<ApprovalResult> {
+    const { agentId } = req;
+    const ofMainAgent = agentId === undefined || agentId === MAIN_AGENT_ID;
+    const card = ofMainAgent && req.turnId !== undefined && req.toolCallId !== undefined ? this.cardOf(req.turnId, req.toolCallId) : undefined;
+    const toolCall = buildPermissionToolCallUpdate(
+      card === undefined ? req : { ...req, toolCallId: card.callId },
+      ofMainAgent ? undefined : await this.subagentName(agentId),
+      card?.args,
+    );
+    if (!ofMainAgent && req.turnId !== undefined && req.toolCallId !== undefined) {
+      this.followSubagentCall(agentId, req.turnId, req.toolCallId, toolCall.toolCallId);
+    }
+    if (withdrawn.aborted) return { decision: 'cancelled' };
     const options = approvalRequestToPermissionOptions(req);
     try {
-      const response = await this.conn.requestPermission({
-        sessionId: this.sessionId,
-        options: [...options],
-        toolCall,
-      });
+      const response = await raceWithdrawal(
+        this.conn.requestPermission({
+          sessionId: this.sessionId,
+          options: [...options],
+          toolCall,
+        }, withdrawn),
+        withdrawn,
+      );
+      if (response === undefined) return { decision: 'cancelled' };
       const result = permissionResponseToApprovalResponse(req, response);
       if (result.decision === 'error') {
         log.warn('acp: unrecognized approval option', {
@@ -138,17 +178,35 @@ export class AcpInteractionBridge {
       }
       return attachSelectedLabel(response, result, options);
     } catch (error) {
-      log.warn('acp: approval request failed', {
-        sessionId: this.sessionId,
-        toolCallId: req.toolCallId,
-        toolName: req.toolName,
-        error: error instanceof Error ? error.message : String(error),
-      });
+      if (!withdrawn.aborted) {
+        log.warn('acp: approval request failed', {
+          sessionId: this.sessionId,
+          toolCallId: req.toolCallId,
+          toolName: req.toolName,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
       return { decision: 'error', error: 'request_failed' };
     }
   }
 
-  private async handleQuestion(req: QuestionRequest): Promise<QuestionAnswers | null> {
+  private async subagentName(agentId: string): Promise<string> {
+    try {
+      const tasks = await this.session.agent(MAIN_AGENT_ID).getTasks({ activeOnly: true });
+      const task = tasks.find((candidate) => candidate.kind === 'agent' && candidate.agentId === agentId);
+      const description = task?.description.replaceAll(/\s+/g, ' ').trim();
+      return description === undefined || description === '' ? agentId : description;
+    } catch (error) {
+      log.warn('acp: could not look up the sub agent that asks for approval', {
+        sessionId: this.sessionId,
+        agentId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return agentId;
+    }
+  }
+
+  private async handleQuestion(req: QuestionRequest, withdrawn: AbortSignal): Promise<QuestionAnswers | null | 'taken over'> {
     const questions = req.questions;
     if (questions.length === 0) {
       log.warn('acp: handleQuestion received empty questions array', {
@@ -158,14 +216,16 @@ export class AcpInteractionBridge {
     }
     const rawToolCallId = req.toolCallId ?? 'ask-user';
     const toolCallId =
-      req.turnId !== undefined ? acpToolCallId(req.turnId, rawToolCallId) : rawToolCallId;
+      req.turnId !== undefined ? acpToolCallId(req.turnId, this.cardOf(req.turnId, rawToolCallId).callId) : rawToolCallId;
     if (this.elicitationForm) {
       try {
         const response = await this.conn.createElicitation(
           questionRequestToElicitationParams(questions, this.sessionId, toolCallId),
+          withdrawn,
         );
         return elicitationResponseToQuestionAnswers(questions, response);
       } catch (error) {
+        if (withdrawn.aborted) return null;
         log.warn('acp: elicitation/create failed; falling back to request_permission', {
           sessionId: this.sessionId,
           toolCallId: req.toolCallId,
@@ -173,32 +233,62 @@ export class AcpInteractionBridge {
         });
       }
     }
-    if (questions.length > 1) {
-      log.warn('acp: handleQuestion degrading to first question only', {
-        sessionId: this.sessionId,
-        dropped: questions.length - 1,
-      });
+    const answers: QuestionAnswers = {};
+    for (const [index, question] of questions.entries()) {
+      if (withdrawn.aborted) return null;
+      const response = await this.askWithoutForm(question, toolCallId, questions.length === 1 ? '' : `(${index + 1}/${questions.length}) `);
+      const ended = response === undefined || response.outcome.outcome === 'cancelled';
+      if (this.disposed && (ended || index < questions.length - 1)) return 'taken over';
+      if (ended) return null;
+      Object.assign(answers, outcomeToQuestionAnswer(question, response));
     }
-    const q = questions[0]!;
-    const options = questionItemToPermissionOptions(q, 0);
+    return Object.keys(answers).length > 0 ? answers : null;
+  }
+
+  private async askWithoutForm(question: QuestionItem, toolCallId: string, progress: string): Promise<RequestPermissionResponse | undefined> {
     try {
-      const response = await this.conn.requestPermission({
+      return await this.conn.requestPermission({
         sessionId: this.sessionId,
-        options: [...options],
+        options: [...questionItemToPermissionOptions(question, 0)],
         toolCall: {
           toolCallId,
           title: 'AskUserQuestion',
-          content: [{ type: 'content', content: { type: 'text', text: q.question } }],
+          content: [{ type: 'content', content: { type: 'text', text: `${progress}${question.question}` } }],
         },
       });
-      return outcomeToQuestionAnswer(q, response);
     } catch (error) {
-      log.warn('acp: requestPermission (question) failed; dismissing', {
+      log.warn('acp: requestPermission (question) failed; no further question is asked', {
         sessionId: this.sessionId,
-        toolCallId: req.toolCallId,
+        toolCallId,
         error: error instanceof Error ? error.message : String(error),
       });
-      return null;
+      return undefined;
     }
   }
+}
+
+function isApprovalDecision(response: unknown): boolean {
+  return typeof response === 'object' && response !== null && 'decision' in response;
+}
+
+// The ACP SDK leaves a cancelled request pending until the editor replies; give up waiting on abort.
+function raceWithdrawal<T>(request: Promise<T>, signal: AbortSignal): Promise<T | undefined> {
+  return new Promise((resolve, reject) => {
+    const onAbort = (): void => {
+      signal.removeEventListener('abort', onAbort);
+      resolve(undefined);
+    };
+    void request.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error instanceof Error ? error : new Error(String(error)));
+      },
+    );
+    if (signal.aborted) onAbort();
+    else signal.addEventListener('abort', onAbort, { once: true });
+  });
 }

@@ -19,6 +19,15 @@ selfTest('startGoal', {
         expect(first?.remindersSinceReply.filter((reminder) => reminder.startsWith(GOAL_REMINDER) && reminder.includes(OBJECTIVE))).toHaveLength(1);
       },
     },
+    'starts a goal with a typed command': {
+      run: async ({ product, model }) => {
+        model.script(updateGoal('complete'), say('The release notes are written.'));
+        await product.startGoal(OBJECTIVE, 'command');
+        await product.waitIdle();
+        await product.expectReply('The release notes are written.');
+        expect(model.requests('main')[0]?.userTextsSinceReply).toEqual([OBJECTIVE]);
+      },
+    },
     'starts a goal without a question in a permission mode that never asks': {
       run: async ({ product, model }) => {
         model.script(updateGoal('complete'), say('The release notes are written.'));

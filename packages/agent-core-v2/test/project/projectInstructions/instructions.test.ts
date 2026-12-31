@@ -11,7 +11,7 @@ import { Emitter } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
-import { loadAgentsMdForRoots } from '#/agent/profile/context';
+import { loadAgentsMdForRoots } from '#/features/agentProfile/agent/context';
 import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { IProjectStateService } from '#/project/state/projectState';
@@ -43,8 +43,8 @@ vi.mock('#human/utils/watch', () => {
   };
 });
 
-vi.mock('#/agent/profile/context', async (importOriginal) => {
-  const original = await importOriginal<typeof import('#/agent/profile/context')>();
+vi.mock('#/features/agentProfile/agent/context', async (importOriginal) => {
+  const original = await importOriginal<typeof import('#/features/agentProfile/agent/context')>();
   return { ...original, loadAgentsMdForRoots: vi.fn(original.loadAgentsMdForRoots) };
 });
 

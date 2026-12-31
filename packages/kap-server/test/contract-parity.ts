@@ -6,6 +6,9 @@ import type {
   FsDiffRequest,
   FsDiffResponse,
   FsEntry,
+  FsGitRevisionRequest,
+  FsGitRevisionResponse,
+  FsGitStatusRequest,
   FsGitStatusResponse,
   FsGrepRequest,
   FsGrepResponse,
@@ -22,9 +25,14 @@ import type {
   FsSearchResponse,
   FsSuggestRequest,
   FsSuggestResponse,
+  HookEventType,
   IMPORTABLE_CLIENT_KINDS,
   ManagedProviderSummary,
   ModelCatalogItem,
+  PluginPermissionScope,
+  PluginSandboxPermission,
+  PluginTrustLevel,
+  PluginUiSettingType,
   ProviderCatalogItem,
   RefreshProviderModelsResponse,
   SetDefaultModelResponse,
@@ -37,6 +45,10 @@ import type {
   OAuthLogoutResponse,
   OAuthManagedWorkspace,
   OAuthManagedWorkspacesResult,
+  OAuthQuotaResetCard,
+  OAuthQuotaResetCardEligibilityResult,
+  OAuthQuotaResetCardsResult,
+  OAuthQuotaResetCardUseResult,
   OAuthRegionResult,
   OAuthWorkspaceSwitchResponse,
   OAuthWorkspaceTarget,
@@ -64,6 +76,9 @@ import type {
   fsDiffRequestSchema,
   fsDiffResponseSchema,
   fsEntrySchema,
+  fsGitRevisionRequestSchema,
+  fsGitRevisionResponseSchema,
+  fsGitStatusRequestSchema,
   fsGitStatusResponseSchema,
   fsGrepRequestSchema,
   fsGrepResponseSchema,
@@ -89,10 +104,19 @@ import type {
   oauthLogoutResponseSchema,
   oauthManagedWorkspaceSchema,
   oauthManagedWorkspacesResultSchema,
+  oauthQuotaResetCardEligibilityResultSchema,
+  oauthQuotaResetCardSchema,
+  oauthQuotaResetCardsResultSchema,
+  oauthQuotaResetCardUseResultSchema,
   oauthRegionResultSchema,
   oauthWorkspaceSwitchResponseSchema,
   oauthWorkspaceTargetSchema,
   permissionRuleSchema,
+  pluginHookRegisterMessageSchema,
+  pluginPermissionScopeWireSchema,
+  pluginSandboxPermissionWireSchema,
+  pluginTrustLevelWireSchema,
+  pluginUiSettingWireSchema,
   promptPermissionModeSchema,
   promptThinkingSchema,
   providerCatalogItemSchema,
@@ -152,6 +176,10 @@ export const _oauthTarget: AssertWire<typeof oauthWorkspaceTargetSchema, OAuthWo
 export const _oauthWorkspace: AssertWire<typeof oauthManagedWorkspaceSchema, OAuthManagedWorkspace> = true;
 export const _oauthWorkspaces: AssertWire<typeof oauthManagedWorkspacesResultSchema, OAuthManagedWorkspacesResult> = true;
 export const _oauthSwitch: AssertWire<typeof oauthWorkspaceSwitchResponseSchema, OAuthWorkspaceSwitchResponse> = true;
+export const _oauthQuotaResetCard: AssertWire<typeof oauthQuotaResetCardSchema, OAuthQuotaResetCard> = true;
+export const _oauthQuotaResetCards: AssertWire<typeof oauthQuotaResetCardsResultSchema, OAuthQuotaResetCardsResult> = true;
+export const _oauthQuotaResetEligibility: AssertWire<typeof oauthQuotaResetCardEligibilityResultSchema, OAuthQuotaResetCardEligibilityResult> = true;
+export const _oauthQuotaResetUse: AssertWire<typeof oauthQuotaResetCardUseResultSchema, OAuthQuotaResetCardUseResult> = true;
 
 export const _fsBrowse: AssertWire<typeof fsBrowseResponseSchema, FsBrowseResponse> = true;
 export const _fsHome: AssertWire<typeof fsHomeResponseSchema, FsHomeResponse> = true;
@@ -170,6 +198,15 @@ export const _fsGrepReq: AssertWire<typeof fsGrepRequestSchema, FsGrepRequest> =
 export const _fsGrepRes: AssertWire<typeof fsGrepResponseSchema, FsGrepResponse> = true;
 export const _fsPullRequest: AssertWire<typeof fsPullRequestSchema, FsPullRequest> = true;
 export const _fsPullRequestBatch: AssertWire<typeof fsPullRequestBatchResponseSchema, FsPullRequestBatchResponse> = true;
+export const _fsGitStatusReq: AssertWire<typeof fsGitStatusRequestSchema, FsGitStatusRequest> = true;
 export const _fsGitStatus: AssertWire<typeof fsGitStatusResponseSchema, FsGitStatusResponse> = true;
+export const _fsGitRevisionReq: AssertWire<typeof fsGitRevisionRequestSchema, FsGitRevisionRequest> = true;
+export const _fsGitRevisionRes: AssertWire<typeof fsGitRevisionResponseSchema, FsGitRevisionResponse> = true;
 export const _fsDiffReq: AssertWire<typeof fsDiffRequestSchema, FsDiffRequest> = true;
 export const _fsDiffRes: AssertWire<typeof fsDiffResponseSchema, FsDiffResponse> = true;
+
+export const _pluginSandboxPermission: AssertWire<typeof pluginSandboxPermissionWireSchema, PluginSandboxPermission> = true;
+export const _pluginPermissionScope: AssertWire<typeof pluginPermissionScopeWireSchema, PluginPermissionScope> = true;
+export const _pluginTrustLevel: AssertWire<typeof pluginTrustLevelWireSchema, PluginTrustLevel> = true;
+export const _pluginUiSettingType: AssertWire<(typeof pluginUiSettingWireSchema)['shape']['type'], PluginUiSettingType> = true;
+export const _pluginHookEvent: AssertWire<(typeof pluginHookRegisterMessageSchema)['shape']['event'], HookEventType> = true;

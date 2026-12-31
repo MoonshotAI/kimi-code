@@ -4,7 +4,7 @@ import { isManagedKimiCodeBaseUrl } from '@moonshot-ai/kimi-code-account';
 import { ILogService, type LogContext } from '#/_base/log/log';
 import { isAbortError } from '#/_base/utils/abort';
 import { retryErrorFields } from '#/_base/utils/retry';
-import { WarningIssued } from '#/agent/profile/profileOps';
+import { WarningIssued } from '#/features/agentProfile/agent/profileOps';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { cacheProbeUsage } from '#/features/usage/agent/cacheProbe';
@@ -15,7 +15,7 @@ import { countMediaParts } from '@moonshot-ai/core/llm/builtin/policy/media-degr
 import type { Message, ToolDescription as Tool } from '@moonshot-ai/core/llm/message';
 import type { LlmRequest, ThinkingEffort } from '@moonshot-ai/core/llm/request';
 import type { LlmRecoveryRecord } from '@moonshot-ai/core/llm/policy/recovery';
-import { llmErrorRequestId, type LlmNoticeInput, type LlmOutcome, type LlmRunEvent, type LlmTiming } from '@moonshot-ai/core/llm/response';
+import { type LlmNoticeInput, type LlmOutcome, type LlmRunEvent, type LlmTiming } from '@moonshot-ai/core/llm/response';
 import { hasStrictStructureRecovery } from '@moonshot-ai/core/llm/policy/structure';
 import {
   grandTotal,
@@ -28,12 +28,12 @@ import {
   APIStatusError,
   classifyApiError,
   errorDiagnostics,
-  isLlmErrorMessage,
   isRetryableGenerateError,
 } from '#/features/providerCatalog/catalog/errors';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 import { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
+import { apiRequestId } from '#/session/requestAttribution/attributionFacts';
 import { defineState } from '#/state/state';
 import { llmRequestTraceKey, LlmToolsSnapshot, llmToolsSnapshotPayload } from './llmRequestOps';
 import type { AgentLLMRequestLogFields, AgentLLMRequestSource } from '#/features/usage/agent/usage';
@@ -51,6 +51,7 @@ export interface LLMRequestTrace {
 export interface ResolvedRequestContext {
   readonly model: RequestModel;
   readonly modelAlias: string;
+  readonly providerName?: string;
   readonly thinkingEffort: ThinkingEffort;
   readonly systemPrompt: string;
   readonly tools?: readonly Tool[];
@@ -158,6 +159,7 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
     const context: ResolvedRequestContext = {
       model: requestModelOf(request),
       modelAlias,
+      providerName: request.attributes?.providerName,
       thinkingEffort: request.model.thinking?.effort ?? 'off',
       systemPrompt: request.profile?.systemPrompt ?? '',
       tools: request.profile?.tools === undefined ? undefined : [...request.profile.tools],
@@ -176,14 +178,17 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
   setRequestId(source: AgentLLMRequestSource, requestId: string | undefined, active = true): void {
     if (source.type !== 'turn') return;
     this.telemetry.setContext({ request_id: active ? requestId : undefined });
-    this.attribution.noteActiveRequest(this.scopeContext.agentId, requestId, active, source);
   }
 
   noteModel(request: ResolvedRequestContext): void {
-    const { source, model } = request;
+    const { source, model, providerName } = request;
     if (source.type !== 'turn' || source.step === undefined) return;
     this.attribution.noteModel(this.scopeContext.agentId, source.turnId, source.step, {
-      model: model.spec.name, provider: model.protocol, isKfc: isManagedKimiCodeBaseUrl(model.endpoint.baseUrl),
+      model: model.spec.name,
+      provider: model.protocol,
+      isKfc: isManagedKimiCodeBaseUrl(model.endpoint.baseUrl),
+      providerName,
+      thinkingEffort: request.thinkingEffort,
     });
   }
 
@@ -269,15 +274,19 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
     if (event.type === 'llm.delta.response_header') return;
     if (event.type !== 'llm.retry') return;
     if (event.reason === 'backoff') {
-      if (infiniteRetry) {
-        this.log.warn('llm request failed; retrying indefinitely (KIMI_CODE_INFINITE_RETRY)', {
+      this.log.warn(
+        infiniteRetry
+          ? 'llm request failed; retrying indefinitely (KIMI_CODE_INFINITE_RETRY)'
+          : 'llm request failed; retrying',
+        {
           model: request.model.spec.name,
           ...request.logFields,
           attempt: event.failedAttempt,
+          ...(infiniteRetry ? {} : { maxAttempts: event.maxAttempts }),
           delayMs: event.delayMs,
           ...retryErrorFields(event.error),
-        });
-      }
+        },
+      );
       return;
     }
     if (event.reason !== 'recovery') return;
@@ -728,16 +737,4 @@ function apiStatusCode(error: unknown): number | undefined {
   return undefined;
 }
 
-export function apiRequestId(error: unknown): string | undefined {
-  const raw = unwrapErrorCause(error);
-  const fromDiagnostics = nonEmptyRequestId((errorDiagnostics(error) ?? errorDiagnostics(raw))?.['requestId']);
-  if (fromDiagnostics !== undefined) return fromDiagnostics;
-  if (raw instanceof APIStatusError) return nonEmptyRequestId(raw.requestId);
-  return isLlmErrorMessage(error) ? nonEmptyRequestId(llmErrorRequestId(error)) : undefined;
-}
-
-function nonEmptyRequestId(value: unknown): string | undefined {
-  if (typeof value !== 'string') return undefined;
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
-}
+export { apiRequestId } from '#/session/requestAttribution/attributionFacts';

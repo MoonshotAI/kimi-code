@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon, Kbd, MenuItem } from '@moonshot-ai/app-ui';
-import type { PanelLauncherType } from '@moonshot-ai/app-client/panel';
-import { useIsMobile } from '@moonshot-ai/app-client/composables';
+import { Favicon, Icon, Kbd, MenuItem } from '../../ui';
+import type { PanelLauncherType } from '../../client/panel';
+import { useIsMobile } from '../../client/composables';
+import { useUiPlugins, type UiPluginPanelEntry } from '../../client/plugins';
 import { panelLauncherItems } from '../../lib/panelLauncher';
+import { resolvePluginIcon, useFailedIconUrls } from '../../composables/usePluginIcons';
 
 const props = defineProps<{
   canOpenDiff: boolean;
@@ -16,10 +18,13 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   open: [type: PanelLauncherType];
+  openPlugin: [entry: UiPluginPanelEntry];
 }>();
 
 const { t } = useI18n();
 const isMobile = useIsMobile();
+const { panels: pluginPanels } = useUiPlugins();
+const { hasValidIconUrl, markIconUrlFailed } = useFailedIconUrls();
 
 const items = computed(() =>
   panelLauncherItems(
@@ -45,9 +50,33 @@ const items = computed(() =>
       :disabled="item.disabled"
       @click="emit('open', item.type)"
     >
-      <Icon :name="item.icon" size="sm" />
+      <Favicon
+        v-if="hasValidIconUrl(`item:${item.type}`, item.iconUrl)"
+        class="pl-custom-icon"
+        :src="item.iconUrl"
+        draggable="false"
+        @error="markIconUrlFailed(`item:${item.type}`, item.iconUrl)"
+      />
+      <Icon v-else :name="item.icon" size="sm" />
       {{ item.label }}
       <Kbd v-if="item.keys.length > 0" class="pl-kbd" :keys="item.keys" />
+    </MenuItem>
+    <MenuItem
+      v-for="entry in pluginPanels"
+      :key="`plugin:${entry.key}`"
+      role="button"
+      :size="isMobile ? 'lg' : 'md'"
+      @click="emit('openPlugin', entry)"
+    >
+      <Favicon
+        v-if="hasValidIconUrl(`plugin:${entry.key}`, entry.iconUrl)"
+        class="pl-custom-icon"
+        :src="entry.iconUrl"
+        draggable="false"
+        @error="markIconUrlFailed(`plugin:${entry.key}`, entry.iconUrl)"
+      />
+      <Icon v-else :name="resolvePluginIcon(entry.icon, entry.iconName)" size="sm" />
+      {{ entry.title }}
     </MenuItem>
   </div>
 </template>
@@ -63,6 +92,13 @@ const items = computed(() =>
   width: min(var(--panel-launcher-w), 100%);
   margin-inline: auto;
   padding: var(--space-2) 0;
+}
+.pl-custom-icon {
+  width: var(--p-ic-sm);
+  height: var(--p-ic-sm);
+  flex: none;
+  object-fit: contain;
+  border-radius: 3px;
 }
 .pl-kbd {
   margin-left: auto;

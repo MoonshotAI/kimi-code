@@ -9,16 +9,15 @@ import {
   ISessionManager,
   type IAgentScopeHandle,
   type ISessionScopeHandle,
+  type PromptOrigin,
 } from '@moonshot-ai/agent-core-v2';
 import { startServer } from '@moonshot-ai/kap-server';
 import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
-import { HOST_BROWSER_DIALOGS_REMINDER_VARIANT } from '../../../src/main/browser/browser-agent-service';
-import { HostBrowserFeature } from '../../../src/main/browser/browser-feature';
-import { IHostBrowser } from '../../../src/main/browser/browser-host-contract';
-import {
-  formatBrowserDialogReminder,
-  registerBrowserDialogCleanup,
-} from '../../../src/main/browser/browser-dialog-reminder';
+import { HOST_BROWSER_DIALOGS_REMINDER_VARIANT } from '../../../src/engine/browser/browser-agent-service';
+import { HostBrowserFeature } from '../../../src/engine/browser/browser-feature';
+import { IHostBrowser } from '../../../src/engine/browser/browser-host-contract';
+import { registerBrowserDialogCleanup } from '../../../src/engine/browser/browser-dialog-cleanup';
+import { formatBrowserDialogReminder } from '../../../src/main/browser/browser-dialog-reminder';
 import { createDesktopBrowserHost } from '../../../src/main/browser/browser-host';
 import {
   configureBrowserDialogs,
@@ -88,15 +87,26 @@ async function mainAgent(session: ISessionScopeHandle): Promise<IAgentScopeHandl
 }
 
 function reminders(agent: IAgentScopeHandle): string[] {
-  return agent.accessor.get(IAgentLoopService).history()
-    .filter(message => message.origin?.kind === 'injection' && message.origin.variant === HOST_BROWSER_DIALOGS_REMINDER_VARIANT)
+  return agent.accessor.get(IAgentLoopService).messages()
+    .filter((message) => {
+      const origin = message.attributes?.origin as PromptOrigin | undefined;
+      return origin?.kind === 'injection' && origin.variant === HOST_BROWSER_DIALOGS_REMINDER_VARIANT;
+    })
     .map(message => JSON.stringify(message.content));
 }
+
+type LoopMessage = ReturnType<IAgentLoopService['messages']>[number];
 
 interface StepStartingHooksView {
   readonly hook: {
     readonly 'step.starting'?: (
-      event: { turnId: number; step: number; messages: readonly unknown[]; profile: object },
+      event: {
+        turnId: number;
+        step: number;
+        messages: readonly unknown[];
+        profile: object;
+        append(message: LoopMessage): void;
+      },
       signal: AbortSignal,
     ) => unknown;
   };
@@ -105,10 +115,21 @@ interface StepStartingHooksView {
 async function beginStep(agent: IAgentScopeHandle, firstStepOfTurn: boolean): Promise<void> {
   const loop = agent.accessor.get(IAgentLoopService);
   const registry = Reflect.get(loop, 'loopHooks') as StepStartingHooksView;
+  const appended: LoopMessage[] = [];
   await registry.hook['step.starting']?.(
-    { turnId: 1, step: firstStepOfTurn ? 1 : 2, messages: loop.rawHistory(), profile: {} },
+    {
+      turnId: 1,
+      step: firstStepOfTurn ? 1 : 2,
+      messages: loop.rawHistory(),
+      profile: {},
+      append: (message) => { appended.push(message); },
+    },
     new AbortController().signal,
   );
+  if (appended.length > 0) {
+    loop.remind(...appended);
+    loop.flushReminders();
+  }
   loop.flushReminders();
 }
 

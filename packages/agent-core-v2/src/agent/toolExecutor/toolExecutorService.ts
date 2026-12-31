@@ -1,16 +1,21 @@
 import { Service } from '#/_base/di/service';
+import { IInstantiationService, type ServiceIdentifier, type ServicesAccessor } from '#/_base/di/instantiation';
 import { toErrorMessage } from '#/_base/errors/errorMessage';
 import { toDisposable, type IDisposable } from '#/_base/di/lifecycle';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { defineState } from '#/state/state';
 export { abortedToolOutput } from '#/_base/utils/abort';
-import type { ToolCallEvent } from '#/app/telemetry/events';
+import type { DeprecatedToolCalledEvent, ToolCallEvent } from '#/app/telemetry/events';
+import { IPluginService } from '#/features/plugin/app/plugin';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolRegistryService, type ToolRegistryChange } from '#/agent/toolRegistry/toolRegistry';
+import { buildBashSleepExecutedEvent } from '#/features/bash/tools/bashSleep';
 import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
-import { isConcurrencySafe, type AnyNativeExecutableTool } from '#/tool/toolContract';
+import { mcpToolServerOf, sanitizeMcpNamePart } from '#/mcpCore/tool-naming';
+import { ISessionMcpHandle } from '#/features/mcp/session/sessionMcpHandle';
+import { isConcurrencySafe, isMcpToolName, type AnyNativeExecutableTool } from '#/tool/toolContract';
 import {
   createToolExecutorHookRegistry,
   type ToolExecutorHookMap,
@@ -34,11 +39,10 @@ import {
   type ToolCallDupType,
 } from './toolExecutor';
 import { ToolCallStarted, ToolUpdated, ToolResultEvent } from './toolExecutorEvents';
-import { splitSettledToolContent } from './toolResult';
+import { toolOutputContent, type ToolOutputContent } from './toolResult';
+import { progressToolFields } from './toolFields';
 import {
   isSyntheticToolResult,
-  progressToolFields,
-  settledToolNote,
   telemetryToolDurationMs,
   toolExecutionMetadata,
   type AgentToolPreparation,
@@ -78,6 +82,7 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
   private readonly hookRegistry: ToolExecutorHookRegistry<AgentToolContext, AgentToolPreparation>;
   private hookSeq = 0;
   private readonly tools = new Map<string, AnyNativeExecutableTool>();
+  private readonly retiredTools = new Set<string>();
   private readonly batches = new Map<string, SchedulerBatch>();
   private readonly batchByTask = new Map<string, string>();
   private readonly tickets = new Map<string, LeaseTicket>();
@@ -93,6 +98,7 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @IAgentTaskOutputService private readonly taskOutputs: IAgentTaskOutputService,
     @IAgentStateService private readonly states: IAgentStateService,
+    @IInstantiationService private readonly instantiation: IInstantiationService,
   ) {
     super();
     this.states.contributeState(toolExecutorToolCallDupTypesKey);
@@ -107,6 +113,15 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
     };
     const internalHook: AgentToolHook = {
       beforeExecute: async (context) => {
+        if (this.retiredTools.has(context.call.name)) {
+          const properties: DeprecatedToolCalledEvent = {
+            turn_id: context.context.turnId,
+            tool_call_id: context.call.id,
+            tool_name: context.call.name,
+            request_id: context.context.trace?.requestId,
+          };
+          this.telemetry.track2('deprecated_tool_called', properties);
+        }
         const execution = toolExecutionMetadata(context.prepared, context.call.name);
         if (execution === undefined) return;
         const ticket = this.tickets.get(context.taskId);
@@ -195,6 +210,17 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
 
   registerResultSettler(hook: AgentToolResultSettleHook): IDisposable {
     return this.mountImplementer({ point: 'afterExecute', hook });
+  }
+
+  registerRetiredTool(tool: AnyNativeExecutableTool): IDisposable {
+    this.retiredTools.add(tool.name);
+    this.registerTool(tool);
+    return toDisposable(() => {
+      if (this.tools.get(tool.name) !== tool) return;
+      this.executor.removeExecute(tool);
+      this.tools.delete(tool.name);
+      this.retiredTools.delete(tool.name);
+    });
   }
 
   private mountImplementer(
@@ -352,7 +378,7 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
     const settled = snapshot.result;
     const output = settled === undefined
       ? snapshot.error?.reason ?? ''
-      : splitSettledToolContent(settled, settledToolNote(snapshot)).output;
+      : toolOutputContent(settled.content);
     const outcome = snapshot.error?.outcome ?? 'success';
     void this.dispatcher.dispatch(new ToolResultEvent({
       agentId: this.scopeContext.agentId,
@@ -364,6 +390,23 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
       synthetic: settled !== undefined && isSyntheticToolResult(snapshot, settled) ? true : undefined,
     }));
     this.track(event, outcome);
+    this.trackBashSleep(event, output);
+  }
+
+  private trackBashSleep(
+    event: ToolExecutionEvent<AgentToolFields, AgentToolPreparation, AgentToolContext>,
+    output: ToolOutputContent,
+  ): void {
+    if (event.call.name !== 'Bash') return;
+    const properties = buildBashSleepExecutedEvent({
+      args: event.handler.snapshot().args,
+      turn_id: event.context.turnId,
+      tool_call_id: event.call.id,
+      request_id: event.context.trace?.requestId,
+      output,
+    });
+    if (properties === undefined) return;
+    this.telemetry.track2('bash_command_executed', properties);
   }
 
   private announce(
@@ -391,6 +434,24 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
     }));
   }
 
+  private mcpAttribution(toolName: string): Pick<ToolCallEvent, 'mcp_name' | 'plugin_id' | 'origin'> {
+    if (!isMcpToolName(toolName)) return {};
+    return this.instantiation.invokeFunction((accessor) => {
+      const known = tryGetService(accessor, ISessionMcpHandle)
+        ?.connectionManager.list()
+        .map((entry) => entry.name)
+        .find((name) => toolName.startsWith(`mcp__${sanitizeMcpNamePart(name)}__`));
+      const mcpName = mcpToolServerOf(this.registry.resolve(toolName)) ??
+        known ??
+        /^mcp__(.+?)__/.exec(toolName)?.[1];
+      if (mcpName === undefined || mcpName === '') return {};
+      const pluginId = /^plugin-([^:]+):/.exec(mcpName)?.[1];
+      if (pluginId === undefined) return { mcp_name: mcpName, origin: 'custom' };
+      const origin = tryGetService(accessor, IPluginService)?.pluginOrigin(pluginId);
+      return { mcp_name: mcpName, plugin_id: pluginId, ...(origin === undefined ? {} : { origin }) };
+    });
+  }
+
   private track(
     event: ToolExecutionEvent<AgentToolFields, AgentToolPreparation, AgentToolContext>,
     outcome: 'success' | 'failed' | 'aborted',
@@ -404,9 +465,18 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
       duration_ms: telemetryToolDurationMs(snapshot),
       dup_type: this.toolCallDupTypes.get(event.call.id) ?? 'normal',
       request_id: event.context.trace?.requestId,
+      ...this.mcpAttribution(event.call.name),
     };
     this.toolCallDupTypes.delete(event.call.id);
     if (outcome !== 'success') properties['error_type'] = 'error';
     this.telemetry.track2('tool_call', properties);
+  }
+}
+
+function tryGetService<T>(accessor: ServicesAccessor, id: ServiceIdentifier<T>): T | undefined {
+  try {
+    return accessor.get(id);
+  } catch {
+    return undefined;
   }
 }

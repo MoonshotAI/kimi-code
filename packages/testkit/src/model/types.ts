@@ -23,8 +23,9 @@ export interface ToolCallSpec {
 }
 
 export type ReplyPart =
-  | { readonly type: 'text'; readonly text: string }
-  | { readonly type: 'think'; readonly text: string; readonly signature?: string }
+  | { readonly type: 'text'; readonly text: string; readonly signature?: string }
+  | { readonly type: 'think'; readonly text: string; readonly signature?: string; readonly unscripted?: true }
+  | { readonly type: 'redacted_think'; readonly data: string }
   | { readonly type: 'call'; readonly call: ToolCallSpec };
 
 export interface ErrorSpec {
@@ -49,6 +50,7 @@ export interface HoldPoint {
 export type ReplyEnding =
   | { readonly type: 'complete' }
   | { readonly type: 'stream-error'; readonly error: ErrorSpec }
+  | { readonly type: 'cut-short' }
   | { readonly type: 'disconnect'; readonly afterUsage?: boolean };
 
 interface StepBase {
@@ -130,6 +132,8 @@ export interface RequestView {
   readonly stream: boolean;
   readonly system: string;
   readonly tools: readonly ViewTool[];
+  /** Tools the model loaded on demand and still has; their definitions stand in the messages, not in the tool list. */
+  readonly loadedTools?: readonly ViewTool[];
   readonly messages: readonly ViewMessage[];
 }
 
@@ -162,7 +166,10 @@ export interface ModelRequest {
   readonly metadata?: ClientMetadata;
   readonly step: ScriptedStep | null;
   readonly state: RequestState;
+  readonly usage: Required<UsageSpec> | null;
   readonly tools: readonly string[];
+  /** Names of the tools the model loaded on demand and still has in this request. */
+  readonly loadedTools: readonly string[];
   readonly firstUserText: string;
   readonly userTextsSinceReply: readonly string[];
   readonly remindersSinceReply: readonly string[];

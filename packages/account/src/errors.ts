@@ -7,10 +7,26 @@ export class OAuthError extends Error {
   }
 }
 
+export type OAuthUnauthorizedReason = 'missing' | 'revoked' | 'no_refresh_token' | 'rejected';
+
 export class OAuthUnauthorizedError extends OAuthError {
-  constructor(message: string) {
+  readonly httpStatus: number | undefined;
+  readonly oauthErrorCode: string | undefined;
+  readonly reason: OAuthUnauthorizedReason | undefined;
+
+  constructor(
+    message: string,
+    options?: {
+      readonly httpStatus?: number;
+      readonly oauthErrorCode?: string;
+      readonly reason?: OAuthUnauthorizedReason;
+    },
+  ) {
     super(message);
     this.name = 'OAuthUnauthorizedError';
+    this.httpStatus = options?.httpStatus;
+    this.oauthErrorCode = options?.oauthErrorCode;
+    this.reason = options?.reason;
   }
 }
 

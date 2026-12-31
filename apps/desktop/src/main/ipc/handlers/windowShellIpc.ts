@@ -1,5 +1,6 @@
 import { app, ipcMain, nativeTheme } from 'electron';
 import { showMainWindow, applyWindowVibrancy, markRendererUiMounted } from '../../window/main-window';
+import { openPluginDebugWindow } from '../../window/plugin-debug-window';
 import { getMainWindow, markQuitting, windowForWebContents } from '../../window/window-registry';
 import { asTrayAttention, setTrayAttention, setTrayLocale } from '../../shell/tray';
 import { setContextMenuLocale, showSelectionContextMenu } from '../../shell/context-menu';
@@ -15,7 +16,7 @@ import { setScreenshotLocale } from '../../screenshot/controller';
 import { recordRendererMilestone } from '../../diagnostics/startup-milestones';
 import { trackDesktopEvent } from '../../diagnostics/track';
 import { IPC, type ColorScheme, type WindowsMenuId } from '../ipc-channels';
-import { isMainRendererSender } from '../sender';
+import { isAppRendererSender, isMainRendererSender } from '../sender';
 
 function isColorScheme(value: unknown): value is ColorScheme {
   return value === 'light' || value === 'dark' || value === 'system';
@@ -35,8 +36,8 @@ export function registerWindowShellIpc(): void {
   ipcMain.on(IPC.dockIconChoice, (_event, choice: unknown) => {
     if (isDockIconChoice(choice)) setDockIconChoice(choice);
   });
-  ipcMain.handle(IPC.isFullscreen, () => {
-    const win = getMainWindow();
+  ipcMain.handle(IPC.isFullscreen, (event) => {
+    const win = (event?.sender ? windowForWebContents(event.sender) : null) ?? getMainWindow();
     return win !== null && !win.isDestroyed() && win.isFullScreen();
   });
   ipcMain.handle(IPC.menuPopup, (event, request: unknown) => {
@@ -142,7 +143,35 @@ export function registerWindowShellIpc(): void {
     trackDesktopEvent('native_ipc_used', { channel: 'hide-window' });
   });
   ipcMain.on(IPC.selectionContextMenu, (event, selectionText: unknown) => {
+    if (event.sender !== undefined && !isAppRendererSender(event.sender)) return;
     showSelectionContextMenu(event.sender, selectionText);
+  });
+  ipcMain.handle(IPC.pluginDebugOpenWindow, (event, payload: unknown) => {
+    if (!isAppRendererSender(event.sender)) {
+      return { opened: false };
+    }
+    if (typeof payload !== 'object' || payload === null) {
+      return { opened: false };
+    }
+    const { pluginId, pluginName } = payload as { pluginId?: unknown; pluginName?: unknown };
+    if (typeof pluginId !== 'string' || pluginId.trim() === '') {
+      return { opened: false };
+    }
+    return openPluginDebugWindow({
+      pluginId: pluginId.trim(),
+      ...(typeof pluginName === 'string' && pluginName.trim() !== '' ? { pluginName: pluginName.trim() } : {}),
+    });
+  });
+  ipcMain.handle(IPC.pluginDebugToggleDevTools, (event) => {
+    if (!isAppRendererSender(event.sender) || event.sender.isDestroyed()) {
+      return { opened: false };
+    }
+    if (event.sender.isDevToolsOpened()) {
+      event.sender.closeDevTools();
+      return { opened: false };
+    }
+    event.sender.openDevTools({ mode: 'right' });
+    return { opened: true };
   });
   ipcMain.on(IPC.setOnboarded, () => {
     markOnboarded();
@@ -153,7 +182,11 @@ export function registerWindowShellIpc(): void {
     applyWindowVibrancy(enabled);
     trackDesktopEvent('native_ipc_used', { channel: 'vibrancy' });
   });
-  ipcMain.handle(IPC.getVibrancy, () => isVibrancyEnabled());
+  ipcMain.handle(IPC.getVibrancy, (event) =>
+    event?.sender !== undefined && getMainWindow() !== null && !isMainRendererSender(event.sender)
+      ? false
+      : isVibrancyEnabled(),
+  );
   ipcMain.handle(IPC.linuxNativeTitleBar, async (event, enabled: unknown) => {
     if (process.platform !== 'linux' || typeof enabled !== 'boolean') return { status: 'unavailable' };
     if (event.sender !== getMainWindow()?.webContents) return { status: 'unavailable' };

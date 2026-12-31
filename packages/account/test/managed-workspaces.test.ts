@@ -453,3 +453,49 @@ describe('activeBusinessWorkspaceName', () => {
     ).toBeUndefined();
   });
 });
+
+describe('answers the account service should not give', () => {
+  const me = {
+    user_id: 'u-1',
+    nickname: 'Ada',
+    status: 'USER_STATUS_NORMAL',
+    region: 'REGION_CN',
+    user_level: 1,
+    user_level_name: 'Free',
+    domain: 1,
+    domain_name: 'DOMAIN_EXAMPLE',
+  };
+  const reply = (byPath: Record<string, unknown>) =>
+    vi.fn<typeof fetch>(async (input) => Response.json(byPath[new URL(input instanceof Request ? input.url : input).pathname]));
+  const urls = { userInfoUrl: 'https://api.example.test/me', workspacesUrl: 'https://api.example.test/workspaces' };
+
+  it.each([
+    { label: 'no list', workspaces: { items: [] } },
+    { label: 'an unknown kind of workspace', workspaces: { workspaces: [{ type: 'team', business: 'Acme' }] } },
+  ])('reports workspaces it cannot read when the answer has $label', async ({ workspaces }) => {
+    const error = { kind: 'error', message: 'Failed to fetch workspaces: malformed response.' };
+    const fetchImpl = reply({ '/me': me, '/workspaces': workspaces });
+
+    await expect(fetchManagedWorkspaces(urls.workspacesUrl, 'tok', { fetchImpl })).resolves.toEqual(error);
+    await expect(fetchManagedAccountProfile({ ...urls, accessToken: 'tok', fetchImpl })).resolves.toEqual(error);
+  });
+
+  it('reports a profile it cannot read', async () => {
+    const fetchImpl = reply({ '/me': 'ok', '/workspaces': { workspaces: [] } });
+
+    await expect(fetchManagedAccountProfile({ ...urls, accessToken: 'tok', fetchImpl })).resolves.toEqual({
+      kind: 'error',
+      message: 'Failed to fetch profile: malformed response.',
+    });
+  });
+
+  it.each([
+    { workspaceName: 'Acme', shown: 'Acme' },
+    { workspaceName: undefined, shown: 'Personal workspace' },
+  ])('names the active workspace $shown when no listed workspace is marked current', ({ workspaceName, shown }) => {
+    expect(buildManagedAccountProfile({ ...me, workspace_name: workspaceName }, [])).toMatchObject({
+      activeWorkspaceName: shown,
+      hasBusinessWorkspace: false,
+    });
+  });
+});

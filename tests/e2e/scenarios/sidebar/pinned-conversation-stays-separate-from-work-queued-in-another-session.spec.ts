@@ -39,6 +39,7 @@ scenario(
 
     model.hold('review').release();
     const background = await model.hold('results').reached();
+    await product.expectSessionBadge(other, 'working');
     expect(background.userTextsSinceReply, '后台会话只发送排队的那条消息').toEqual([queued]);
     expect(background.texts('assistant'), '排队消息接在后台会话的回复之后').toEqual([review]);
     model.hold('results').release();

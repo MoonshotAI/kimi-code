@@ -35,6 +35,7 @@ function makeConnection(
     bindTerminalCapability: () => {},
     notifyTerminalCreated: () => {},
     onTerminalCreated: () => () => {},
+    releaseTerminal: async (handle) => { await handle.release(); },
   };
 }
 
@@ -43,7 +44,7 @@ function makeFileSystem(
   capabilities?: { read?: boolean; write?: boolean },
 ): AcpHostFileSystem {
   return new AcpHostFileSystem(
-    { sessionId: 'session-test' } as never,
+    { sessionId: 'session-test', sessionDir: '/kimi-home/sessions/session-test' } as never,
     makeConnection(client, capabilities),
   );
 }

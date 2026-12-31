@@ -1,6 +1,6 @@
 import { held, say } from '@moonshot-ai/testkit/model';
 
-import { expect, publishPlugin, selfTest } from '../support/scenario';
+import { expect, publishPlugin, selfTest, usableTools } from '../support/scenario';
 
 const PING = { name: 'ping', description: 'Check the issue tracker.', inputSchema: { properties: {}, required: [] }, reply: 'pong from the issue tracker' };
 const APP_AND_WEB = { onlyOn: ['desktop', 'web'], reason: 'Only the plugin details of Desktop and Web offer Connect for a plugin app.' } as const;
@@ -15,7 +15,7 @@ selfTest('connectPluginApp', {
         kimi.pluginMarketplace({ plugins: [publishPlugin(kimi, { id: 'tracker-kit', displayName: 'Tracker Kit', skill, apps: { tracker: mcp('tracker') } })] });
         model.script(say('It can ping.'));
         await product.signIn();
-        await product.installPlugin('Tracker Kit');
+        await product.installPlugin('Tracker Kit', { asksToAuthorize: 'tracker' });
         await product.closeAuthorizationPage('tracker');
         await product.restart();
         await product.connectPluginApp('Tracker Kit', 'tracker');
@@ -23,7 +23,7 @@ selfTest('connectPluginApp', {
         await product.send('What can the tracker do?');
         await product.waitIdle();
         await product.expectReply('It can ping.');
-        expect(model.requests('main')[0]?.tools.filter((tool) => tool.includes('tracker'))).toEqual(['mcp__plugin-tracker-kit_tracker__ping']);
+        expect(usableTools(model.requests('main')[0]!).filter((tool) => tool.includes('tracker'))).toEqual(['mcp__plugin-tracker-kit_tracker__ping']);
       },
     },
   },
@@ -33,7 +33,7 @@ selfTest('connectPluginApp', {
       run: async ({ product, kimi, mcp }) => {
         kimi.pluginMarketplace({ plugins: [publishPlugin(kimi, { id: 'tracker-kit', displayName: 'Tracker Kit', apps: { tracker: mcp('tracker') } })] });
         await product.signIn();
-        await product.installPlugin('Tracker Kit');
+        await product.installPlugin('Tracker Kit', { asksToAuthorize: 'tracker' });
         await product.closeAuthorizationPage('tracker');
         await product.restart();
         await product.connectPluginApp('Tracker Kit', 'tracker');

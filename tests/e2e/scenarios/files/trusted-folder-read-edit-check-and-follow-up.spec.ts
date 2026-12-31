@@ -8,6 +8,7 @@ const checkScript = "grep -c 'state: ready' status.txt\n";
 scenario(
   'works in a folder the user has just trusted: reads a file, edits another once the user saw the change, runs a check, and answers a follow-up from what it did',
   {
+    outsideGit: 'The user sees the change before it is made only when an edit asks.',
     except: { acp: 'kimi acp never asks whether to trust the folder an editor opens; read-and-edit walks an editor through the same work.' },
     workspace: { 'AGENTS.md': instructions, 'check.sh': checkScript, 'notes.txt': 'release: friday\n', 'status.txt': 'state: draft\nowner: ops\n' },
     workspaceTrust: 'trust',
@@ -46,7 +47,7 @@ scenario(
 
     const requests = model.requests('main');
     expect(requests, '读改检查与追问按顺序完成，无额外请求').toHaveLength(5);
-    expect(requests[0]?.view.system, '信任文件夹后项目说明进入系统提示词').toContain(instructions.trim());
+    expect(requests[0]?.remindersSinceReply.join('\n'), '信任文件夹后项目说明随首条问题交给模型').toContain(instructions.trim());
     expect(requests[1]?.texts('tool').join('\n'), '模型收到 notes.txt 中的发布日期').toContain('release: friday');
     expect(requests[2]?.texts('tool').join('\n'), '批准后模型收到 status.txt 的编辑结果').toContain('Replaced 1 occurrence in status.txt');
     expect(requests[3]?.texts('tool').join('\n'), '模型收到检查脚本输出的一行计数').toMatch(/(^|\n)1(\n|$)/);

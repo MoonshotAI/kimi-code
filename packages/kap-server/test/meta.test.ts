@@ -131,7 +131,7 @@ describe('/api/v1/meta experimental_flags', () => {
   });
 
   it('publishes surface-scoped experimental_beta and experimental_features and applies beta master non-destructively', async () => {
-    const base = await boot('[experimental.cli]\nprompt_prediction = false\n[experimental.desktop]\nbeta = true\nnotify_user = true\n');
+    const base = await boot('[experimental.cli]\nsession_mentions = false\n[experimental.desktop]\nbeta = true\nnotify_user = true\n');
     const initialRes = await authedFetch(server as RunningServer, base, '/api/v1/meta');
     const initialBody = (await initialRes.json()) as MetaBody;
     expect(initialBody.data.experimental_beta).toEqual({
@@ -141,20 +141,20 @@ describe('/api/v1/meta experimental_flags', () => {
       env: 'KIMI_CODE_EXPERIMENTAL_FLAG',
     });
     const initialIds = (initialBody.data.experimental_features ?? []).map((f) => f.id);
-    expect(initialIds).toContain('context_inspector');
-    expect(initialIds).toContain('prompt_prediction');
+    expect(initialIds).not.toContain('prompt_prediction');
+    expect(initialBody.data.experimental_flags?.['prompt_prediction']).toBeUndefined();
     expect(initialIds).toContain('notify_user');
     expect(initialIds).toContain('session_mentions');
     expect(initialIds).toContain('sidebar_multi_tab');
     expect(initialIds).toContain('tower');
-    expect(initialIds).toContain('wait_for');
+    expect(initialIds).not.toContain('wait_for');
     expect(initialBody.data.experimental_flags?.['notify_user']).toBe(false);
-    expect(initialBody.data.experimental_flags?.['wait_for']).toBe(false);
+    expect(initialBody.data.experimental_flags?.['wait_for']).toBeUndefined();
 
     const enableBetaRes = await authedFetch(server as RunningServer, base, '/api/v1/config', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ experimental: { cli: { beta: true, prompt_prediction: false } } }),
+      body: JSON.stringify({ experimental: { cli: { beta: true, session_mentions: false } } }),
     });
     expect(enableBetaRes.status).toBe(200);
 
@@ -166,34 +166,16 @@ describe('/api/v1/meta experimental_flags', () => {
       source: 'config',
       config_value: true,
     });
-    const promptPredictionFeature = betaBody.data.experimental_features?.find(
-      (f) => f.id === 'prompt_prediction',
-    );
     const notifyFeature = betaBody.data.experimental_features?.find(
       (f) => f.id === 'notify_user',
     );
-    const waitForFeature = betaBody.data.experimental_features?.find(
-      (f) => f.id === 'wait_for',
-    );
     const towerFeature = betaBody.data.experimental_features?.find((f) => f.id === 'tower');
-    expect(promptPredictionFeature).toMatchObject({
-      stage: 'beta',
-      effect_timing: 'immediate',
-      enabled: true,
-      active: true,
-      source: 'beta-config',
-      config_value: false,
-    });
+    expect(betaBody.data.experimental_features?.some((f) => f.id === 'wait_for')).toBe(false);
+    expect(betaBody.data.experimental_features?.some((f) => f.id === 'prompt_prediction')).toBe(false);
+    expect(betaBody.data.experimental_flags?.['prompt_prediction']).toBeUndefined();
     expect(notifyFeature).toMatchObject({
       stage: 'experimental',
       effect_timing: 'next-session',
-      enabled: false,
-      active: false,
-      source: 'default',
-    });
-    expect(waitForFeature).toMatchObject({
-      stage: 'experimental',
-      effect_timing: 'immediate',
       enabled: false,
       active: false,
       source: 'default',
@@ -216,7 +198,7 @@ describe('/api/v1/meta experimental_flags', () => {
       data: { experimental?: Record<string, Record<string, boolean>> };
     };
     expect(echoedConfig.data.experimental).toEqual({
-      cli: { beta: true, prompt_prediction: false, tower: true },
+      cli: { beta: true, session_mentions: false, tower: true },
       desktop: { beta: true, notify_user: true },
     });
 
@@ -229,6 +211,100 @@ describe('/api/v1/meta experimental_flags', () => {
       active: false,
       source: 'config',
       config_value: true,
+    });
+  });
+});
+
+describe('/api/v1/meta ui_plugins channel gating', () => {
+  let channelServer: RunningServer | undefined;
+  let channelHome: string | undefined;
+
+  afterEach(async () => {
+    if (channelServer !== undefined) {
+      await channelServer.close();
+      channelServer = undefined;
+    }
+    if (channelHome !== undefined) {
+      await removeDirectory(channelHome);
+      channelHome = undefined;
+    }
+  });
+
+  it('forces ui_plugins off and omits it from experimental_features on Stable even when shared config.toml enables it, while preserving the env escape hatch', async () => {
+    channelHome = await mkdtemp(join(tmpdir(), 'kimi-server-v2-meta-ui-plugins-stable-'));
+    await writeFile(
+      join(channelHome, 'config.toml'),
+      '[experimental.cli]\nui_plugins = true\n[experimental.desktop]\nui_plugins = true\n',
+      'utf-8',
+    );
+
+    channelServer = await startServer({
+      hostIdentity: {
+        productName: 'Kimi Code Desktop',
+        version: '1.8.0',
+        platform: 'kimi_code_desktop',
+      },
+      host: '127.0.0.1',
+      port: 0,
+      homeDir: channelHome,
+      env: {},
+      logLevel: 'silent',
+    });
+
+    const stableBase = `http://127.0.0.1:${channelServer.port}`;
+    const stableMetaRes = await authedFetch(channelServer, stableBase, '/api/v1/meta');
+    const stableMeta = (await stableMetaRes.json()) as MetaBody;
+    expect(stableMeta.data.experimental_flags?.['ui_plugins']).toBe(false);
+    expect(stableMeta.data.experimental_features?.some((f) => f.id === 'ui_plugins')).toBe(false);
+
+    await channelServer.close();
+    channelServer = await startServer({
+      hostIdentity: {
+        productName: 'kimi-code-cli',
+        version: '2.11.0',
+        platform: 'kimi_code_cli',
+        userAgentSuffix: 'web',
+      },
+      host: '127.0.0.1',
+      port: 0,
+      homeDir: channelHome,
+      env: { KIMI_CODE_EXPERIMENTAL_UI_PLUGINS: '1' },
+      logLevel: 'silent',
+    });
+
+    const escapeBase = `http://127.0.0.1:${channelServer.port}`;
+    const escapeMetaRes = await authedFetch(channelServer, escapeBase, '/api/v1/meta');
+    const escapeMeta = (await escapeMetaRes.json()) as MetaBody;
+    expect(escapeMeta.data.experimental_flags?.['ui_plugins']).toBe(true);
+    expect(escapeMeta.data.experimental_features?.some((f) => f.id === 'ui_plugins')).toBe(false);
+  });
+
+  it('enables and exposes ui_plugins by default on Canary builds', async () => {
+    channelHome = await mkdtemp(join(tmpdir(), 'kimi-server-v2-meta-ui-plugins-canary-'));
+    channelServer = await startServer({
+      hostIdentity: {
+        productName: 'Kimi Code Desktop',
+        version: '1.9.0-canary.20261225.1',
+        platform: 'kimi_code_desktop',
+      },
+      host: '127.0.0.1',
+      port: 0,
+      homeDir: channelHome,
+      env: {},
+      logLevel: 'silent',
+    });
+
+    const canaryBase = `http://127.0.0.1:${channelServer.port}`;
+    const canaryMetaRes = await authedFetch(channelServer, canaryBase, '/api/v1/meta');
+    const canaryMeta = (await canaryMetaRes.json()) as MetaBody;
+    expect(canaryMeta.data.experimental_flags?.['ui_plugins']).toBe(true);
+    expect(canaryMeta.data.experimental_features?.find((f) => f.id === 'ui_plugins')).toMatchObject({
+      id: 'ui_plugins',
+      stage: 'canary',
+      effect_timing: 'immediate',
+      enabled: true,
+      active: true,
+      source: 'default',
     });
   });
 });

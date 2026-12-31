@@ -4,16 +4,16 @@ import { MissingPlugin, readPlugins } from '../surfaces/plugin-list';
 import { allRatingRowsVisible, RendererSurface, type RendererBrowser } from '../surfaces/renderer';
 import { answeredMessage, screenOf } from '../surfaces/tui';
 
-const installed = '<button role="tab" aria-selected="true">My plugins</button>';
+const installed = '<button role="tab" aria-selected="true">Installed</button>';
 const marketplace = '<button role="tab" aria-selected="true">Marketplace</button>';
-const empty = '<div class="pp-view">No plugins installed</div>';
-const listed = '<div class="pp-view"><article class="plugin-row"><span class="plugin-row__name">Release Kit</span></article></div>';
+const empty = '<div class="pp-view">No plugins installed yet</div>';
+const listed = '<div class="pp-view"><article class="ext-item"><span class="ext-item__name">Release Kit</span></article></div>';
 
 test('plugin absence needs the right loaded view and a readable list or explicit empty state', async ({ page }) => {
   const panel = page.locator('main');
   for (const html of [
-    installed, installed + '<div class="pp-view">Loading</div>', installed + '<div class="pp-loading">Loading</div>' + empty,
-    marketplace + empty, installed + '<div class="pp-view"><article class="plugin-row">Unknown</article></div>',
+    installed, installed + '<div class="pp-view">Loading</div>', installed + '<div class="ext-state">Loading</div>' + empty,
+    marketplace + empty, installed + '<div class="pp-view"><article class="ext-item">Unknown</article></div>',
   ]) {
     await page.setContent(`<main>${html}</main>`);
     expect(await readPlugins(panel, 'installed')).toBeUndefined();
@@ -22,15 +22,13 @@ test('plugin absence needs the right loaded view and a readable list or explicit
   expect(await readPlugins(panel, 'installed')).toEqual({ names: [] });
   await page.setContent(`<main>${marketplace}${listed}</main>`);
   expect(await readPlugins(panel, 'marketplace')).toEqual({ names: ['Release Kit'] });
-  for (const notice of ['pp-load-error', 'pp-notice']) {
-    await page.setContent(`<main>${marketplace}<p class="${notice}">Unavailable</p>${listed}</main>`);
-    expect(await readPlugins(panel, 'marketplace')).toEqual({ error: 'Unavailable' });
-  }
+  await page.setContent(`<main>${marketplace}<div class="ext-load-error" role="alert">Unavailable</div>${listed}</main>`);
+  expect(await readPlugins(panel, 'marketplace')).toEqual({ error: 'Unavailable' });
 });
 
 test('a marketplace refresh may show an empty view before it publishes the fixture catalog', async ({ page }) => {
   const panel = page.locator('main');
-  await page.setContent(`<main>${marketplace}<div class="pp-loading">Loading</div></main>`);
+  await page.setContent(`<main>${marketplace}<div class="ext-state">Loading</div></main>`);
   expect(await readPlugins(panel, 'marketplace')).toBeUndefined();
   await page.setContent(`<main>${marketplace}<div class="pp-view">No plugins found</div></main>`);
   expect(await readPlugins(panel, 'marketplace')).toBeUndefined();

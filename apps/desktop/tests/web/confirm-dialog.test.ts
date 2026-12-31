@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
+import { useConfirmDialog } from '../../src/renderer/client/composables';
 
 function deferred<T = void>(): {
   promise: Promise<T>;

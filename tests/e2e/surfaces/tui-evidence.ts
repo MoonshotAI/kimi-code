@@ -2,6 +2,8 @@ const ANCHOR_ROWS = 6;
 const MIN_ANCHOR_ROWS = 2;
 const CUT_SHORT = '…';
 const FULLSCREEN_DEFAULT_NOTICE = 'Kimi Code now starts in fullscreen by default.';
+const HOOK_BLOCK = ' ● UserPromptSubmit hook blocked';
+const HOOK_STOP = '   Turn stopped: prompt hook blocked the request.';
 const SELECT_POINTER = '❯';
 const WORKTREE_PANEL_HINT = '↑↓ navigate · Enter open · Ctrl+N new · Ctrl+X delete · Esc cancel';
 const WORKTREE_PANEL_ROW = /^ {2,3}([❯ ]) (\S+)(?: {2,}.*)?$/;
@@ -104,6 +106,16 @@ export function mayRead(shown: string, text: string): boolean {
 
 export function pinnedProvesSent(pinned: string | undefined, latest: string | undefined, text: string): boolean {
   return pinned !== undefined && mayRead(pinned, text) && (latest === undefined || !mayRead(latest, text));
+}
+
+export function promptBlockedSince(before: readonly string[], now: readonly string[]): boolean {
+  const transcript = withoutFullscreenNotice(now);
+  if (transcript.findLast((row) => row.trim() !== '')?.trimEnd() !== HOOK_STOP) return false;
+  const earlier = withoutFullscreenNotice(before).map((row) => row.trimEnd());
+  const fresh = rowsSince(earlier, transcript.map((row) => row.trimEnd())).filter((row) => row !== '');
+  if (fresh.at(-1) !== HOOK_STOP || fresh.some((row) => row.startsWith(' ❯ '))) return false;
+  const heading = fresh.findLastIndex((row) => row.startsWith(' ● '));
+  return fresh[heading] === HOOK_BLOCK && fresh.length - heading >= 3;
 }
 
 export function lastEntryStopsTheTurn(transcript: readonly string[]): boolean {

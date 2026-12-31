@@ -266,7 +266,7 @@ describe('EditorKeyboardController disposal', () => {
     const { editor, controller, footerHint, requestExit } = createHarness();
 
     pressCtrlC(editor);
-    expect(footerHint).toHaveBeenCalledWith(CTRL_C_HINT);
+    expect(footerHint).toHaveBeenCalledWith(CTRL_C_HINT.en);
 
     controller.dispose();
     footerHint.mockClear();
@@ -967,7 +967,7 @@ describe('EditorKeyboardController fullscreen selection copy', () => {
     const onCtrlC = harness.editor['onCtrlC'] as unknown as () => void;
 
     onCtrlC();
-    expect(harness.footerHint).toHaveBeenLastCalledWith(CTRL_C_HINT);
+    expect(harness.footerHint).toHaveBeenLastCalledWith(CTRL_C_HINT.en);
     vt.sendInput('\u0003');
     expect(harness.footerHint).toHaveBeenLastCalledWith(null);
     onCtrlC();

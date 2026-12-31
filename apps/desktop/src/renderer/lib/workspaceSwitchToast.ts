@@ -1,6 +1,6 @@
-import { toast } from '@moonshot-ai/app-client/client';
-import type { SwitchManagedWorkspaceOutcome } from '@moonshot-ai/app-client/stores';
-import { BUSINESS_WORKSPACE_DISABLED_ERROR_CODE } from '@moonshot-ai/app-core/api';
+import { toast } from '../client/client';
+import type { SwitchManagedWorkspaceOutcome } from '../client/stores';
+import { BUSINESS_WORKSPACE_DISABLED_ERROR_CODE } from '../core/api';
 
 type FailedSwitchManagedWorkspaceOutcome = Extract<SwitchManagedWorkspaceOutcome, { readonly ok: false }>;
 
@@ -11,7 +11,7 @@ export function showWorkspaceSwitchFailureToast(
   if (outcome.revoked) return;
   if (outcome.errorCode === BUSINESS_WORKSPACE_DISABLED_ERROR_CODE) {
     toast({
-      variant: 'danger',
+      tone: 'danger',
       position: 'bottom-right',
       title: t('account.workspaceDisabledTitle'),
       message: t('account.workspaceDisabledHint'),
@@ -20,7 +20,7 @@ export function showWorkspaceSwitchFailureToast(
   }
   if (outcome.message) {
     toast({
-      variant: 'danger',
+      tone: 'danger',
       position: 'bottom-right',
       title: t('account.switchFailedTitle'),
       message: outcome.message,

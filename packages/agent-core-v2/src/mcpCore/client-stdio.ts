@@ -1,4 +1,4 @@
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { McpSdkClient as Client } from './client-sdk';
 import { serializeMessage } from '@modelcontextprotocol/sdk/shared/stdio.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
@@ -6,6 +6,7 @@ import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
 import { proxyEnvForChild, reconcileChildNoProxy } from '#/_base/utils/proxy';
 import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
 import { EnvironmentError } from '#/environment/environmentRegistry';
+import { installedProgram } from '#/environment/programPath';
 import { ErrorCodes, Error2 } from '#/errors';
 import { HostProcessError, HostProcessErrorCode, type IHostProcess } from '#/os/interface/hostProcess';
 import type { EnvironmentResolver } from '#/app/environment/environment';
@@ -14,10 +15,10 @@ import {
   buildRequestOptions,
   KIMI_MCP_CLIENT_NAME,
   KIMI_MCP_CLIENT_VERSION,
+  listMcpTools,
   MCP_LIVENESS_PROBE_TIMEOUT_MS,
   McpClassifiedStartupError,
   McpToolListChangeSource,
-  toMcpToolDefinition,
   toMcpToolResult,
   type SessionEvidence,
   type SessionEvidenceListener,
@@ -119,12 +120,8 @@ export class StdioMcpClient extends McpToolListChangeSource implements MCPClient
     return this.stderrBuffer.snapshot();
   }
 
-  async listTools(): Promise<MCPToolDefinition[]> {
-    const result = await this.client.listTools(
-      undefined,
-      buildRequestOptions(this.startupTimeoutMs, undefined),
-    );
-    return result.tools.map(toMcpToolDefinition);
+  listTools(): Promise<MCPToolDefinition[]> {
+    return listMcpTools(this.client, this.startupTimeoutMs);
   }
 
   async callTool(
@@ -232,11 +229,10 @@ class EnvironmentStdioTransport implements Transport {
         this.config.cwd === undefined
           ? base
           : path.resolve(base, this.config.cwd);
-      const env =
-        this.options.environmentId === LOCAL_ENVIRONMENT_ID
-          ? mergeStdioEnv(this.config.env)
-          : (this.config.env ?? {});
-      const spawned = await lease.environment.process!.spawn(this.config.command, this.config.args, { cwd, env });
+      const local = this.options.environmentId === LOCAL_ENVIRONMENT_ID;
+      const env = local ? mergeStdioEnv(this.config.env) : (this.config.env ?? {});
+      const command = local && host.pathClass === 'win32' ? serverProgram(this.config.command, env) : this.config.command;
+      const spawned = await lease.environment.process!.spawn(command, this.config.args, { cwd, env });
       if (this.closed) {
         await terminate(spawned, 0);
         throw new Error('Environment stdio transport is closed');
@@ -412,6 +408,12 @@ class BoundedTail {
   snapshot(): string {
     return this.buffer;
   }
+}
+
+function serverProgram(command: string, env: Readonly<Record<string, string>>): string {
+  if (/[\\/]/.test(command)) return command;
+  const pathKey = Object.keys(env).toSorted().find((key) => key.toUpperCase() === 'PATH');
+  return installedProgram(command, pathKey === undefined ? undefined : env[pathKey]) ?? command;
 }
 
 export function mergeStdioEnv(

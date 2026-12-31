@@ -3,19 +3,19 @@ import { Service } from '#/_base/di/service';
 import { ILogService } from '#/_base/log/log';
 import { abortable } from '#/_base/utils/abort';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { IAgentPermissionGate } from '#/agent/permissionGate/permissionGate';
-import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
-import { IAgentPermissionPolicyService } from '#/agent/permissionPolicy/permissionPolicy';
-import { WarningIssued } from '#/agent/profile/profileOps';
+import { IAgentPermissionGate } from '#/features/permission/agent/permissionGate/permissionGate';
+import { IAgentPermissionModeService } from '#/features/permission/agent/permissionMode/permissionMode';
+import { IAgentPermissionPolicyService } from '#/features/permission/agent/permissionPolicy/permissionPolicy';
+import { WarningIssued } from '#/features/agentProfile/agent/profileOps';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
-import type { PermissionPolicyContext } from '#/agent/permissionPolicy/types';
+import type { PermissionPolicyContext } from '#/features/permission/agent/permissionPolicy/types';
 import {
   IBashParserService,
   normalizeBashCommandName,
   type BashParseResult,
   type BashSyntaxNode,
-} from '#/app/bashParser/bashParser';
+} from '#/features/bash/parser/bashParser';
 import { IFlagService } from '#/app/flag/flag';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { Error2, ErrorCodes } from '#/errors';
@@ -107,7 +107,7 @@ export class AutoReviewService extends Service implements IAutoReviewService {
         flags.enabled(AUTO_REVIEW_FLAG_ID) &&
         this.scopeContext.agentId !== MAIN_AGENT_ID &&
         this.states.get(autoReviewAncestryKey) === undefined &&
-        this.loop.history().length === 0
+        this.loop.messages().length === 0
       ) {
         await this.dispatcher.dispatch(new AutoReviewAncestryRecorded({
           agentId: this.scopeContext.agentId,
@@ -127,7 +127,7 @@ export class AutoReviewService extends Service implements IAutoReviewService {
   }
 
   humanAuthorization(): readonly ReviewText[] {
-    const own = extractAuthorization(this.loop.history()).filter((entry) => entry.role === 'human-instruction');
+    const own = extractAuthorization(this.loop.messages()).filter((entry) => entry.role === 'human-instruction');
     return [...this.inheritedAuthorization(), ...own];
   }
 
@@ -237,7 +237,7 @@ export class AutoReviewService extends Service implements IAutoReviewService {
     context: PermissionPolicyContext,
     signal: AbortSignal,
   ): Promise<readonly Message[]> {
-    const history = this.loop.history();
+    const history = this.loop.messages();
     const cwd = this.workspace.workDir;
     const projectInstructions = await abortable(this.sessionReview.projectInstructions(), signal);
     const gitStatus = await abortable(this.readGitStatus(cwd, context), signal);

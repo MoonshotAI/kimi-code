@@ -1,6 +1,7 @@
 import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import type { Page } from '@playwright/test';
 
+import type { DriverEvidence } from '../support/record-data';
 import type { ApprovalExpectation, ApproveOptions, Frame, SecondClientDriver, ToolExpectation } from '../support/verbs';
 import { RendererSurface } from './renderer';
 
@@ -35,8 +36,8 @@ export class SecondTab implements SecondClientDriver {
     return this.surface.send(text);
   }
 
-  queue(text: string): Promise<void> {
-    return this.surface.queue(text);
+  queue(text: string, evidence?: DriverEvidence): Promise<void> {
+    return this.surface.queue(text, evidence);
   }
 
   expectApproval(expectation: ApprovalExpectation): Promise<void> {
@@ -51,12 +52,24 @@ export class SecondTab implements SecondClientDriver {
     return this.surface.reject();
   }
 
-  stop(): Promise<void> {
-    return this.surface.stop();
+  stop(evidence?: DriverEvidence): Promise<void> {
+    return this.surface.stop(evidence);
   }
 
   expectStopped(): Promise<void> {
     return this.surface.expectStopped();
+  }
+
+  archiveSession(title: string): Promise<void> {
+    return this.surface.archiveSession(title);
+  }
+
+  expectPinnedOrder(titles: readonly string[]): Promise<void> {
+    return this.surface.expectPinnedOrder(titles);
+  }
+
+  restoreSession(title: string): Promise<void> {
+    return this.surface.restoreSession(title);
   }
 
   waitIdle(): Promise<void> {
@@ -67,8 +80,8 @@ export class SecondTab implements SecondClientDriver {
     return this.surface.expectTool(expectation);
   }
 
-  expectReply(text: string): Promise<void> {
-    return this.surface.expectReply(text);
+  expectReply(text: string, evidence?: DriverEvidence): Promise<void> {
+    return this.surface.expectReply(text, evidence);
   }
 
   expectTranscript(...args: Parameters<RendererSurface['expectTranscript']>): Promise<void> {

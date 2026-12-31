@@ -3,7 +3,7 @@ import {
   IAgentTodoService,
   IEventBus,
   MAIN_AGENT_ID,
-  onCoreLoopEvent,
+  onLoopEvent,
   type IAgentLifecycleService,
   type IAgentScopeHandle,
   type IDisposable,
@@ -61,6 +61,7 @@ export class SessionAgentFeed implements IDisposable {
     onDidPolicyChange: Event<void> = Event.None as Event<void>,
     private readonly contextIntervalMs = CONTEXT_FRAME_INTERVAL_MS,
     private readonly logger?: AgentFeedLogger,
+    private readonly isRegistered: (agentId: string) => boolean = () => false,
   ) {
     for (const agent of agents.list()) this.watch(agent.agentId, false);
     this.lifecycleWatches = [
@@ -71,7 +72,7 @@ export class SessionAgentFeed implements IDisposable {
         this.watches.get(agent.agentId)?.captureBeforeClose();
       }),
       agents.onDidClose((agent) => {
-        this.close(agent.agentId);
+        this.close(agent.agentId, agent.agentId !== MAIN_AGENT_ID && this.isRegistered(agent.agentId));
       }),
       onDidPolicyChange(() => {
         this.refresh();
@@ -115,11 +116,11 @@ export class SessionAgentFeed implements IDisposable {
     );
   }
 
-  private close(agentId: string): void {
+  private close(agentId: string, unloaded = false): void {
     const watch = this.watches.get(agentId);
     if (watch === undefined) return;
     this.watches.delete(agentId);
-    watch.close();
+    watch.close(unloaded);
   }
 }
 
@@ -151,24 +152,17 @@ class AgentWatch implements IDisposable {
     if (bus !== undefined) {
       for (const type of TURN_EVENT_TYPES) {
         this.subscriptions.push(
-          onCoreLoopEvent(bus, type, () => {
+          onLoopEvent(bus, type, () => {
             this.schedule();
           }),
         );
       }
       this.subscriptions.push(
-        onCoreLoopEvent(bus, 'prompt.canceled', (event) => {
+        onLoopEvent(bus, 'prompt.canceled', (event) => {
           if (event.canceled) {
             this.canceledPromptIds.add(event.promptId);
             this.schedule();
           }
-          if (event.startingTurnId === undefined) return;
-          const loop = optionalService(this.handle, IAgentLoopService)?.loop;
-          if (loop === undefined) return;
-          void loop.waitForIdle().then(
-            () => this.schedule(),
-            () => this.schedule(),
-          );
         }),
       );
       for (const type of STATE_EVENT_TYPES) {
@@ -187,7 +181,15 @@ class AgentWatch implements IDisposable {
         }),
       );
     }
-    const loop = optionalService(handle, IAgentLoopService)?.loop;
+    const loopService = optionalService(handle, IAgentLoopService);
+    if (typeof loopService?.onDidChangeQueuedSteers === 'function') {
+      this.subscriptions.push(
+        loopService.onDidChangeQueuedSteers(() => {
+          this.schedule();
+        }),
+      );
+    }
+    const loop = loopService?.loop;
     if (loop !== undefined && typeof loop.onDidChangeQueue === 'function') {
       this.subscriptions.push({
         dispose: loop.onDidChangeQueue(() => {
@@ -232,14 +234,14 @@ class AgentWatch implements IDisposable {
     this.schedule();
   }
 
-  close(): void {
+  close(unloaded = false): void {
     this.dispose();
     const { pending_compaction: _pendingCompaction, ...restState } = this.lastState;
     this.send(this.agentId, {
       type: 'agent',
       ...this.frameFields(),
       ...restState,
-      status: 'ended',
+      status: unloaded ? 'idle' : 'ended',
       compacting: false,
       compacting_started_at: undefined,
     });

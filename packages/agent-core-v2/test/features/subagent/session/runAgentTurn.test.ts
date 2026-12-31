@@ -15,7 +15,7 @@ import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 import type { Event2 } from '#/app/event/event2';
 import { IFlagService } from '#/app/flag/flag';
 import { LifecycleScope } from '#/app/scopes';
-import type { ContextMessage } from '#/agent/contextMemory/types';
+import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentTaskService, type AgentTaskInfo } from '#/features/task/agent/task';
 import { TaskTerminatedNotice } from '#/features/task/agent/taskOps';
@@ -25,8 +25,8 @@ import {
   type LoopSnapshot,
   type TurnResult,
 } from '#/agent/loop/loop';
-import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
-import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
+import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
+import { IAgentPermissionModeService } from '#/features/permission/agent/permissionMode/permissionMode';
 import { Error2, ErrorCodes, isError2 } from '#/errors';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { AUTO_REVIEW_FLAG_ID } from '#/features/autoReview/flag';
@@ -120,7 +120,7 @@ class EventBusStub {
   } as unknown as IEventBus;
 
   emit(event: Event2<any>): void {
-    if (event instanceof CoreLoopEvent) this.trackLoopEvent(event.event);
+    if (event instanceof AgentLoopEvent) this.trackLoopEvent(event.event);
     for (const handler of [...(this.handlers.get(event.type) ?? [])]) handler(event);
   }
 
@@ -141,7 +141,7 @@ class EventBusStub {
     };
   }
 
-  private trackLoopEvent(event: CoreLoopEvent['event']): void {
+  private trackLoopEvent(event: AgentLoopEvent['event']): void {
     if (event.type === 'turn.started') {
       this.activeTurnId = event.turnId;
       this.queue.shift();
@@ -158,7 +158,6 @@ class EventBusStub {
     if (event.type === 'prompt.canceled') {
       const index = this.queue.findIndex((entry) => entry.attributes?.promptId === event.promptId);
       if (index >= 0) this.queue.splice(index, 1);
-      if (event.startingTurnId !== undefined && event.startingTurnId === this.activeTurnId) this.activeTurnId = undefined;
       return;
     }
     if (event.type !== 'turn.ended') return;
@@ -170,22 +169,22 @@ class EventBusStub {
   }
 }
 
-function stepStarted(turnId: number, stepId: string, step = 1): CoreLoopEvent {
-  return new CoreLoopEvent({
+function stepStarted(turnId: number, stepId: string, step = 1): AgentLoopEvent {
+  return new AgentLoopEvent({
     agentId: 'agent-child',
     event: { type: 'step.started', turnId, step, stepId },
   });
 }
 
-function delta(turnId: number, text: string): CoreLoopEvent {
-  return new CoreLoopEvent({
+function delta(turnId: number, text: string): AgentLoopEvent {
+  return new AgentLoopEvent({
     agentId: 'agent-child',
     event: { type: 'llm.delta.part', turnId, step: 1, block: 0, part: { type: 'text', text } },
   });
 }
 
-function thinking(turnId: number, think: string, hidden?: boolean): CoreLoopEvent {
-  return new CoreLoopEvent({
+function thinking(turnId: number, think: string, hidden?: boolean): AgentLoopEvent {
+  return new AgentLoopEvent({
     agentId: 'agent-child',
     event: { type: 'llm.delta.part', turnId, step: 1, block: 0, part: { type: 'think', think, hidden } },
   });
@@ -194,9 +193,9 @@ function thinking(turnId: number, think: string, hidden?: boolean): CoreLoopEven
 function retrying(
   turnId: number,
   reason: 'backoff' | 'recovery' = 'backoff',
-): CoreLoopEvent {
+): AgentLoopEvent {
   const error = { kind: 'connection', message: 'connection reset', retryable: true } as const;
-  const event: Extract<CoreLoopEvent['event'], { type: 'llm.retry' }> = reason === 'recovery'
+  const event: Extract<AgentLoopEvent['event'], { type: 'llm.retry' }> = reason === 'recovery'
     ? { type: 'llm.retry', turnId, step: 1, reason, strategy: 'strict', action: 'retry', error }
     : {
         type: 'llm.retry',
@@ -209,7 +208,7 @@ function retrying(
         delayMs: 0,
         error,
       };
-  return new CoreLoopEvent({ agentId: 'agent-child', event });
+  return new AgentLoopEvent({ agentId: 'agent-child', event });
 }
 
 interface TaskFixture {
@@ -218,15 +217,17 @@ interface TaskFixture {
   readonly stop?: Promise<AgentTaskInfo | undefined>;
 }
 
-function promptTurnStarted(turnId: number): CoreLoopEvent {
-  return new CoreLoopEvent({
+let lastSubmittedPromptId = 'p';
+
+function promptTurnStarted(turnId: number): AgentLoopEvent {
+  return new AgentLoopEvent({
     agentId: 'agent-child',
-    event: { type: 'turn.started', turnId, trigger: 'normal', promptId: 'p', promptIds: ['p'] },
+    event: { type: 'turn.started', turnId, trigger: 'normal', promptIds: [lastSubmittedPromptId] },
   });
 }
 
-function turnStarted(turnId: number): CoreLoopEvent {
-  return new CoreLoopEvent({
+function turnStarted(turnId: number): AgentLoopEvent {
+  return new AgentLoopEvent({
     agentId: 'agent-child',
     event: { type: 'turn.started', promptIds: [], turnId, trigger: 'notify' },
   });
@@ -235,16 +236,16 @@ function turnStarted(turnId: number): CoreLoopEvent {
 function turnEnded(
   turnId: number,
   continuation: 'turn' | 'background' | 'none' = 'none',
-  outcome: Extract<CoreLoopEvent['event'], { type: 'turn.ended' }>['outcome'] = { type: 'done' },
-): CoreLoopEvent {
-  return new CoreLoopEvent({
+  outcome: Extract<AgentLoopEvent['event'], { type: 'turn.ended' }>['outcome'] = { type: 'done' },
+): AgentLoopEvent {
+  return new AgentLoopEvent({
     agentId: 'agent-child',
-    event: { type: 'turn.ended', promptIds: [], turnId, outcome, continuation },
+    event: { type: 'turn.ended', turnId, outcome, continuation },
   });
 }
 
-function promptNotified(promptId: string): CoreLoopEvent {
-  return new CoreLoopEvent({
+function promptNotified(promptId: string): AgentLoopEvent {
+  return new AgentLoopEvent({
     agentId: 'agent-child',
     event: {
       type: 'prompt.notified',
@@ -323,12 +324,15 @@ function handleWith(
     [
       IAgentLoopService,
       {
+        ready: async () => {},
         submit: (input: unknown) => {
           prompts.push(input);
+          const id = (input as { attributes?: { promptId?: string } } | undefined)?.attributes?.promptId ?? 'p';
+          lastSubmittedPromptId = id;
           void Promise.resolve(turn).then((t) => {
             launchedTurn = t;
           });
-          return { id: 'p', acceptedAs: 'turn' };
+          return { id, acceptedAs: 'turn' };
         },
         promptSnapshot: (id: string) => {
           if (launchedTurn === undefined) return undefined;
@@ -345,7 +349,7 @@ function handleWith(
           suppressions.push([...taskIds]);
         },
         get: () => messages,
-        history: () => messages,
+        messages: () => messages,
       },
     ],
     [IAgentTaskService, taskStub.service],
@@ -748,10 +752,11 @@ describe('runAgentTurn', () => {
     events.emit(turnEnded(1, 'turn'));
     first.finish({ type: 'completed', steps: 1, truncated: false });
     await Promise.resolve();
-    events.emit(new CoreLoopEvent({
+    events.emit(new AgentLoopEvent({
       agentId: 'agent-child',
-      event: { type: 'prompt.canceled', promptId: 'p-retracted', canceled: true, startingTurnId: 2 },
+      event: { type: 'prompt.canceled', promptId: 'p-retracted', canceled: true },
     }));
+    events.emit(turnEnded(2, 'none', { type: 'aborted' }));
     await expect(run.completion).resolves.toMatchObject({ summary: 'done' });
   });
 });
@@ -769,11 +774,11 @@ describe('runAgentTurn partial output', () => {
       { kind: 'prompt', prompt: 'find it' },
       { signal },
     );
-    events.emit(promptTurnStarted(7));
     events.emit(delta(6, 'text from another turn'));
     launched.resolve(turn);
     const run = await runPromise;
 
+    events.emit(promptTurnStarted(7));
     events.emit(stepStarted(7, 'step-1'));
     events.emit(thinking(7, 'hidden reasoning'));
     events.emit(thinking(7, 'redacted reasoning', true));
@@ -990,9 +995,9 @@ describe('runAgentTurn engine lifecycle', () => {
     await withEngine(context, async ({ model, main }) => {
       const child = await createChild(main);
       const turnOrigins: string[] = [];
-      const subscription = child.accessor.get(IEventBus).subscribe(CoreLoopEvent, (envelope) => {
+      const subscription = child.accessor.get(IEventBus).subscribe(AgentLoopEvent, (envelope) => {
         if (envelope.event.type !== 'turn.started') return;
-        const origin = envelope.event.message?.attributes?.origin;
+        const origin = envelope.turn?.origin;
         turnOrigins.push(origin?.kind ?? 'unknown');
       });
       try {
@@ -1071,7 +1076,7 @@ describe('runAgentTurn engine lifecycle', () => {
       const childLoop = child.accessor.get(IAgentLoopService);
       const controller = new AbortController();
       const startedTurnIds: number[] = [];
-      const subscription = child.accessor.get(IEventBus).subscribe(CoreLoopEvent, (envelope) => {
+      const subscription = child.accessor.get(IEventBus).subscribe(AgentLoopEvent, (envelope) => {
         if (envelope.event.type === 'turn.started') startedTurnIds.push(envelope.event.turnId);
       });
       try {
@@ -1084,7 +1089,7 @@ describe('runAgentTurn engine lifecycle', () => {
           message: {
             role: 'user',
             content: [{ type: 'text', text: 'late task note' }],
-            origin: { kind: 'system_trigger', name: 'stop_hook' },
+            attributes: { origin: { kind: 'system_trigger', name: 'stop_hook' } as PromptOrigin },
           },
         });
 
@@ -1110,7 +1115,7 @@ describe('runAgentTurn engine lifecycle', () => {
         terminalTypes.push(event.type);
       });
       const waitingBackground = new Promise<void>((resolve) => {
-        const sub = child.accessor.get(IEventBus).subscribe(CoreLoopEvent, (envelope) => {
+        const sub = child.accessor.get(IEventBus).subscribe(AgentLoopEvent, (envelope) => {
           if (envelope.event.type !== 'turn.ended' || envelope.event.continuation !== 'background') return;
           sub.dispose();
           resolve();

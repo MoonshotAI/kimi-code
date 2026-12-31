@@ -1,42 +1,43 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { appendContext } from '../../agent/contextMemory/stubs';
 
-import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
-import { AgentToolPolicyService } from '#/agent/toolPolicy/toolPolicyService';
+import { IAgentToolPolicyService } from '#/features/permission/agent/toolPolicy/toolPolicy';
+import { AgentToolPolicyService } from '#/features/permission/agent/toolPolicy/toolPolicyService';
 import { SyncDescriptor } from '#/_base/di/descriptors';
 import { IInstantiationService } from '#/_base/di/instantiation';
 import { InstantiationService } from '#/_base/di/instantiationService';
 import { DisposableStore, toDisposable } from '#/_base/di/lifecycle';
 import { ScopeActivation, type ISessionScopeHandle, type ScopedServiceAdder } from '#/_base/di/scope';
-import { TestInstantiationService } from '#/_base/di/test';
+import { createScopedTestHost, TestInstantiationService } from '#/_base/di/test';
 import { Event } from '#/_base/event';
-import { IAgentAgentsMdReminderService } from '#/agent/agentsMdReminder/agentsMdReminder';
-import { IAgentChangeNotifierService } from '#/agent/changeNotifier/changeNotifier';
+import { IAgentAgentsMdReminderService } from '#/features/agentProfile/agentsMdReminder/agentsMdReminder';
+import { IAgentChangeNotifierService } from '#/features/agentProfile/changeNotifier/changeNotifier';
 import { IAgentMcpService } from '#/features/mcp/agent/mcp';
-import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
-import { SessionMediaStoreService } from '#/agent/media/sessionMediaStoreService';
-import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
-import { AgentPermissionModeService } from '#/agent/permissionMode/permissionModeService';
-import { PERMISSION_SECTION } from '#/agent/permissionRules/configSection';
-import { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
-import { AgentPermissionRulesService } from '#/agent/permissionRules/permissionRulesService';
-import { IProjectPermissionRulesService } from '#/agent/permissionRules/projectPermissionRules';
-import { IAgentProfileService, type ProfileBindingSnapshot } from '#/agent/profile/profile';
-import { ProfileBind } from '#/agent/profile/profileOps';
-import { AgentProfileService } from '#/agent/profile/profileService';
+import { ISessionMediaStore } from '#/features/media/sessionMediaStore';
+import { SessionMediaStoreService } from '#/features/media/sessionMediaStoreService';
+import { IAgentPermissionModeService } from '#/features/permission/agent/permissionMode/permissionMode';
+import { DEFAULT_PERMISSION_MODE_SECTION } from '#/features/permission/agent/permissionMode/configSection';
+import { AgentPermissionModeService } from '#/features/permission/agent/permissionMode/permissionModeService';
+import { PERMISSION_SECTION } from '#/features/permission/agent/permissionRules/configSection';
+import { IAgentPermissionRulesService } from '#/features/permission/agent/permissionRules/permissionRules';
+import { AgentPermissionRulesService } from '#/features/permission/agent/permissionRules/permissionRulesService';
+import { IProjectPermissionRulesService } from '#/features/permission/agent/permissionRules/projectPermissionRules';
+import { IAgentProfileService, type ProfileBindingSnapshot } from '#/features/agentProfile/agent/profile';
+import { ProfileBind } from '#/features/agentProfile/agent/profileOps';
+import { AgentProfileService } from '#/features/agentProfile/agent/profileService';
 import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 import { IAgentToolDedupeService } from '#/agent/toolDedupe/toolDedupe';
-import { ORGANIZATION_INSTRUCTIONS_HINT } from '#/app/agentProfileCatalog/organizationInstructions';
+import { ORGANIZATION_INSTRUCTIONS_HINT } from '#/features/agentProfile/catalog/organizationInstructions';
 import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
-import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
+import { IManagedPolicyService } from '#/features/managedPolicy/managedPolicy';
 import { LifecycleScope } from '#/app/scopes';
 import { IKosongConfigService } from '#/features/providerCatalog/config/kosongConfig';
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
-import { ISessionPermissionModeCoordinator } from '#/session/permissionMode/sessionPermissionModeCoordinator';
-import { SessionPermissionModeCoordinator } from '#/session/permissionMode/sessionPermissionModeCoordinatorService';
+import { ISessionPermissionModeCoordinator } from '#/features/permission/session/permissionMode/sessionPermissionModeCoordinator';
+import { SessionPermissionModeCoordinator } from '#/features/permission/session/permissionMode/sessionPermissionModeCoordinatorService';
 import { ISessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapshot';
 import { SessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapshotService';
-import { stubManagedPolicyService } from '../../app/managedPolicy/stubs';
+import { stubManagedPolicyService } from '../../features/managedPolicy/stubs';
 
 import { ScopeUnits, type Fiber } from '#/_base/di/fiber';
 import { Ledger } from '#/_base/lifecycle/ledger';
@@ -47,29 +48,33 @@ import { AgentEnvironmentService, IAgentEnvironmentOverlay, IAgentEnvironmentSer
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import { AgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBindingService';
 import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
-import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
-import { contextFromHistoryEntry } from '#/agent/loop/history';
+import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { AgentMcpService } from '#/features/mcp/agent/mcpService';
-import { IAgentMediaToolsRegistrar } from '#/agent/media/mediaTools';
+import { IAgentMediaToolsRegistrar } from '#/features/media/mediaTools';
 import {
     permissionModeConfiguredKey,
     permissionModeKey,
-} from '#/agent/permissionMode/permissionModeOps';
+} from '#/features/permission/agent/permissionMode/permissionModeOps';
 import { IAgentPluginService } from '#/features/plugin/agent/agentPlugin';
 import { agentContextOf, IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';
 import { IAgentTaskService } from '#/features/task/agent/task';
 import { AgentToolActivationService } from '#/agent/toolActivation/toolActivationService';
-import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
+import { IAgentToolApprovalService } from '#/features/permission/agent/toolApproval/toolApproval';
 import { AgentToolDedupeService } from '#/agent/toolDedupe/toolDedupeService';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { builtinToolContributions } from '#/app/composition/builtinTools';
+import { AgentToolContribution } from '#/agent/toolRegistry/toolContribution';
+import { IFeatureManager } from '#/app/feature/featureManager';
+import { FeatureManagerService } from '#/app/feature/featureManagerService';
+import { BashFeature } from '#/features/bash/bashFeature';
+import { EditFeature } from '#/features/edit/editFeature';
+import { FilesFeature } from '#/features/files/filesFeature';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
-import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
-import { DEFAULT_AGENT_PROFILE_NAME } from '#/app/agentProfileCatalog/agentProfileCatalog';
-import { IBuiltinAgentProfileLoader } from '#/app/agentProfileCatalog/builtinAgentProfileLoader';
+import { IAgentIdentity } from '#/features/agentProfile/identity/agentIdentity';
+import { DEFAULT_AGENT_PROFILE_NAME } from '#/features/agentProfile/catalog/agentProfileCatalog';
+import { IBuiltinAgentProfileLoader } from '#/features/agentProfile/catalog/builtinAgentProfileLoader';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import { IEnvironmentService, type EnvironmentResolver } from '#/app/environment/environment';
@@ -83,16 +88,18 @@ import { EnvironmentError } from '#/environment/environmentRegistry';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import { ISessionBtwService, SIDE_QUESTION_SYSTEM_REMINDER } from '#/features/btw/btw';
 import { SessionBtwService } from '#/features/btw/btwService';
-import { IImageLimitsService } from '#/agent/media/imageLimits';
-import { stubImageLimits } from '../../agent/media/stubs';
+import { IImageLimitsService } from '#/features/media/imageLimits';
+import { stubImageLimits } from '../../features/media/stubs';
 import { CRON_SECTION } from '#/features/cron/configSection';
 import { AgentCronService, IAgentCronService } from '#/features/cron/cronService';
 import { ICronCreateTool } from '#/features/cron/tools/cron-create/cron-create';
 import { ICronDeleteTool } from '#/features/cron/tools/cron-delete/cron-delete';
 import { ICronListTool } from '#/features/cron/tools/cron-list/cron-list';
 import {
+    attachInteractionAgent,
     cancelInteractionsForTurn,
     detachInteractionAgent,
+    purgeInteractionSession,
 } from '#/features/interaction/interactionWiring';
 import { ISessionNotify } from '#/features/notify/sessionNotify';
 import { UNKNOWN_CAPABILITY } from '#/features/providerCatalog/catalog/capability';
@@ -116,19 +123,19 @@ import { IBlobStore } from '#/persistence/interface/blobStore';
 import { ISessionLockService } from '#/persistence/interface/sessionLock';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { IProjectInstanceManager } from '#/project/projectInstance/projectInstanceManager';
-import { IProjectTrust } from '#/project/projectTrust/projectTrust';
+import { IProjectTrust } from '#/features/managedPolicy/trust/projectTrust';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { AgentLifecycleService } from '#/session/agentLifecycle/agentLifecycleService';
 import { getOrRestoreAgent } from '#/session/agentLifecycle/getOrRestoreAgent';
 import { ensureMainAgent } from '#/session/agentLifecycle/mainAgent';
 import { ISessionMcpHandle } from '#/features/mcp/session/sessionMcpHandle';
 import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
-import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
+import { ISessionAgentProfileCatalog } from '#/features/agentProfile/session/sessionAgentProfileCatalog';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionInstructionsProvider } from '#/session/sessionInstructions/instructionsProvider';
 import { ISessionMetadata, type AgentMeta, type SessionMeta } from '#/session/sessionMetadata/sessionMetadata';
-import { ISessionToolPolicy } from '#/session/sessionToolPolicy/sessionToolPolicy';
-import { ISessionToolPolicyGate } from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
+import { ISessionToolPolicy } from '#/features/permission/session/sessionToolPolicy/sessionToolPolicy';
+import { ISessionToolPolicyGate } from '#/features/permission/session/sessionToolPolicyGate/sessionToolPolicyGate';
 import { ISessionStateService } from '#/session/state/sessionState';
 import { SessionStateService } from '#/session/state/sessionStateService';
 import { ISessionSubagentService } from '#/features/subagent/session/subagent';
@@ -192,6 +199,30 @@ function recordingAppendLog(initial: readonly WireRecord[] = []) {
   return { store, appended: store.appended };
 }
 
+function collectFileToolContributions(): readonly AgentToolContribution[] {
+  const host = createScopedTestHost([], {
+    app: (add) => {
+      add(
+        IFeatureManager,
+        new SyncDescriptor(FeatureManagerService, [[FilesFeature, EditFeature, BashFeature]]),
+        ScopeActivation.OnScopeCreated,
+        'feature',
+      );
+    },
+  });
+  try {
+    host.app.accessor.get(IFeatureManager);
+    return [
+      ...(host.app.instantiation as InstantiationService).fiberHost.collectionView(AgentToolContribution)
+        .items,
+    ];
+  } finally {
+    host.dispose();
+  }
+}
+
+const fileToolContributions = collectFileToolContributions();
+
 function lifecycleTestAgentServices(add: ScopedServiceAdder): void {
   add(IAgentEnvironmentService, AgentEnvironmentService, ScopeActivation.OnScopeCreated, 'agentEnvironmentBinding');
   add(IAgentEnvironmentBindingService, AgentEnvironmentBindingService, ScopeActivation.OnScopeCreated, 'agentEnvironmentBinding');
@@ -205,7 +236,7 @@ function lifecycleTestAgentServices(add: ScopedServiceAdder): void {
   add(IAgentToolDedupeService, AgentToolDedupeService, ScopeActivation.OnScopeCreated, 'toolDedupe');
   add(IEventBus, AgentEventBusView, ScopeActivation.OnScopeCreated, 'eventView');
   add(IEventDispatcher, EventDispatcherService, ScopeActivation.OnScopeCreated, 'state');
-  for (const { id, ctor, options } of builtinToolContributions) {
+  for (const { id, ctor, options } of fileToolContributions) {
     add(id, ctor, ScopeActivation.OnDemand, options.domain ?? 'unknown');
   }
 }
@@ -418,7 +449,7 @@ describe('AgentLifecycleService', () => {
         throw new Error('Agent loop did not settle');
       }
     });
-    const loopHistory: ContextMessage[] = [];
+    const loopHistory: Message[] = [];
     let closePromise: Promise<void> | undefined;
     let loopProfile: ProfileBindingSnapshot = { thinkingLevel: 'off', systemPrompt: '' };
     loopHasPersistedState = false;
@@ -454,22 +485,27 @@ describe('AgentLifecycleService', () => {
       bindProfile: vi.fn(async () => {}),
       applyBindingSnapshot: vi.fn(async () => {}),
       setModel: vi.fn(async (model: string) => ({ model })),
-      history: () => loopHistory,
+      messages: () => loopHistory,
+      rawHistory: () => loopHistory,
+      previewRequestContent: () => ({
+        systemPrompt: loopProfile.systemPrompt ?? '',
+        tools: [],
+        messages: [...loopHistory],
+      }),
       historyRevision: () => 0,
       replaceHistory: (entries: readonly Message[]) => {
-        loopHistory.splice(0, loopHistory.length, ...entries.map((entry) => contextFromHistoryEntry(entry)));
+        loopHistory.splice(0, loopHistory.length, ...entries);
         return true;
       },
       initializeHistory: async (entries: readonly Message[]) => {
-        loopHistory.splice(0, loopHistory.length, ...entries.map((entry) => contextFromHistoryEntry(entry)));
+        loopHistory.splice(0, loopHistory.length, ...entries);
       },
       remind: (...entries: readonly Message[]) => {
-        loopHistory.push(...entries.map((entry) => contextFromHistoryEntry(entry)));
+        loopHistory.push(...entries);
       },
       flushReminders: () => {},
       addLoopHook: () => ({ dispose: () => {} }),
       addLoopImplementer: () => ({ dispose: () => {} }),
-      stepTools: () => [],
       snapshot: () => ({
         state: loopActiveTurnId === undefined ? 'idle' : 'running',
         activeTurnId: loopActiveTurnId,
@@ -487,7 +523,7 @@ describe('AgentLifecycleService', () => {
       }),
       cancel: loopCancel,
       settled: loopSettled,
-      loop: { tryAcquireHold: vi.fn(() => ({ dispose: vi.fn() })) },
+      loop: { tryAcquireHold: vi.fn(() => ({ dispose: vi.fn() })), subscribe: () => () => {} },
       tryAcquireHold: vi.fn(() => ({ dispose: vi.fn() })),
       quiesceAndClose: vi.fn(async (options) => {
         for (const promptId of [...loopPendingPromptIds]) loopCancel({ promptId }, options?.reason);
@@ -674,7 +710,7 @@ describe('AgentLifecycleService', () => {
     expect(main.agentId).toBe('main');
     expect(svc.get('main')).toBe(main);
     expect(svc.handleOf('main')).toBeDefined();
-    expect(loopReady).not.toHaveBeenCalled();
+    expect(loopReady).toHaveBeenCalledTimes(1);
     expect(svc.list()).toEqual([main]);
     await svc.remove(main);
     expect(svc.get('main')).toBeUndefined();
@@ -724,7 +760,7 @@ describe('AgentLifecycleService', () => {
     const bus = ix.get(ISessionEventBus);
     const main = await svc.create({ agentId: 'main' });
     const seen: string[] = [];
-    disposables.add(bus.subscribe(CoreLoopEvent, () => seen.push('delivered')));
+    disposables.add(bus.subscribe(AgentLoopEvent, () => seen.push('delivered')));
     const agentScope = ix.children.find((child) => child.debugLabel === 'main');
     expect(agentScope).toBeDefined();
     let releaseDrain!: () => void;
@@ -746,13 +782,13 @@ describe('AgentLifecycleService', () => {
     try {
       const removal = svc.remove(main);
       await entered;
-      bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.resumed', trigger: 'continue', promptIds: [], turnId: 1, step: 1 } }), main);
+      bus.publish(new AgentLoopEvent({ agentId: 'main', event: { type: 'turn.resumed', trigger: 'continue', promptIds: [], turnId: 1, step: 1 } }), main);
       expect(seen).toEqual(['delivered']);
       releaseDrain();
       await removal;
       expect(() =>
-        bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.resumed', trigger: 'continue', promptIds: [], turnId: 2, step: 1 } }), main),
-      ).toThrow("Agent event 'core.loop.event' has no active lifecycle context");
+        bus.publish(new AgentLoopEvent({ agentId: 'main', event: { type: 'turn.resumed', trigger: 'continue', promptIds: [], turnId: 2, step: 1 } }), main),
+      ).toThrow("Agent event 'agent.loop.event' has no active lifecycle context");
       expect(unhandled).toEqual([]);
     } finally {
       process.off('unhandledRejection', onUnhandled);
@@ -783,7 +819,7 @@ describe('AgentLifecycleService', () => {
 
   function publishDisposed(eventBus: ISessionEventBus, scope: IAgentScopeContext): void {
     eventBus.publish(
-      new CoreLoopEvent({ agentId: scope.agentId, event: { type: 'turn.resumed', trigger: 'continue', promptIds: [], turnId: 1, step: 1 } }),
+      new AgentLoopEvent({ agentId: scope.agentId, event: { type: 'turn.resumed', trigger: 'continue', promptIds: [], turnId: 1, step: 1 } }),
       scope.agentContext,
     );
   }
@@ -792,7 +828,7 @@ describe('AgentLifecycleService', () => {
     const svc = ix.get(IAgentLifecycleService);
     const bus = ix.get(ISessionEventBus);
     const seen: string[] = [];
-    disposables.add(bus.subscribe(CoreLoopEvent, () => seen.push('delivered')));
+    disposables.add(bus.subscribe(AgentLoopEvent, () => seen.push('delivered')));
 
     contributeDisposeBeacon(publishDisposed);
 
@@ -819,7 +855,7 @@ describe('AgentLifecycleService', () => {
     const svc = ix.get(IAgentLifecycleService);
     const bus = ix.get(ISessionEventBus);
     const seen: string[] = [];
-    disposables.add(bus.subscribe(CoreLoopEvent, () => seen.push('delivered')));
+    disposables.add(bus.subscribe(AgentLoopEvent, () => seen.push('delivered')));
 
     class GatedBeacon {
       constructor(
@@ -863,7 +899,7 @@ describe('AgentLifecycleService', () => {
     const svc = ix.get(IAgentLifecycleService);
     const bus = ix.get(ISessionEventBus);
     const seen: string[] = [];
-    disposables.add(bus.subscribe(CoreLoopEvent, () => seen.push('delivered')));
+    disposables.add(bus.subscribe(AgentLoopEvent, () => seen.push('delivered')));
 
     contributeDisposeBeacon(async (eventBus, scope) => {
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -1183,6 +1219,7 @@ describe('AgentLifecycleService', () => {
     };
     const log = recordingAppendLog([existing]);
     ix.stub(IAppendLogStore, log.store);
+    loopHasPersistedState = true;
     const svc = ix.get(IAgentLifecycleService);
 
     await svc.create({ agentId: 'main' });
@@ -1190,7 +1227,7 @@ describe('AgentLifecycleService', () => {
     expect(log.appended.some((record) => record.type === 'metadata')).toBe(false);
     expect(log.appended.some((record) => record.type === 'profile.bind')).toBe(false);
     expect(loopSetProfile).not.toHaveBeenCalled();
-    expect(loopReady).not.toHaveBeenCalled();
+    expect(loopReady).toHaveBeenCalledTimes(1);
   });
 
   it('leaves permission mode at the default when permissionMode is omitted', async () => {
@@ -1204,7 +1241,8 @@ describe('AgentLifecycleService', () => {
     ix.stub(IConfigService, {
       ready: Promise.resolve(),
       assertValid: () => {},
-      get: (() => 'auto') as IConfigService['get'],
+      get: ((section: unknown) =>
+        section === DEFAULT_PERMISSION_MODE_SECTION ? 'auto' : undefined) as IConfigService['get'],
       onDidSectionChange: (() => ({ dispose: () => {} })) as IConfigService['onDidSectionChange'],
     } as unknown as IConfigService);
 
@@ -1255,8 +1293,10 @@ describe('AgentLifecycleService', () => {
     ix.stub(IConfigService, {
       ready: Promise.resolve(),
       assertValid: () => {},
-      get: ((section: unknown) =>
-        section === PERMISSION_SECTION ? { rules: [rule] } : 'manual') as IConfigService['get'],
+      get: ((section: unknown) => {
+        if (section === PERMISSION_SECTION) return { rules: [rule] };
+        return section === DEFAULT_PERMISSION_MODE_SECTION ? 'manual' : undefined;
+      }) as IConfigService['get'],
       onDidSectionChange: (() => ({ dispose: () => {} })) as IConfigService['onDidSectionChange'],
     } as unknown as IConfigService);
 
@@ -1274,7 +1314,8 @@ describe('AgentLifecycleService', () => {
     ix.stub(IConfigService, {
       ready: Promise.resolve(),
       assertValid: () => {},
-      get: (() => 'auto') as IConfigService['get'],
+      get: ((section: unknown) =>
+        section === DEFAULT_PERMISSION_MODE_SECTION ? 'auto' : undefined) as IConfigService['get'],
       onDidSectionChange: (() => ({ dispose: () => {} })) as IConfigService['onDidSectionChange'],
     } as unknown as IConfigService);
 
@@ -1452,7 +1493,7 @@ describe('AgentLifecycleService', () => {
     contributeCronService();
 
     const svc = ix.get(IAgentLifecycleService);
-    const main = await svc.create({ agentId: 'main' });
+    await svc.create({ agentId: 'main' });
 
     expect(svc.handleOf('main')!.accessor.get(IAgentTodoService).get()).toEqual([
       { title: 'bridged', status: 'pending' },
@@ -1537,6 +1578,62 @@ describe('AgentLifecycleService', () => {
     expect(handle.agentId).toBe('main');
 
     releaseReady();
+  });
+
+  it('binds the default main profile during creation before warming up loop readiness', async () => {
+    let releaseReady!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      releaseReady = resolve;
+    });
+    ix.stub(ISessionMcpHandle, {
+      _serviceBrand: undefined,
+      ready,
+      connectionManager: new McpConnectionManager({ log: noopLog }),
+    } satisfies ISessionMcpHandle);
+    ix.stub(IConfigService, {
+      ready: Promise.resolve(),
+      assertValid: () => {},
+      get: ((section: unknown) => section === 'defaultModel' ? 'kimi-test' : undefined) as IConfigService['get'],
+      onDidSectionChange: (() => ({ dispose: () => {} })) as IConfigService['onDidSectionChange'],
+    } as unknown as IConfigService);
+    ix.stub(IProviderCatalogService, {
+      _serviceBrand: undefined,
+      get: () => ({
+        id: 'kimi-test',
+        aliases: [],
+        protocol: 'openai',
+        spec: {
+          provider: 'stub',
+          name: 'stub',
+          capability: {},
+          thinking: { alwaysThinking: false },
+          maxContextSize: 1_000,
+        },
+        endpoint: { headers: {} },
+      }),
+    } as unknown as IProviderCatalogService);
+
+    const svc = ix.get(IAgentLifecycleService);
+    await svc.create({ agentId: 'main' });
+
+    expect(loopSetProfile).toHaveBeenCalledTimes(1);
+    expect(loopSetProfile).toHaveBeenCalledWith(expect.objectContaining({
+      profileName: DEFAULT_AGENT_PROFILE_NAME,
+      modelAlias: 'kimi-test',
+      systemPrompt: 'test system prompt',
+    }));
+    expect(loopReady).toHaveBeenCalledTimes(1);
+    expect(loopSetProfile.mock.invocationCallOrder[0]).toBeLessThan(loopReady.mock.invocationCallOrder[0]!);
+    releaseReady();
+  });
+
+  it('leaves a fresh main agent unbound when no default model is configured and skips default binding for subagents', async () => {
+    const svc = ix.get(IAgentLifecycleService);
+    await svc.create({ agentId: 'main' });
+    await svc.create({ agentId: 'agent-1' });
+
+    expect(loopSetProfile).not.toHaveBeenCalled();
+    expect(loopReady).toHaveBeenCalledTimes(2);
   });
 
   it('exposes the in-flight handle and joins it after bootstrap', async () => {
@@ -1683,7 +1780,7 @@ describe('AgentLifecycleService', () => {
     const rebuilt = await getOrRestoreAgent(sessionHandle(), child.agentId);
 
     expect(rebuilt).toBeDefined();
-    const restored = rebuilt!.accessor.get(IAgentLoopService).history();
+    const restored = rebuilt!.accessor.get(IAgentLoopService).messages();
     expect(
       restored.some(
         (m) =>
@@ -1716,7 +1813,7 @@ describe('AgentLifecycleService', () => {
 
     expect(rebuilt).toBeDefined();
     expect(beforeExecuteListeners - beforeRebuild).toBe(baseline + 1);
-    const restored = rebuilt!.accessor.get(IAgentLoopService).history();
+    const restored = rebuilt!.accessor.get(IAgentLoopService).messages();
     expect(
       restored.some((m) =>
         m.content.some((p) => p.type === 'text' && p.text.includes(SIDE_QUESTION_SYSTEM_REMINDER)),
@@ -1827,7 +1924,7 @@ describe('AgentLifecycleService', () => {
 
   it('fork seeds the child context, closing the trailing open tool exchange', async () => {
     const svc = ix.get(IAgentLifecycleService);
-    const source = await svc.create({ agentId: 'main' });
+    await svc.create({ agentId: 'main' });
     const sourceHandle = svc.handleOf('main')!;
     const agentCall: ToolCall = {
       type: 'function',
@@ -1843,11 +1940,13 @@ describe('AgentLifecycleService', () => {
 
     const child = await svc.fork(agentContextOf(sourceHandle), { agentId: 'forked' });
 
-    const seeded = svc.handleOf(child.agentId)!.accessor.get(IAgentLoopService).history();
+    const childLoop = svc.handleOf(child.agentId)!.accessor.get(IAgentLoopService);
+    const seeded = childLoop.messages();
     expect(seeded).toHaveLength(3);
     expect(seeded[0]).toMatchObject({ role: 'user' });
     expect(seeded[1]).toMatchObject({ role: 'assistant' });
-    expect(seeded[1]?.partial).toBeUndefined();
+    expect(seeded[1]?.attributes?.partial).toBeUndefined();
+    expect(childLoop.rawHistory()[1]?.attributes?.partial).toBeUndefined();
     expect(seeded[2]).toMatchObject({
       role: 'tool',
       toolCallId: 'call_agent',
@@ -1862,7 +1961,7 @@ describe('AgentLifecycleService', () => {
     const child = await svc.fork(agentContextOf(svc.handleOf(source.agentId)!), { agentId: 'forked' });
 
     expect(
-      svc.handleOf(child.agentId)!.accessor.get(IAgentLoopService).history(),
+      svc.handleOf(child.agentId)!.accessor.get(IAgentLoopService).messages(),
     ).toEqual([]);
   });
 
@@ -2087,5 +2186,86 @@ describe('AgentLifecycleService', () => {
     interactions.respond(other.id, { decision: 'approved' });
     interactions.purgeSession('sess_test');
     interactions.purgeSession('sess_other');
+  });
+
+  it('cancels pending interactions on loop turn.ended and disposes the listener on re-attach and detach', () => {
+    const listeners = new Set<(envelope: { readonly agentId: string; readonly event: { readonly type: 'turn.ended'; readonly turnId: number; readonly outcome: { readonly type: 'done' } } }) => void>();
+    const bus = {
+      subscribe: (_cls: unknown, listener: (envelope: { readonly agentId: string; readonly event: { readonly type: 'turn.ended'; readonly turnId: number; readonly outcome: { readonly type: 'done' } } }) => void) => {
+        listeners.add(listener);
+        return toDisposable(() => {
+          listeners.delete(listener);
+        });
+      },
+    } as unknown as IEventBus;
+    const dispatcher = { dispatch: async () => {} } as unknown as IEventDispatcher;
+
+    try {
+      attachInteractionAgent('main', 'sess_dispatch', bus, dispatcher);
+      attachInteractionAgent('main', 'sess_dispatch', bus, dispatcher);
+      expect(listeners.size).toBe(1);
+
+      const own = interactions.enqueue({
+        kind: 'approval',
+        payload: {},
+        tags: { agentId: 'main', sessionId: 'sess_dispatch', turnId: 7 },
+      });
+      const other = interactions.enqueue({
+        kind: 'approval',
+        payload: {},
+        tags: { agentId: 'main', sessionId: 'sess_dispatch_other', turnId: 7 },
+      });
+      for (const listener of [...listeners]) listener({ agentId: 'main', event: { type: 'turn.ended', turnId: 7, outcome: { type: 'done' } } });
+      expect(interactions.findOne({ id: own.id })).toMatchObject({
+        resolved: true,
+        response: { cancelled: true, reason: 'turn_ended' },
+      });
+      expect(interactions.findOne({ id: other.id, resolved: false })).toBeDefined();
+
+      detachInteractionAgent('main', 'sess_dispatch');
+      expect(listeners.size).toBe(0);
+      interactions.respond(other.id, { decision: 'approved' });
+    } finally {
+      detachInteractionAgent('main', 'sess_dispatch');
+      interactions.purgeSession('sess_dispatch');
+      interactions.purgeSession('sess_dispatch_other');
+    }
+  });
+
+  it('purges loop turn.ended interaction subscriptions when purgeInteractionSession runs without per-agent detach', () => {
+    const listeners = new Set<(envelope: { readonly agentId: string; readonly event: { readonly type: 'turn.ended'; readonly turnId: number; readonly outcome: { readonly type: 'done' } } }) => void>();
+    const bus = {
+      subscribe: (_cls: unknown, listener: (envelope: { readonly agentId: string; readonly event: { readonly type: 'turn.ended'; readonly turnId: number; readonly outcome: { readonly type: 'done' } } }) => void) => {
+        listeners.add(listener);
+        return toDisposable(() => {
+          listeners.delete(listener);
+        });
+      },
+    } as unknown as IEventBus;
+    const dispatcher = { dispatch: async () => {} } as unknown as IEventDispatcher;
+
+    try {
+      attachInteractionAgent('main', 'sess_purge_a', bus, dispatcher);
+      attachInteractionAgent('sub_1', 'sess_purge_a', bus, dispatcher);
+      attachInteractionAgent('main', 'sess_purge_b', bus, dispatcher);
+      expect(listeners.size).toBe(3);
+
+      purgeInteractionSession('sess_purge_a');
+      expect(listeners.size).toBe(1);
+
+      const other = interactions.enqueue({
+        kind: 'approval',
+        payload: {},
+        tags: { agentId: 'main', sessionId: 'sess_purge_b', turnId: 9 },
+      });
+      for (const listener of [...listeners]) listener({ agentId: 'main', event: { type: 'turn.ended', turnId: 9, outcome: { type: 'done' } } });
+      expect(interactions.findOne({ id: other.id })).toMatchObject({
+        resolved: true,
+        response: { cancelled: true, reason: 'turn_ended' },
+      });
+    } finally {
+      purgeInteractionSession('sess_purge_a');
+      purgeInteractionSession('sess_purge_b');
+    }
   });
 });
