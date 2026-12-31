@@ -9,7 +9,7 @@ scenario(
     const correction = 'Keep the report in memory only.';
     const summary = 'The report is ready for review.';
     model.script(
-      withUsage({ input: 235_000, output: 25, cacheRead: 0 }, write({ path: 'report.txt', content: 'report' })),
+      withUsage({ input: 900_000, output: 25, cacheRead: 0 }, write({ path: 'report.txt', content: 'report' })),
       held('preview', say(['Previewing the report.', ' Report preview complete.']), 1),
       say('Kept in memory.'),
       say('No file saved.'),

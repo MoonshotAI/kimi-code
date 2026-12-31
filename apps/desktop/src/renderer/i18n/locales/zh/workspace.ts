@@ -50,9 +50,11 @@ export default {
     authentication_failed: 'SSH 身份验证失败',
     host_key_changed: '主机密钥已变更',
     executor_not_found: 'Kimi Code CLI 未安装',
+    executor_not_found_windows: 'Kimi Code CLI 未安装',
     executor_outdated: 'Kimi Code CLI 版本过低',
     remote_busy: '旧版 Kimi Code CLI 仍在运行任务',
     remote_start_failed: 'Kimi Code CLI 启动失败',
+    remote_ipc_auth_failed: 'Kimi Code 守护进程身份验证失败',
   },
   connectFailureOutdatedVersion: 'Kimi Code CLI {version} 版本过低',
   connectFailureHint: {
@@ -63,9 +65,11 @@ export default {
     authentication_failed: '检查 SSH 私钥和用户名，然后重新连接',
     host_key_changed: '确认 {name} 身份可信后，在本机运行 ssh-keygen -R {host}，然后重新连接',
     executor_not_found: '在 {name} 上安装 Kimi Code CLI，或在高级选项中指定路径',
+    executor_not_found_windows: '在 {name} 上通过 PowerShell 安装 Kimi Code CLI，或在高级选项中指定路径',
     executor_outdated: '在 {name} 上更新 Kimi Code CLI，然后重新连接',
     remote_busy: '等待任务结束后重新连接，{name} 即可切换到新版本',
     remote_start_failed: '查看下方日志，解决问题后重新连接',
+    remote_ipc_auth_failed: '检查 {name} 上 Kimi Code 数据目录中的 server/ipc.key，然后重新连接',
   },
   hostNotice: {
     disabled: '主机「{name}」未连接',

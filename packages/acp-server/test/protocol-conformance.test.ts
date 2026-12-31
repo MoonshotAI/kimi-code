@@ -3,7 +3,7 @@ import { join, sep } from 'node:path';
 
 import { RequestError, type RequestPermissionRequest, type SessionConfigOption } from '@agentclientprotocol/sdk';
 import { fakeMcpServer } from '@moonshot-ai/testkit/fixtures';
-import { agent, askUserQuestion, bash, call, edit, exitPlanMode, finishWith, glob, grep, held, read, reply, say, skill, think, todoList, write, writePlan } from '@moonshot-ai/testkit/model';
+import { agent, askUserQuestion, bash, batch, call, edit, exitPlanMode, finishWith, glob, grep, held, read, reply, say, selectTools, skill, think, todoList, write, writePlan } from '@moonshot-ai/testkit/model';
 import {
   homeFixtures,
   modelFixtures,
@@ -334,8 +334,7 @@ test('empties the plan when the todo list is cleared, and shows the current plan
 });
 
 test('shows the plan, the diff and the image again after the editor restarts kimi acp', T, async ({ openEditor, model, testHome }) => {
-  const options = { ...YOLO, modelOptions: { capabilities: ['image_in'] } };
-  const editor = await openEditor(options);
+  const editor = await openEditor(YOLO);
   const session = await editor.openSession();
   const path = join(testHome.workspace, 'notes.txt');
   await writeFile(path, 'one\n');
@@ -344,7 +343,7 @@ test('shows the plan, the diff and the image again after the editor restarts kim
   await editor.client.send('session/prompt', { sessionId: session.id, prompt: [image] });
   await editor.client.close();
 
-  const restarted = await openEditor(options);
+  const restarted = await openEditor(YOLO);
   await restarted.client.send('session/load', { sessionId: session.id, cwd: testHome.workspace, mcpServers: [] });
   const updates = restarted.client.sessionUpdates().map((message) => (message.params as { update: SessionUpdate }).update);
   expect(updates.flatMap((update) => (update.sessionUpdate === 'user_message_chunk' ? [update.content] : []))).toEqual([image]);
@@ -357,7 +356,6 @@ test('shows the plan, the diff and the image again after the editor restarts kim
 test('shows the picture a tool returned, live and after a load', T, async ({ openEditor, model, testHome }) => {
   const editor = await openEditor({
     config: { ...YOLO.config, extra: { mcp: { startup_wait_ms: 20_000 } } },
-    modelOptions: { capabilities: ['image_in'] },
   });
   const picture = { type: 'image', mimeType: 'image/png', data: solidPngBase64(8, 8) } as const;
   const { command, args, env } = fakeMcpServer('camera', {
@@ -367,7 +365,7 @@ test('shows the picture a tool returned, live and after a load', T, async ({ ope
     mcpServers: [{ name: 'camera', command, args: [...args], env: Object.entries(env ?? {}).map(([name, value]) => ({ name, value })) }],
   });
   await writeFile(join(testHome.workspace, 'photo.png'), Buffer.from(picture.data, 'base64'));
-  model.script(call('Read', { path: 'photo.png' }), call('mcp__camera__shoot', {}), say('Seen.'));
+  model.script(call('Read', { path: 'photo.png' }), selectTools('mcp__camera__shoot'), call('mcp__camera__shoot', {}), say('Seen.'));
   const completed = (updates: readonly SessionUpdate[]): unknown[] => toolUpdates(updates).filter((update) => update.status === 'completed').map((update) => update.content);
   const results = (updates: readonly SessionUpdate[]): unknown[] => {
     const finished = new Map(toolUpdates(updates).filter((update) => update.status === 'completed').map((update) => [update.toolCallId, update.content]));
@@ -375,6 +373,7 @@ test('shows the picture a tool returned, live and after a load', T, async ({ ope
   };
   const expected = [
     [{ type: 'content', content: picture }],
+    [{ type: 'content', content: { type: 'text', text: expect.stringContaining('mcp__camera__shoot') } }],
     [{ type: 'text', text: 'Taken.' }, picture, { type: 'text', text: expect.any(String) }].map((content) => ({ type: 'content', content })),
   ];
 
@@ -386,7 +385,7 @@ test('shows the picture a tool returned, live and after a load', T, async ({ ope
 });
 
 test('replays the images of a user message in the order they were sent', T, async ({ openEditor, model, testHome }) => {
-  const editor = await openEditor({ modelOptions: { capabilities: ['image_in'] } });
+  const editor = await openEditor();
   const session = await editor.openSession();
   const data = solidPngBase64(8, 8);
   const prompt = [
@@ -507,6 +506,30 @@ test('leaves an approval to the editor, which must answer it itself, when the tu
   expect(editor.client.received.map((message) => message.method)).not.toContain('$/cancel_request');
 });
 
+test('withdraws the approval of a waiting command once the same command is approved for the session', T, async ({ openEditor, model }) => {
+  const editor = await openEditor();
+  const session = await editor.openSession();
+  const answers: Array<(response: unknown) => void> = [];
+  editor.client.onRequest('session/request_permission', () => new Promise((resolve) => { answers.push(resolve); }));
+  const command = 'echo hi >> out.txt';
+  model.script(batch(bash(command), bash(command)), say('Done.'));
+  const answer = session.prompt('Run it twice.');
+  await vi.waitFor(() => { expect(answers).toHaveLength(2); }, 10_000);
+
+  answers[0]!({ outcome: { outcome: 'selected', optionId: 'approve_always' } });
+
+  expect(await answer).toEqual({ stopReason: 'end_turn' });
+  const asked = editor.client.received.filter((message) => message.method === 'session/request_permission');
+  await vi.waitFor(() => {
+    expect(editor.client.received).toContainEqual(
+      expect.objectContaining({ method: '$/cancel_request', params: { requestId: asked[1]?.id } }),
+    );
+  });
+  const cancelled = editor.client.received.filter((message) => message.method === '$/cancel_request');
+  expect(cancelled.map((message) => (message.params as { requestId: unknown }).requestId)).toEqual([asked[1]?.id]);
+  answers[1]!({ outcome: { outcome: 'cancelled' } });
+});
+
 test('reports the thinking level the new model uses, and accepts every value it offers', T, async ({ openEditor }) => {
   const editor = await openEditor({
     config: {
@@ -595,7 +618,7 @@ test('shows thoughts and text before the tool call they lead to', T, async ({ op
   await session.prompt('Write it.');
 
   const order = session.updates().map((update) => update.sessionUpdate).filter((kind) => !kind.endsWith('_update'));
-  expect(order).toEqual(['agent_thought_chunk', 'agent_message_chunk', 'tool_call', 'agent_message_chunk']);
+  expect(order.filter((kind, index) => kind !== order[index - 1])).toEqual(['agent_thought_chunk', 'agent_message_chunk', 'tool_call', 'agent_thought_chunk', 'agent_message_chunk']);
 });
 
 test('keeps two sessions apart while both work, and an idle cancel leaves the next prompt alone', T, async ({ openEditor, model }) => {

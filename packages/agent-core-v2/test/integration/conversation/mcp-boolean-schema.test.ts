@@ -1,5 +1,5 @@
 import { startFakeMcpHttpServer } from '@moonshot-ai/testkit/fixtures';
-import { call, say } from '@moonshot-ai/testkit/model';
+import { call, say, selectTools } from '@moonshot-ai/testkit/model';
 import { expect, test } from 'vitest';
 
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
@@ -35,13 +35,13 @@ test('a tool whose parameter accepts any value works on a Kimi model', async ({ 
   const agent = await openTestAgent({ model }, mcpServices({ manager }), permissionModeServices('yolo'));
   onTestFinished(() => agent.dispose());
   await manager.connectAll({ notes: { transport: 'http', url: server.url } });
-  model.script(call('mcp__notes__record', { source: { evidence: 'photo' } }, { id: 'record-1' }), say('Done.'));
+  model.script(selectTools('mcp__notes__record'), call('mcp__notes__record', { source: { evidence: 'photo' } }, { id: 'record-1' }), say('Done.'));
 
   await agent.rpc.prompt({ input: [{ type: 'text', text: 'Record the photo.' }] });
   await agent.untilTurnEnd();
 
-  expect(model.requests('main').map((request) => request.state)).toEqual(['finished', 'finished']);
-  expect(model.requests('main')[1]!.view.messages.filter((message) => message.role === 'tool')).toMatchObject([
+  expect(model.requests('main').map((request) => request.state)).toEqual(['finished', 'finished', 'finished']);
+  expect(model.requests('main')[2]!.view.messages.filter((message) => message.role === 'tool').slice(1)).toMatchObject([
     { callId: 'record-1', text: expect.stringContaining('recorded') },
   ]);
 });

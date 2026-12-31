@@ -1,7 +1,7 @@
 import { browserElementSemantics, SENSITIVE_AUTOCOMPLETE_TOKENS } from './browser-element-semantics';
 import { setTimeout as delay } from 'node:timers/promises';
 import { encodeBrowserImage } from './browser-image';
-import { MAX_IMAGE_EDGE_PX } from '@moonshot-ai/agent-core-v2/agent/media/image-compress';
+import { MAX_IMAGE_EDGE_PX } from '@moonshot-ai/agent-core-v2/features/media/image-compress';
 import { retainBrowserScreenshot } from './browser-crop';
 import { randomUUID } from 'node:crypto';
 import { nativeImage, type WebContents } from 'electron';

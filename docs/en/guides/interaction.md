@@ -69,8 +69,10 @@ When the agent wants to run a command, change a file, or do something else with 
 
 - **Approve**: select with the arrow keys and press `Enter`, or press `1` / `2` / `3` to choose directly
 - **Reject**: `Esc`, `Ctrl+C`, or `Ctrl+D`
-- **Approve for this session**: auto-approves the same kind of call for the rest of the session
+- **Approve for this session** applies the same permission to matching calls from this agent for the rest of the session, including requests already waiting for approval.
 - **Permanent rules**: add allow / deny entries in [Configuration files](../configuration/config-files.md#permission)
+
+For Bash, the full command must match exactly. Two commands can have the same preview and still require separate approvals. **Approve once** applies only to the current request. Each new plan still needs your confirmation.
 
 Approvals are not triggered for regular tool calls in Ask When Needed mode, for file edits inside a Git repository in Always Ask mode (except on Windows), or for writes to plan files in Plan mode.
 
@@ -183,16 +185,6 @@ The input box remains usable while the agent is thinking or calling tools, and s
 Queued messages stay in the queue through follow-up turns triggered by background-task notifications, and are sent in order only after the engine has drained all pending turns.
 
 When the agent is waiting for background tasks through a positive-timeout `TaskOutput` call, sending a message with `Enter` steers it in and ends that wait early; messages already queued when the wait starts are steered in automatically as well. If the queue holds a shell command or a skill, automatic steering is skipped and the queue and new input stay queued until the turn ends. Press `Ctrl+S` to manually steer non-shell inputs from the editor and the queue. Background tasks keep running and existing tool results are preserved. If other foreground tools remain in the same batch, the agent processes your message after they return.
-
-## Click to copy (Beta)
-
-With the new fullscreen renderer (**New fullscreen renderer**, Beta) turned on in `/lab`, one click in fullscreen mode copies text you may want to paste elsewhere:
-
-- **Working directory**: click it in the status bar to copy its full path, even when the status bar shortens it
-- **Git branch**: click it in the status bar to copy the branch name
-- **Retry error**: while a request is being retried, click the error under `Retrying` to copy the whole error
-
-Each of them lights up under the pointer and darkens while you press it. After a copy, the top-right corner shows `Copied!`, or `Copied via terminal` when no system clipboard was available and your terminal copied the text instead. If the copy fails, it shows the error.
 
 ## External editor
 

@@ -159,6 +159,7 @@ export type LegacyWireEvent =
 export type StreamEvent =
   | LegacyWireEvent
   | { type: 'ApprovalRequest'; payload: ApprovalRequestPayload }
+  | { type: 'ApprovalWithdrawn'; payload: { id: string } }
   | { type: 'QuestionRequest'; payload: QuestionRequest }
   | { type: 'error'; code: string; message: string; raw?: string };
 

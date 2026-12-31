@@ -11,6 +11,8 @@ export interface ProfileBindingSnapshot {
   readonly profileName?: string;
   readonly thinkingLevel: string;
   readonly systemPrompt: string;
+  /** Bound before tool discovery completes. A settled tool list takes precedence on resume. */
+  readonly toolDescriptions?: ReadonlyMap<string, string>;
   readonly environmentDisclosure?: EnvironmentDisclosureSnapshot;
   readonly renderGeneration?: number;
   readonly agentsMdPaths?: readonly string[];
@@ -37,6 +39,9 @@ export function reduceLoopProfileBind(
     profileName: event.profileName ?? current?.profileName,
     thinkingLevel: event.thinkingEffort,
     systemPrompt: event.systemPrompt,
+    toolDescriptions: event.toolDescriptions === undefined
+      ? current?.toolDescriptions
+      : new Map(Object.entries(event.toolDescriptions)),
     environmentDisclosure: event.environmentDisclosure,
     renderGeneration: event.renderGeneration ?? (current?.renderGeneration ?? 0) + 1,
     agentsMdPaths: event.agentsMdPaths ?? current?.agentsMdPaths,

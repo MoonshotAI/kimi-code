@@ -44,13 +44,14 @@ it('replays the captured server frames offline, including the partial answer bef
   expect(checkpoints[0]!.view.turns).toEqual([]);
   const partial = checkpoints[1]!.view.turns;
   expect(partial, 'partial checkpoint before releasing the model').toMatchObject([{ status: 'running', items: [
-    { type: 'user_message', text: 'A question' }, { type: 'assistant_message', text: 'First' },
+    { type: 'user_message', text: 'A question' }, { type: 'reasoning' }, { type: 'assistant_message', text: 'First' },
   ] }]);
   const final = checkpoints[3]!.view.turns;
   expect(final).toEqual(recording.streams['primary']!.final.turns);
   expect(final).toMatchObject([{ turn_id: partial[0]!.turn_id, outcome: 'completed', items: [
     { item_id: partial[0]!.items[0]!.item_id, text: 'A question' },
-    { item_id: partial[0]!.items[1]!.item_id, type: 'assistant_message', text: 'First answer' },
+    { item_id: partial[0]!.items[1]!.item_id, type: 'reasoning' },
+    { item_id: partial[0]!.items[2]!.item_id, type: 'assistant_message', text: 'First answer' },
   ] }]);
 
   const missingStart = views(mutateKapRecording(recording, { stream: 'primary', checkpoint: 'partial' }, dropFrames(frame => frame.type === 'item.started')), 'primary');
@@ -63,7 +64,7 @@ it('brings a client that subscribes in the middle of the turn to the same final 
   const late = replayKapRecording(recording, 'late', productionReducer);
   expect(late.map(c => c.name)).toEqual(['late-subscribed', 'completed']);
   expect(late[0]!.view.turns).toMatchObject([{ status: 'running', items: [
-    { type: 'user_message', text: 'A question' }, { type: 'assistant_message', text: 'First' },
+    { type: 'user_message', text: 'A question' }, { type: 'reasoning' }, { type: 'assistant_message', text: 'First' },
   ] }]);
   expect(late[1]!.view.turns).toEqual(views(recording, 'primary').at(-1)!.turns);
   expect(late[1]!.view.turns).toEqual(recording.streams['late']!.final.turns);
@@ -76,7 +77,9 @@ it('ignores repeated frames and frame types it does not know', async () => {
   for (const { name, frames } of recorded) {
     for (const type of new Set(frames.map(frame => frame.type))) {
       const repeated = mutateKapRecording(recording, { stream: 'primary', checkpoint: name }, duplicateFrames(frame => frame.type === type));
-      expect(views(repeated, 'primary'), `${type} repeated in ${name}`).toEqual(expected);
+      // A delta carries no position, so a repeated one shows until the item ends and its whole text arrives.
+      const from = type === 'item.delta' ? -1 : 0;
+      expect(views(repeated, 'primary').slice(from), `${type} repeated in ${name}`).toEqual(expected.slice(from));
     }
     const unknown = mutateKapRecording(recording, { stream: 'primary', checkpoint: name }, insertUnknownFrame(0));
     expect(views(unknown, 'primary'), `an unknown frame type in ${name}`).toEqual(expected);

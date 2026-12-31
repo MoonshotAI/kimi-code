@@ -1,10 +1,7 @@
 import { z } from 'zod';
 
-import { renderPrompt } from '#/_base/utils/render-prompt';
-import { MAX_MEDIA_MEGABYTES } from '#/agent/tools/read-media-file/read-media-file';
 import { toInputJsonSchema } from '#/tool/input-schema';
-import { DEFAULT_N_LINES, ReadInputSchema } from './read';
-import readMergedDescriptionTemplate from './read-merged.md?raw';
+import { ReadInputSchema } from './read';
 
 const MERGED_READ_TITLE = 'ReadTextOrMediaInput';
 const MergedReadInputSchema = ReadInputSchema.extend({
@@ -24,13 +21,4 @@ export function isMergedReadParameters(parameters: Record<string, unknown>): boo
   const properties = parameters['properties'] as { path?: { description?: unknown } } | undefined;
   const description = properties?.path?.description;
   return typeof description === 'string' && description.startsWith('Path to a text, image, or video file,');
-}
-
-export function mergedReadDescription(limits: { defaultMaxChars: number; maxChars: number }): string {
-  return renderPrompt(readMergedDescriptionTemplate, {
-    DEFAULT_N_LINES,
-    DEFAULT_MAX_CHARS: limits.defaultMaxChars,
-    MAX_CHARS: limits.maxChars,
-    MAX_MEDIA_MEGABYTES,
-  });
 }

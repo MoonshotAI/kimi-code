@@ -2326,7 +2326,7 @@ describe('FullCompaction', () => {
     {
       label: 'discarded think blocks with thinking enabled',
       thinkingLevel: 'high' as const,
-      expectedEffort: 'on',
+      expectedEffort: 'high',
       step: () =>
         withUsage(
           { input: 50_000, output: 8_000 },
@@ -2336,7 +2336,7 @@ describe('FullCompaction', () => {
     {
       label: 'hidden reasoning output tokens when thinking is enabled without think blocks',
       thinkingLevel: 'high' as const,
-      expectedEffort: 'on',
+      expectedEffort: 'high',
       step: () => withUsage({ input: 50_000, output: 8_000 }, say('Concise summary.')),
     },
     {
@@ -2353,9 +2353,7 @@ describe('FullCompaction', () => {
     'excludes reasoning output tokens from tokensAfter ($label)',
     async ({ label: _label, thinkingLevel, expectedEffort, step }, { agent: ctx, model }) => {
       ctx.configure({ modelCapabilities: CATALOGUED_MODEL_CAPABILITIES });
-      if (thinkingLevel !== 'off') {
-        ctx.get(IAgentLoopService).update({ thinkingLevel });
-      }
+      ctx.get(IAgentLoopService).update({ thinkingLevel });
       const track2 = vi.spyOn(ctx.get(ITelemetryService), 'track2');
       ctx.appendExchange(1, 'old user one', 'old assistant one', 20_000);
       ctx.appendExchange(2, 'recent user two', 'recent assistant two', 50_000);
@@ -2424,7 +2422,8 @@ describe('FullCompaction', () => {
   testkitTest(
     'records measured summary output tokens while projecting tokensAfter from the compacted history when thinking is off',
     async ({ agent: ctx, model }) => {
-      ctx.configure({ modelCapabilities: CATALOGUED_MODEL_CAPABILITIES });
+      // The Kimi models people use never turn thinking off, so this one has another name.
+      ctx.configure({ provider: CATALOGUED_PROVIDER, modelCapabilities: CATALOGUED_MODEL_CAPABILITIES });
       ctx.appendExchange(1, 'old user one', 'old assistant one', 20_000);
       ctx.appendExchange(2, 'recent user two', 'recent assistant two', 50_000);
 
@@ -2579,7 +2578,7 @@ describe('FullCompaction', () => {
         },
         {
           "role": "user",
-          "text": "The conversation so far has been compacted to free up context. What follows is your own working summary of this task — use it to continue your train of thought rather than starting over. Do not redo work it reports as done or re-run checks it reports as passed; check anything it marks as unverified before relying on it. Any user messages earlier in this context are preserved verbatim from the compacted conversation; where a system-reminder note among them marks an omitted middle section, the user messages it replaced are covered by this summary. The summary records which earlier requests were already addressed.
+          "text": "The conversation so far has been compacted to free up context. What follows is your own working summary of this task — use it to continue your train of thought rather than starting over. Do not redo work it reports as done or re-run checks it reports as passed; check anything it marks as unverified before relying on it. Any user messages earlier in this context are preserved verbatim from the compacted conversation; where a system-reminder note among them marks an omitted middle section, the user messages it replaced are covered by this summary. The summary records which earlier requests were already addressed; do not re-ask for information it contains. It preserves conclusions, not live tool state. Re-establish transient state (open files, command statuses, background work) with your tools rather than trusting values that may predate it. Where a kept message is newer than the summary, follow the newer message. If something you need is genuinely missing, recover it with tools or ask the user; do not guess.
       Compacted prefix.
 
       The messages after this summary are the most recent step from before compaction, kept verbatim. The summary excludes this step. Check its results before repeating any action.",
@@ -2905,7 +2904,7 @@ describe('FullCompaction', () => {
           user: text "old user one"
           user: text "old user two"
           user: text "recent user three"
-          user: text "The conversation so far has been compacted to free up context. What follows is your own working summary of this task — use it to continue your train of thought rather than starting over. Do not redo work it reports as done or re-run checks it reports as passed; check anything it marks as unverified before relying on it. Any user messages earlier in this context are preserved verbatim from the compacted conversation; where a system-reminder note among them marks an omitted middle section, the user messages it replaced are covered by this summary. The summary records which earlier requests were already addressed.\\nAuto compacted summary.\\n\\nThe messages after this summary are the most recent step from before compaction, kept verbatim. The summary excludes this step. Check its results before repeating any action."
+          user: text "The conversation so far has been compacted to free up context. What follows is your own working summary of this task — use it to continue your train of thought rather than starting over. Do not redo work it reports as done or re-run checks it reports as passed; check anything it marks as unverified before relying on it. Any user messages earlier in this context are preserved verbatim from the compacted conversation; where a system-reminder note among them marks an omitted middle section, the user messages it replaced are covered by this summary. The summary records which earlier requests were already addressed; do not re-ask for information it contains. It preserves conclusions, not live tool state. Re-establish transient state (open files, command statuses, background work) with your tools rather than trusting values that may predate it. Where a kept message is newer than the summary, follow the newer message. If something you need is genuinely missing, recover it with tools or ask the user; do not guess.\\nAuto compacted summary.\\n\\nThe messages after this summary are the most recent step from before compaction, kept verbatim. The summary excludes this step. Check its results before repeating any action."
           assistant: text "recent assistant three"
           user: text "Answer after compacting"
     `);
@@ -3695,7 +3694,7 @@ describe('FullCompaction', () => {
         ],
         [
           "user: old user one",
-          "user: The conversation so far has been compacted to free up context. What follows is your own working summary of this task — use it to continue your train of thought rather than starting over. Do not redo work it reports as done or re-run checks it reports as passed; check anything it marks as unverified before relying on it. Any user messages earlier in this context are preserved verbatim from the compacted conversation; where a system-reminder note among them marks an omitted middle section, the user messages it replaced are covered by this summary. The summary records which earlier requests were already addressed.
+          "user: The conversation so far has been compacted to free up context. What follows is your own working summary of this task — use it to continue your train of thought rather than starting over. Do not redo work it reports as done or re-run checks it reports as passed; check anything it marks as unverified before relying on it. Any user messages earlier in this context are preserved verbatim from the compacted conversation; where a system-reminder note among them marks an omitted middle section, the user messages it replaced are covered by this summary. The summary records which earlier requests were already addressed; do not re-ask for information it contains. It preserves conclusions, not live tool state. Re-establish transient state (open files, command statuses, background work) with your tools rather than trusting values that may predate it. Where a kept message is newer than the summary, follow the newer message. If something you need is genuinely missing, recover it with tools or ask the user; do not guess.
       Overflow compacted summary.",
           "user: Retry after provider overflow",
         ],
@@ -4395,7 +4394,7 @@ describe('FullCompaction', () => {
         [
           "user: old user zero",
           "user: old user one",
-          "user: The conversation so far has been compacted to free up context. What follows is your own working summary of this task — use it to continue your train of thought rather than starting over. Do not redo work it reports as done or re-run checks it reports as passed; check anything it marks as unverified before relying on it. Any user messages earlier in this context are preserved verbatim from the compacted conversation; where a system-reminder note among them marks an omitted middle section, the user messages it replaced are covered by this summary. The summary records which earlier requests were already addressed.
+          "user: The conversation so far has been compacted to free up context. What follows is your own working summary of this task — use it to continue your train of thought rather than starting over. Do not redo work it reports as done or re-run checks it reports as passed; check anything it marks as unverified before relying on it. Any user messages earlier in this context are preserved verbatim from the compacted conversation; where a system-reminder note among them marks an omitted middle section, the user messages it replaced are covered by this summary. The summary records which earlier requests were already addressed; do not re-ask for information it contains. It preserves conclusions, not live tool state. Re-establish transient state (open files, command statuses, background work) with your tools rather than trusting values that may predate it. Where a kept message is newer than the summary, follow the newer message. If something you need is genuinely missing, recover it with tools or ask the user; do not guess.
       Placeholder compacted summary.",
           "user: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
         ],

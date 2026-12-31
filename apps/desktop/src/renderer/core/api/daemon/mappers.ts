@@ -957,6 +957,15 @@ export function toAppPluginUiManifest(
           })),
         }
       : {}),
+    ...(wire.selection_actions !== undefined
+      ? {
+          selectionActions: wire.selection_actions.map((a) => ({
+            id: a.id,
+            title: a.title,
+            ...(a.icon !== undefined ? { icon: a.icon } : {}),
+          })),
+        }
+      : {}),
     ...(wire.marketplaces !== undefined
       ? {
           marketplaces: wire.marketplaces.map((m) => ({

@@ -257,15 +257,17 @@ describe('conversation fold', () => {
         failedAttempt: 1,
         nextAttempt: 2,
         maxAttempts: 2,
-        delayMs: 0,
+        delayMs: 500,
         errorName: 'APIStatusError',
         errorMessage: 'retry',
         statusCode: 429,
       }),
     ]);
 
-    expect(state.turns[0]?.retry).toMatchObject({ attempt: 1, next_attempt: 2, max_attempts: 2 });
+    expect(state.turns[0]?.retry).toMatchObject({ attempt: 1, next_attempt: 2, max_attempts: 2, delay_ms: 500 });
     reduceConversationFrame(state, directFrameOf(record('turn.step.started', { turnId: 0, step: 1, stepId: 's1' }))!);
+    expect(state.turns[0]?.retry).toMatchObject({ attempt: 1, next_attempt: 2, max_attempts: 2, delay_ms: 0 });
+    reduceConversationFrame(state, { seq: 0, time: 1, event: { type: 'llm.delta.part', turnId: 0, step: 1, block: 0, part: { type: 'text', text: 'answer' } } });
     expect(state.turns[0]?.retry).toBeUndefined();
     applyRecords(state, [
       stepBegin(0, 2, 's2'),
@@ -1488,14 +1490,14 @@ const userPrompt = (id: string, text: string): ContextAppendMessage =>
 
 const loopEvent = (event: LoopRecordedEvent) => wireEvent({ type: 'context.append_loop_event', agentId: 'main', event });
 
-const emitCore = (h: FeedHarness, event: LoopEmitted): void => {
-  h.bus.publish(new AgentLoopEvent({ agentId: 'main', event }), h.agentContext);
+const emitCore = (h: FeedHarness, event: LoopEmitted, time?: number): void => {
+  h.bus.publish(new AgentLoopEvent({ agentId: 'main', event }, time), h.agentContext);
 };
 
 const streamPart = (
   h: FeedHarness,
   part: StreamedMessagePart,
-  options: { turnId?: number; step?: number; block?: number } = {},
+  options: { turnId?: number; step?: number; block?: number; time?: number } = {},
 ): void => {
   emitCore(h, {
     type: 'llm.delta.part',
@@ -1503,12 +1505,12 @@ const streamPart = (
     step: options.step ?? 1,
     block: options.block,
     part,
-  });
+  }, options.time);
 };
 
 const retryAttempt = (
   h: FeedHarness,
-  options: { turnId?: number; step?: number; reason: 'backoff' | 'recovery' },
+  options: { turnId?: number; step?: number; reason: 'backoff' | 'recovery'; failedAttempt?: number; delayMs?: number },
 ): void => {
   const turnId = options.turnId ?? 0;
   const step = options.step ?? 1;
@@ -1530,17 +1532,17 @@ const retryAttempt = (
       step,
       reason: 'backoff',
       error,
-      failedAttempt: 1,
-      nextAttempt: 2,
+      failedAttempt: options.failedAttempt ?? 1,
+      nextAttempt: (options.failedAttempt ?? 1) + 1,
       maxAttempts: 10,
-      delayMs: 1,
+      delayMs: options.delayMs ?? 1,
     });
   }
 };
 
 const beginAttempt = (
   h: FeedHarness,
-  options: { turnId?: number; step?: number } = {},
+  options: { turnId?: number; step?: number; attempt?: number } = {},
 ): void => {
   const turnId = options.turnId ?? 0;
   const step = options.step ?? 1;
@@ -1553,7 +1555,7 @@ const beginAttempt = (
     systemPromptHash: 'system',
     toolsHash: 'tools',
     messageCount: 1,
-    attempt: 2,
+    attempt: options.attempt ?? 2,
   });
 };
 
@@ -1975,6 +1977,26 @@ describe('conversation feed', () => {
     h.dispatcher.dispose();
   });
 
+  it('times a live thinking block up to its last delta, not to the end of the reply', async () => {
+    const h = feedHarness([]);
+    await runningTurn(h);
+
+    for (const [time, think] of [[1_000, 'look '], [2_000, 'around '], [4_000, 'first']] as const) streamPart(h, { type: 'think', think }, { block: 0, time });
+    for (const [time, text] of [[4_500, 'long '], [10_000, 'answer']] as const) streamPart(h, { type: 'text', text }, { block: 1, time });
+    emitCore(h, {
+      type: 'message.appended',
+      turnId: 0,
+      step: 1,
+      source: 'llm',
+      message: { role: 'assistant', content: [{ type: 'think', think: 'look around first' }, { type: 'text', text: 'long answer' }], toolCalls: [] },
+    }, 10_100);
+    await flushed();
+
+    const ended = h.events.flatMap((event) => (event.type === 'item.ended' && 'item' in event ? [event.item] : []));
+    expect(ended).toMatchObject([{ type: 'reasoning', started_at: iso(1_000), duration_ms: 3_000 }, { type: 'assistant_message', text: 'long answer' }]);
+    h.dispatcher.dispose();
+  });
+
   it('drops partial live items immediately on llm.retry and reuses the logical step id across attempts', async () => {
     const h = feedHarness([]);
     await runningTurn(h);
@@ -1999,13 +2021,15 @@ describe('conversation feed', () => {
     expect(frameSummary(h.events.slice(6))).toEqual([]);
 
     beginAttempt(h);
+    await flushed();
+    expect(frameSummary(h.events.slice(6))).toEqual([{ type: 'turn.updated', step: undefined, retry: 1 }]);
     streamPart(h, { type: 'text', text: 'Affected regions are eu-west and us-east.' }, { block: 0 });
     await h.dispatcher.dispatch(loopEvent({ type: 'content.part', turnId: '0', step: 1, stepUuid: 's1', block: 0, part: { type: 'text', text: 'Affected regions are eu-west and us-east.' } }));
     await h.dispatcher.dispatch(loopEvent({ type: 'step.end', uuid: 's1', turnId: '0', step: 1, finishReason: 'end_turn' }));
     await h.dispatcher.dispatch(endedRecord({ turnId: 0, reason: 'completed'  }));
     await flushed();
 
-    expect(frameSummary(h.events.slice(6))).toEqual([
+    expect(frameSummary(h.events.slice(7))).toEqual([
       { type: 'turn.updated', step: undefined, retry: undefined },
       'item.started:s1:0',
       'item.ended:s1:0',
@@ -2037,6 +2061,67 @@ describe('conversation feed', () => {
     expect(replayedTurn?.items.map((item) => 'text' in item ? item.text : '')).toEqual(['run it', 'Affected regions are eu-west and us-east.']);
     expect(replayedTurn?.steps.map((step) => [step.index, step.outcome, step.finish_reason])).toEqual([[1, 'completed', 'end_turn']]);
     replayed.dispatcher.dispose();
+    h.dispatcher.dispose();
+  });
+
+  it.each([
+    { answer: 'text', part: { type: 'text', text: 'Hello.' } },
+    { answer: 'thinking', part: { type: 'think', think: 'Let me see.' } },
+    { answer: 'a tool call', part: { type: 'function', id: 'call-1', name: 'Bash', arguments: '{}', _streamIndex: 0 } },
+  ] as const)('says that it retries for as long as the model service stays silent, and stops with the first piece of $answer', async ({ part }) => {
+    const h = feedHarness([]);
+    await runningTurn(h);
+    const shown = async () => {
+      await flushed();
+      const retry = (await h.feed.page(undefined, 20)).turns[0]?.retry;
+      const sent = h.events.findLast((event) => event.type === 'turn.updated');
+      expect(sent?.type === 'turn.updated' ? sent.retry : undefined, 'an open page and a reloaded page agree').toEqual(retry);
+      return retry === undefined ? undefined : { next: retry.next_attempt, wait: retry.delay_ms };
+    };
+
+    retryAttempt(h, { reason: 'backoff', failedAttempt: 1, delayMs: 500 });
+    expect(await shown()).toEqual({ next: 2, wait: 500 });
+    beginAttempt(h);
+    expect(await shown()).toEqual({ next: 2, wait: 0 });
+
+    retryAttempt(h, { reason: 'backoff', failedAttempt: 2, delayMs: 1_000 });
+    expect(await shown()).toEqual({ next: 3, wait: 1_000 });
+    beginAttempt(h, { attempt: 3 });
+    expect(await shown()).toEqual({ next: 3, wait: 0 });
+
+    streamPart(h, part, { block: 0 });
+    expect(await shown()).toBeUndefined();
+    h.dispatcher.dispose();
+  });
+
+  it('stops saying that it retries when a new request takes over, such as the one after a compaction', async () => {
+    const h = feedHarness([]);
+    await runningTurn(h);
+    retryAttempt(h, { reason: 'backoff' });
+    beginAttempt(h);
+    await flushed();
+    expect((await h.feed.page(undefined, 20)).turns[0]?.retry).toBeDefined();
+
+    beginAttempt(h, { attempt: 1 });
+    await flushed();
+    expect((await h.feed.page(undefined, 20)).turns[0]?.retry).toBeUndefined();
+    expect(frameSummary(h.events).at(-1)).toEqual({ type: 'turn.updated', step: undefined, retry: undefined });
+    h.dispatcher.dispose();
+  });
+
+  it.each(['failed', 'cancelled'] as const)('stops saying that it retries once the turn is %s', async (reason) => {
+    const h = feedHarness([]);
+    await runningTurn(h);
+    retryAttempt(h, { reason: 'backoff' });
+    beginAttempt(h);
+    await flushed();
+    expect((await h.feed.page(undefined, 20)).turns[0]?.retry).toBeDefined();
+
+    await h.dispatcher.dispatch(endedRecord({ turnId: 0, reason }));
+    await flushed();
+    const [turn] = (await h.feed.page(undefined, 20)).turns;
+    expect(turn).toMatchObject({ status: 'ended' });
+    expect(turn?.retry).toBeUndefined();
     h.dispatcher.dispose();
   });
 

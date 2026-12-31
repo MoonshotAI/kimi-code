@@ -7,7 +7,7 @@ import { call, say } from '@moonshot-ai/testkit/model';
 import { expect, test as base } from 'vitest';
 
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { IAgentReadMediaModeService } from '#/agent/media/readMediaMode';
+import { IAgentReadMediaModeService } from '#/features/media/readMediaMode';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import type { WireRecord } from '#/wire/record';
 import {

@@ -18,7 +18,6 @@ import {
 	clearActiveElement,
 	collapseSelectionSymbol,
 	type ConcreteCursor,
-	dispatchEvent,
 	type Element,
 	findInitialFocus,
 	layoutSymbol,
@@ -29,7 +28,7 @@ import {
 	topLayerOf,
 	topModalOf,
 } from "./dom/element.ts";
-import { TuiCancelEvent, TuiKeyboardEvent, TuiPasteEvent, type TuiPointerEvent } from "./dom/events.ts";
+import { fireEvent, TuiCancelEvent, TuiKeyboardEvent, TuiPasteEvent, type TuiPointerEvent } from "./dom/events.ts";
 import { FramePresenter } from "./dom/frame-presenter.ts";
 import { paintHighlights, setHighlights } from "./dom/highlight.ts";
 import { type FrameLayer, type ImagePlacement, placeImageLine, uncoveredImages } from "./dom/image-placement.ts";
@@ -429,7 +428,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 			return true;
 		}
 		const key = loneKeyPress(raw);
-		if (key !== undefined && !dispatchEvent(this.document.root, keydownEvent(key), true)) {
+		if (key !== undefined && !fireEvent(this.document.root, keydownEvent(key))) {
 			this.requestImmediateRender();
 			return true;
 		}
@@ -460,8 +459,8 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		this.domPasteBuffer = "";
 		const target = this.domKeyboardTarget();
 		if (target !== undefined) {
-			const event = new TuiPasteEvent(cleanPastedText(rawPasted));
-			if (dispatchEvent(target, event, true)) this.focusedTextControl()?.[handlePasteSymbol](event.text);
+			const event = new TuiPasteEvent(cleanPastedText(rawPasted), { bubbles: true, cancelable: true });
+			if (fireEvent(target, event)) this.focusedTextControl()?.[handlePasteSymbol](event.text);
 			this.requestImmediateRender();
 		}
 		if (remaining.length > 0) {
@@ -474,13 +473,13 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	typeInto(control: TextControl, data: string): void {
 		if (data.startsWith(BRACKETED_PASTE_START) && data.endsWith(BRACKETED_PASTE_END)) {
 			const pasted = data.slice(BRACKETED_PASTE_START.length, -BRACKETED_PASTE_END.length);
-			const event = new TuiPasteEvent(cleanPastedText(pasted));
-			if (dispatchEvent(control, event, true)) control[handlePasteSymbol](event.text);
+			const event = new TuiPasteEvent(cleanPastedText(pasted), { bubbles: true, cancelable: true });
+			if (fireEvent(control, event)) control[handlePasteSymbol](event.text);
 		} else {
 			for (const token of splitInputSequences(data)) {
 				if (isKeyRelease(token)) continue;
 				const event = keydownEvent(token);
-				if (dispatchEvent(control, event, true)) control[handleKeySymbol](event);
+				if (fireEvent(control, event)) control[handleKeySymbol](event);
 			}
 		}
 		this.requestRender();
@@ -501,7 +500,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 			}
 			handledAny = true;
 			const event = keydownEvent(token);
-			if (!dispatchEvent(target, event, true)) continue;
+			if (!fireEvent(target, event)) continue;
 			if (matchesKey(token, "escape")) this.runDefaultEscapeAction();
 			else this.focusedTextControl()?.[handleKeySymbol](event);
 		}
@@ -550,7 +549,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		const layer = this.topmostEscapeLayer();
 		if (layer === undefined) return false;
 		if (layer instanceof SearchBoxElement) this.closeSearch();
-		else if (dispatchEvent(layer, new TuiCancelEvent("escape"), false)) layer.close();
+		else if (fireEvent(layer, new TuiCancelEvent("escape"))) layer.close();
 		return true;
 	}
 
@@ -993,7 +992,7 @@ function cleanPastedText(rawPasted: string): string {
 
 function keydownEvent(key: string): TuiKeyboardEvent {
 	const info = describeKeyEvent(key);
-	return new TuiKeyboardEvent("keydown", {
+	const init = {
 		key: info.key,
 		sequence: key,
 		repeat: info.repeat,
@@ -1001,7 +1000,8 @@ function keydownEvent(key: string): TuiKeyboardEvent {
 		altKey: info.altKey,
 		ctrlKey: info.ctrlKey,
 		metaKey: info.metaKey,
-	});
+	};
+	return new TuiKeyboardEvent("keydown", init, { bubbles: true, cancelable: true });
 }
 
 function parseScrollbarGlyph(glyph: string): ScrollbarGlyph {

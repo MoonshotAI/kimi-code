@@ -6,6 +6,7 @@ import type { TodoItem } from '@moonshot-ai/testkit/model';
 
 import type { Recording } from './replay';
 import type { ShutdownResult } from './desktop-shutdown';
+import type { ShownTurn } from './shown-turns';
 
 export const SURFACES = ['tui', 'acp', 'desktop', 'web'] as const;
 
@@ -253,7 +254,7 @@ export const VERBS = {
   addAttachment: { on: ['desktop', 'web'], absentBecause: NO_ATTACHMENT_LIST, checksInterface: false },
   removeAttachment: { on: ['desktop', 'web'], absentBecause: NO_ATTACHMENT_LIST, checksInterface: false },
   mentionBy: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: false },
-  editQueued: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: false },
+  editQueued: { on: ['tui', 'desktop', 'web'], absentBecause: NO_QUEUE_OVER_ACP, checksInterface: false },
   discardDraft: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: false },
   interrupt: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: false },
   openSessionList: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: false },
@@ -271,7 +272,7 @@ export const VERBS = {
   sendSkillWithGoalArmed: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: false },
   steer: { on: SURFACES, checksInterface: false },
   steerImage: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_PASTES_FROM_THE_CLIPBOARD, checksInterface: false },
-  queueImage: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_PASTES_FROM_THE_CLIPBOARD, checksInterface: false },
+  queueImage: { on: ['tui', 'desktop', 'web'], absentBecause: NO_QUEUE_OVER_ACP, checksInterface: false },
   steerQueued: { on: ['tui', 'desktop', 'web'], absentBecause: NO_QUEUE_OVER_ACP, checksInterface: false },
   expectQueued: { on: ['tui', 'desktop', 'web'], absentBecause: NO_QUEUE_OVER_ACP, checksInterface: true },
   background: { on: ['tui', 'desktop', 'web'], absentBecause: NO_BACKGROUNDING_OVER_ACP, checksInterface: false },
@@ -322,11 +323,12 @@ export const VERBS = {
   expectStopped: { on: ['tui', 'desktop', 'web'], absentBecause: NO_STOP_MARK_OVER_ACP, checksInterface: true },
   waitIdle: { on: SURFACES, checksInterface: false },
   expectContextUsage: { on: SURFACES, checksInterface: true },
-  expectRetrying: { on: ['tui', 'web', 'acp'], absentBecause: 'Desktop shows the attempt for only about two seconds and has no page sampler that records it, so a test process that stalls that long after sending would miss it and go red; Web reads it from its page samples, the terminal from its output and the editor from its notifications.', checksInterface: true },
+  expectRetrying: { on: SURFACES, checksInterface: true },
   waitForUsageUpdates: { on: ['acp'], absentBecause: 'This action waits for usage updates delivered to an ACP editor.', checksInterface: false },
   listEditorTasks: { on: ['acp'], absentBecause: 'Only the editor receives the /tasks list as an ACP prompt reply.', checksInterface: true },
   expectTool: { on: SURFACES, checksInterface: true },
   expectReply: { on: SURFACES, checksInterface: true },
+  expectThinkingTime: { on: ['desktop', 'web'], absentBecause: { tui: 'The terminal UI times the thinking with its own clock while it streams and shows no time for it after a restart.', acp: 'ACP sends the text of the thinking without how long it took.' }, checksInterface: true },
   expectReplyPicture: { on: ['desktop', 'web'], absentBecause: 'The terminal UI prints the text of a reply without its pictures, and an ACP editor renders the reply itself.', checksInterface: true },
   expectNotice: { on: SURFACES, checksInterface: true },
   expectError: { on: SURFACES, checksInterface: true },
@@ -769,6 +771,10 @@ export interface ApproveOptions {
 
 export type SwitchChoice = 'compact' | 'continue' | 'cancel';
 
+export interface RetryingOptions {
+  readonly still?: boolean;
+}
+
 export interface SwitchOptions<Choice extends SwitchChoice = SwitchChoice> {
   readonly asks: { readonly says: string; readonly choose: Choice };
 }
@@ -832,6 +838,12 @@ export const PERMISSION_MODE_NAMES: Readonly<Record<PermissionMode, string>> = {
 
 export interface Control<T> {
   readonly against: T;
+}
+
+export interface ThinkingTime {
+  readonly running?: boolean;
+  readonly atLeast: number;
+  readonly atMost?: number;
 }
 
 export type ComposerKey = 'left' | 'right' | 'up' | 'down' | 'backspace';
@@ -933,10 +945,11 @@ interface VerbSignatures {
   waitIdle(): Promise<void>;
   waitForUsageUpdates(count: number): Promise<void>;
   expectContextUsage(tokens: number): Promise<void>;
-  expectRetrying(attempt: number): Promise<void>;
+  expectRetrying(attempt: number, options?: RetryingOptions): Promise<void>;
   listEditorTasks(expected: readonly EditorTask[]): Promise<void>;
   expectTool(expectation: ToolExpectation): Promise<void>;
   expectReply(text: string): Promise<void>;
+  expectThinkingTime(time: ThinkingTime): Promise<void>;
   expectReplyPicture(alt: string, color: PictureColor): Promise<void>;
   expectNotice(text: string): Promise<void>;
   expectError(text: string): Promise<void>;
@@ -1026,7 +1039,8 @@ interface VerbSignatures {
   expectTranscript(text: string, expectedCount?: 0 | 1): Promise<void>;
   exit(): Promise<void>;
   expectTerminalRestored(): Promise<void>;
-  openSession(title: string): Promise<void>;
+  /** With turns, also checks that the conversation shows exactly these, in this order; the terminal UI shows only the latest ten. */
+  openSession(title: string, turns?: readonly ShownTurn[]): Promise<void>;
   openBrokenSession(title: string, problem: string): Promise<void>;
   searchSession(query: string, title: string, open?: 'click' | 'keyboard', firstPrompt?: string): Promise<void>;
   reload(): Promise<void>;

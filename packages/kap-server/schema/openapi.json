@@ -3702,6 +3702,28 @@
           "permissions": {
             "$ref": "#/components/schemas/GetPluginsResponseOkUiPermissions"
           },
+          "selection_actions": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "icon": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "title"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "session_cards": {
             "items": {
               "additionalProperties": false,

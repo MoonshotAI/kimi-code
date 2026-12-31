@@ -8,12 +8,12 @@ import { isTaskOutputFilePath } from '#/features/task/agent/persist';
 import { type HostFileHead, IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { isHostFsNotDirectory, isHostFsNotFound } from '#/os/interface/hostFsErrors';
 import { acquireOrWhenReady, IAgentEnvironmentService, pinnedGeneration, withPinnedGenerationFs } from '#/agent/environmentBinding/agentEnvironment';
-import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
+import { ISessionMediaStore } from '#/features/media/sessionMediaStore';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentPlanService, type PlanFileTarget } from '#/features/plan/plan';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
-import { isDaemonFileUrl } from '#/agent/media/mediaRef';
+import { isDaemonFileUrl } from '#/features/media/mediaRef';
 import { attachmentFileSource, environmentFileSource, withAttachmentLocation, type FileReadSource } from '#/agent/tools/fileReadSource';
 import { toolWorkspaceView } from '#/agent/tools/toolWorkspace';
 import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
@@ -44,7 +44,7 @@ import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 import {
   type WorkspaceConfig,
 } from '#/tool/path-access';
-import { MEDIA_SNIFF_BYTES, detectFileType } from '#/agent/media/file-type';
+import { MEDIA_SNIFF_BYTES, detectFileType } from '#/features/media/file-type';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { literalRulePattern, matchesGlobRuleSubject, matchesPathRuleSubject } from '#/tool/rule-match';
 import { resolveRuledPath } from '#/agent/tools/ruledPath';
@@ -65,10 +65,11 @@ import { resolveReadLimits } from './configSection';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { isWireJournalPath } from '#/wire/record';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { READ_MEDIA_FILE_TOOL_NAME } from '#/agent/tools/read-media-file/read-media-file';
-import { readMediaFileContent } from '#/agent/tools/read-media-file/readMediaFileTool';
-import { IAgentReadMediaModeService } from '#/agent/media/readMediaMode';
-import { mergedReadDescription, MERGED_READ_PARAMETERS } from './mergedDefinition';
+import { MAX_MEDIA_MEGABYTES, READ_MEDIA_FILE_TOOL_NAME } from '#/features/media/tools/read-media-file/read-media-file';
+import { readMediaFileContent } from '#/features/media/tools/read-media-file/readMediaFileTool';
+import { IAgentReadMediaModeService } from '#/features/media/readMediaMode';
+import { MERGED_READ_PARAMETERS } from './mergedDefinition';
+import readMergedDescriptionTemplate from './read-merged.md?raw';
 import readDescriptionTemplate from './read.md?raw';
 
 interface LineEndingFlags {
@@ -287,14 +288,18 @@ export class ReadTool implements IReadTool {
   declare readonly _serviceBrand: undefined;
   readonly name = READ_TOOL_NAME;
   readonly resultLimiter: ToolResultLimiter = unboundedResult;
-  get description(): string {
+  get descriptionVariables() {
     const limits = resolveReadLimits(this.config);
-    if (this.mediaMerged()) return mergedReadDescription(limits);
-    return renderPrompt(readDescriptionTemplate, {
+    return {
       DEFAULT_N_LINES,
       DEFAULT_MAX_CHARS: limits.defaultMaxChars,
       MAX_CHARS: limits.maxChars,
-    });
+      MAX_MEDIA_MEGABYTES,
+    };
+  }
+  get description(): string {
+    const template = this.mediaMerged() ? readMergedDescriptionTemplate : readDescriptionTemplate;
+    return renderPrompt(template, this.descriptionVariables);
   }
   get parameters(): Record<string, unknown> {
     return this.mediaMerged() ? MERGED_READ_PARAMETERS : READ_PARAMETERS;

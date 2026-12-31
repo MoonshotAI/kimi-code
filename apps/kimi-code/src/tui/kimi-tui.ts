@@ -6093,10 +6093,6 @@ export class KimiTUI {
   private showApprovalPanel(payload: ApprovalPanelData): void {
     this.patchLivePane({ pendingApproval: { data: payload } });
     this.sessionEventHandler.notifications.setPrompt(true);
-    notifyTerminalOnce(this.state, `approval:${payload.id}`, {
-      title: t({ en: 'Kimi Code approval required', zh: 'Kimi Code 需要你审批' }),
-      body: payload.tool_name,
-    });
     const panel = new ApprovalPanelComponent(
       { data: payload },
       (response: ApprovalPanelResponse) => {
@@ -6116,6 +6112,13 @@ export class KimiTUI {
       },
     );
     this.activeApprovalPanel = panel;
+    setImmediate(() => {
+      if (this.activeApprovalPanel !== panel) return;
+      notifyTerminalOnce(this.state, `approval:${payload.id}`, {
+        title: t({ en: 'Kimi Code approval required', zh: 'Kimi Code 需要你审批' }),
+        body: payload.tool_name,
+      });
+    });
     this.mountEditorReplacement(panel, undefined, () => {
       this.activeApprovalPanel = undefined;
       this.patchLivePane({ pendingApproval: null });
