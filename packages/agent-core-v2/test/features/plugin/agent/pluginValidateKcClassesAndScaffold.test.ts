@@ -212,6 +212,11 @@ describe('plugin_validate unknown .kc-* class interception and focus-safe plugin
         expect(generatedDts).toBe(publicDts);
         expect(generatedDts).toContain('readonly mimeType: string;');
         expect(generatedDts).toContain('readonly bytes: Uint8Array;');
+        expect(generatedDts).toContain('export interface SessionCardHeaderAction {');
+        expect(generatedDts).toContain('export interface SessionCardController extends KimiPluginDisposable {');
+        expect(generatedDts).toContain('export interface PluginSelectionActionPayload {');
+        expect(generatedDts).toContain('registerSelectionAction(');
+        expect(generatedDts).toContain('toast(message: string, options?: KimiPluginToastOptions): Promise<void>;');
         expect(generatedDts).not.toContain('bytesBase64');
       } finally {
         await agent.get(IPluginUiGovernanceService).flush();
