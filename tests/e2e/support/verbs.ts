@@ -6,7 +6,7 @@ import type { TodoItem } from '@moonshot-ai/testkit/model';
 
 import type { Recording } from './replay';
 import type { ShutdownResult } from './desktop-shutdown';
-import type { Said, ShownConversation, ShownTurn } from './shown-turns';
+import type { Said, ShownConversation, ShownEntry, ShownTurn } from './shown-turns';
 
 export const SURFACES = ['tui', 'acp', 'desktop', 'web'] as const;
 
@@ -1201,7 +1201,7 @@ export interface SessionPick {
 export type Relaunch = 'printed-resume-command' | SessionPick;
 
 export interface RestartOptions {
-  readonly resumes: readonly [ShownTurn, ...ShownTurn[]];
+  readonly resumes: readonly [ShownEntry & { readonly from: 'user' }, ...ShownEntry[]];
 }
 
 export interface ReopenState {

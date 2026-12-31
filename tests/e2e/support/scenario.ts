@@ -77,7 +77,7 @@ import { IDLE_SHELLS_LEFT, WindowsDesktop, WINDOWS_CLEANUP } from './windows-des
 import { HeldCommand, type HeldExit } from './held-command';
 import { CLEANUP_ERROR, CLOSING_TITLE, DEFINED_AT, EXCLUSIONS, fullRequests, plainValue, RECORD_DATA, requestSummaries, scenarioLocation, SELF_TEST, type ActionCall, type CheckSource, type ClosingChecks, type DiskChange, type RecordData, type SelfTestTarget, type SourceLocation, type StepRequests } from './record-data';
 import { keepsRecordings, PRODUCT_LOG, recordMode, type Recording, type RecordingStart } from './replay';
-import { reopenedProblem, saidIn, withoutBrokenReplies, type ShownConversation } from './shown-turns';
+import { reopenedProblem, saidIn, type ShownConversation } from './shown-turns';
 import { REBUILD_COVERAGE, rebuildCoverage, uncomparedRebuilds, type Rebuild } from './rebuilds';
 import { CLOCK_TITLE, CONFIG_TITLE, DISK_TITLES, FREE_SERVER_FOLDER_TITLE, GIT_TITLE, IDLE_SESSIONS_RELEASED_TITLE, MCP_TITLES, SECOND_CLIENT_PREFIX, SECOND_CLIENT_TITLE, SECOND_TERMINAL_PREFIX, SECOND_TERMINAL_TITLE, SESSION_IN_USE_TITLE, STEP_TITLES } from './steps';
 import {
@@ -1777,20 +1777,17 @@ class ScenarioSession {
    */
   private async reopenAsItWas(verb: 'restart' | 'reopenOnAnotherPort', running: RunningProduct, options?: RestartOptions): Promise<void> {
     const requests = this.model?.requests() ?? [];
-    const replies = requests.flatMap(({ step }) => (step?.kind === 'reply' ? step.parts.flatMap((part) => (part.type === 'text' ? [{ text: part.text, broken: step.ending.type !== 'complete' }] : [])) : []));
+    const replies = requests.flatMap(({ step }) => (step?.kind === 'reply' ? [step.parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('')] : []));
     const said = saidIn([
       ...requests.flatMap((sent) => [...sent.texts('user').filter((text) => !text.startsWith('<system-reminder>')), ...sent.texts('assistant')]),
-      ...replies.map(({ text }) => text),
+      ...replies,
     ]);
     const shown = (driver: RunningProduct['driver']): Promise<ShownConversation> => {
       if (!driver.shownConversation) throw new Error(`${verb}() cannot read the conversation on ${this.surface}`);
       return driver.shownConversation(said);
     };
-    const before: ShownConversation = options === undefined
-      ? await shown(running.driver)
-      : { whole: true, entries: options.resumes.flatMap(({ prompt, reply }) => [{ from: 'user' as const, text: prompt }, { from: 'model' as const, text: reply }]) };
+    const before = options === undefined ? await shown(running.driver) : { whole: true, entries: options.resumes };
     await this.reopen(verb, running, () => running.driver.close(), verb === 'reopenOnAnotherPort' ? { anotherPort: true } : {});
-    const broken = replies.flatMap((reply) => (reply.broken ? [reply.text] : []));
     const { driver } = this.running(verb);
     let after: ShownConversation | undefined;
     let problem: string | undefined;
@@ -1798,7 +1795,6 @@ class ScenarioSession {
       await until('the reopened product to show the same conversation', async () => {
         after = await shown(driver);
         problem = reopenedProblem(before, after);
-        if (problem && broken.length > 0 && options === undefined) problem = reopenedProblem(withoutBrokenReplies(before, broken), after);
         return problem === undefined;
       }, { intervalMs: 100 });
     } catch (error) {

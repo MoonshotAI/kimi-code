@@ -1,16 +1,40 @@
-import { bash, held, read, say } from '@moonshot-ai/testkit/model';
+import { bash, cutShort, held, read, reply, say } from '@moonshot-ai/testkit/model';
 
-import { editSavedSession, expect, selfTest } from '../support/scenario';
+import { editSavedSession, expect, selfTest, selfTestCase } from '../support/scenario';
 
 const COMMAND = 'echo $((40 + 2))';
 
 const holdsReply = (record: string, reply: string): boolean => record.includes('"content.part"') && record.includes(JSON.stringify(reply));
 
+function editorRetry(firstAnswer: 'kept' | 'lost') {
+  return selfTestCase({ onlyOn: ['acp'], reason: 'Only the editor keeps streamed text from an attempt until it reloads the conversation.' }, async ({ product, model, workspace }) => {
+    await workspace.write('notes.txt', 'Launch on Friday.\n');
+    model.script(read('notes.txt'), say('Done.'), cutShort(reply(say('Done.'))), say('Finished the second task.'));
+    await product.send('Read the notes.');
+    await product.waitIdle();
+    await product.expectReply('Done.');
+    await product.send('Start the second task.');
+    await product.waitIdle();
+    await product.expectReply('Finished the second task.');
+    expect(model.requests('main')).toHaveLength(4);
+
+    if (firstAnswer === 'lost') {
+      await editSavedSession(workspace, 2, (record) => (holdsReply(record, 'Done.') ? [] : [record]));
+      await expect(product.restart()).rejects.toThrow('the user saw the reply "Done." before closing');
+    } else {
+      await product.restart();
+      await product.expectTranscript('Done.');
+    }
+    await product.expectReply('Finished the second task.');
+  });
+}
+
 selfTest('restart', {
   positive: {
+    'keeps an earlier answer identical to a discarded draft in the editor': editorRetry('kept'),
     'reopens the same conversation and keeps it going': {
       run: async ({ product, model }) => {
-        model.script(say('The first answer.'), say('The second answer.'));
+        model.script(say(['The first ', 'answer.']), say('The second answer.'));
         await product.send('Ask the first question.');
         await product.waitIdle();
         await product.restart();
@@ -46,6 +70,7 @@ selfTest('restart', {
     },
   },
   negative: {
+    'rejects the loss of an earlier answer identical to a discarded draft in the editor': editorRetry('lost'),
     'fails while a turn is running': {
       run: async ({ product, model }) => {
         model.script(held('busy', say('Finished after all.'), 1));

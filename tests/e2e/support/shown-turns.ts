@@ -34,12 +34,6 @@ export function saidIn(texts: readonly string[]): Said {
   return (line) => said.includes(lettersOf(line));
 }
 
-/** Leaves out what a reply had said when it broke off: an editor cannot take it back before it loads the session again. */
-export function withoutBrokenReplies({ entries, whole }: ShownConversation, broken: readonly string[]): ShownConversation {
-  const kept = entries.map((entry) => (entry.from === 'model' ? { ...entry, text: broken.reduce((text, part) => text.replaceAll(part, ''), entry.text) } : entry));
-  return { entries: kept.filter(({ text }) => text.trim() !== ''), whole };
-}
-
 /** Adds up the summaries between two messages: a restart may split the same calls into other groups. */
 function countedTools(summaries: readonly string[]): string {
   const counts = new Map<string, number>();
@@ -56,13 +50,14 @@ interface Compared extends ShownEntry {
   readonly finished?: string;
 }
 
-const STOPPED = /\b(?:interrupted|stopped)\b/i;
+// A count such as “Ran 2 commands · 1 interrupted” includes completed work.
+const STOPPED_PREVIEW = /^(?:Edit|Write) .+ · (?:interrupted|stopped)$/i;
 
 function comparable(entries: readonly ShownEntry[]): Compared[] {
   const compared: Compared[] = [];
   let summaries: string[] = [];
   const addTools = (): void => {
-    const finished = summaries.filter((summary) => !STOPPED.test(summary));
+    const finished = summaries.filter((summary) => !STOPPED_PREVIEW.test(summary));
     if (summaries.length > 0) compared.push({ from: 'tools', text: countedTools(summaries), ...(finished.length < summaries.length ? { finished: countedTools(finished) } : {}) });
     summaries = [];
   };

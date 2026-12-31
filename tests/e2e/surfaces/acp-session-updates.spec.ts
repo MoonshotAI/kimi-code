@@ -110,3 +110,19 @@ test('starts replay with a clean transcript while still counting earlier notific
   await editor.driver.waitIdle();
   expect(editor.requests).toEqual(['a', 'a']);
 });
+
+test('retry notices discard just the streamed attempts, including one sent in several chunks', async ({ editor }) => {
+  await editor.driver.open(undefined);
+  editor.onPrompt = (id) => {
+    const chunk = (messageId: string, text: string) => editor.notify(id, { sessionUpdate: 'agent_message_chunk', messageId, content: { type: 'text', text } });
+    chunk('first', 'Leav');
+    chunk('first', 'ing');
+    editor.notify(id, { sessionUpdate: 'notice', severity: 'warning', title: 'Model request failed; retrying (attempt 2)' });
+    chunk('second', 'Leaving');
+    editor.reply(id, 'Model request failed; retrying (attempt 3) · immediately');
+    chunk('third', 'Leaving at nine.');
+  };
+  await editor.driver.send('When?');
+  await editor.driver.waitIdle();
+  expect((await editor.driver.shownConversation(() => true)).entries).toEqual([{ from: 'user', text: 'When?' }, { from: 'model', text: 'Leaving at nine.' }]);
+});

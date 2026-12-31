@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-import { reopenedProblem, saidIn, toolsUsed, withoutBrokenReplies, type ShownEntry } from './shown-turns';
+import { reopenedProblem, saidIn, toolsUsed, type ShownEntry } from './shown-turns';
 
 const user = (text: string): ShownEntry => ({ from: 'user', text });
 const model = (text: string): ShownEntry => ({ from: 'model', text });
@@ -35,7 +35,13 @@ test('reports tools that are gone or ended differently, however the summaries gr
   expect(problem([tools('Ran 2 commands')], [tools('Ran 1 command')])).toContain('now the tools "ran command: 1" is in its place');
 });
 
-test('accepts that a call the user stopped is gone, because the product does not save one the model had not finished writing', () => {
+test('still requires calls in a summary that includes an interruption', () => {
+  const mixed = [user('Check both.'), tools('Ran 2 commands · 1 interrupted')];
+  expect(problem(mixed, mixed.slice(0, 1))).toContain('ran command: 2');
+  expect(problem(mixed, [user('Check both.'), tools('Ran 1 command · 1 interrupted')])).toContain('ran command: 2');
+});
+
+test('allows an interrupted edit preview to disappear without dropping completed work', () => {
   const stopped = [user('Edit both.'), tools('Read 1 file'), tools('Edit b.txt · interrupted')];
   expect(problem(stopped, stopped)).toBeUndefined();
   expect(problem(stopped, stopped.slice(0, 2))).toBeUndefined();
@@ -45,11 +51,6 @@ test('accepts that a call the user stopped is gone, because the product does not
 
 test('has nothing to compare when the user saw no conversation before closing', () => {
   expect(problem([], CONVERSATION)).toBeUndefined();
-});
-
-test('leaves out what a reply had said when it broke off', () => {
-  const shown = { entries: [user('Leave at?'), model('LeavingLeavingAt nine.'), model('Leaving')], whole: true };
-  expect(withoutBrokenReplies(shown, ['Leaving'])).toEqual({ entries: [user('Leave at?'), model('At nine.')], whole: true });
 });
 
 test('compares only the latest turns when the surface shows no more of them', () => {

@@ -355,6 +355,29 @@ export function repliesOf(updates: readonly SessionUpdate[]): string[] {
   return entriesOf(updates).flatMap((entry) => (entry.kind === 'reply' ? [entry.text] : []));
 }
 
+// ACP cannot retract a streamed draft. Only the message immediately before a retry
+// in this prompt is superseded. Earlier answers may contain exactly the same words.
+function retriedChunks(updates: readonly SessionUpdate[], prompts: readonly { readonly at: number }[]): Set<SessionUpdate> {
+  const starts = new Set(prompts.map(({ at }) => at));
+  const retried = new Set<SessionUpdate>();
+  const retry = /^Model request failed; retrying \(attempt \d+\)/;
+  let message: Extract<SessionUpdate, { sessionUpdate: 'agent_message_chunk' }>[] = [];
+  for (const [index, update] of updates.entries()) {
+    if (starts.has(index) || update.sessionUpdate === 'user_message_chunk' || update.sessionUpdate === 'tool_call') message = [];
+    const notice = update.sessionUpdate === 'notice' ? update.title
+      : update.sessionUpdate === 'agent_message_chunk' && !update.messageId && update.content.type === 'text' ? update.content.text.trimStart() : '';
+    if (retry.test(notice)) {
+      for (const chunk of message) retried.add(chunk);
+      retried.add(update);
+      message = [];
+    } else if (update.sessionUpdate === 'agent_message_chunk') {
+      if (message.at(-1)?.messageId !== update.messageId) message = [];
+      message.push(update);
+    }
+  }
+  return retried;
+}
+
 function shownMessagesOf(updates: readonly SessionUpdate[]): ShownMessage[] {
   return updates.flatMap((update): ShownMessage[] => {
     if ((update.sessionUpdate !== 'user_message_chunk' && update.sessionUpdate !== 'agent_message_chunk') || update.content.type !== 'text') return [];
@@ -1071,8 +1094,10 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     const written = new Set(this.updates.flatMap((update) => ('toolCallId' in update && update.rawInput !== undefined && update.rawInput !== null ? [update.toolCallId] : [])));
     const tools = new Map(toolsOf(this.updates).filter(({ id }) => written.has(id)).map((tool) => [tool.id, tool]));
     const prompts = this.prompts.filter(({ text }) => !text.startsWith('/'));
+    const retried = retriedChunks(this.updates, prompts);
     for (const [index, update] of this.updates.entries()) {
       while (prompts[0] !== undefined && prompts[0].at <= index) addPrompt(prompts.shift()!);
+      if (retried.has(update)) continue;
       for (const { from, text } of shownMessagesOf([update])) add(from, text);
       if (update.sessionUpdate !== 'tool_call') continue;
       const tool = tools.get(update.toolCallId);
