@@ -165,8 +165,9 @@ test('keeps unexpected replayed messages even when they say the same thing as a 
 test('a background launch receipt belongs to one command and does not replace a rejection or an unconfirmed outcome', async ({ editor }) => {
   const input = { command: 'watch north', run_in_background: true };
   const receipt = 'task_id: north\nstatus: running';
+  const notification = (outcome: string, id = 'north') => `<notification id="task:${id}:${outcome}" category="task" type="task.${outcome}" source_kind="background_task" source_id="${id}">`;
   const evidence = [{
-    userTextsSinceReply: ['<notification id="task:north:killed" category="task" type="task.killed" source_kind="background_task" source_id="north">'],
+    userTextsSinceReply: [notification('killed')],
     view: { system: '', stream: true, tools: [], messages: [
       { role: 'assistant' as const, text: '', parts: [], calls: [{ id: 'launch', name: 'Bash', arguments: JSON.stringify(input) }] },
       { role: 'tool' as const, text: receipt, parts: [], calls: [], callId: 'launch' },
@@ -194,6 +195,12 @@ test('a background launch receipt belongs to one command and does not replace a 
   };
   await editor.driver.open(undefined);
   expect(await check(live, launch)).toBeUndefined();
+  for (const outcome of ['failed', 'timed_out']) {
+    const confirmed = (id: string) => [{ ...evidence[0]!, userTextsSinceReply: [notification(outcome, id)] }];
+    expect(await check(live, launch, confirmed('north'))).toBeUndefined();
+    expect(await check(live, launch, confirmed('south'))).toContain('the tools');
+    expect(await check(card('completed', 'Finished.'), launch, confirmed('north'))).toBeDefined();
+  }
   expect(await check(live, undefined)).toBeDefined();
   expect(await check(live, card('completed', 'task_id: south\nstatus: running'))).toBeDefined();
   expect(await check(live, card('completed', receipt, { ...input, command: 'watch south' }))).toBeDefined();

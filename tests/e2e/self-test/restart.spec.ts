@@ -1,6 +1,6 @@
 import { agent, bash, cutShort, held, read, reply, say } from '@moonshot-ai/testkit/model';
 
-import { editSavedSession, expect, selfTest, selfTestCase } from '../support/scenario';
+import { editSavedSession, expect, selfTest, selfTestCase, type ScenarioBody } from '../support/scenario';
 
 const COMMAND = 'echo $((40 + 2))';
 
@@ -28,6 +28,16 @@ function editorRetry(firstAnswer: 'kept' | 'lost') {
     await product.expectReply('Finished the second task.');
   });
 }
+
+const losesRead: ScenarioBody<'tui' | 'web' | 'desktop' | 'acp'> = async ({ product, model, workspace }) => {
+  await workspace.write('launch.txt', 'Launch on Friday.\n');
+  model.script(read('launch.txt'), say('The launch is on Friday.'));
+  await product.send('When is the launch?');
+  await product.waitIdle();
+  await editSavedSession(workspace, 1, (record) => (record.includes('"type":"tool.call"') || record.includes('"type":"tool.result"') ? [] : [record]));
+  await expect(product.restart()).rejects.toThrow('the user saw the tools');
+  await product.expectReply('The launch is on Friday.');
+};
 
 selfTest('restart', {
   positive: {
@@ -165,16 +175,12 @@ selfTest('restart', {
         await product.expectReply('The later answer.');
       },
     },
-    'fails when the restart loses the tools a turn used': {
-      run: async ({ product, model, workspace }) => {
-        await workspace.write('launch.txt', 'Launch on Friday.\n');
-        model.script(read('launch.txt'), say('The launch is on Friday.'));
-        await product.send('When is the launch?');
-        await product.waitIdle();
-        await editSavedSession(workspace, 1, (record) => (record.includes('"type":"tool.call"') || record.includes('"type":"tool.result"') ? [] : [record]));
-        await expect(product.restart()).rejects.toThrow('the user saw the tools');
-        await product.expectReply('The launch is on Friday.');
-      },
+    'fails when the restart loses the tools a turn used': { run: losesRead },
+    'fails when a read outside an activity group is missing': {
+      onlyOn: ['desktop', 'web'],
+      reason: 'Without a thinking step, the window shows just the tool card and no group summary.',
+      provider: { type: 'openai', capabilities: ['tool_use'] },
+      run: losesRead,
     },
   },
 });

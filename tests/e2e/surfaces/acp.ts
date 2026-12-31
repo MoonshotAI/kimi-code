@@ -368,7 +368,7 @@ function backgroundTasks(requests: readonly TaskEvidence[]) {
   const outcomes = new Map<string, 'done' | 'failed'>();
   for (const { view, userTextsSinceReply } of requests) {
     for (const text of userTextsSinceReply) {
-      const [, id, outcome] = /^<notification id="task:([^"]+):(completed|killed)" /m.exec(text) ?? [];
+      const [, id, outcome] = /^<notification id="task:([^"]+):(completed|killed|failed|timed_out)" /m.exec(text) ?? [];
       if (id && text.includes('source_kind="background_task"') && text.includes(`source_id="${id}"`)) outcomes.set(id, outcome === 'completed' ? 'done' : 'failed');
     }
     for (const result of view.messages) {
@@ -434,6 +434,12 @@ function shownMessagesOf(updates: readonly SessionUpdate[]): ShownMessage[] {
     if ((update.sessionUpdate !== 'user_message_chunk' && update.sessionUpdate !== 'agent_message_chunk') || update.content.type !== 'text') return [];
     return [{ from: update.sessionUpdate === 'user_message_chunk' ? 'user' : 'model', text: update.content.text }];
   });
+}
+
+// The editor sends a file URI. The replay shows its decoded path with URL separators.
+export function mentionedFile(uri: string, windows = process.platform === 'win32'): string {
+  const path = fileURLToPath(uri, { windows });
+  return windows ? path.replaceAll('\\', '/') : path;
 }
 
 export function userTextsOf(updates: readonly SessionUpdate[]): string[] {
@@ -824,7 +830,7 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     this.turn = turn;
     this.restored = false;
     const link = prompt.find((block) => block.type === 'resource_link');
-    this.prompts.push({ text, at: this.updates.length, ...(link === undefined ? {} : { link: fileURLToPath(link.uri) }) });
+    this.prompts.push({ text, at: this.updates.length, ...(link === undefined ? {} : { link: mentionedFile(link.uri) }) });
     const sent = this.sentPrompts;
     void this.connection.agent.request(methods.agent.session.prompt, { sessionId: this.sessionId, prompt }).then(
       (response) => {
