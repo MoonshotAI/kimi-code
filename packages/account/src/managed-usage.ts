@@ -104,7 +104,10 @@ export function parseManagedUsagePayload(payload: unknown): ManagedQuota {
   }
   return {
     usages: parseQuotaUsages(payload['usages']),
-    extraUsage: parseBoosterWallet(payload['boosterWallet']),
+    // The /usages payload is snake_case (limit_5h, used_ratio, reset_time),
+    // and the wallet arrives as booster_wallet; older payloads spelled it
+    // camelCase, so keep that as the fallback.
+    extraUsage: parseBoosterWallet(payload['booster_wallet'] ?? payload['boosterWallet']),
   };
 }
 
