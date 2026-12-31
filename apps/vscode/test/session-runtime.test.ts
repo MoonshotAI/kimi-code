@@ -10,7 +10,7 @@ import type {
   Session,
   SessionSummary,
 } from "@moonshot-ai/kimi-code-sdk";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Events } from "../shared/bridge";
 import { runHostSlashCommand } from "../src/handlers/slash-command";
@@ -912,5 +912,294 @@ describe("session runtime (adapts one SDK session for subscribed Webviews)", () 
     );
 
     expect(activateSkill).toHaveBeenCalledWith("review", undefined, { path: "/work/B/review/SKILL.md" });
+  });
+});
+
+const STALE_IDLE_MS = 300_000;
+
+function backgroundTaskTerminated(): Event {
+  return {
+    type: "background.task.terminated",
+    sessionId: "session-1",
+    agentId: "main",
+    info: {
+      kind: "process",
+      taskId: "bg-1",
+      description: "Run build",
+      status: "completed",
+      startedAt: 0,
+      endedAt: 1,
+      command: "pnpm build",
+      pid: 101,
+      exitCode: 0,
+    },
+  };
+}
+
+function cronFired(): Event {
+  return {
+    type: "cron.fired",
+    sessionId: "session-1",
+    agentId: "main",
+    origin: {
+      kind: "cron_job",
+      jobId: "job-1",
+      cron: "*/5 * * * *",
+      recurring: true,
+      coalescedCount: 1,
+      stale: false,
+    },
+    prompt: "check status",
+  };
+}
+
+function findRequestId(broadcasts: readonly BroadcastRecord[], type: string): string {
+  const event = streamData(broadcasts).find(
+    (item) => typeof item === "object" && item !== null && "type" in item && item.type === type,
+  ) as { payload: { id: string } } | undefined;
+  if (event === undefined) throw new Error(`Expected a ${type} broadcast`);
+  return event.payload.id;
+}
+
+function streamEventCount(broadcasts: readonly BroadcastRecord[]): number {
+  return streamData(broadcasts).length;
+}
+
+describe("session runtime (reclaims stalled turns)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function startStalledTurn(turnId = 7) {
+    const rig = createRuntime();
+    const first = rig.runtime.prompt("hello");
+    rig.sdk.emit(turnStarted(turnId));
+    await vi.advanceTimersByTimeAsync(STALE_IDLE_MS + 1);
+    return { ...rig, first };
+  }
+
+  it("reclaims a silent turn that only background events keep producing and tags its failed end", async () => {
+    const rig = createRuntime();
+    const first = rig.runtime.prompt("hello");
+    rig.sdk.emit(turnStarted(7));
+    rig.sdk.emit({
+      type: "subagent.spawned",
+      sessionId: "session-1",
+      agentId: "main",
+      subagentId: "background-agent",
+      subagentName: "Explore",
+      parentToolCallId: "tool-1",
+      runInBackground: true,
+    });
+    await vi.advanceTimersByTimeAsync(STALE_IDLE_MS - 60_000);
+    for (const event of [
+      cronFired(),
+      backgroundTaskTerminated(),
+      { type: "session.meta.updated", sessionId: "session-1", agentId: "main", title: "Renamed" } as Event,
+      { type: "assistant.delta", sessionId: "session-1", agentId: "background-agent", turnId: 41, delta: "still running" } as Event,
+    ]) {
+      rig.sdk.emit(event);
+    }
+    await vi.advanceTimersByTimeAsync(60_001);
+
+    const retry = rig.runtime.prompt("retry");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(rig.sdk.promptInputs).toEqual(["hello"]);
+
+    rig.sdk.emit(
+      turnEnded("failed", { code: "provider.connection_error", message: "stream dropped", retryable: false }, 7),
+    );
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(rig.sdk.promptInputs).toEqual(["hello", "retry"]);
+    expect(streamData(rig.broadcasts)).toContainEqual(
+      expect.objectContaining({ type: "error", code: "provider.connection_error", _reclaimed: true }),
+    );
+
+    rig.sdk.emit(turnStarted(8));
+    rig.sdk.emit(turnEnded("completed", undefined, 8));
+
+    await expect(first).resolves.toEqual({ status: "failed" });
+    await expect(retry).resolves.toEqual({ status: "finished" });
+    expect(rig.runtime.isBusy).toBe(false);
+  });
+
+  it.each(["approval", "question"] as const)("does not reclaim a turn still waiting on a pending %s", async (kind) => {
+    const { runtime, sdk, broadcasts } = await startStalledTurn();
+    const pending = kind === "approval"
+      ? sdk.requestApproval({
+          toolCallId: "tool-1",
+          toolName: "Bash",
+          action: "Run command",
+          display: { kind: "command", command: "pnpm test" },
+        })
+      : sdk.requestQuestion({
+          toolCallId: "question-1",
+          questions: [{ question: "Continue?", options: [{ label: "Yes" }], multiSelect: false }],
+        });
+    await vi.advanceTimersByTimeAsync(STALE_IDLE_MS);
+
+    await expect(runtime.prompt("retry")).resolves.toEqual({ status: "failed" });
+    expect(sdk.cancelCount()).toBe(0);
+    expect(streamData(broadcasts).at(-1)).toMatchObject({ type: "error", terminal: false });
+
+    if (kind === "approval") {
+      runtime.respondApproval(findRequestId(broadcasts, "ApprovalRequest"), "approve");
+    } else {
+      runtime.respondQuestion(findRequestId(broadcasts, "QuestionRequest"), { "Continue?": "Yes" });
+    }
+    await pending;
+    sdk.emit(turnEnded("completed"));
+  });
+
+  it("keeps a turn with foreground subagent progress until it goes quiet itself", async () => {
+    const rig = createRuntime();
+    const initial = rig.runtime.prompt("hello");
+    rig.sdk.emit(turnStarted(7));
+    rig.sdk.emit({
+      type: "subagent.spawned",
+      sessionId: "session-1",
+      agentId: "main",
+      subagentId: "worker-1",
+      subagentName: "Explore",
+      parentToolCallId: "tool-1",
+      runInBackground: false,
+    });
+    await vi.advanceTimersByTimeAsync(STALE_IDLE_MS - 60_000);
+    rig.sdk.emit({
+      type: "assistant.delta",
+      sessionId: "session-1",
+      agentId: "worker-1",
+      turnId: 41,
+      delta: "inspecting",
+    });
+    await vi.advanceTimersByTimeAsync(STALE_IDLE_MS - 60_000);
+
+    await expect(rig.runtime.prompt("too soon")).resolves.toEqual({ status: "failed" });
+    expect(rig.sdk.cancelCount()).toBe(0);
+
+    await vi.advanceTimersByTimeAsync(60_001);
+    const retry = rig.runtime.prompt("retry");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(rig.sdk.cancelCount()).toBe(1);
+
+    rig.sdk.emit(turnEnded("cancelled", undefined, 7));
+    await vi.advanceTimersByTimeAsync(0);
+    rig.sdk.emit(turnStarted(8));
+    rig.sdk.emit(turnEnded("completed", undefined, 8));
+
+    await expect(initial).resolves.toEqual({ status: "cancelled" });
+    await expect(retry).resolves.toEqual({ status: "finished" });
+  });
+
+  it.each([
+    { action: "stop", interrupt: (target: SessionRuntime) => target.cancel(), expected: undefined },
+    {
+      action: "fork",
+      interrupt: (target: SessionRuntime) => target.runExclusiveAfterCancelling(async () => "forked"),
+      expected: "forked",
+    },
+  ])("does not submit the replacement when the user runs $action mid-reclaim", async ({ interrupt, expected }) => {
+    const { runtime, sdk } = await startStalledTurn();
+
+    const retry = runtime.prompt("retry");
+    await vi.advanceTimersByTimeAsync(0);
+    const exclusive = interrupt(runtime);
+    await vi.advanceTimersByTimeAsync(0);
+
+    sdk.emit(turnEnded("cancelled", undefined, 7));
+
+    await expect(retry).resolves.toEqual({ status: "cancelled" });
+    await expect(exclusive).resolves.toEqual(expected);
+    expect(sdk.promptInputs).toEqual(["hello"]);
+  });
+
+  it("fences stale or unknown main-turn events during and after recovery", async () => {
+    const { runtime, sdk, broadcasts } = await startStalledTurn();
+
+    const retry = runtime.prompt("retry");
+    await vi.advanceTimersByTimeAsync(0);
+    sdk.emit(turnEnded("cancelled", undefined, 7));
+    await vi.advanceTimersByTimeAsync(0);
+    sdk.emit(turnStarted(8));
+    const afterRecovery = streamEventCount(broadcasts);
+
+    sdk.emit({ type: "assistant.delta", sessionId: "session-1", agentId: "main", turnId: 7, delta: "stale" });
+    sdk.emit(turnStarted(9));
+    sdk.emit(turnEnded("cancelled", undefined, 6));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(streamEventCount(broadcasts)).toBe(afterRecovery);
+
+    sdk.emit(turnEnded("completed", undefined, 8));
+    await expect(retry).resolves.toEqual({ status: "finished" });
+    const afterCompletion = streamEventCount(broadcasts);
+
+    sdk.emit({ type: "assistant.delta", sessionId: "session-1", agentId: "main", turnId: 8, delta: "late" });
+    expect(streamEventCount(broadcasts)).toBe(afterCompletion);
+    expect(
+      streamData(broadcasts).filter(
+        (event) => typeof event === "object" && event !== null && "type" in event && event.type === "TurnBegin",
+      ),
+    ).toHaveLength(2);
+    expect(runtime.isBusy).toBe(false);
+  });
+
+  it("keeps the session busy and does not submit when the stalled turn never ends", async () => {
+    const { runtime, sdk, broadcasts, first } = await startStalledTurn();
+
+    const retry = runtime.prompt("retry");
+    await vi.advanceTimersByTimeAsync(10_001);
+
+    await expect(retry).resolves.toEqual({ status: "failed" });
+    expect(sdk.promptInputs).toEqual(["hello"]);
+    expect(streamData(broadcasts).at(-1)).toMatchObject({ type: "error", terminal: false });
+    expect(runtime.isBusy).toBe(true);
+
+    sdk.emit(turnEnded("cancelled", undefined, 7));
+    await expect(first).resolves.toEqual({ status: "cancelled" });
+  });
+
+  it("reclaims a stalled turn that no prompt started before submitting the next prompt", async () => {
+    const { runtime, sdk, broadcasts } = createRuntime();
+    sdk.emit(turnStarted(7));
+    await vi.advanceTimersByTimeAsync(STALE_IDLE_MS + 1);
+
+    const next = runtime.prompt("next");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sdk.cancelCount()).toBe(1);
+    expect(sdk.promptInputs).toEqual([]);
+
+    sdk.emit(turnEnded("cancelled", undefined, 7));
+    await vi.advanceTimersByTimeAsync(0);
+    sdk.emit(turnStarted(8));
+    sdk.emit(turnEnded("completed", undefined, 8));
+
+    await expect(next).resolves.toEqual({ status: "finished" });
+    expect(sdk.promptInputs).toEqual(["next"]);
+    expect(runtime.isBusy).toBe(false);
+    expect(streamData(broadcasts)).toContainEqual(
+      expect.objectContaining({ type: "stream_complete", result: { status: "cancelled" }, _reclaimed: true }),
+    );
+    expect(
+      streamData(broadcasts).filter(
+        (event) => typeof event === "object" && event !== null && "type" in event && event.type === "TurnContinue",
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("does not reclaim a submission whose turn never started", async () => {
+    const { runtime, sdk } = createRuntime();
+    void runtime.prompt("hello");
+    await vi.advanceTimersByTimeAsync(STALE_IDLE_MS + 1);
+
+    await expect(runtime.prompt("retry")).resolves.toEqual({ status: "failed" });
+
+    expect(sdk.cancelCount()).toBe(0);
+    expect(sdk.promptInputs).toEqual(["hello"]);
   });
 });

@@ -309,7 +309,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
     if (receivedEnd) {
       const { queue, isStreaming: stillStreaming } = get();
-      if (!stillStreaming && queue.length > 0) {
+      const drainsQueue = events.some(
+        (event) =>
+          (event.type === "stream_complete" || event.type === "error") &&
+          !("_reclaimed" in event && event._reclaimed === true),
+      );
+      if (drainsQueue && !stillStreaming && queue.length > 0) {
         setTimeout(() => get().sendNextQueued(), 50);
       }
     }

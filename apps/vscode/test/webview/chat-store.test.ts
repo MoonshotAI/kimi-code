@@ -116,3 +116,44 @@ describe("chat store (follows a turn that no message started)", () => {
     expect(useChatStore.getState().isStreaming).toBe(true);
   });
 });
+
+describe("chat store (holds queued follow-ups across a reclaimed turn)", () => {
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    await useChatStore.getState().loadSession("session-1", turn(COMPLETE));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const RECLAIMED_OUTCOMES: Array<{ label: string; event: UIStreamEvent }> = [
+    { label: "completion", event: { type: "stream_complete", result: { status: "cancelled" }, _reclaimed: true } },
+    {
+      label: "error",
+      event: {
+        type: "error",
+        code: "provider.api_error",
+        message: "Service temporarily unavailable.",
+        detail: "The connection dropped.",
+        phase: "runtime",
+        _reclaimed: true,
+      },
+    },
+  ];
+
+  it.each(RECLAIMED_OUTCOMES)("keeps the queue on a reclaimed $label and drains it after the replacement turn", async ({ event }) => {
+    useChatStore.getState().processEvent(CONTINUE);
+    useChatStore.getState().sendMessage("Then deploy it.");
+
+    useChatStore.getState().processEvent(event);
+    vi.advanceTimersByTime(100);
+    expect(bridge.streamChat).not.toHaveBeenCalled();
+    expect(useChatStore.getState().queue.map((item) => item.content)).toEqual(["Then deploy it."]);
+
+    useChatStore.getState().processEvent(COMPLETE);
+    vi.advanceTimersByTime(50);
+    expect(bridge.streamChat).toHaveBeenCalledTimes(1);
+    expect(bridge.streamChat.mock.calls[0]?.[0]).toBe("Then deploy it.");
+  });
+});
