@@ -37,19 +37,29 @@ export function saidIn(texts: readonly string[]): Said {
 /** Adds up the summaries between two messages: a restart may split the same calls into other groups. */
 function countedTools(summaries: readonly string[]): string {
   const counts = new Map<string, number>();
+  const add = (kind: string, count: number): void => {
+    counts.set(kind, (counts.get(kind) ?? 0) + count);
+  };
   for (const summary of summaries) {
-    const clauses = summary.split(/, | · /).map((clause) =>
-      /^(?:(read|ran|edited|made|searched|loaded|fetched|checked|used|called) )?([1-9]\d*) (files?|commands?|edits?|patterns?|pages?|tasks?|skills?|tools?|tool calls?|(?:web )?search(?:es)?|failed|interrupted)(?: [+-]\d+)*$/i.exec(clause.trim()),
-    );
+    const clauses = summary.split(/, | · /).map((text) => ({
+      text,
+      counted: /^(?:(read|ran|edited|made|searched|loaded|fetched|checked|used|called) )?([1-9]\d*) (files?|commands?|edits?|patterns?|pages?|tasks?|skills?|tools?|tool calls?|(?:web )?search(?:es)?|failed|interrupted)(?: [+-]\d+)*(?: \(([1-9]\d*) failed\))?$/i.exec(text.trim()),
+    }));
+    // Only a counted summary can include plain actions such as “updated todos”.
     // A standalone card's entire label, including numbers and commas, identifies one call.
-    if (clauses.some((clause) => !clause)) {
-      counts.set(summary, (counts.get(summary) ?? 0) + 1);
+    if (!clauses[0]?.counted || clauses.some(({ counted, text }) => !counted && !/^[a-z]+(?: [a-z]+)*$/i.test(text))) {
+      add(summary, 1);
       continue;
     }
-    for (const clause of clauses) {
-      const [, verb = '', count, noun = ''] = clause!;
+    for (const { counted, text } of clauses) {
+      if (!counted) {
+        add(text, 1);
+        continue;
+      }
+      const [, verb = '', count, noun = '', failed] = counted;
       const kind = `${verb} ${noun.replace(/(?<=ch)es$|s$/, '')}`.trim().toLowerCase();
-      counts.set(kind, (counts.get(kind) ?? 0) + Number(count));
+      add(kind, Number(count));
+      if (failed) add(`${kind} failed`, Number(failed));
     }
   }
   return [...counts].toSorted(([a], [b]) => (a < b ? -1 : 1)).map(([kind, count]) => `${kind}: ${count}`).join(', ');

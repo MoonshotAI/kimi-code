@@ -35,6 +35,27 @@ test('reports tools that are gone or ended differently, however the summaries gr
   expect(problem([tools('Ran 2 commands')], [tools('Ran 1 command')])).toContain('now the tools "ran command: 1" is in its place');
 });
 
+test('keeps each action and outcome when a restart splits a mixed summary differently', () => {
+  const before = [tools('Edited 2 files +2 -1'), tools('Read 1 file, searched 2 patterns, updated todos, ran 1 command · 3 failed · 1 interrupted')];
+  const after = ['Ran 1 command, edited 2 files +2 -1 · 1 interrupted', 'Read 1 file, searched 2 patterns, updated todos · 3 failed'];
+  expect(problem(before, after.map(tools))).toBeUndefined();
+  for (const [was, now] of [['2 patterns', '1 pattern'], [', updated todos', ''], ['updated todos', 'updated notes'], ['updated todos', 'updated todos, updated todos'], ['3 failed', '2 failed'], ['1 interrupted', '1 failed']] as const) {
+    expect(problem(before, after.map(line => tools(line.replace(was, now)))), was).toBeDefined();
+  }
+});
+
+test('keeps failures with their kind of tool and summaries between the same messages', () => {
+  const before = [tools('Read 2 files · Ran 1 command (1 failed)')];
+  expect(problem(before, [tools('Ran 1 command (1 failed) · Read 2 files')])).toBeUndefined();
+  expect(problem(before, [tools('Ran 1 command · Read 2 files (1 failed)')])).toBeDefined();
+  expect(problem(before, [tools('Ran 1 command · Read 2 files')])).toBeDefined();
+  for (const between of [model('Read both.'), user('Continue.')]) {
+    const read = tools('Read 2 files');
+    const ran = tools('Ran 1 command (1 failed)');
+    expect(problem([read, between, ran], [ran, between, read])).toBeDefined();
+  }
+});
+
 test('still requires calls in a summary that includes an interruption', () => {
   const mixed = [user('Check both.'), tools('Ran 2 commands · 1 interrupted')];
   expect(problem(mixed, mixed.slice(0, 1))).toContain('ran command: 2');
