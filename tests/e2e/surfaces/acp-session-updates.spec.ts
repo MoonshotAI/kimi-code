@@ -117,6 +117,8 @@ test('retry notices discard just the streamed attempts, including one sent in se
     const chunk = (messageId: string, text: string) => editor.notify(id, { sessionUpdate: 'agent_message_chunk', messageId, content: { type: 'text', text } });
     chunk('first', 'Leav');
     chunk('first', 'ing');
+    editor.notify(id, { sessionUpdate: 'tool_call', toolCallId: 'preview', title: 'Bash', status: 'pending' });
+    editor.notify(id, { sessionUpdate: 'tool_call_update', toolCallId: 'preview', status: 'failed' });
     editor.notify(id, { sessionUpdate: 'notice', severity: 'warning', title: 'Model request failed; retrying (attempt 2)' });
     chunk('second', 'Leaving');
     editor.reply(id, 'Model request failed; retrying (attempt 3) · immediately');
@@ -125,4 +127,20 @@ test('retry notices discard just the streamed attempts, including one sent in se
   await editor.driver.send('When?');
   await editor.driver.waitIdle();
   expect((await editor.driver.shownConversation(() => true)).entries).toEqual([{ from: 'user', text: 'When?' }, { from: 'model', text: 'Leaving at nine.' }]);
+});
+
+test('a retry after a submitted call keeps the text that preceded that call', async ({ editor }) => {
+  await editor.driver.open(undefined);
+  editor.onPrompt = (id) => {
+    editor.reply(id, 'Checking the file.');
+    editor.notify(id, { sessionUpdate: 'tool_call', toolCallId: 'read', title: 'Read', status: 'pending' });
+    editor.notify(id, { sessionUpdate: 'tool_call_update', toolCallId: 'read', rawInput: { path: 'a.txt' }, status: 'completed' });
+    editor.notify(id, { sessionUpdate: 'notice', severity: 'warning', title: 'Model request failed; retrying (attempt 2)' });
+    editor.reply(id, 'Done.');
+  };
+  await editor.driver.send('Read it.');
+  await editor.driver.waitIdle();
+  expect((await editor.driver.shownConversation(() => true)).entries).toEqual([
+    { from: 'user', text: 'Read it.' }, { from: 'model', text: 'Checking the file.' }, { from: 'tools', text: 'Read done' }, { from: 'model', text: 'Done.' },
+  ]);
 });

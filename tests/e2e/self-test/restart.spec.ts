@@ -95,6 +95,20 @@ selfTest('restart', {
         await product.expectTranscript('The earlier answer.');
       },
     },
+    'rejects a lost reply that filled several pages of the terminal': {
+      onlyOn: ['tui'],
+      reason: 'Only the terminal has to page up to reach the mark at the start of a long answer.',
+      run: async ({ product, model, workspace }) => {
+        const stops = Array.from({ length: 230 }, (_, index) => `Location ${index} on the tour with its own weather report.`);
+        model.script(say(stops.join('\n\n')));
+        await product.send('Tell me about the tour.');
+        await product.waitIdle();
+        await product.expectReply(stops.at(-1)!);
+        await editSavedSession(workspace, 1, (record) => (record.includes('"content.part"') && record.includes('Location ') ? [] : [record]));
+        await expect(product.restart()).rejects.toThrow('the user saw the reply');
+        await product.expectTranscript('Tell me about the tour.');
+      },
+    },
     'fails when the last reply is gone after the restart': {
       run: async ({ product, model, workspace }) => {
         model.script(say('The earlier answer.'), say('The later answer.'));

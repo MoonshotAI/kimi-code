@@ -5016,8 +5016,15 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
 
   async shownConversation(said: Said): Promise<ShownConversation> {
     let pages = 0;
+    let sawPrompt = false;
     const screen = await this.read();
-    const read = this.fullscreen ? await this.readAcrossPages(screen, (page) => showsConversationStart(page) || (pages += 1) > PAGES_COMPARED) : screen;
+    const enough = (page: Screen): boolean => {
+      if (showsConversationStart(page)) return true;
+      // A long reply can fill every page in the usual sample with unmarked continuation lines.
+      sawPrompt ||= showsTurnStart(page, []);
+      return (pages += 1) > PAGES_COMPARED && sawPrompt;
+    };
+    const read = this.fullscreen ? await this.readAcrossPages(screen, enough) : screen;
     const entries = shownEntries(read, said);
     if (!showsConversationStart(read)) return { entries: entries.slice(1), whole: false };
     return { entries, whole: entries.filter(({ from }) => from === 'user').length < TURNS_SHOWN_AFTER_RESUME };

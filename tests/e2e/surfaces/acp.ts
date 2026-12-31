@@ -355,6 +355,10 @@ export function repliesOf(updates: readonly SessionUpdate[]): string[] {
   return entriesOf(updates).flatMap((entry) => (entry.kind === 'reply' ? [entry.text] : []));
 }
 
+function hasToolInput(update: SessionUpdate): boolean {
+  return 'toolCallId' in update && update.rawInput !== undefined && update.rawInput !== null;
+}
+
 // ACP cannot retract a streamed draft. Only the message immediately before a retry
 // in this prompt is superseded. Earlier answers may contain exactly the same words.
 function retriedChunks(updates: readonly SessionUpdate[], prompts: readonly { readonly at: number }[]): Set<SessionUpdate> {
@@ -363,7 +367,8 @@ function retriedChunks(updates: readonly SessionUpdate[], prompts: readonly { re
   const retry = /^Model request failed; retrying \(attempt \d+\)/;
   let message: Extract<SessionUpdate, { sessionUpdate: 'agent_message_chunk' }>[] = [];
   for (const [index, update] of updates.entries()) {
-    if (starts.has(index) || update.sessionUpdate === 'user_message_chunk' || update.sessionUpdate === 'tool_call') message = [];
+    // A pending tool preview can belong to the very attempt that is about to fail.
+    if (starts.has(index) || update.sessionUpdate === 'user_message_chunk' || hasToolInput(update)) message = [];
     const notice = update.sessionUpdate === 'notice' ? update.title
       : update.sessionUpdate === 'agent_message_chunk' && !update.messageId && update.content.type === 'text' ? update.content.text.trimStart() : '';
     if (retry.test(notice)) {
@@ -1091,7 +1096,7 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     };
     const addPrompt = ({ text, link = '' }: (typeof this.prompts)[number]): void => add('user', `${link}${text}`);
     // The product keeps no record of a call that the user stopped before the model had finished writing it.
-    const written = new Set(this.updates.flatMap((update) => ('toolCallId' in update && update.rawInput !== undefined && update.rawInput !== null ? [update.toolCallId] : [])));
+    const written = new Set(this.updates.flatMap((update) => ('toolCallId' in update && hasToolInput(update) ? [update.toolCallId] : [])));
     const tools = new Map(toolsOf(this.updates).filter(({ id }) => written.has(id)).map((tool) => [tool.id, tool]));
     const prompts = this.prompts.filter(({ text }) => !text.startsWith('/'));
     const retried = retriedChunks(this.updates, prompts);
