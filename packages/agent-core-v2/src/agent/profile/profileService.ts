@@ -431,7 +431,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     };
     this.assertBindable(profile.name, current?.profileName);
     const rendered = renderAgentProfilePrompt(profile, context);
-    if (modelSystemPrompt !== undefined && rendered.builtinInstructionsApplied === true) {
+    if (modelSystemPrompt?.systemPrompt !== undefined && rendered.builtinInstructionsApplied === true) {
       this.telemetry.track2('model_system_prompt_applied', {
         model: alias,
         ...(modelSystemPrompt.configVersion === undefined
@@ -446,6 +446,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       model,
     );
     const snapshot: ProfileBindingSnapshot = {
+      toolDescriptions: modelSystemPrompt?.toolDescriptions,
       modelAlias: alias,
       profileName: profile.name,
       thinkingLevel,
