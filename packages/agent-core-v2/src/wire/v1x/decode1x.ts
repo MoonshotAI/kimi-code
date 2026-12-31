@@ -908,7 +908,7 @@ function decode1xEntries(
           historyFromContextPreservingToolNotes(context),
           readContextCompactionShapeInput(record),
         );
-        context = [...resetFold(shape.messages.map((message) => contextFromHistoryEntry(message)))];
+        context = [...context];
         fold.reset();
         openDraft = undefined;
         openDraftIndex = -1;
