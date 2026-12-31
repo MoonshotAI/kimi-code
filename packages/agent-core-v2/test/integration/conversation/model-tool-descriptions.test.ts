@@ -83,7 +83,7 @@ compactionTest('recovers from a 413 when the bound Bash description fills half t
 
 const templates = cloudTemplates({
   Bash: 'Use ${SHELL_NAME}. ${TIMEOUT_GUIDANCE}\n${BACKGROUND_GUIDANCE}\nKeep ${HOME}.\n',
-  Read: 'Text ${DEFAULT_MAX_CHARS}/${MAX_CHARS}, media ${MAX_MEDIA_MEGABYTES}MB.',
+  Read: 'Text ${DEFAULT_N_LINES} lines, ${DEFAULT_MAX_CHARS}/${MAX_CHARS} chars, media ${MAX_MEDIA_MEGABYTES}MB.',
   ReadMediaFile: 'Media ${MAX_MEDIA_MEGABYTES}MB.',
   Glob: 'Find files.${WINDOWS_PATH_HINT}',
 });
@@ -106,7 +106,7 @@ templateTest('renders cloud templates with the local shell, guidance and configu
   expect(bash).toContain('run_in_background=true');
   expect(bash).toMatch(/Keep \$\{HOME\}\.$/);
   expect(tools.find((tool) => tool.name === 'Read')?.description)
-    .toBe(`Text 4567/12345, media ${MAX_MEDIA_MEGABYTES}MB.`);
+    .toBe(`Text 2000 lines, 4567/12345 chars, media ${MAX_MEDIA_MEGABYTES}MB.`);
   expect(tools.find((tool) => tool.name === 'Glob')?.description).toBe('Find files.');
 });
 
@@ -157,7 +157,7 @@ templateTest('renders a restored binding before the first turn and preserves the
   model.script(say('First.'), say('Resumed.'));
   await turn(resumed);
   const read = model.requests('main')[0]!.view.tools.find((tool) => tool.name === 'Read');
-  expect(read?.description).toBe(`Text 111/222, media ${MAX_MEDIA_MEGABYTES}MB.`);
+  expect(read?.description).toBe(`Text 2000 lines, 111/222 chars, media ${MAX_MEDIA_MEGABYTES}MB.`);
 
   await resumed.get(IConfigService).set('read', { defaultMaxChars: 333, maxChars: 444 });
   const settled = await resumed.resumeFromWire();

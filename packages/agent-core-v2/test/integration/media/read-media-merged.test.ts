@@ -95,6 +95,10 @@ mergedTest('keeps Read text-only in wire tools when ReadMediaFile is disabled by
   expect(JSON.stringify(request.view.tools.find((tool) => tool.name === 'Read')?.parameters))
     .toContain('Path to a text file');
   expect(request.remindersSinceReply).toEqual([]);
+
+  agent.get(IAgentLoopService).update({ disallowedTools: [] });
+  expect(agent.get(IAgentReadMediaModeService).merged()).toBe(false);
+  expect(agent.get(IAgentReadMediaModeService).registersMediaTool()).toBe(true);
 });
 
 mergedTest('keeps ReadMediaFile and a stable tool baseline when Read is disabled by tool policy', async ({ agent, model }) => {
@@ -174,7 +178,7 @@ mergedTest('keeps merged Read tools on cold resume', async ({ agent, model }) =>
   }
 });
 
-mergedTest('reads images with merged Read after a cold resume', async ({ agent, model }) => {
+mergedTest.for(['current', 'legacy'] as const)('reads images after restoring the %s merged Read schema', async (schema, { agent, model }) => {
   agent.configure({ modelCapabilities: visionCapabilities });
   const tempDir = mkdtempSync(join(tmpdir(), 'read-media-merged-'));
   const pngPath = join(tempDir, 'sample.png');
@@ -183,8 +187,20 @@ mergedTest('reads images with merged Read after a cold resume', async ({ agent, 
   await agent.rpc.prompt({ input: [{ type: 'text', text: 'start session' }] });
   expect(await agent.untilTurnEnd()).toContainEqual(completed);
 
+  const records = structuredClone(await agent.persistedWireRecords());
+  const settled = records.find((record) => record.type === 'tools.settled') as WireRecord & { tools: ToolDescription[] };
+  const parameters = settled.tools.find((tool) => tool.name === 'Read')!.parameters;
+  expect(parameters).not.toHaveProperty('title');
+  if (schema === 'legacy') {
+    const properties = parameters['properties'] as Record<string, { description: string }>;
+    properties['path']!.description = 'Path to a text, image, or video file, or a kimi-file:// attachment reference in the current session. Relative filesystem paths resolve against the working directory; a path outside the working directory must be absolute. Directories are not supported; use `ls` via Bash for a known directory, or Glob for pattern search.';
+    properties['line_offset']!.description = 'The line number to start reading from. Omit to start at line 1. Negative values read from the end of the file (for example, -100 reads the last 100 lines).';
+    properties['n_lines']!.description = 'The number of lines to read. Omit to read toward the end of the file. Results are bounded by max_chars, with continuation arguments when the requested range is incomplete.';
+    model.expectCacheBreak('the resumed session used different Read parameter descriptions');
+  }
+
   const resumedAgent = createTestAgent(
-    wireRecordPersistenceServices(new InMemoryWireRecordPersistence(await agent.persistedWireRecords())),
+    wireRecordPersistenceServices(new InMemoryWireRecordPersistence(records)),
     permissionModeServices('yolo'),
     { model },
   );
@@ -198,6 +214,7 @@ mergedTest('reads images with merged Read after a cold resume', async ({ agent, 
     expect(model.requests('main')[1]!.tools).not.toContain('ReadMediaFile');
     expect(model.requests('main')[2]!.texts('tool').join('\n')).toContain('Read image file. Mime type: image/png.');
     expect(model.requests('main')[2]!.rawBody).toContain('"type":"image_url"');
+    expect(resumedAgent.get(IAgentToolRegistryService).resolve('ReadMediaFile')).toBeUndefined();
   } finally {
     await resumedAgent.dispose();
     rmSync(tempDir, { recursive: true, force: true });

@@ -4,7 +4,7 @@ import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiatio
 import { Service } from '#/_base/di/service';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
-import { MERGED_READ_PARAMETERS } from '#/agent/tools/os/read/mergedDefinition';
+import { isMergedReadParameters } from '#/agent/tools/os/read/mergedDefinition';
 import { READ_TOOL_NAME } from '#/agent/tools/os/read/read';
 import { READ_MEDIA_FILE_TOOL_NAME } from '#/features/media/tools/read-media-file/read-media-file';
 
@@ -17,12 +17,10 @@ export interface IAgentReadMediaModeService {
 export const IAgentReadMediaModeService: ServiceIdentifier<IAgentReadMediaModeService> =
   createDecorator<IAgentReadMediaModeService>('agentReadMediaModeService');
 
-const MERGED_READ_PARAMETERS_JSON = JSON.stringify(MERGED_READ_PARAMETERS);
-
 export function isMergedToolSet(settled: readonly ToolDescription[]): boolean {
   if (settled.some((tool) => tool.name === READ_MEDIA_FILE_TOOL_NAME)) return false;
   const read = settled.find((tool) => tool.name === READ_TOOL_NAME);
-  return read !== undefined && JSON.stringify(read.parameters) === MERGED_READ_PARAMETERS_JSON;
+  return read !== undefined && isMergedReadParameters(read.parameters);
 }
 
 export class AgentReadMediaModeService extends Service implements IAgentReadMediaModeService {

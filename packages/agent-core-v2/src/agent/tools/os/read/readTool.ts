@@ -53,6 +53,8 @@ import { makeCarriageReturnsVisible, splitLinesKeepingTerminator, type LineEndin
 import { detectTextEncoding, type UtfTextEncoding } from '#/_base/text/encoding';
 import { renderPrompt } from '#/_base/utils/render-prompt';
 import {
+  DEFAULT_MAX_CHARS,
+  DEFAULT_N_LINES,
   IReadTool,
   READ_TOOL_NAME,
   ReadInputSchema,
@@ -169,6 +171,7 @@ function rangeTooLarge(page: ReadPage, lineCounts: readonly CharWeights[], token
     path: page.request.args.path,
     line_offset: page.fromTail ? page.rangeEnd - lines + 1 : page.rangeStart,
     n_lines: lines,
+    ...(page.request.args.max_chars === undefined ? {} : { max_chars: page.request.maxChars }),
   };
   return {
     isError: true,
@@ -288,6 +291,7 @@ export class ReadTool implements IReadTool {
   get descriptionVariables() {
     const limits = resolveReadLimits(this.config);
     return {
+      DEFAULT_N_LINES,
       DEFAULT_MAX_CHARS: limits.defaultMaxChars,
       MAX_CHARS: limits.maxChars,
       MAX_MEDIA_MEGABYTES,
@@ -560,7 +564,8 @@ export class ReadTool implements IReadTool {
     const { args, maxChars } = request;
     const lineOffset = args.line_offset ?? 1;
     const columnOffset = args.column_offset ?? 0;
-    const requestedLines = args.n_lines ?? Infinity;
+    const requestedLines =
+      args.n_lines ?? (maxChars > DEFAULT_MAX_CHARS ? Infinity : DEFAULT_N_LINES);
     const selectedEntries: ReadLineEntry[] = [];
     const flags: LineEndingFlags = { hasCrLf: false, hasLf: false, hasLoneCr: false };
     let currentLineNo = 0;
@@ -642,14 +647,26 @@ export class ReadTool implements IReadTool {
       const startLine = page.startLine + first;
       const endLine = page.startLine + end - 1;
       const lineIncomplete = fragmentEnd !== undefined;
-      const complete = page.rangeStart > page.rangeEnd ||
+      const rangeComplete = page.rangeStart > page.rangeEnd ||
         (count > 0 && startLine === page.rangeStart && endLine === page.rangeEnd && !lineIncomplete);
+      const defaultLineLimitReached =
+        args.n_lines === undefined &&
+        maxChars <= DEFAULT_MAX_CHARS &&
+        !page.fromTail &&
+        rangeComplete &&
+        count > 0 &&
+        endLine < page.totalLines;
+      const complete = rangeComplete && !defaultLineLimitReached;
       const summary = [
         count > 0
           ? `${String(count)} ${count === 1 ? 'line' : 'lines'} read from file starting from line ${String(startLine)}.`
           : 'No lines read from file.',
         `Total lines in file: ${String(page.totalLines)}.`,
-        complete ? 'Requested range complete.' : 'Character limit reached.',
+        complete
+          ? 'Requested range complete.'
+          : defaultLineLimitReached
+            ? 'Default line limit reached.'
+            : 'Character limit reached.',
         `Effective max_chars: ${String(maxChars)}.`,
       ];
       if (!lineIncomplete && ((count > 0 && endLine === page.totalLines) || page.rangeStart > page.totalLines)) {
