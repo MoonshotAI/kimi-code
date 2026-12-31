@@ -1,3 +1,4 @@
+import { dataUrl, solidPng } from '@moonshot-ai/testkit/fixtures';
 import { call, httpError, networkError, rawResponse, say, withResponseId, withUsage, type ViewMessage } from '@moonshot-ai/testkit/model';
 import type {
   Message,
@@ -783,16 +784,16 @@ describe('LLMRequester service migration coverage', () => {
             { rejected: false, baseline: 1, break: undefined },
           ]);
 
-          const mediaMessage = (value: string): Message => ({
+          const mediaMessage = (width: number): Message => ({
             role: 'user',
-            content: [{ type: 'image_url', imageUrl: { url: `data:image/png;base64,${value}` } }],
+            content: [{ type: 'image_url', imageUrl: { url: dataUrl('image/png', solidPng(width, 1)) } }],
           });
           model().script(httpError(413, { message: 'Request Entity Too Large' }), say('Independent request.'), say('Recovered request.'));
           model().expectCacheBreak('the test sends its own media requests through the requester', { at: 'history' });
           model().expectCacheBreak('media recovery replaces the image the next request sent', { at: 'history' });
           await Promise.all([
-            requestCore(ctx.get(IAgentLoopService), { messages: [mediaMessage('AAAA')] }),
-            requestCore(ctx.get(IAgentLoopService), { messages: [mediaMessage('BBBB')] }),
+            requestCore(ctx.get(IAgentLoopService), { messages: [mediaMessage(1)] }),
+            requestCore(ctx.get(IAgentLoopService), { messages: [mediaMessage(2)] }),
           ]);
           const sideCalls = model().requests().slice(3);
           expect(sideCalls.map((request) => countMedia(request.view.messages)).toSorted()).toEqual([0, 1, 1]);

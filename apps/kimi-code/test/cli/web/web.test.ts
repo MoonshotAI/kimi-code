@@ -1,5 +1,6 @@
 import { lstatSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { link } from 'node:fs/promises';
+import { createServer as createNetServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -1217,6 +1218,7 @@ describe('`kimi server ensure-daemon`', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     rmSync(homeDir, { recursive: true, force: true });
   });
 
@@ -1275,6 +1277,16 @@ describe('`kimi server ensure-daemon`', () => {
     );
   });
 
+  it('does not report a different version that won a concurrent startup as its own', async () => {
+    const close = vi.fn();
+    const deps = makeDeps({
+      connectSocket: vi.fn().mockResolvedValueOnce(undefined).mockResolvedValue(connection({ version: '0.9.0', close })),
+    });
+
+    await expect(ensureDaemon(deps)).rejects.toMatchObject({ code: 'version_mismatch_busy' });
+    expect(close).toHaveBeenCalledOnce();
+  });
+
   it('polls a newly spawned server every 20ms during early startup', async () => {
     let calls = 0;
     const waits: number[] = [];
@@ -1330,12 +1342,15 @@ describe('`kimi server ensure-daemon`', () => {
     expect(deps.spawnServer).not.toHaveBeenCalled();
   });
 
-  it('gives up with the log path when the new server never answers', async () => {
-    const waits: number[] = [];
+  it('counts probe time against the startup deadline and reports the log path', async () => {
+    vi.useFakeTimers({ toFake: ['performance'] });
     const deps = makeDeps({
-      connectSocket: async () => undefined,
+      connectSocket: async (_path, deadline) => {
+        if (deadline !== undefined) vi.advanceTimersByTime(Math.min(2_000, deadline - performance.now()));
+        return undefined;
+      },
       wait: async (ms) => {
-        waits.push(ms);
+        vi.advanceTimersByTime(ms);
       },
     });
 
@@ -1344,13 +1359,19 @@ describe('`kimi server ensure-daemon`', () => {
       message: `the kimi server did not start; see ${join(homeDir, 'server', 'ensure-daemon.log')}`,
     });
     expect(deps.spawnServer).toHaveBeenCalledOnce();
-    expect(waits.reduce((total, ms) => total + ms, 0)).toBe(30_000);
+    expect(performance.now()).toBe(30_000);
   });
 
   it('starts no second server while the old one is still closing', async () => {
+    vi.useFakeTimers({ toFake: ['performance'] });
     const close = vi.fn();
     const connectSocket = vi.fn(async () => connection({ version: '0.9.0', close }));
-    const deps = makeDeps({ connectSocket });
+    const deps = makeDeps({
+      connectSocket,
+      wait: async (ms) => {
+        vi.advanceTimersByTime(ms);
+      },
+    });
 
     await expect(ensureDaemon(deps)).rejects.toMatchObject({
       code: 'start_timeout',
@@ -1484,7 +1505,6 @@ describe('`kimi server ensure-daemon`', () => {
   });
 
   it('authenticates connectDaemonSocket with TLS-PSK, rejects wrong keys, and tolerates pre-TLS close during shutdown', async () => {
-    const { createServer: createNetServer } = await import('node:net');
     const { createServer: createTlsServer } = await import('node:tls');
     const { IPC_PSK_IDENTITY, IPC_TLS_OPTIONS } = await import('@moonshot-ai/kap-server/ipc-tls');
     const socketPath =
@@ -1569,6 +1589,49 @@ describe('`kimi server ensure-daemon`', () => {
       });
     } finally {
       vi.useRealTimers();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it.skipIf(process.platform === 'win32')('propagates a socket path error without spawning another daemon', async () => {
+    const file = join(homeDir, 'file');
+    writeFileSync(file, 'ordinary file');
+    const deps = makeDeps({ connectSocket: () => connectDaemonSocket(join(file, 'sock')) });
+
+    await expect(ensureDaemon(deps)).rejects.toMatchObject({ code: 'ENOTDIR' });
+    expect(deps.spawnServer).not.toHaveBeenCalled();
+  });
+
+  it.skipIf(process.platform === 'win32')('reuses a daemon that takes over two seconds to respond, and never replaces one on timeout', async () => {
+    const socketPath = daemonSocketPath(homeDir);
+    mkdirSync(join(homeDir, 'server'), { recursive: true });
+    let respond = true;
+    const server = createNetServer((socket) => {
+      socket.once('data', () => {
+        if (!respond) return;
+        const timer = setTimeout(() => {
+          const body = Buffer.from(JSON.stringify({ data: { server_version: '1.0.0' } })).toString('base64');
+          socket.write(`${JSON.stringify({ type: 'http.res', id: 'meta', status: 200, body })}\n`);
+        }, 2_100);
+        socket.once('close', () => clearTimeout(timer));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(socketPath, resolve));
+
+    try {
+      const slowDeps = makeDeps({ connectSocket: (path) => connectDaemonSocket(path) });
+      const reused = await ensureDaemon(slowDeps);
+      reused.stream.destroy();
+      expect(reused.version).toBe('1.0.0');
+      expect(slowDeps.spawnServer).not.toHaveBeenCalled();
+
+      respond = false;
+      const wedgedDeps = makeDeps({
+        connectSocket: (path) => connectDaemonSocket(path, undefined, performance.now() + 100),
+      });
+      await expect(ensureDaemon(wedgedDeps)).rejects.toMatchObject({ code: 'start_timeout' });
+      expect(wedgedDeps.spawnServer).not.toHaveBeenCalled();
+    } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });

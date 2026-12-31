@@ -6,7 +6,6 @@ import {
   type IAgentScopeHandle
 } from '#/_base/di/scope';
 import { Emitter } from '#/_base/event';
-import { applyProfilePromptPrefix } from '#/app/agentProfileCatalog/promptPrefix';
 import {
   delegatableSubagentAllowlist,
   subagentTypeNotAllowedMessage,
@@ -15,13 +14,8 @@ import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalo
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { IAgentUserToolService } from '#/agent/userTool/userTool';
-import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
-import type { Environment } from '#/environment/environment';
 import { IConfigService } from '#/app/config/config';
-import { ILogService } from '#/_base/log/log';
-import { ISessionContext } from '#/session/sessionContext/sessionContext';
-import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 
 import {
@@ -72,8 +66,6 @@ export class SessionSubagentService extends Service implements ISessionSubagentS
     @ISessionAgentProfileCatalog private readonly catalog: ISessionAgentProfileCatalog,
     @IConfigService private readonly configService: IConfigService,
     @IProviderCatalogService private readonly modelCatalog: IProviderCatalogService,
-    @ISessionContext private readonly sessionContext: ISessionContext,
-    @ILogService private readonly log: ILogService,
   ) {
     super();
   }
@@ -158,77 +150,46 @@ export class SessionSubagentService extends Service implements ISessionSubagentS
     const caller = this.requireCaller(opts.callerAgentId);
     const { plan } = opts;
     const callerBinding = caller.accessor.get(IAgentEnvironmentBindingService).current;
-    const lease = await caller.accessor.get(IAgentEnvironmentService).acquireWhenReady(['process']);
+    let created: IAgentScopeHandle;
     try {
-      let created: IAgentScopeHandle;
-      try {
-        const createdContext = await this.agentLifecycle.create({
-          binding: {
-            profile: plan.profileName,
-            model: plan.model,
-            thinking: plan.thinking,
-          },
-          labels: opts.labels,
-          environmentId: callerBinding.environmentId,
-          environmentCwd: callerBinding.cwd,
-        });
-        created = this.agentLifecycle.handleOf(createdContext.agentId)!;
-      } catch (error) {
-        const callerModel = caller.accessor.get(IAgentLoopService).data().modelAlias;
-        trackSubagentSpawnFailed(
-          caller,
-          this.configService,
-          this.modelCatalog,
-          { profileName: plan.profileName, callerModel, boundModel: plan.model },
-          error,
-        );
-        throw wrapSubagentModelError(error, plan.model, callerModel);
-      }
-      created.accessor
-        .get(IAgentPermissionModeService)
-        .setMode(caller.accessor.get(IAgentPermissionModeService).mode);
-      created.accessor
-        .get(IAgentUserToolService)
-        .inheritUserTools(caller.accessor.get(IAgentUserToolService));
-      const promptText = await this.applyPromptPrefix(
-        plan.profileName,
-        opts.prompt,
-        lease.environment,
-        callerBinding.cwd,
+      const createdContext = await this.agentLifecycle.create({
+        binding: {
+          profile: plan.profileName,
+          model: plan.model,
+          thinking: plan.thinking,
+        },
+        labels: opts.labels,
+        environmentId: callerBinding.environmentId,
+        environmentCwd: callerBinding.cwd,
+      });
+      created = this.agentLifecycle.handleOf(createdContext.agentId)!;
+    } catch (error) {
+      const callerModel = caller.accessor.get(IAgentLoopService).data().modelAlias;
+      trackSubagentSpawnFailed(
+        caller,
+        this.configService,
+        this.modelCatalog,
+        { profileName: plan.profileName, callerModel, boundModel: plan.model },
+        error,
       );
-      return {
-        agentId: created.id,
-        profileName: plan.profileName,
-        model: plan.model,
-        modelSource: plan.modelSource,
-        promptText,
-      };
-    } finally {
-      lease.dispose();
+      throw wrapSubagentModelError(error, plan.model, callerModel);
     }
+    created.accessor
+      .get(IAgentPermissionModeService)
+      .setMode(caller.accessor.get(IAgentPermissionModeService).mode);
+    created.accessor
+      .get(IAgentUserToolService)
+      .inheritUserTools(caller.accessor.get(IAgentUserToolService));
+    return {
+      agentId: created.id,
+      profileName: plan.profileName,
+      model: plan.model,
+      modelSource: plan.modelSource,
+    };
   }
 
   notifyAgentTaskStopped(context: AgentTaskStopHookContext): void {
     this.onDidStopAgentTaskEmitter.fire(context);
-  }
-
-  private async applyPromptPrefix(
-    profileName: string,
-    prompt: string,
-    environment: Environment,
-    cwd: string | undefined,
-  ): Promise<string> {
-    const profile = this.catalog.get(profileName);
-    if (profile?.promptPrefix === undefined) return prompt;
-    const view = new EnvironmentWorkspaceView(environment, {
-      workDir: cwd ?? this.sessionContext.cwd,
-    });
-    return applyProfilePromptPrefix(profile, prompt, {
-      cwd: view.workDir,
-      process: environment.process!,
-      environmentId: environment.identity.environmentId,
-      log: this.log,
-    });
   }
 
   private requireCaller(agentId: string): IAgentScopeHandle {

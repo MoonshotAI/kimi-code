@@ -207,7 +207,7 @@ export class SessionSwarmService implements ISessionSwarmService {
       plan.profileName,
       {
         kind: 'prompt',
-        prompt: spawned.promptText,
+        prompt: options.prompt,
       },
       options,
       terminalize,

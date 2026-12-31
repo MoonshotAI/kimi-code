@@ -285,6 +285,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   startCompaction: () => '用户手动压缩上下文（/compact），压缩还在进行',
   compactDuringTurn: (instruction) => `用户在回合进行中输入 /compact${instruction === undefined ? '' : `，附加要求${quote(instruction)}`}，产品显示本轮结束后压缩`,
   compact: (instruction) => (instruction === undefined ? '用户手动压缩上下文（/compact）' : `用户手动压缩上下文，附加要求${quote(instruction)}`),
+  selectSummaryText: (paragraph) => `用户打开压缩摘要，拖鼠标选中${quote(paragraph)}`,
   resize: (size) => (size === 'narrow' ? '用户把窗口拉窄' : size === 'tall' ? '用户把窗口拉高' : size === 'small' ? '用户把窗口缩到小屏幕那么大' : '用户把窗口拉回原来的大小'),
   reloadPage: () => '用户刷新页面',
   expectTranscript: (text, expectedCount) => expectedCount === 0 ? `检查整段对话里没有${quote(text)}` : `检查整段对话里有${quote(text)}`,

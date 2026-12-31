@@ -427,6 +427,7 @@ export const VERBS = {
   sendTreeFile: { on: ['desktop', 'web'], absentBecause: 'Only the app and Web can add a file to chat from the project tree.', checksInterface: false },
   addWorkspace: { on: ['web'], absentBecause: PROJECTS_ON_THE_WEB, checksInterface: false },
   compact: { on: SURFACES, checksInterface: false },
+  selectSummaryText: { on: ['desktop', 'web'], absentBecause: 'The terminal UI leaves selecting text to the terminal, and an ACP editor draws its own conversation.', checksInterface: true },
   startCompaction: { on: ['tui', 'desktop', 'web'], absentBecause: NO_QUEUE_OVER_ACP, checksInterface: false },
   compactDuringTurn: { on: ['tui', 'desktop', 'web'], absentBecause: NO_SCHEDULED_COMPACTION_OVER_ACP, checksInterface: false },
   resize: { on: ['tui', 'web'], absentBecause: NO_WINDOW_TO_RESIZE, checksInterface: false },
@@ -1032,6 +1033,7 @@ interface VerbSignatures {
   sendTreeFile(path: string, text: string): Promise<void>;
   addWorkspace(): Promise<void>;
   compact(instruction?: string): Promise<void>;
+  selectSummaryText(paragraph: string): Promise<void>;
   startCompaction(): Promise<void>;
   compactDuringTurn(instruction?: string): Promise<void>;
   resize(size: WindowSize): Promise<void>;

@@ -32,6 +32,7 @@ const START_TIMEOUT_MS = 30_000;
 const START_FAST_POLL_INTERVAL_MS = 20;
 const START_FAST_POLL_ATTEMPTS = 20;
 const SOCKET_TIMEOUT_MS = 2_000;
+const META_TIMEOUT_MS = 10_000;
 
 export interface DaemonConnection {
   readonly stream: Duplex;
@@ -49,7 +50,7 @@ export interface EnsureDaemonDeps {
   readonly homeDir: string;
   readonly version: string;
   readonly sshAuthSock?: string;
-  connectSocket(socketPath: string): Promise<DaemonConnection | undefined>;
+  connectSocket(socketPath: string, deadline?: number): Promise<DaemonConnection | undefined>;
   spawnServer(socketPath: string, logPath: string, agentSocket: string): Promise<void> | void;
   wait(ms: number): Promise<void>;
 }
@@ -126,9 +127,25 @@ async function syncAgentSocket(deps: EnsureDaemonDeps): Promise<void> {
   await rename(temp, linkPath);
 }
 
-function nextStartPollDelay(attempt: number, remainingMs: number): number {
-  const interval = attempt < START_FAST_POLL_ATTEMPTS ? START_FAST_POLL_INTERVAL_MS : POLL_INTERVAL_MS;
-  return Math.min(remainingMs, interval);
+async function pollDaemon<T>(
+  deps: EnsureDaemonDeps,
+  probe: (deadline: number) => Promise<T | undefined>,
+  timeoutMessage: string,
+): Promise<T> {
+  const deadline = performance.now() + START_TIMEOUT_MS;
+  for (let attempt = 0; performance.now() < deadline; attempt += 1) {
+    try {
+      const ready = await probe(deadline);
+      if (ready !== undefined) return ready;
+    } catch (error) {
+      if (!(error instanceof EnsureDaemonError) || error.code !== 'start_timeout') throw error;
+    }
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) break;
+    const interval = attempt < START_FAST_POLL_ATTEMPTS ? START_FAST_POLL_INTERVAL_MS : POLL_INTERVAL_MS;
+    await deps.wait(Math.min(remaining, interval));
+  }
+  throw new EnsureDaemonError('start_timeout', timeoutMessage);
 }
 
 async function findOrStart(deps: EnsureDaemonDeps): Promise<EnsureDaemonResult> {
@@ -145,39 +162,28 @@ async function findOrStart(deps: EnsureDaemonDeps): Promise<EnsureDaemonResult> 
         `a kimi server of version ${existing.version} is still running work on this host; retry after it finishes`,
       );
     }
-    let closed = false;
-    let closeRemainingMs = START_TIMEOUT_MS;
-    for (let attempt = 0; closeRemainingMs > 0; attempt += 1) {
-      const probe = await deps.connectSocket(socketPath);
-      if (probe === undefined) {
-        closed = true;
-        break;
-      }
+    await pollDaemon(deps, async (deadline) => {
+      const probe = await deps.connectSocket(socketPath, deadline);
+      if (probe === undefined) return true;
       probe.close();
-      const delay = nextStartPollDelay(attempt, closeRemainingMs);
-      await deps.wait(delay);
-      closeRemainingMs -= delay;
-    }
-    if (!closed) {
-      throw new EnsureDaemonError(
-        'start_timeout',
-        'the previous kimi server did not shut down in time',
-      );
-    }
+      return undefined;
+    }, 'the previous kimi server did not shut down in time');
   }
   const logPath = join(deps.homeDir, 'server', LOG_FILE);
   await deps.spawnServer(socketPath, logPath, agentSocketPath(deps));
-  let startRemainingMs = START_TIMEOUT_MS;
-  for (let attempt = 0; startRemainingMs > 0; attempt += 1) {
-    const started = await deps.connectSocket(socketPath);
-    if (started !== undefined) {
-      return { version: deps.version, stream: started.stream };
-    }
-    const delay = nextStartPollDelay(attempt, startRemainingMs);
-    await deps.wait(delay);
-    startRemainingMs -= delay;
+  const started = await pollDaemon(
+    deps,
+    (deadline) => deps.connectSocket(socketPath, deadline),
+    `the kimi server did not start; see ${logPath}`,
+  );
+  if (started.version !== deps.version) {
+    started.close();
+    throw new EnsureDaemonError(
+      'version_mismatch_busy',
+      `a kimi server of version ${started.version} started concurrently on this host; retry the connection`,
+    );
   }
-  throw new EnsureDaemonError('start_timeout', `the kimi server did not start; see ${logPath}`);
+  return { version: started.version, stream: started.stream };
 }
 
 export async function ensureDaemon(deps: EnsureDaemonDeps): Promise<EnsureDaemonResult> {
@@ -242,8 +248,9 @@ function rpcCall<T>(
   id: string,
   method: string,
   path: string,
+  timeoutMs = SOCKET_TIMEOUT_MS,
 ): Promise<{ data?: T } | undefined> {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     let buffer = '';
     const cleanup = (): void => {
       clearTimeout(timer);
@@ -253,8 +260,9 @@ function rpcCall<T>(
     };
     const timer = setTimeout(() => {
       cleanup();
-      resolve(undefined);
-    }, SOCKET_TIMEOUT_MS);
+      socket.destroy();
+      reject(new EnsureDaemonError('start_timeout', `the kimi server did not respond to ${path} in time`));
+    }, timeoutMs);
     const onError = (): void => {
       cleanup();
       resolve(undefined);
@@ -300,18 +308,25 @@ const TRANSIENT_SOCKET_CODES = new Set([
   'ECANCELED',
 ]);
 
-export async function connectDaemonSocket(socketPath: string, ipcKey?: Buffer): Promise<DaemonConnection | undefined> {
+export async function connectDaemonSocket(
+  socketPath: string,
+  ipcKey?: Buffer,
+  deadline = Infinity,
+): Promise<DaemonConnection | undefined> {
+  const timeout = (limitMs: number): number => Math.max(1, Math.min(limitMs, Math.ceil(deadline - performance.now())));
   const socket = await new Promise<Duplex | undefined>((resolve, reject) => {
     const client = ipcKey === undefined ? createConnection(socketPath) : connectIpcTls(socketPath, ipcKey);
     let connected = false;
     const timer = setTimeout(() => {
       client.destroy();
-      if (ipcKey !== undefined && connected) {
+      if (ipcKey === undefined) {
+        reject(new EnsureDaemonError('start_timeout', `timed out connecting to kimi server socket ${socketPath}`));
+      } else if (connected) {
         reject(new EnsureDaemonError('start_timeout', 'Windows IPC handshake timed out'));
       } else {
         resolve(undefined);
       }
-    }, SOCKET_TIMEOUT_MS);
+    }, timeout(SOCKET_TIMEOUT_MS));
     client.once('connect', () => { connected = true; });
     client.once(ipcKey === undefined ? 'connect' : 'secureConnect', () => {
       clearTimeout(timer);
@@ -324,7 +339,10 @@ export async function connectDaemonSocket(socketPath: string, ipcKey?: Buffer): 
     client.once('error', (error: NodeJS.ErrnoException) => {
       clearTimeout(timer);
       client.destroy();
-      if (ipcKey === undefined || TRANSIENT_SOCKET_CODES.has(error.code ?? '')) {
+      if (ipcKey === undefined) {
+        if (error.code === 'ENOENT' || error.code === 'ECONNREFUSED') resolve(undefined);
+        else reject(error);
+      } else if (TRANSIENT_SOCKET_CODES.has(error.code ?? '')) {
         resolve(undefined);
       } else if (error.code?.endsWith('_BAD_RECORD_MAC') || error.code?.endsWith('_UNKNOWN_PSK_IDENTITY')) {
         reject(new EnsureDaemonError('ipc_auth_failed', 'Windows IPC authentication failed'));
@@ -334,8 +352,8 @@ export async function connectDaemonSocket(socketPath: string, ipcKey?: Buffer): 
     });
   });
   if (socket === undefined) return undefined;
-  const meta = await rpcCall<{ server_version?: string }>(socket, 'meta', 'GET', '/api/v1/meta');
-  if (meta?.data?.server_version === undefined) {
+  const meta = await rpcCall<{ server_version?: unknown }>(socket, 'meta', 'GET', '/api/v1/meta', timeout(META_TIMEOUT_MS));
+  if (typeof meta?.data?.server_version !== 'string' || !meta.data.server_version) {
     socket.destroy();
     return undefined;
   }
@@ -362,6 +380,7 @@ function relayStdio(
   stdout: NodeJS.WritableStream,
   stream: Duplex,
 ): Promise<void> {
+  if (stream.destroyed) return Promise.resolve();
   return new Promise((resolve) => {
     let settled = false;
     const finish = (): void => {
@@ -390,8 +409,10 @@ function defaultDeps(): EnsureDaemonDeps {
     homeDir,
     version: getVersion(),
     sshAuthSock: process.env['SSH_AUTH_SOCK'],
-    connectSocket: async (socketPath) =>
-      connectDaemonSocket(socketPath, process.platform === 'win32' ? await (ipcKey ??= loadWindowsIpcKey(homeDir)) : undefined),
+    connectSocket: async (socketPath, deadline) => {
+      const key = process.platform === 'win32' ? await (ipcKey ??= loadWindowsIpcKey(homeDir)) : undefined;
+      return connectDaemonSocket(socketPath, key, deadline);
+    },
     spawnServer: spawnDetachedServer,
     wait: (ms) => sleep(ms),
   };

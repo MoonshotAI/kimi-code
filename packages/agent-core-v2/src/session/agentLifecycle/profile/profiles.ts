@@ -1,7 +1,3 @@
-import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
-import { installedProgram } from '#/environment/programPath';
-
-import { collectGitContext } from './gitContext';
 import { registerAgentProfile } from '#/app/agentProfileCatalog/contribution';
 import {
   renderSystemPromptResult,
@@ -114,13 +110,4 @@ registerAgentProfile({
       readOnly: true,
       subagent: true,
     }),
-  promptPrefix: async ({ cwd, process, environmentId, log }) => {
-    try {
-      const git = environmentId === LOCAL_ENVIRONMENT_ID ? installedProgram('git') : 'git';
-      if (git === undefined) return '';
-      return await collectGitContext(process, cwd, log, git);
-    } catch {
-      return '';
-    }
-  },
 });
