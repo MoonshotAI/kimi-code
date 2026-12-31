@@ -33,19 +33,51 @@ import type {
 interface ReminderEntry {
   readonly provider: ContextInjectionProvider;
   readonly variant: string;
+  readonly seq: number;
 }
 
 interface StateReminderEntry {
   readonly variant: string;
   readonly fold: ReminderFold<unknown>;
   readonly compute: StateReminderCompute<unknown>;
+  readonly seq: number;
   state: unknown;
 }
 
-const REMINDER_VARIANT_PRIORITY = new Map<string, number>([
-  ['date_change', -2],
-  ['workdir_moved', -1],
-]);
+const REMINDER_VARIANT_ORDER: readonly string[] = [
+  'plugin_instructions',
+  'plugin_session_start',
+  'session_start_hook',
+  'subagent_models',
+  'agents_md_context',
+  'skills_catalog',
+  'subagent_roles',
+  'subagent_background_task',
+
+  // Runtime facts that vary by directory or day come after more reusable project context.
+  'environment_snapshot',
+  'workspace_dirs',
+  'date_change',
+
+  // Active behavioral modes and goals follow environment facts.
+  'plan_mode',
+  'permission_mode',
+  'tower_mode',
+  'plugin_dev_mode',
+  'goal',
+
+  // Tool disclosures, corrections, and usage nudges stay closest to the next model request.
+  'loadable-tools',
+  'todo_list_reminder',
+  'workdir_moved',
+  'notify_user_nudge',
+  'background_tasks_after_compaction',
+];
+
+function variantOrder(variant: string): number {
+  const index = REMINDER_VARIANT_ORDER.indexOf(variant);
+  return index === -1 ? REMINDER_VARIANT_ORDER.length : index;
+}
 
 interface ReminderActorContext {
   readonly entries: Set<ReminderEntry>;
@@ -129,12 +161,13 @@ function providerContext(
   };
 }
 
-async function injectEntry(
+async function evaluateEntry(
   runtime: AgentActorContext<null>,
   entry: ReminderEntry,
   isNewTurn: boolean,
   signal?: AbortSignal,
-): Promise<void> {
+): Promise<Message | undefined> {
+  signal?.throwIfAborted();
   let content: Awaited<ReturnType<ContextInjectionProvider>>;
   try {
     content = await entry.provider(providerContext(runtime, entry, isNewTurn, signal));
@@ -144,69 +177,47 @@ async function injectEntry(
       name: entry.variant,
       error,
     });
-    return;
+    return undefined;
   }
-  if (!actorContext(runtime).entries.has(entry)) return;
-  appendResult(runtime, entry, content);
+  if (!actorContext(runtime).entries.has(entry)) return undefined;
+  return toInjectionMessage(entry.variant, content);
 }
 
-function appendResult(
-  runtime: AgentActorContext<null>,
-  entry: Pick<ReminderEntry, 'variant'>,
+function toInjectionMessage(
+  variant: string,
   content: ContextInjectionContent | ContextInjectionResult | undefined,
-): void {
-  if (content === undefined) return;
+): Message | undefined {
+  if (content === undefined) return undefined;
   const result: ContextInjectionResult = isInjectionResult(content)
     ? content
     : { content };
   const origin = {
     kind: 'injection' as const,
-    variant: entry.variant,
-    disclosure: result.disclosure,
-    ownerPromptId: result.ownerPromptId,
+    variant,
+    ...(result.disclosure === undefined ? {} : { disclosure: result.disclosure }),
+    ...(result.ownerPromptId === undefined ? {} : { ownerPromptId: result.ownerPromptId }),
   };
   const resolved = result.content;
   if (typeof resolved === 'string') {
-    if (resolved.trim().length === 0) return;
-    appendContext(runtime, createUserMessage(wrapSystemReminder(resolved), { origin }));
-    return;
+    if (resolved.trim().length === 0) return undefined;
+    return createUserMessage(wrapSystemReminder(resolved), { origin });
   }
   if (isRawInjectionMessage(resolved)) {
     const message = resolved.message;
     if (message.content.length === 0 && (message.tools === undefined || message.tools.length === 0)) {
-      return;
+      return undefined;
     }
     if (message.role === 'system') {
-      appendContext(runtime, createSystemMessage(
+      return createSystemMessage(
         [...message.content],
         { origin },
         message.tools === undefined ? undefined : [...message.tools],
-      ));
-    } else {
-      appendContext(runtime, createUserMessage([...message.content], { origin }));
+      );
     }
-    return;
+    return createUserMessage([...message.content], { origin });
   }
-  if (resolved.length === 0) return;
-  appendContext(runtime, createUserMessage([...resolved], { origin }));
-}
-
-async function inject(
-  runtime: AgentActorContext<null>,
-  isNewTurn: boolean,
-  signal: AbortSignal,
-  afterCompaction = false,
-): Promise<void> {
-  const history = afterCompaction ? runtime.get(IAgentLoopService).messages() : [];
-  const entries = [...actorContext(runtime).entries].toSorted(
-    (left, right) =>
-      (REMINDER_VARIANT_PRIORITY.get(left.variant) ?? 0) -
-      (REMINDER_VARIANT_PRIORITY.get(right.variant) ?? 0),
-  );
-  for (const entry of entries) {
-    const rearm = isNewTurn && !(afterCompaction && survivedLatestCompaction(history, entry.variant));
-    await injectEntry(runtime, entry, rearm, signal);
-  }
+  if (resolved.length === 0) return undefined;
+  return createUserMessage([...resolved], { origin });
 }
 
 function foldHistory<S>(fold: ReminderFold<S>, messages: readonly Message[]): S {
@@ -222,55 +233,51 @@ function refoldAllStateEntries(context: ReminderActorContext): void {
   }
 }
 
-function appendStateResult(
+async function evaluateStateEntry(
   runtime: AgentActorContext<null>,
-  variant: string,
-  result: ContextInjectionResult,
-  append: (message: Message) => void,
-): void {
-  const resolved = result.content;
-  const disclosure = result.disclosure;
-  if (typeof resolved !== 'string') {
-    appendResult(runtime, { variant }, { ...result, disclosure });
-    return;
+  entry: StateReminderEntry,
+  signal: AbortSignal,
+): Promise<Message | undefined> {
+  signal.throwIfAborted();
+  const context = actorContext(runtime);
+  let result: ContextInjectionResult | undefined;
+  try {
+    result = await entry.compute(entry.state, { signal });
+  } catch (error) {
+    signal.throwIfAborted();
+    runtime.get(ILogService).error('state reminder compute failed; skipping it', {
+      variant: entry.variant,
+      error,
+    });
+    return undefined;
   }
-  if (resolved.trim().length === 0) return;
-  append(createUserMessage(wrapSystemReminder(resolved), {
-    origin: {
-      kind: 'injection',
-      variant,
-      disclosure,
-    } as PromptOrigin,
-  }));
+  if (context.stateEntries.get(entry.variant) !== entry) return undefined;
+  return toInjectionMessage(entry.variant, result);
 }
 
-async function injectStateEntries(
+async function collectReminders(
   runtime: AgentActorContext<null>,
-  append: (message: Message) => void,
+  isNewTurn: boolean,
   signal: AbortSignal,
-): Promise<void> {
+  afterCompaction = false,
+): Promise<Message[]> {
   const context = actorContext(runtime);
-  const entries = [...context.stateEntries.values()].toSorted(
-    (left, right) =>
-      (REMINDER_VARIANT_PRIORITY.get(left.variant) ?? 0) -
-      (REMINDER_VARIANT_PRIORITY.get(right.variant) ?? 0),
+  const history = afterCompaction ? runtime.get(IAgentLoopService).messages() : [];
+  const legacyCandidates = [...context.entries].map(async (entry) => {
+    const rearm = isNewTurn && !(afterCompaction && survivedLatestCompaction(history, entry.variant));
+    const message = await evaluateEntry(runtime, entry, rearm, signal);
+    return message === undefined ? undefined : { seq: entry.seq, order: variantOrder(entry.variant), message };
+  });
+  const stateCandidates = [...context.stateEntries.values()].map(async (entry) => {
+    const message = await evaluateStateEntry(runtime, entry, signal);
+    return message === undefined ? undefined : { seq: entry.seq, order: variantOrder(entry.variant), message };
+  });
+
+  const pending = (await Promise.all([...legacyCandidates, ...stateCandidates])).flatMap((item) =>
+    item === undefined ? [] : [item],
   );
-  for (const entry of entries) {
-    let result: ContextInjectionResult | undefined;
-    try {
-      result = await entry.compute(entry.state, { signal });
-    } catch (error) {
-      signal?.throwIfAborted();
-      runtime.get(ILogService).error('state reminder compute failed; skipping it', {
-        variant: entry.variant,
-        error,
-      });
-      continue;
-    }
-    if (context.stateEntries.get(entry.variant) !== entry) continue;
-    if (result === undefined) continue;
-    appendStateResult(runtime, entry.variant, result, append);
-  }
+  pending.sort((left, right) => (left.order - right.order) || (left.seq - right.seq));
+  return pending.map((item) => item.message);
 }
 
 const reminderEffects = fromCallback(({ input }: { input: { readonly runtime: AgentActorContext<null> } }) => {
@@ -309,13 +316,15 @@ const reminderEffects = fromCallback(({ input }: { input: { readonly runtime: Ag
     order: 0,
     hook: async (event, signal) => {
       const rearmed = takeCompactionRearm();
-      await inject(
+      const messages = await collectReminders(
         input.runtime,
         event.step === 1 || rearmed,
         signal,
         rearmed && event.step !== 1,
       );
-      await injectStateEntries(input.runtime, (message) => event.append(message), signal);
+      for (const message of messages) {
+        event.append(message);
+      }
     },
   });
   const splice = eventBus.subscribe(CompactionCompleted, () => {
@@ -396,6 +405,7 @@ export class AgentReminderService extends AgentActorService<null> implements IAg
 
   private readonly actor: AgentActorContext<null>;
   private disposed = false;
+  private nextSeq = 0;
 
   constructor(
     @IEventDispatcher dispatcher: IEventDispatcher,
@@ -411,6 +421,7 @@ export class AgentReminderService extends AgentActorService<null> implements IAg
     const entry: ReminderEntry = {
       provider: provider as ContextInjectionProvider,
       variant,
+      seq: this.nextSeq++,
     };
     this.actor.send({ type: 'reminder.register', entry });
     return toDisposable(() => {
@@ -430,6 +441,7 @@ export class AgentReminderService extends AgentActorService<null> implements IAg
       variant,
       fold: fold as ReminderFold<unknown>,
       compute: compute as StateReminderCompute<unknown>,
+      seq: this.nextSeq++,
       state: fold.initial(),
     };
     this.actor.send({ type: 'reminder.registerState', entry });

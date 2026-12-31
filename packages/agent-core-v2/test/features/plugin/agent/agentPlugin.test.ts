@@ -1,6 +1,4 @@
 import { say } from '@moonshot-ai/testkit/model';
-import type { LoopHookRegistry } from '@moonshot-ai/core/hook/loop/registry';
-import { runStepStarting } from '@moonshot-ai/core/hook/loop/run';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { SyncDescriptor } from '#/_base/di/descriptors';
@@ -22,6 +20,7 @@ import type { SkillDefinition } from '#/features/skill/catalog/types';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 
 import { agentService, appService, openTestAgent, skillServices, useTestkitModel, type TestAgentContext } from '../../../harness';
+import { runWillBeginStepHooks } from '../../../agent/loop/stubs';
 import { stubPluginService } from '../app/stubs';
 
 function pluginSkill(): SkillDefinition {
@@ -50,14 +49,7 @@ function messageText(message: { readonly content: readonly { readonly type: stri
 
 async function runInjectionBoundary(ctx: TestAgentContext): Promise<void> {
   await ctx.restorePersisted();
-  const loop = ctx.get(IAgentLoopService);
-  const registry = Reflect.get(loop, 'loopHooks') as LoopHookRegistry;
-  await runStepStarting(
-    registry.hook,
-    { turnId: 0, step: 1, messages: loop.rawHistory(), profile: {}, append: () => {} },
-    new AbortController().signal,
-  );
-  loop.flushReminders();
+  await runWillBeginStepHooks(ctx.get(IAgentLoopService), true);
 }
 
 describe('AgentPluginService plugin session-start wiring', () => {

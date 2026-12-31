@@ -1,3 +1,6 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'pathe';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { appendContext, coreMessageFromContext } from '../../agent/contextMemory/stubs';
 
@@ -34,9 +37,11 @@ describe('AgentReminderService', () => {
   let reminder: IAgentReminderService;
   let context: IAgentLoopService;
   let loop: StubLoop;
+  let cwd: string;
 
   beforeEach(async () => {
-    ctx = createTestAgent({ enableSpContextReminders: true }, );
+    cwd = await mkdtemp(join(tmpdir(), 'reminder-unit-'));
+    ctx = createTestAgent({ enableSpContextReminders: true, cwd });
     await ctx.open();
     context = ctx.get(IAgentLoopService);
     loop = ctx.get(IAgentLoopService) as StubLoop;
@@ -46,6 +51,7 @@ describe('AgentReminderService', () => {
 
   afterEach(async () => {
     await ctx.dispose();
+    await rm(cwd, { recursive: true, force: true });
   });
 
   async function runInjectionStep(firstStepOfTurn = false): Promise<void> {
@@ -455,7 +461,7 @@ describe('AgentReminderService', () => {
   });
 
   it('installs effects only after restore and only once', async () => {
-    const local = await openTestAgent({ enableSpContextReminders: true }, );
+    const local = await openTestAgent({ enableSpContextReminders: true, cwd });
     const localLoop = local.get(IAgentLoopService) as StubLoop;
     const localReminder = local.get(IAgentReminderService);
     let calls = 0;
@@ -474,6 +480,45 @@ describe('AgentReminderService', () => {
     await local.dispose();
     await runWillBeginStepHooks(localLoop, false);
     expect(calls).toBe(1);
+  });
+
+  it('emits state reminders through the step channel once and re-emits after compaction drops them', async () => {
+    let version = 1;
+    reminder.registerState<number>(
+      'state_test',
+      {
+        initial: () => 0,
+        reduce: (state, message) => {
+          const origin = message.attributes?.origin as PromptOrigin | undefined;
+          if (origin?.kind === 'compaction_summary') return 0;
+          if (origin?.kind === 'injection' && origin.variant === 'state_test') {
+            return (origin.disclosure as { version: number }).version;
+          }
+          return state;
+        },
+      },
+      (state) => (state >= version ? undefined : {
+        content: `state v${String(version)}`,
+        disclosure: { version },
+      }),
+    );
+
+    await runInjectionStep();
+    await runInjectionStep();
+    expect(context.messages().map((message) => message.attributes?.origin)).toEqual([
+      { kind: 'injection', variant: 'state_test', disclosure: { version: 1 } },
+    ]);
+
+    version = 2;
+    await runInjectionStep();
+    expect(context.messages()).toHaveLength(2);
+
+    spliceContext(0, context.messages().length, [compactionSummary('Compacted summary.')]);
+    await runInjectionStep();
+    expect(context.messages().map((message) => message.attributes?.origin)).toEqual([
+      { kind: 'compaction_summary' },
+      { kind: 'injection', variant: 'state_test', disclosure: { version: 2 } },
+    ]);
   });
 
   it('cleans the registry and hook when the feature is withdrawn', async () => {
