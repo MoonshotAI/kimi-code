@@ -234,7 +234,7 @@ const READ_GROUP = /^Read(?:ing)? \d+ files?…?(?: · .*)?$/;
 const TOOL_CARD =
   /^(?:(?:Used|Using|Truncated) [A-Za-z][\w.-]*(?: \(.*\))?|Ran a command|Running a command|Read(?:ing)? \d+ files?…?|Collected your answers|Waiting for your input|Could not collect your input|Start(?:ed|ing) background question|(?:Waiting for (?:any )?background task|Waited for (?:a )?background task|Wait interrupted by new input|Wait timed out)(?: \([^)]*\))?|No background tasks running)(?: · .*)?$/;
 const MENTION_CHOICE = /^│\s*(→ )?([^\s│]+)(?:\s{2,}([^\s│]+(?: [^\s│]+)*))?\s*│$/;
-const READ_GROUP_FILE = /^[├└]─ (.+?)(?: · (.+))?$/;
+const GROUP_MEMBER_LINE = /^[├└]─ (.+?)(?: · (.+))?$/;
 const READ_GROUP_PENDING = 'reading…';
 const READ_GROUP_FAILED = 'failed';
 const TURN_COMPLETED = 'Worked for ';
@@ -1849,7 +1849,7 @@ function groupedReads(screen: Screen): GroupedRead[] {
     .filter((block) => READ_GROUP.test(block.head))
     .flatMap((block) => block.text.split('\n'))
     .flatMap((line): GroupedRead[] => {
-      const file = READ_GROUP_FILE.exec(line);
+      const file = GROUP_MEMBER_LINE.exec(line);
       if (file?.[1] === undefined) return [];
       if (file[2] === READ_GROUP_PENDING) return [{ path: file[1], status: undefined }];
       return [{ path: file[1], status: file[2] === READ_GROUP_FAILED ? 'failed' : 'done' }];
@@ -1896,6 +1896,29 @@ export function withForegrounds(page: Screen, getCell: (x: number, y: number) =>
   return { ...page, foregrounds };
 }
 
+// Parallel agents can finish in a different order from their replay. Only a
+// complete group has enough evidence to compare its members without their timers.
+function finishedAgents(title: string, rows: readonly string[], index: number): string | undefined {
+  const count = /^(\d+) (?:.+ )?agents finished(?: · |$)/.exec(title)?.[1];
+  if (count === undefined) return undefined;
+  const members: string[] = [];
+  for (const row of rows.slice(index + 1)) {
+    const line = row.trim();
+    const detail = GROUP_MEMBER_LINE.exec(line)?.[2];
+    if (!detail) return undefined;
+    const fields = detail.split(' · ');
+    const status = fields.at(-1);
+    const tools = fields.findLastIndex((field) => /^\d+ tools?$/.test(field));
+    if (tools < 1 || (status !== '✓ Completed' && status !== '✗ Failed')) return undefined;
+    // A live card can add the model and effort before its statistics.
+    const model = fields.findIndex((field, at) => at > 0 && at < tools && COMMON_MODELS.some((name) => name === field));
+    const description = fields.slice(0, model < 0 ? tools : model).join(' · ');
+    members.push(`${description} · ${status}`);
+    if (line.startsWith('└─ ')) return members.length === Number(count) ? JSON.stringify(members.toSorted()) : undefined;
+  }
+  return undefined;
+}
+
 const REPLY_BOUNDARIES = [...TRANSCRIPT_NOTES, ...PLAN_NOTICES, SESSION_RESUMED, TURN_COMPLETED, '◦ '];
 
 /** Leaves out the notices and the cards that the terminal UI words differently after a restart. */
@@ -1932,6 +1955,12 @@ export function shownEntries(screen: Screen, said: Said, requests: readonly Pick
     const command = mark === DONE_MARK ? /^Ran a command · \$ (.+?)(?: · \d+ more lines?)?$/.exec(line)?.[1] : undefined;
     if (command !== undefined) {
       entries.push({ from: 'command', text: command });
+      open = undefined;
+      continue;
+    }
+    const agents = mark === DONE_MARK ? finishedAgents(line, screen.transcript, index) : undefined;
+    if (agents) {
+      entries.push({ from: 'agents', text: agents });
       open = undefined;
       continue;
     }

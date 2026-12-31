@@ -41,6 +41,30 @@ const losesRead: ScenarioBody<'tui' | 'web' | 'desktop' | 'acp'> = async ({ prod
 
 selfTest('restart', {
   positive: {
+    'keeps the cancelled editor prompt that reached the model and drops the one stopped in its hook': {
+      onlyOn: ['acp'],
+      reason: 'The editor keeps its own copy of the prompt while a hook is running.',
+      config: { hooks: [{ event: 'UserPromptSubmit', command: `node -e "const fs=require('fs');const open=()=>fs.existsSync('gate');const w=fs.watch('.',()=>{if(open())w.close()});if(open())w.close()"` }] },
+      run: async ({ product, model, workspace }) => {
+        model.script(held('busy', say('Never sent.')), say('Listed.'));
+        await product.send('Discard this.');
+        await product.stop();
+        await workspace.write('gate', 'open\n');
+        await product.waitIdle();
+        expect(model.requests('main')).toHaveLength(0);
+        await product.send('Keep this.');
+        await model.hold('busy').reached();
+        await product.stop();
+        await product.waitIdle();
+        model.hold('busy').release();
+        await product.send('List the files.');
+        await product.waitIdle();
+        await product.restart();
+        await product.expectTranscript('Discard this.', 0);
+        await product.expectTranscript('Keep this.');
+        await product.expectReply('Listed.');
+      },
+    },
     'keeps the skill invoked from the editor but not its local task list': selfTestCase({
       onlyOn: ['acp'],
       reason: 'An editor sends both skill invocations and local commands as slash-prefixed prompts.',

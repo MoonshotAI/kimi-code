@@ -543,7 +543,7 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
   private receivedUpdates = 0;
   private decodedUpdates = 0;
   private sentPrompts = 0;
-  private prompts: { readonly text: string; readonly at: number; readonly link?: string }[] = [];
+  private prompts: { readonly text: string; readonly at: number; readonly link?: string; readonly turn?: Turn }[] = [];
   private sessionId = '';
   private openedMode: string | undefined;
   private openedConfig: readonly SessionConfigOption[] = [];
@@ -835,7 +835,7 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     this.turn = turn;
     this.restored = false;
     const link = prompt.find((block) => block.type === 'resource_link');
-    this.prompts.push({ text, at: this.updates.length, ...(link === undefined ? {} : { link: mentionedFile(link.uri) }) });
+    this.prompts.push({ text, turn, at: this.updates.length, ...(link === undefined ? {} : { link: mentionedFile(link.uri) }) });
     const sent = this.sentPrompts;
     void this.connection.agent.request(methods.agent.session.prompt, { sessionId: this.sessionId, prompt }).then(
       (response) => {
@@ -1142,7 +1142,7 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
   }
 
   /** The agent does not send the user's own prompts back while the editor has them, only when it reopens the session. */
-  async shownConversation(_said?: Said, main: readonly TaskEvidence[] = []): Promise<ShownConversation> {
+  async shownConversation(_said?: Said, main: readonly TaskEvidence[] = [], stoppedBeforeRequest: readonly boolean[] = []): Promise<ShownConversation> {
     await this.wait('the agent to send every session/update it announced', () => (this.decodedUpdates >= this.receivedUpdates ? true : undefined));
     const entries: { readonly from: ShownEntry['from']; text: string }[] = [];
     const add = (from: 'user' | 'model', text: string): void => {
@@ -1154,7 +1154,11 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     // The product keeps no record of a call that the user stopped before the model had finished writing it.
     const written = new Set(this.updates.flatMap((update) => ('toolCallId' in update && hasToolInput(update) ? [update.toolCallId] : [])));
     const tools = new Map(toolsOf(this.updates).filter(({ id }) => written.has(id)).map((tool) => [tool.id, tool]));
-    const prompts = this.prompts.filter(({ text, at }, index) => {
+    const cancelled = this.prompts.filter(({ turn }) => turn?.stopReason === 'cancelled');
+    const unsubmitted = cancelled.length === stoppedBeforeRequest.length ? cancelled.filter((_, index) => stoppedBeforeRequest[index]) : [];
+    const prompts = this.prompts.filter((prompt, index) => {
+      if (unsubmitted.includes(prompt)) return false;
+      const { text, at } = prompt;
       if (!text.startsWith('/')) return true;
       // Skill and plugin invocations enter the conversation. Local commands only return feedback.
       const updates = this.updates.slice(at, this.prompts[index + 1]?.at);

@@ -12,7 +12,7 @@ export interface ShownMessage {
 
 /** A message, or the line that sums up the tools used at this place in the conversation. */
 export interface ShownEntry {
-  readonly from: ShownMessage['from'] | 'tools' | 'task' | 'command';
+  readonly from: ShownMessage['from'] | 'tools' | 'task' | 'command' | 'agents';
   readonly text: string;
 }
 
@@ -37,10 +37,20 @@ export function saidIn(texts: readonly string[]): Said {
 /** Adds up the summaries between two messages: a restart may split the same calls into other groups. */
 function countedTools(summaries: readonly string[]): string {
   const counts = new Map<string, number>();
-  for (const clause of summaries.flatMap((summary) => summary.split(/, | · /))) {
-    const [, verb = '', count, noun = ''] = /^(\D*)(\d+) ?(.*?)(?: [+-]\d+)*$/.exec(clause.trim()) ?? [];
-    const kind = (count === undefined ? clause : `${verb}${noun.replace(/(?<=ch)es$|s$/, '')}`).trim().toLowerCase();
-    counts.set(kind, (counts.get(kind) ?? 0) + Number(count ?? 1));
+  for (const summary of summaries) {
+    const clauses = summary.split(/, | · /).map((clause) =>
+      /^(?:(read|ran|edited|made|searched|loaded|fetched|checked|used|called) )?([1-9]\d*) (files?|commands?|edits?|patterns?|pages?|tasks?|skills?|tools?|tool calls?|(?:web )?search(?:es)?|failed|interrupted)(?: [+-]\d+)*$/i.exec(clause.trim()),
+    );
+    // A standalone card's entire label, including numbers and commas, identifies one call.
+    if (clauses.some((clause) => !clause)) {
+      counts.set(summary, (counts.get(summary) ?? 0) + 1);
+      continue;
+    }
+    for (const clause of clauses) {
+      const [, verb = '', count, noun = ''] = clause!;
+      const kind = `${verb} ${noun.replace(/(?<=ch)es$|s$/, '')}`.trim().toLowerCase();
+      counts.set(kind, (counts.get(kind) ?? 0) + Number(count));
+    }
   }
   return [...counts].toSorted(([a], [b]) => (a < b ? -1 : 1)).map(([kind, count]) => `${kind}: ${count}`).join(', ');
 }
@@ -74,7 +84,7 @@ function comparable(entries: readonly ShownEntry[]): Compared[] {
 
 /** Says where a reopened conversation differs from what the user saw before closing it. Compares from the end: a surface may bring back only the latest turns. */
 export function reopenedProblem(before: ShownConversation, after: ShownConversation): string | undefined {
-  const names = { user: 'the prompt', model: 'the reply', tools: 'the tools', task: 'the background task', command: 'the command' };
+  const names = { user: 'the prompt', model: 'the reply', tools: 'the tools', task: 'the background task', command: 'the command', agents: 'the agent group' };
   const describe = (entry: ShownEntry | undefined): string => (entry === undefined ? 'nothing' : `${names[entry.from]} ${JSON.stringify(entry.text)}`);
   const clipped = (short: string, long: string): boolean => short.length > 1 && short.endsWith('…') && long.startsWith(short.slice(0, -1));
   const seen = comparable(before.entries).toReversed();

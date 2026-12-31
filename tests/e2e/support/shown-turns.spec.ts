@@ -70,3 +70,11 @@ test('keeps what a summary says about tools, and leaves out the thinking and the
   expect(['Thought for 1s, ran 2 commands · 1 failed', 'Thought, ran 2 commands · 1 failed', 'Ran 2 commands · 1 failed · 12s'].map(toolsUsed)).toEqual(Array.from({ length: 3 }, () => 'Ran 2 commands · 1 failed'));
   expect(['Thought', 'Thought for 3m', 'Thinking'].map(toolsUsed)).toEqual(['', '', '']);
 });
+
+test('does not split a standalone description into numeric summary clauses', () => {
+  const card = tools('Agent (Review 0, read 2 files)');
+  expect(problem([card], [card, card])).toBeDefined();
+  expect(problem([card], [tools('Agent (Review 1, read 1 file)')])).toBeDefined();
+  expect(problem([tools('Used Edit (part0.txt)'), tools('Used Edit (part1.txt)')], [tools('Used Edit (part1.txt)')])).toBeDefined();
+  expect(problem([tools('Ran 2 commands')], [tools('Ran 1 command'), tools('Ran 1 command')])).toBeUndefined();
+});

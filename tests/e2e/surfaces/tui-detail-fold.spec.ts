@@ -142,3 +142,28 @@ test('joining overlapping pages keeps each line paired with its own foreground',
   const entries = shownEntries({ ...screenOf(joined.transcript, bottom), ...joined }, saidIn(['Earlier?', 'Later?', 'Ready.']));
   expect(entries.map(({ text }) => text)).toEqual(['Earlier?', 'Ready.\nMore.', 'Later?', 'Ready.']);
 });
+
+test('digits in standalone cards identify calls and never count them', () => {
+  const shown = (rows: string[]) => ({ entries: shownEntries(screenOf(rows, rows), () => false), whole: true });
+  const live = shown([' ● Coder Agent Completed (Review 0) · k3.1-pro · high · 0 tools · 0s · 10k tok', ' ● Coder Agent Completed (Review 1) · k3.1-pro · high · 0 tools · 0s · 10k tok']);
+  const zero = ' ● Used Agent (Review 0)';
+  const one = ' ● Used Agent (Review 1)';
+  expect(reopenedProblem(live, shown([zero, one]))).toBeUndefined();
+  for (const replay of [[one], [zero], [zero, zero, one], [one, one]]) expect(reopenedProblem(live, shown(replay))).toBeDefined();
+});
+
+test('compares the finished members within a parallel group without reordering the conversation', () => {
+  const shown = (rows: string[]) => ({ entries: shownEntries(screenOf(rows, rows), () => false), whole: true });
+  const answer = ' ● Reviews ready.';
+  const live = shown([' ● 2 coder agents finished · 20k tok · 0s', '   ├─ coder · Review 1 · k3.1-pro · high · 0 tools · 0s · 10k tok · ✓ Completed', '   └─ coder · Review 0 · k3.1-pro · high · 0 tools · 0s · 10k tok · ✓ Completed', answer]);
+  const title = ' ● 2 agents finished';
+  const first = '   ├─ agent · Review 0 · 0 tools · ✓ Completed';
+  const last = '   └─ agent · Review 1 · 0 tools · ✓ Completed';
+  expect(reopenedProblem(live, shown([title, first, last, answer]))).toBeUndefined();
+  expect(reopenedProblem(live, shown([title, last, answer]))).toBeDefined();
+  expect(reopenedProblem(live, shown([title, first, last.replace('Review 1', 'Review 0'), answer]))).toBeDefined();
+  expect(reopenedProblem(live, shown([title, first, last.replace('✓ Completed', '✗ Failed'), answer]))).toBeDefined();
+  expect(reopenedProblem(live, shown([answer, title, first, last]))).toBeDefined();
+  const twins = shown([title, first, last.replace('Review 1', 'Review 0')]);
+  expect(reopenedProblem(twins, shown([' ● 1 agents finished', last.replace('Review 1', 'Review 0')]))).toBeDefined();
+});

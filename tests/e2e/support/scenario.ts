@@ -1784,8 +1784,8 @@ class ScenarioSession {
     ]);
     const main = requests.filter((request) => request.lane === 'main');
     // Only a send followed by a confirmed stop without a model request can
-    // leave a prompt on the terminal that was never committed to the session.
-    const stoppedBeforeRequest = this.surface !== 'tui' ? [] : this.calls.flatMap((call, index) => {
+    // leave a prompt in the client that was never committed to the session.
+    const stoppedBeforeRequest = this.surface !== 'tui' && this.surface !== 'acp' ? [] : this.calls.flatMap((call, index) => {
       if (call.action !== 'stop' || call.observed !== 'stopped' || call.outcome !== 'returned') return [];
       const send = this.calls[index - 1];
       if (send?.action !== 'send' || send.outcome !== 'returned') return [false];
