@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildWorkspaceRecencyKeys,
-  currentActivityKeys,
   moveInOrder,
   pruneRecencyFloor,
   reconcileRecencyFloor,
   reconcileWorkspaceOrder,
   sortByWorkspaceOrder,
   sortWorkspacesByRecent,
+  workspaceActivityKeys,
+  type WorkspaceActivityKeys,
 } from '../../src/renderer/core/lib';
 
 describe('reconcileWorkspaceOrder', () => {
@@ -163,83 +164,155 @@ describe('sortWorkspacesByRecent', () => {
   });
 });
 
+function activity(
+  unpinned: Record<string, [number, string]>,
+  pinnedMax: Record<string, number> = {},
+): WorkspaceActivityKeys {
+  return {
+    unpinned: new Map(Object.entries(unpinned).map(([id, [at, sessionId]]) => [id, { at, sessionId }])),
+    pinnedMax: new Map(Object.entries(pinnedMax)),
+  };
+}
+
 describe('reconcileRecencyFloor', () => {
-  it('advances the floor to a newer key and reports the change', () => {
-    const { next, changed } = reconcileRecencyFloor({ 'ws-1': 100 }, new Map([['ws-1', 200]]));
-    expect(next).toEqual({ 'ws-1': 200 });
+  it('advances the floor to a newer unpinned session and records it as the anchor', () => {
+    const { next, changed } = reconcileRecencyFloor(
+      { 'ws-1': { at: 100, sessionId: 's-old' } },
+      activity({ 'ws-1': [200, 's-new'] }),
+      new Set(),
+    );
+    expect(next).toEqual({ 'ws-1': { at: 200, sessionId: 's-new' } });
     expect(changed).toBe(true);
   });
 
-  it('never regresses: a collapsed current key (anchor archived/deleted) leaves the floor untouched', () => {
-    const floor = { 'ws-1': 200 };
-    const { next, changed } = reconcileRecencyFloor(floor, new Map([['ws-1', 100]]));
-    expect(next).toEqual({ 'ws-1': 200 });
+  it('never regresses when an unpinned anchor was archived or deleted', () => {
+    const floor = { 'ws-1': { at: 200, sessionId: 'archived-or-gone' } };
+    const { next, changed } = reconcileRecencyFloor(floor, activity({ 'ws-1': [100, 's-other'] }), new Set());
+    expect(next).toEqual(floor);
     expect(changed).toBe(false);
   });
 
-  it('seeds newly-seen workspaces', () => {
-    const { next, changed } = reconcileRecencyFloor({}, new Map([['ws-1', 100]]));
-    expect(next).toEqual({ 'ws-1': 100 });
+  it('drops a floor entry when its anchor session is pinned, then folds the remaining unpinned sessions', () => {
+    const floor = { 'ws-1': { at: 300, sessionId: 's-now-pinned' } };
+    const { next, changed } = reconcileRecencyFloor(
+      floor,
+      activity({ 'ws-1': [100, 's-visible'] }, { 'ws-1': 300 }),
+      new Set(['s-now-pinned']),
+    );
+    expect(next).toEqual({ 'ws-1': { at: 100, sessionId: 's-visible' } });
     expect(changed).toBe(true);
   });
 
-  it('reports no change when every key is already covered by the floor', () => {
+  it('clears a pinned anchor entry when the workspace has no visible sessions left', () => {
+    const floor = { 'ws-1': { at: 300, sessionId: 's-pinned' } };
+    const { next, changed } = reconcileRecencyFloor(floor, activity({}, { 'ws-1': 300 }), new Set(['s-pinned']));
+    expect(next).toEqual({});
+    expect(changed).toBe(true);
+  });
+
+  it('drops a legacy (anchor-less) entry when a pinned session is at least as recent', () => {
+    const floor = { 'ws-1': { at: 300 }, 'ws-2': { at: 300 } };
+    const { next, changed } = reconcileRecencyFloor(
+      floor,
+      activity({ 'ws-1': [100, 's-visible'], 'ws-2': [100, 's-visible-2'] }, { 'ws-1': 400, 'ws-2': 250 }),
+      new Set(['p1', 'p2']),
+    );
+    expect(next).toEqual({
+      'ws-1': { at: 100, sessionId: 's-visible' },
+      'ws-2': { at: 300 },
+    });
+    expect(changed).toBe(true);
+  });
+
+  it('adopts the session anchor onto an unchanged legacy entry without raising it', () => {
+    const { next, changed } = reconcileRecencyFloor({ 'ws-1': { at: 200 } }, activity({ 'ws-1': [200, 's-anchor'] }), new Set());
+    expect(next).toEqual({ 'ws-1': { at: 200, sessionId: 's-anchor' } });
+    expect(changed).toBe(true);
+  });
+
+  it('seeds newly-seen workspaces', () => {
+    const { next, changed } = reconcileRecencyFloor({}, activity({ 'ws-1': [100, 's-1'] }), new Set());
+    expect(next).toEqual({ 'ws-1': { at: 100, sessionId: 's-1' } });
+    expect(changed).toBe(true);
+  });
+
+  it('reports no change when every key is already covered by anchored entries', () => {
     const { changed } = reconcileRecencyFloor(
-      { 'ws-1': 200, 'ws-2': 300 },
-      new Map([
-        ['ws-1', 200],
-        ['ws-2', 150],
-      ]),
+      { 'ws-1': { at: 200, sessionId: 's-1' }, 'ws-2': { at: 300, sessionId: 's-2' } },
+      activity({ 'ws-1': [200, 's-1'], 'ws-2': [150, 's-old'] }),
+      new Set(),
     );
     expect(changed).toBe(false);
   });
 
   it('does not mutate the input floor', () => {
-    const floor = { 'ws-1': 100 };
-    reconcileRecencyFloor(floor, new Map([['ws-1', 200]]));
-    expect(floor).toEqual({ 'ws-1': 100 });
+    const floor = { 'ws-1': { at: 100, sessionId: 's-1' } };
+    reconcileRecencyFloor(floor, activity({ 'ws-1': [200, 's-2'] }), new Set());
+    expect(floor).toEqual({ 'ws-1': { at: 100, sessionId: 's-1' } });
   });
 });
 
-describe('currentActivityKeys', () => {
+describe('workspaceActivityKeys', () => {
   const at = (ms: number) => new Date(ms).toISOString();
   const byWorkspace = (s: { workspaceId: string }) => s.workspaceId;
 
-  it('takes the max updatedAt per workspace', () => {
-    const keys = currentActivityKeys(
+  it('takes the max updatedAt per workspace among unpinned sessions and tracks pinned max separately', () => {
+    const { unpinned, pinnedMax } = workspaceActivityKeys(
       [
-        { workspaceId: 'a', updatedAt: at(100) },
-        { workspaceId: 'a', updatedAt: at(300) },
-        { workspaceId: 'a', updatedAt: at(200) },
-        { workspaceId: 'b', updatedAt: at(50) },
+        { id: 's1', workspaceId: 'a', updatedAt: at(100) },
+        { id: 's2', workspaceId: 'a', updatedAt: at(300) },
+        { id: 's3', workspaceId: 'a', updatedAt: at(200) },
+        { id: 's4', workspaceId: 'b', updatedAt: at(50) },
       ],
+      new Set(),
       byWorkspace,
     );
-    expect(keys.get('a')).toBe(300);
-    expect(keys.get('b')).toBe(50);
+    expect(unpinned.get('a')).toEqual({ at: 300, sessionId: 's2' });
+    expect(unpinned.get('b')).toEqual({ at: 50, sessionId: 's4' });
+    expect(pinnedMax.size).toBe(0);
   });
 
-  it('excludes child sessions and archived rows (matching the grouped sidebar)', () => {
-    const keys = currentActivityKeys(
+  it('excludes pinned sessions from workspace recency', () => {
+    const { unpinned, pinnedMax } = workspaceActivityKeys(
       [
-        { workspaceId: 'a', updatedAt: at(100) },
-        { workspaceId: 'a', updatedAt: at(900), parentSessionId: 'parent-1' },
-        { workspaceId: 'a', updatedAt: at(800), archived: true },
+        { id: 's-visible', workspaceId: 'a', updatedAt: at(100) },
+        { id: 's-pinned', workspaceId: 'a', updatedAt: at(900) },
+        { id: 's-pinned-only', workspaceId: 'b', updatedAt: at(700) },
       ],
+      new Set(['s-pinned', 's-pinned-only']),
       byWorkspace,
     );
-    expect(keys.get('a')).toBe(100);
+    expect(unpinned.get('a')).toEqual({ at: 100, sessionId: 's-visible' });
+    expect(unpinned.has('b')).toBe(false);
+    expect(pinnedMax.get('a')).toBe(900);
+    expect(pinnedMax.get('b')).toBe(700);
+  });
+
+  it('excludes child sessions and archived rows from both sets (matching the grouped sidebar)', () => {
+    const { unpinned, pinnedMax } = workspaceActivityKeys(
+      [
+        { id: 's1', workspaceId: 'a', updatedAt: at(100) },
+        { id: 's-child', workspaceId: 'a', updatedAt: at(900), parentSessionId: 'parent-1' },
+        { id: 's-archived', workspaceId: 'a', updatedAt: at(800), archived: true },
+        { id: 's-archived-pin', workspaceId: 'a', updatedAt: at(700), archived: true },
+      ],
+      new Set(['s-archived-pin']),
+      byWorkspace,
+    );
+    expect(unpinned.get('a')).toEqual({ at: 100, sessionId: 's1' });
+    expect(pinnedMax.size).toBe(0);
   });
 
   it('skips rows with an unparseable updatedAt', () => {
-    const keys = currentActivityKeys(
+    const { unpinned } = workspaceActivityKeys(
       [
-        { workspaceId: 'a', updatedAt: 'not-a-date' },
-        { workspaceId: 'a', updatedAt: at(100) },
+        { id: 'bad', workspaceId: 'a', updatedAt: 'not-a-date' },
+        { id: 'ok', workspaceId: 'a', updatedAt: at(100) },
       ],
+      new Set(),
       byWorkspace,
     );
-    expect(keys.get('a')).toBe(100);
+    expect(unpinned.get('a')).toEqual({ at: 100, sessionId: 'ok' });
   });
 });
 
@@ -251,7 +324,7 @@ describe('buildWorkspaceRecencyKeys', () => {
         { id: 'b', lastOpenedAt: new Date(500).toISOString() },
         { id: 'c', lastOpenedAt: new Date(300).toISOString() },
       ],
-      { a: 400, b: 200 },
+      { a: { at: 400, sessionId: 's1' }, b: { at: 200 } },
     );
     expect(keys.get('a')).toBe(400);
     expect(keys.get('b')).toBe(500);
@@ -261,7 +334,7 @@ describe('buildWorkspaceRecencyKeys', () => {
   it('a just-added workspace (last_opened_at only) outranks an idle one', () => {
     const keys = buildWorkspaceRecencyKeys(
       [{ id: 'fresh', lastOpenedAt: new Date(1000).toISOString() }, { id: 'old' }],
-      { old: 10 },
+      { old: { at: 10, sessionId: 's1' } },
     );
     const sorted = sortWorkspacesByRecent([{ id: 'old' }, { id: 'fresh' }], keys);
     expect(sorted.map((w) => w.id)).toEqual(['fresh', 'old']);

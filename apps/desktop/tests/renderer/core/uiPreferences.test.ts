@@ -204,14 +204,14 @@ describe('UI preference sync', () => {
 
   it('keeps the last server values in the legacy keys and drops the cache when the server stops serving preferences', () => {
     memStorage.set(STORAGE_KEYS.workspaceRecencyFloor, JSON.stringify({ legacy: 1 }));
-    serverMode({ [UI_PREFERENCE_KEYS.sidebarWorkspaceRecencyFloor]: { server: 2 } });
-    saveWorkspaceRecencyFloor({ server: 3 });
+    serverMode({ [UI_PREFERENCE_KEYS.sidebarWorkspaceRecencyFloor]: { server: { at: 2 } } });
+    saveWorkspaceRecencyFloor({ server: { at: 3, sessionId: 's1' } });
 
     uiPreferences.fallBackToLocal();
     uiPreferences.bind(SERVER);
 
     expect(uiPreferences.mode).toBe('local');
-    expect(loadWorkspaceRecencyFloor()).toEqual({ server: 3 });
+    expect(loadWorkspaceRecencyFloor()).toEqual({ server: { at: 3, sessionId: 's1' } });
   });
 
   it('writes changes from other clients to the legacy keys so a downgraded app still shows them', () => {

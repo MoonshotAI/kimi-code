@@ -1038,7 +1038,7 @@ it('keeps the project recency floor following session activity once the client s
   h.sessionsStore().updateSession('b', (session) => ({ ...session, updatedAt: later }));
   await nextTick();
 
-  expect(workspacesStore().workspaceRecencyFloor.ws1).toBe(Date.parse(later));
+  expect(workspacesStore().workspaceRecencyFloor.ws1).toEqual({ at: Date.parse(later), sessionId: 'b' });
 });
 
 it('leaves the open chat when another client removes its project', async () => {

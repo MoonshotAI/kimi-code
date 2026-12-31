@@ -28,6 +28,7 @@ import {
   UI_PREFERENCE_KEYS,
   workspaceRootKey,
   type PanelRoots,
+  type WorkspaceRecencyFloor,
   type WorkspaceSortMode,
 } from '../../core/lib';
 import { clientPinia } from './pinia';
@@ -85,7 +86,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
   const workspaceOrder = ref<string[]>(loadWorkspaceOrder());
   const pinnedWorkspaceIds = ref<string[]>(loadPinnedWorkspaces());
   const workspaceSortMode = ref<WorkspaceSortMode>(loadWorkspaceSort());
-  const workspaceRecencyFloor = ref<Record<string, number>>(loadWorkspaceRecencyFloor());
+  const workspaceRecencyFloor = ref<WorkspaceRecencyFloor>(loadWorkspaceRecencyFloor());
   followUiPreferences([UI_PREFERENCE_KEYS.sidebarHiddenWorkspaceIds], () => {
     hiddenWorkspaceIds.value = loadHiddenWorkspaceIds();
   });
@@ -289,7 +290,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     savePinnedWorkspaces(ids);
   }
 
-  function setWorkspaceRecencyFloor(next: Record<string, number>): void {
+  function setWorkspaceRecencyFloor(next: WorkspaceRecencyFloor): void {
     workspaceRecencyFloor.value = next;
     saveWorkspaceRecencyFloor(next);
   }

@@ -101,6 +101,7 @@ function resetStore(): void {
   store.sessionsCursorByWorkspace = {};
   store.sessionsInitialCountByWorkspace = {};
   sessionsStore().setSessions([]);
+  sessionsStore().setPinnedSessionIds([]);
   setServerHostProfile(null);
 }
 
@@ -177,7 +178,7 @@ describe('workspacesView ordering', () => {
       makeWorkspace('c', '/c'),
     ];
     store.workspaceSortMode = 'recent';
-    store.workspaceRecencyFloor = { a: Date.parse('2026-01-03T00:00:00.000Z') };
+    store.workspaceRecencyFloor = { a: { at: Date.parse('2026-01-03T00:00:00.000Z'), sessionId: 's1' } };
     expect(workspacesView.value.map((w) => w.id)).toEqual(['a', 'b', 'c']);
   });
 
@@ -263,12 +264,12 @@ describe('ordering actions', () => {
   it('reconcileOrder prepends new ids, drops stale ones and prunes the floor', () => {
     const store = workspacesStore();
     store.workspaceOrder = ['a', 'gone'];
-    store.workspaceRecencyFloor = { a: 10, gone: 20 };
+    store.workspaceRecencyFloor = { a: { at: 10, sessionId: 's-a' }, gone: { at: 20, sessionId: 's-gone' } };
     reconcileOrder(['new', 'a']);
     expect(store.workspaceOrder).toEqual(['new', 'a']);
     expect(loadWorkspaceOrder()).toEqual(['new', 'a']);
-    expect(store.workspaceRecencyFloor).toEqual({ a: 10 });
-    expect(loadWorkspaceRecencyFloor()).toEqual({ a: 10 });
+    expect(store.workspaceRecencyFloor).toEqual({ a: { at: 10, sessionId: 's-a' } });
+    expect(loadWorkspaceRecencyFloor()).toEqual({ a: { at: 10, sessionId: 's-a' } });
   });
 
   it('reconcileOrder seeds the first-launch order by recency rank', () => {
@@ -277,7 +278,7 @@ describe('ordering actions', () => {
       makeWorkspace('a', '/a'),
       makeWorkspace('b', '/b', { lastOpenedAt: '2026-01-02T00:00:00.000Z' } as Partial<AppWorkspace>),
     ];
-    store.workspaceRecencyFloor = { a: Date.parse('2026-01-03T00:00:00.000Z') };
+    store.workspaceRecencyFloor = { a: { at: Date.parse('2026-01-03T00:00:00.000Z'), sessionId: 's1' } };
     reconcileOrder(['a', 'b']);
     expect(store.workspaceOrder).toEqual(['a', 'b']);
   });
@@ -823,27 +824,109 @@ describe('recency floor fold', () => {
     stopObservingRecency();
   });
 
+  const orderedIds = () => workspacesView.value.map((w) => w.id);
+  const day = (d: number) => `2026-01-0${d}T00:00:00.000Z`;
+
   it('folds the pool max(updatedAt) per workspace and persists it', async () => {
     const store = workspacesStore();
     store.workspaces = [makeWorkspace('a', '/a')];
     sessionsStore().setSessions([
-      makeSession('s1', '2026-01-02T00:00:00.000Z', { cwd: '/a' }),
-      makeSession('s2', '2026-01-03T00:00:00.000Z', { cwd: '/a' }),
-      makeSession('s3', '2026-01-04T00:00:00.000Z', { cwd: '/a', archived: true }),
+      makeSession('s1', day(2), { cwd: '/a' }),
+      makeSession('s2', day(3), { cwd: '/a' }),
+      makeSession('s3', day(4), { cwd: '/a', archived: true }),
     ]);
     await nextTick();
-    const expected = Date.parse('2026-01-03T00:00:00.000Z');
-    expect(store.workspaceRecencyFloor).toEqual({ a: expected });
-    expect(loadWorkspaceRecencyFloor()).toEqual({ a: expected });
+    const expected = { a: { at: Date.parse(day(3)), sessionId: 's2' } };
+    expect(store.workspaceRecencyFloor).toEqual(expected);
+    expect(loadWorkspaceRecencyFloor()).toEqual(expected);
   });
 
   it('never decreases the floor on later folds', async () => {
     const store = workspacesStore();
     store.workspaces = [makeWorkspace('a', '/a')];
-    store.workspaceRecencyFloor = { a: Date.parse('2026-01-05T00:00:00.000Z') };
-    sessionsStore().setSessions([makeSession('s1', '2026-01-02T00:00:00.000Z', { cwd: '/a' })]);
+    store.workspaceRecencyFloor = { a: { at: Date.parse(day(5)), sessionId: 'gone' } };
+    sessionsStore().setSessions([makeSession('s1', day(2), { cwd: '/a' })]);
     await nextTick();
-    expect(store.workspaceRecencyFloor.a).toBe(Date.parse('2026-01-05T00:00:00.000Z'));
+    expect(store.workspaceRecencyFloor.a?.at).toBe(Date.parse(day(5)));
+  });
+
+  it('keeps recent order by visible sessions when the latest activity belongs to a pinned session', async () => {
+    const store = workspacesStore();
+    store.workspaces = [makeWorkspace('a', '/a'), makeWorkspace('b', '/b')];
+    store.workspaceSortMode = 'recent';
+    sessionsStore().setPinnedSessionIds(['a-pin']);
+    sessionsStore().setSessions([
+      makeSession('a-old', day(2), { cwd: '/a' }),
+      makeSession('a-pin', day(5), { cwd: '/a' }),
+      makeSession('b-new', day(4), { cwd: '/b' }),
+    ]);
+    await nextTick();
+    expect(orderedIds()).toEqual(['b', 'a']);
+    expect(loadWorkspaceRecencyFloor()).toEqual({
+      a: { at: Date.parse(day(2)), sessionId: 'a-old' },
+      b: { at: Date.parse(day(4)), sessionId: 'b-new' },
+    });
+  });
+
+  it('re-ranks when pinning or unpinning the newest visible session without session list changes', async () => {
+    const store = workspacesStore();
+    store.workspaces = [makeWorkspace('a', '/a'), makeWorkspace('b', '/b')];
+    store.workspaceSortMode = 'recent';
+    sessionsStore().setSessions([
+      makeSession('a-new', day(4), { cwd: '/a' }),
+      makeSession('a-old', day(2), { cwd: '/a' }),
+      makeSession('b-1', day(3), { cwd: '/b' }),
+    ]);
+    await nextTick();
+    expect(orderedIds()).toEqual(['a', 'b']);
+
+    sessionsStore().setPinnedSessionIds(['a-new']);
+    await nextTick();
+    expect(orderedIds()).toEqual(['b', 'a']);
+    expect(store.workspaceRecencyFloor.a).toEqual({ at: Date.parse(day(2)), sessionId: 'a-old' });
+
+    sessionsStore().setPinnedSessionIds([]);
+    await nextTick();
+    expect(orderedIds()).toEqual(['a', 'b']);
+  });
+
+  it('re-sorts projects whose stored legacy floor was raised by pinned activity', async () => {
+    const store = workspacesStore();
+    store.workspaces = [makeWorkspace('a', '/a'), makeWorkspace('b', '/b')];
+    store.workspaceSortMode = 'recent';
+    store.workspaceRecencyFloor = { a: { at: Date.parse(day(5)) } };
+    sessionsStore().setPinnedSessionIds(['a-pin']);
+    sessionsStore().setSessions([
+      makeSession('a-old', day(2), { cwd: '/a' }),
+      makeSession('a-pin', day(5), { cwd: '/a' }),
+      makeSession('b-new', day(4), { cwd: '/b' }),
+    ]);
+    await nextTick();
+    expect(orderedIds()).toEqual(['b', 'a']);
+    expect(loadWorkspaceRecencyFloor().a).toEqual({ at: Date.parse(day(2)), sessionId: 'a-old' });
+  });
+
+  it('keeps the recency rank when the newest visible session is archived, falling back to lastOpenedAt only when nothing is left', async () => {
+    const store = workspacesStore();
+    store.workspaces = [
+      makeWorkspace('a', '/a'),
+      makeWorkspace('b', '/b'),
+      makeWorkspace('pinned-only', '/p', { lastOpenedAt: day(1) }),
+    ];
+    store.workspaceSortMode = 'recent';
+    sessionsStore().setPinnedSessionIds(['p-1']);
+    sessionsStore().setSessions([
+      makeSession('a-new', day(4), { cwd: '/a' }),
+      makeSession('a-old', day(1), { cwd: '/a' }),
+      makeSession('b-1', day(3), { cwd: '/b' }),
+      makeSession('p-1', day(6), { cwd: '/p' }),
+    ]);
+    await nextTick();
+    expect(orderedIds()).toEqual(['a', 'b', 'pinned-only']);
+
+    sessionsStore().updateSession('a-new', (s) => ({ ...s, archived: true }));
+    await nextTick();
+    expect(orderedIds()).toEqual(['a', 'b', 'pinned-only']);
   });
 });
 
@@ -1322,7 +1405,7 @@ describe('workspace navigation and lifecycle', () => {
     ];
 
     expect(openMostRecentWorkspaceByRoot('/ws')?.id).toBe('wm_2');
-    store.workspaceRecencyFloor = { wm_1: Date.parse('2026-02-01T00:00:00.000Z') };
+    store.workspaceRecencyFloor = { wm_1: { at: Date.parse('2026-02-01T00:00:00.000Z'), sessionId: 's1' } };
     expect(openMostRecentWorkspaceByRoot('/ws')?.id).toBe('wm_1');
   });
 
