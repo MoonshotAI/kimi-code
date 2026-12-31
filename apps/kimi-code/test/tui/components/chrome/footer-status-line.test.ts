@@ -169,12 +169,18 @@ describe('runStatusLineCommand', () => {
     const pidFile = join(dir, 'pid');
     const source = `require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000)`;
     let pid: number | undefined;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
-      expect(await runStatusLineCommand(nodeShellCommand(source), payload, 5_000)).toBeNull();
+      const result = runStatusLineCommand(nodeShellCommand(source), payload, 5_000);
+      await vi.waitFor(() => { expect(readFileSync(pidFile, 'utf8')).not.toBe(''); }, { interval: 10, timeout: 10_000 });
       pid = Number(readFileSync(pidFile, 'utf8'));
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(await result).toBeNull();
+      vi.useRealTimers();
       await vi.waitFor(() => { expect(() => process.kill(pid!, 0)).toThrow('ESRCH'); }, { timeout: 10_000 });
       pid = undefined;
     } finally {
+      vi.useRealTimers();
       if (pid !== undefined) process.kill(pid, 'SIGKILL');
       rmSync(dir, { recursive: true, force: true });
     }
