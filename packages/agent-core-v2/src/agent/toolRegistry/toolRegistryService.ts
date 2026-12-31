@@ -81,8 +81,7 @@ export class AgentToolRegistryService implements IAgentToolRegistryService {
 
   list(): readonly ToolInfo[] {
     return [...this.tools.values()]
-      .map((entry) => liveInfo(entry))
-      .toSorted((a, b) => a.name.localeCompare(b.name));
+      .map((entry) => liveInfo(entry));
   }
 
   listReferences(): readonly ToolReference[] {
