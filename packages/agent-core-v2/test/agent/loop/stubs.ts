@@ -522,6 +522,7 @@ export async function runWillBeginStepHooks(
   firstStepOfTurn = false,
 ): Promise<void> {
   const registry = stubLoopHookRegistry(loop);
+  const appended: Message[] = [];
   await runStepStarting(
     registry.hook,
     {
@@ -529,10 +530,15 @@ export async function runWillBeginStepHooks(
       step: firstStepOfTurn ? 1 : 2,
       messages: loop.rawHistory(),
       profile: { systemPrompt: loop.getSystemPrompt() },
-      append: () => {},
+      append: (message) => { appended.push(message); },
     },
     new AbortController().signal,
   );
+  if (appended.length > 0) {
+    loop.remind(...appended);
+    if ('flushReminders' in loop && typeof loop.flushReminders === 'function') loop.flushReminders();
+    else if ('drainNextBatch' in loop && typeof loop.drainNextBatch === 'function') loop.drainNextBatch(loop, ['message']);
+  }
   if ('flushReminders' in loop && typeof loop.flushReminders === 'function') loop.flushReminders();
   else if ('drainNextBatch' in loop && typeof loop.drainNextBatch === 'function') loop.drainNextBatch(loop);
 }

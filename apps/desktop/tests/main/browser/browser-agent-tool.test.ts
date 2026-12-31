@@ -124,11 +124,19 @@ async function agentOf(session: Session, agentId = 'main', dynamic = true): Prom
   return agent;
 }
 
+type LoopMessage = ReturnType<IAgentLoopService['messages']>[number];
+
 interface StepStartingHooksView {
   list(): readonly { readonly id: string }[];
   readonly hook: {
     readonly 'step.starting'?: (
-      event: { turnId: number; step: number; messages: readonly unknown[]; profile: object },
+      event: {
+        turnId: number;
+        step: number;
+        messages: readonly unknown[];
+        profile: object;
+        append(message: LoopMessage): void;
+      },
       signal: AbortSignal,
     ) => unknown;
   };
@@ -140,10 +148,21 @@ async function runReminderStep(agent: Agent): Promise<void> {
   const registry = Reflect.get(loop, 'loopHooks') as StepStartingHooksView;
   const injector = registry.list().find((entry) => entry.id === 'context-injector');
   if (injector === undefined) throw new Error('expected context-injector hook');
+  const appended: LoopMessage[] = [];
   await registry.hook['step.starting']?.(
-    { turnId: 0, step: 2, messages: loop.rawHistory(), profile: {} },
+    {
+      turnId: 0,
+      step: 2,
+      messages: loop.rawHistory(),
+      profile: {},
+      append: (message) => { appended.push(message); },
+    },
     new AbortController().signal,
   );
+  if (appended.length > 0) {
+    loop.remind(...appended);
+    loop.flushReminders();
+  }
   loop.flushReminders();
 }
 

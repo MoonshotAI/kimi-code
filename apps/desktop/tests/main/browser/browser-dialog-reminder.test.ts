@@ -95,10 +95,18 @@ function reminders(agent: IAgentScopeHandle): string[] {
     .map(message => JSON.stringify(message.content));
 }
 
+type LoopMessage = ReturnType<IAgentLoopService['messages']>[number];
+
 interface StepStartingHooksView {
   readonly hook: {
     readonly 'step.starting'?: (
-      event: { turnId: number; step: number; messages: readonly unknown[]; profile: object },
+      event: {
+        turnId: number;
+        step: number;
+        messages: readonly unknown[];
+        profile: object;
+        append(message: LoopMessage): void;
+      },
       signal: AbortSignal,
     ) => unknown;
   };
@@ -107,10 +115,21 @@ interface StepStartingHooksView {
 async function beginStep(agent: IAgentScopeHandle, firstStepOfTurn: boolean): Promise<void> {
   const loop = agent.accessor.get(IAgentLoopService);
   const registry = Reflect.get(loop, 'loopHooks') as StepStartingHooksView;
+  const appended: LoopMessage[] = [];
   await registry.hook['step.starting']?.(
-    { turnId: 1, step: firstStepOfTurn ? 1 : 2, messages: loop.rawHistory(), profile: {} },
+    {
+      turnId: 1,
+      step: firstStepOfTurn ? 1 : 2,
+      messages: loop.rawHistory(),
+      profile: {},
+      append: (message) => { appended.push(message); },
+    },
     new AbortController().signal,
   );
+  if (appended.length > 0) {
+    loop.remind(...appended);
+    loop.flushReminders();
+  }
   loop.flushReminders();
 }
 

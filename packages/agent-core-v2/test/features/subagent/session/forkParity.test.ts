@@ -1,6 +1,4 @@
 import { appendContext, compactContext } from '../../../agent/contextMemory/stubs';
-import type { LoopHookRegistry } from '@moonshot-ai/core/hook/loop/registry';
-import { runStepStarting } from '@moonshot-ai/core/hook/loop/run';
 import { afterEach, describe, expect, it, vi, type TestContext } from 'vitest';
 
 import { userCancellationReason } from '#/_base/utils/abort';
@@ -40,7 +38,7 @@ import { ISessionNotify } from '#/features/notify/sessionNotify';
 import { ISessionBtwService } from '#/features/btw/btw';
 import { TOWER_WORKER_PROFILE } from '#/features/tower/tower';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
-import { waitForPrompt } from '../../../agent/loop/stubs';
+import { runWillBeginStepHooks, stubLoopHookRegistry, waitForPrompt } from '../../../agent/loop/stubs';
 const SUBAGENT_BACKGROUND_TASK_NOTICE =
   'You are running as a subagent: ending your turn is your final hand-off to the parent agent, and completion notifications that arrive after it reach no one. Do not end your turn while a background task whose result you need is still running. Keep waiting for it with TaskOutput(task_id=..., timeout=...), calling it again after a timeout if needed, or run the command in the foreground with a suitable timeout instead. Still use the waiting time for other useful work on your task when you can.';
 import { wrapSystemReminder } from '#/features/reminder/systemReminder';
@@ -366,15 +364,9 @@ describe('subagent task reminders and btw request parity', () => {
     });
 
     const loop = child.accessor.get(IAgentLoopService);
-    const registry = Reflect.get(loop, 'loopHooks') as LoopHookRegistry;
-    const injector = registry.list().find((entry) => entry.id === 'context-injector');
+    const injector = stubLoopHookRegistry(loop).list().find((entry) => entry.id === 'context-injector');
     if (injector === undefined) throw new Error('expected context-injector hook');
-    await runStepStarting(
-      registry.hook,
-      { turnId: 0, step: 2, messages: loop.rawHistory(), profile: {}, append: () => {} },
-      new AbortController().signal,
-    );
-    loop.flushReminders();
+    await runWillBeginStepHooks(loop, false);
 
     expect(list).toHaveBeenCalled();
     expect(taskReminders(child.accessor.get(IAgentLoopService).messages())).toHaveLength(1);
