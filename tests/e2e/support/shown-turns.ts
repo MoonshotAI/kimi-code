@@ -43,7 +43,7 @@ function countedTools(summaries: readonly string[]): string {
   for (const summary of summaries) {
     const clauses = summary.split(/, | · /).map((text) => ({
       text,
-      counted: /^(?:(read|ran|edited|made|searched|loaded|fetched|checked|used|called) )?([1-9]\d*) (files?|commands?|edits?|patterns?|pages?|tasks?|skills?|tools?|tool calls?|(?:web )?search(?:es)?|failed|interrupted)(?: [+-]\d+)*(?: \(([1-9]\d*) failed\))?$/i.exec(text.trim()),
+      counted: /^(?:(read|ran|edited|made|searched|loaded|fetched|checked|used|called) )?([1-9]\d*) (files?|commands?|edits?|patterns?|pages?|tasks?|skills?|tools?|tool calls?|(?:web )?search(?:es)?|failed|interrupted)(?: \+(\d+))?(?: -(\d+))?(?: \(([1-9]\d*) failed\))?$/i.exec(text.trim()),
     }));
     // Only a counted summary can include plain actions such as “updated todos”.
     // A standalone card's entire label, including numbers and commas, identifies one call.
@@ -56,9 +56,12 @@ function countedTools(summaries: readonly string[]): string {
         add(text, 1);
         continue;
       }
-      const [, verb = '', count, noun = '', failed] = counted;
+      const [, verb = '', count, noun = '', added, removed, failed] = counted;
       const kind = `${verb} ${noun.replace(/(?<=ch)es$|s$/, '')}`.trim().toLowerCase();
       add(kind, Number(count));
+      // The signed totals describe the whole group, independent of the last tool in it.
+      if (added) add('lines added', Number(added));
+      if (removed) add('lines removed', Number(removed));
       if (failed) add(`${kind} failed`, Number(failed));
     }
   }

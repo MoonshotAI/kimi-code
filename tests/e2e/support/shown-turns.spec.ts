@@ -49,6 +49,16 @@ test('keeps each action and outcome when a restart splits a mixed summary differ
   }
 });
 
+test('keeps added and removed lines when the same edits move between summaries', () => {
+  const before = [tools('Updated todos, edited 2 files +2 -1'), tools('Ran 1 command · 1 interrupted')];
+  const reopened = (diff: string) => [tools(`Updated todos, ran 1 command, edited 2 files ${diff} · 1 interrupted`)];
+  expect(problem(before, reopened('+2 -1'))).toBeUndefined();
+  expect(problem(before, reopened('+1 -1'))).toBeDefined();
+  expect(problem(before, reopened('+2'))).toBeDefined();
+  expect(problem(before, reopened('+3 -2'))).toBeDefined();
+  expect(problem(before, [tools('Updated todos, edited 1 file +1'), tools('Ran 1 command, edited 1 file +1 -1 · 1 interrupted')])).toBeUndefined();
+});
+
 test('keeps failures with their kind of tool and summaries between the same messages', () => {
   const before = [tools('Read 2 files · Ran 1 command (1 failed)')];
   expect(problem(before, [tools('Ran 1 command (1 failed) · Read 2 files')])).toBeUndefined();
