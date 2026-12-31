@@ -3,6 +3,7 @@ import { agent, bash, batch, call, createGoal, finishWith, held, httpError, netw
 import { afterEach, expect, it } from 'vitest';
 
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { IAgentConversationUndoService } from '#/agent/undo/undo';
 import { IAgentGoalService } from '#/features/goal/goalService';
 import type { GoalSnapshot } from '#/features/goal/types';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
@@ -620,4 +621,139 @@ it('a fork saved by an older version, which already told the model, does not tel
   await ask(say('Hello.'));
   expect(model().requests('main').at(-1)!.rawBody).toContain('The goal stayed behind.');
   expect(model().requests('main').at(-1)!.rawBody).not.toContain(FORKED);
+});
+
+const ACTIVE_GOAL_REMINDER = 'You are working under an active goal (goal mode).';
+const REMINDER_BLOCK = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
+
+const plainUserTexts = (index = -1): string[] =>
+  model().requests('main').at(index)!.texts('user')
+    .map((text) => text.replace(REMINDER_BLOCK, '').trim())
+    .filter((text) => text !== '');
+
+it('withdrawing a goal that just completed removes its turns, continuation and reminders with a single undo', async () => {
+  await open();
+  const river = 'Name a river.';
+  const objective = 'Write the release notes';
+  model().script(say('The Loire.'));
+  await session.rpc.prompt({ input: [{ type: 'text', text: river }] });
+  await settled();
+
+  await goals().createGoal({ objective });
+  model().script(say('Wrote the first half.'), updateGoal('complete'), say('The notes are done.'));
+  await session.rpc.prompt({ input: [{ type: 'text', text: objective }] });
+  await settled();
+  expect(goal()).toBeNull();
+  expect(model().requests('main')).toHaveLength(4);
+  expect(results().at(-1)).toMatch(/^Goal completed successfully\./);
+  const recordsAfterGoal = await session.persistedWireRecords();
+  const promptRecords = recordsAfterGoal.filter((record) => record.type === 'turn.prompt');
+  expect(promptRecords).toHaveLength(3);
+  expect(promptRecords.every((record) => Array.isArray(record['input']) && record['input'].length > 0)).toBe(true);
+  const emptyUserMessages = recordsAfterGoal.filter((record) => {
+    if (record.type !== 'context.append_message') return false;
+    const message = record['message'] as { role?: string; content?: readonly unknown[] } | undefined;
+    return message?.role === 'user' && Array.isArray(message.content) && message.content.length === 0;
+  });
+  expect(emptyUserMessages).toEqual([]);
+  expect(session.get(IAgentConversationUndoService).availability()).toEqual({
+    maxTurns: 2,
+    stoppedAtCompaction: false,
+  });
+
+  expect(await session.rpc.undoHistory({ count: 1 })).toBe(1);
+  model().expectCacheBreak('undo rewrites the history', { at: 'history' });
+  model().script(say('Started over.'));
+  await session.rpc.prompt({ input: [{ type: 'text', text: objective }] });
+  await settled();
+
+  const resubmitted = model().requests('main').at(-1)!;
+  expect(plainUserTexts()).toEqual([river, objective]);
+  expect(resubmitted.texts('assistant')).toEqual(['The Loire.']);
+  expect(resubmitted.rawBody).not.toContain(ACTIVE_GOAL_REMINDER);
+  expect(resubmitted.rawBody).not.toContain('Wrote the first half.');
+  expect(resubmitted.rawBody).not.toContain('Continue working toward the active goal.');
+  expect(goal()).toBeNull();
+
+  const beforeReopen = session;
+  session = await beforeReopen.resumeFromWire();
+  await beforeReopen.dispose();
+  model().script(say('Still clean.'));
+  await session.rpc.prompt({ input: [{ type: 'text', text: 'Anything else?' }] });
+  await settled();
+  const afterReopen = model().requests('main').at(-1)!;
+  expect(plainUserTexts()).toEqual([river, objective, 'Anything else?']);
+  expect(afterReopen.texts('assistant')).toEqual(['The Loire.', 'Started over.']);
+  expect(afterReopen.rawBody).not.toContain(ACTIVE_GOAL_REMINDER);
+});
+
+it('undoing a later question while a goal stays blocked keeps reminding the model of that goal', async () => {
+  await open();
+  const objective = 'Write the release notes';
+  await goals().createGoal({ objective });
+  await ask(updateGoal('blocked'), say('I need credentials.'));
+  expect(goal()).toMatchObject({ status: 'blocked' });
+
+  model().script(say('First answer.'));
+  await session.rpc.prompt({ input: [{ type: 'text', text: 'First side question?' }] });
+  await settled();
+  expect(model().requests('main').at(-1)!.rawBody).toContain(objective);
+
+  expect(await session.rpc.undoHistory({ count: 1 })).toBe(1);
+  model().expectCacheBreak('undo rewrites the history', { at: 'history' });
+  model().script(say('Second answer.'));
+  await session.rpc.prompt({ input: [{ type: 'text', text: 'Second side question?' }] });
+  await settled();
+
+  const after = model().requests('main').at(-1)!;
+  expect(plainUserTexts()).not.toContain('First side question?');
+  expect(plainUserTexts()).toContain('Second side question?');
+  expect(after.rawBody).toContain(objective);
+  expect(goal()).toMatchObject({ status: 'blocked' });
+});
+
+it('withdrawing a completed goal recorded by older builds with an empty user wake-up still drops the whole goal', async () => {
+  await open();
+  const river = 'Name a river.';
+  const objective = 'Write the release notes';
+  model().script(say('The Loire.'));
+  await session.rpc.prompt({ input: [{ type: 'text', text: river }] });
+  await settled();
+
+  await goals().createGoal({ objective });
+  model().script(say('Wrote the first half.'), updateGoal('complete'), say('The notes are done.'));
+  await session.rpc.prompt({ input: [{ type: 'text', text: objective }] });
+  await settled();
+
+  const recorded = await session.persistedWireRecords();
+  const endedTurnIds = recorded
+    .filter((record) => record.type === 'turn.ended')
+    .map((record) => record['turnId'])
+    .filter((id): id is number => typeof id === 'number');
+  const legacyWakeTurnId = Math.max(...endedTurnIds) + 1;
+  const time = Date.now();
+  const legacyRecords = [
+    ...recorded,
+    { type: 'turn.prompt', agentId: 'main', input: [], origin: { kind: 'user' }, promptId: 'legacy-wake', turnId: legacyWakeTurnId, trigger: 'notify', time },
+    { type: 'context.append_message', agentId: 'main', message: { role: 'user', content: [], toolCalls: [], id: 'legacy-wake', origin: { kind: 'user' } }, time: time + 1 },
+    { type: 'context.append_message', agentId: 'main', message: { role: 'assistant', content: [{ type: 'text', text: 'The notes are done.' }], toolCalls: [] }, time: time + 2 },
+    { type: 'turn.ended', agentId: 'main', turnId: legacyWakeTurnId, reason: 'completed', time: time + 3 },
+  ];
+  await session.restore(legacyRecords);
+  expect(session.get(IAgentConversationUndoService).availability()).toEqual({
+    maxTurns: 2,
+    stoppedAtCompaction: false,
+  });
+
+  expect(await session.rpc.undoHistory({ count: 1 })).toBe(1);
+  model().expectCacheBreak('undo rewrites the history', { at: 'history' });
+  model().script(say('Started over.'));
+  await session.rpc.prompt({ input: [{ type: 'text', text: objective }] });
+  await settled();
+
+  const resubmitted = model().requests('main').at(-1)!;
+  expect(plainUserTexts()).toEqual([river, objective]);
+  expect(resubmitted.texts('assistant')).toEqual(['The Loire.']);
+  expect(resubmitted.rawBody).not.toContain('Wrote the first half.');
+  expect(resubmitted.rawBody).not.toContain('Continue working toward the active goal.');
 });

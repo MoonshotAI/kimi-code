@@ -285,7 +285,7 @@ function undoAvailabilityFromContext(
 }
 
 function isContextUndoAnchor(message: ContextMessage): boolean {
-  if (message.role !== 'user') return false;
+  if (message.role !== 'user' || message.content?.length === 0) return false;
   const origin = message.origin;
   if (origin === undefined || origin.kind === 'user') return true;
   if (origin.kind === 'skill_activation') {

@@ -94,14 +94,14 @@ export class UpdateGoalTool implements IUpdateGoalTool {
       if (completed === null) {
         return textToolReturn('Goal not completed: no active goal.');
       }
-      return textToolReturn(buildGoalCompletionSummaryPrompt(completed), { stopTurn: true });
+      return textToolReturn(buildGoalCompletionSummaryPrompt(completed));
     }
     if (status === 'blocked') {
       const blocked = await this.goal.markBlocked({}, 'model');
       if (blocked === null) {
         return textToolReturn('Goal not blocked: no active goal.');
       }
-      return textToolReturn(buildGoalBlockedReasonPrompt(blocked), { stopTurn: true });
+      return textToolReturn(buildGoalBlockedReasonPrompt(blocked));
     }
     return failedToolReturn(INVALID_STATUS_MESSAGE);
   }

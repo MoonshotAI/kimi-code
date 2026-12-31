@@ -160,6 +160,29 @@ describe('AgentConversationUndoService', () => {
     expect(undo.availability()).toEqual({ maxTurns: 2, stoppedAtCompaction: false });
   });
 
+  it('undoes a prompt that carried only an image', async () => {
+    await setup();
+    const loop = ctx.get(IAgentLoopService);
+    const image = { type: 'image_url', imageUrl: { url: 'data:image/png;base64,iVBORw0KGgo=' } } as const;
+    model().script(say('first answer'));
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'first' }] });
+    await loop.settled();
+    model().script(say('looked at the image'));
+    await ctx.rpc.prompt({ input: [image] });
+    await loop.settled();
+    expect(ctx.get(IAgentConversationUndoService).availability()).toEqual({ maxTurns: 2, stoppedAtCompaction: false });
+
+    await ctx.get(IAgentConversationUndoService).undo(1);
+    model().expectCacheBreak('undo rewrites the history', { at: 'history' });
+    model().script(say('after undo'));
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'second' }] });
+    await loop.settled();
+
+    const last = model().requests('main').at(-1)!;
+    expect(last.texts('assistant')).toEqual(['first answer']);
+    expect(last.texts('user').map((text) => text.trim())).toEqual(['first', 'second']);
+  });
+
   it('rejects undo with structured reasons', async () => {
     await setup();
     const undo = ctx.get(IAgentConversationUndoService);
@@ -1255,6 +1278,20 @@ function messageText(message: ContextMessage): string {
     .map((part) => (part.type === 'text' ? part.text : ''))
     .join('')}`;
 }
+
+describe('isUndoAnchorTurnPrompt', () => {
+  it('skips empty wake-ups while keeping attachment-only and text prompts as anchors', () => {
+    const image = { type: 'image_url', imageUrl: { url: 'data:image/png;base64,iVBORw0KGgo=' } } as const;
+    expect(isUndoAnchorTurnPrompt({ origin: { kind: 'user' }, trigger: 'notify', promptId: 'p-wake', input: [] })).toBe(false);
+    expect(isUndoAnchorTurnPrompt({ origin: { kind: 'user' }, input: [] })).toBe(false);
+    expect(isUndoAnchorTurnPrompt({ origin: { kind: 'user' }, trigger: 'normal', promptId: 'p-empty', input: [] })).toBe(true);
+    expect(isUndoAnchorTurnPrompt({ origin: { kind: 'user' }, trigger: 'continue', promptId: 'p-c', input: [{ type: 'text', text: 'go on' }] })).toBe(false);
+    expect(isUndoAnchorTurnPrompt({ origin: { kind: 'user' }, trigger: 'normal', promptId: 'p-image', input: [image] })).toBe(true);
+    expect(isUndoAnchorTurnPrompt({ origin: { kind: 'user' }, trigger: 'normal', promptId: 'p-text', input: [{ type: 'text', text: 'hello' }] })).toBe(true);
+    expect(isUndoAnchorTurnPrompt({ origin: { kind: 'skill_activation', trigger: 'user-slash' }, promptId: 'p-skill', input: [{ type: 'text', text: 'run' }] })).toBe(true);
+    expect(isUndoAnchorTurnPrompt({ origin: { kind: 'system_trigger' }, promptId: 'p-cont', input: [{ type: 'text', text: 'continue' }] })).toBe(false);
+  });
+});
 
 function legacyWireFold(records: readonly WireRecord[]): {
   readonly context: readonly string[];

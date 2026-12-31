@@ -1148,6 +1148,32 @@ describe('conversation fold', () => {
     expect(state.tools['Bash:0']).toBeUndefined();
   });
 
+  it('does not count an empty engine wake-up turn as an undo anchor', () => {
+    const emptyWakeUp = (id: string): WireRecord => record('context.append_message', {
+      message: { role: 'user', content: [], toolCalls: [], id, origin: { kind: 'user' } },
+    });
+    const state = fold([
+      turnPrompt(0, 'p1'),
+      userMessage('p1', 'first'),
+      message('assistant', 'one'),
+      turnEnded(0, 'completed'),
+      turnPrompt(1, 'p2'),
+      userMessage('p2', 'goal'),
+      message('assistant', 'half'),
+      turnEnded(1, 'completed'),
+      record('turn.prompt', { turnId: 2, promptId: 'p-wake', trigger: 'notify', origin: { kind: 'user' }, input: [] }),
+      emptyWakeUp('p-wake'),
+      message('assistant', 'summary'),
+      turnEnded(2, 'completed'),
+    ]);
+    expect(state.anchors).toHaveLength(2);
+
+    undoConversationTurns(state, 1);
+
+    expect(state.turns.map(shape)).toEqual([['opener:first', 'assistant_message:one']]);
+    expect(state.anchors).toHaveLength(1);
+  });
+
   it('folds legacy assistant and tool messages', () => {
     const state = fold([
       turnPrompt(undefined, undefined),

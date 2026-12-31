@@ -357,13 +357,11 @@ it('the client is told what started each turn', async () => {
   expect(events('turn.started')).toMatchObject([
     { turnId: 3, prompt: 'Ship it.', origin: { kind: 'user' } },
     { turnId: 4, prompt: expect.stringContaining('Continue working'), origin: { kind: 'system_trigger', name: 'goal_continuation' } },
-    { turnId: 5 },
   ]);
   expect(events('turn.started')[0]).not.toHaveProperty('promptAttachments');
-  expect(events('turn.started')[2]).not.toHaveProperty('prompt');
-  expect(events('turn.step.completed').map(({ turnId, step, finishReason }) => [turnId, step, finishReason])).toEqual([[3, 1, 'completed'], [4, 1, 'tool_calls'], [5, 1, 'completed']]);
-  expect(events('turn.ended').at(-1)).toMatchObject({ turnId: 5, reason: 'completed', continuation: 'none' });
-  expect(events('turn.ended').map(({ stopReason }) => stopReason)).toEqual([undefined, undefined, undefined]);
+  expect(events('turn.step.completed').map(({ turnId, step, finishReason }) => [turnId, step, finishReason])).toEqual([[3, 1, 'completed'], [4, 1, 'tool_calls'], [4, 2, 'completed']]);
+  expect(events('turn.ended').at(-1)).toMatchObject({ turnId: 4, reason: 'completed', continuation: 'none' });
+  expect(events('turn.ended').map(({ stopReason }) => stopReason)).toEqual([undefined, undefined]);
 });
 
 it('an interrupted turn goes on without a new message when the user asks to continue', async () => {

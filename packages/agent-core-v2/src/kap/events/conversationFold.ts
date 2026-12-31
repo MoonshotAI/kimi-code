@@ -619,7 +619,7 @@ function applyMessage(state: ConversationState, message: FoldMessage | undefined
   const inTurn = origin !== undefined && 'inTurn' in origin && origin.inTurn === true;
   if (inTurn || (steered && state.pendingPrompt === undefined && open !== undefined)) {
     const turn = open ?? addTurn(state, time);
-    if (isUndoAnchorOrigin(message.origin)) {
+    if (isUndoAnchorOrigin(message.origin) && message.content.length > 0) {
       state.anchors.push({
         turnId: turn.turn_id,
         itemCount: turn.items.length,
@@ -642,7 +642,7 @@ function applyMessage(state: ConversationState, message: FoldMessage | undefined
   const owned = state.pendingPrompt !== undefined;
   const promptId = message.id ?? state.pendingPrompt?.promptId;
   const turn = owned ? startTurn(state, time) : addTurn(state, time);
-  if (isUndoAnchorOrigin(message.origin)) state.anchors.push({ turnId: turn.turn_id, itemCount: 0, stepCount: 0, contextCount: 0 });
+  if (isUndoAnchorOrigin(message.origin) && message.content.length > 0) state.anchors.push({ turnId: turn.turn_id, itemCount: 0, stepCount: 0, contextCount: 0 });
   if (notification) {
     turn.items.push(...notificationItems(turn, message, time));
   } else {

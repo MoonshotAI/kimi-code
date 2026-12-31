@@ -207,8 +207,6 @@ interface GoalEffectState {
   readonly goalDrivenTurns: Map<number, string>;
   readonly countedGoalTurns: Set<number>;
   readonly goalStarterTurns: Set<number>;
-  readonly goalOutcomeToolResultTurns: Map<number, string>;
-  readonly goalOutcomeContinuationTurns: Set<number>;
   readonly budgetGraceTurns: Set<number>;
   readonly goalTurnTargets: Map<number, string>;
   readonly turnObjectiveRevisions: Map<number, number>;
@@ -606,8 +604,6 @@ function handleTurnLaunched(context: GoalOperationContext, turnId: number, origi
       context.effects.goalDrivenTurns.set(turnId, state.goalId);
     }
   }
-  context.effects.goalOutcomeToolResultTurns.delete(turnId);
-  context.effects.goalOutcomeContinuationTurns.delete(turnId);
   context.effects.turnObjectiveRevisions.set(turnId, context.effects.objectiveRevision);
 }
 
@@ -646,24 +642,6 @@ function handleUsageRecorded(context: GoalOperationContext, ctx: UsageRecordedCo
   const goalId = context.effects.goalDrivenTurns.get(source.turnId);
   if (goalId === undefined) return;
   accountTokenUsage(context, ctx.usage.output, goalId);
-}
-
-function handleAfterStep(context: GoalOperationContext, ctx: StepStoppingEvent): boolean {
-  const budget = stopAfterBudgetReached(context, ctx);
-  if (budget === 'stop') return true;
-  if (budget === 'grace') return false;
-  if (context.effects.goalOutcomeContinuationTurns.has(ctx.turnId)) return false;
-  const goalId = goalTurnTarget(context, ctx.turnId);
-  const outcomeGoalId = context.effects.goalOutcomeToolResultTurns.get(ctx.turnId);
-  context.effects.goalOutcomeToolResultTurns.delete(ctx.turnId);
-  if (goalId === undefined || outcomeGoalId !== goalId) return false;
-  const state = context.runtime.getState().goal;
-  if (state !== null && state.goalId !== goalId) return false;
-  context.effects.goalOutcomeContinuationTurns.add(ctx.turnId);
-  const maxSteps = context.runtime.get(IConfigService).get<LoopControl>(LOOP_CONTROL_SECTION)?.maxStepsPerTurn;
-  if (!hasStepBudgetRemaining(maxSteps, ctx.step)) return false;
-  context.runtime.get(IAgentLoopService).notify();
-  return false;
 }
 
 function stopAfterBudgetReached(context: GoalOperationContext, ctx: StepStoppingEvent): 'stop' | 'grace' | 'none' {
@@ -756,8 +734,6 @@ function clearTurnTracking(
   context.effects.goalDrivenTurns.delete(turnId);
   context.effects.countedGoalTurns.delete(turnId);
   context.effects.budgetGraceTurns.delete(turnId);
-  context.effects.goalOutcomeToolResultTurns.delete(turnId);
-  context.effects.goalOutcomeContinuationTurns.delete(turnId);
   context.effects.goalTurnTargets.delete(turnId);
   context.effects.turnObjectiveRevisions.delete(turnId);
   context.effects.exhaustedTurnBudgetGoals.delete(turnId);
@@ -1211,10 +1187,9 @@ function pauseReasonWithMessage(prefix: string, message: string | undefined): st
 function createGoalEffectHandlers(runtime: AgentActorContext<GoalRuntimeState>) {
   const context = goalOperationContext(runtime);
   const toolCompleted = (step: StepStoppingEvent): boolean => {
-    const goalId = goalTurnTarget(context, step.turnId);
-    if (goalId === undefined) return false;
+    if (goalTurnTarget(context, step.turnId) === undefined) return false;
     const maxSteps = context.runtime.get(IConfigService).get<LoopControl>(LOOP_CONTROL_SECTION)?.maxStepsPerTurn;
-    let stopTurn = false;
+    if (hasStepBudgetRemaining(maxSteps, step.step)) return false;
     for (const tool of step.tools) {
       const output = typeof tool.outcome.output === 'string'
         ? tool.outcome.output
@@ -1224,11 +1199,9 @@ function createGoalEffectHandlers(runtime: AgentActorContext<GoalRuntimeState>) 
         isError: tool.outcome.isError ?? (tool.outcome.type === 'succeeded' ? undefined : true),
       };
       const args = parseToolCallArguments(tool.toolCall.arguments).data;
-      if (!isTerminalUpdateGoalResult(tool.toolCall.name, args, result)) continue;
-      context.effects.goalOutcomeToolResultTurns.set(step.turnId, goalId);
-      if (!hasStepBudgetRemaining(maxSteps, step.step)) stopTurn = true;
+      if (isTerminalUpdateGoalResult(tool.toolCall.name, args, result)) return true;
     }
-    return stopTurn;
+    return false;
   };
   return {
     deadlineDelay: () => wallClockDeadlineDelay(context),
@@ -1256,7 +1229,7 @@ function createGoalEffectHandlers(runtime: AgentActorContext<GoalRuntimeState>) 
     afterStep: (step: StepStoppingEvent): StepStoppingVerdict | undefined => {
       if (step.draft.type === 'aborted' || step.draft.type === 'failed') return undefined;
       const stopByTool = toolCompleted(step);
-      const stopByBudget = handleAfterStep(context, step);
+      const stopByBudget = stopAfterBudgetReached(context, step) === 'stop';
       if (!stopByTool && !stopByBudget) return undefined;
       return { type: 'done', cause: { by: 'goal', reason: 'stop_turn' } };
     },
@@ -1433,8 +1406,6 @@ const goalActorLogic = setup({
       goalDrivenTurns: new Map(),
       countedGoalTurns: new Set(),
       goalStarterTurns: new Set(),
-      goalOutcomeToolResultTurns: new Map(),
-      goalOutcomeContinuationTurns: new Set(),
       budgetGraceTurns: new Set(),
       goalTurnTargets: new Map(),
       turnObjectiveRevisions: new Map(),

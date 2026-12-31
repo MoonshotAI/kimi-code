@@ -179,15 +179,16 @@ describe('UpdateGoal', () => {
   it.each([
     ['complete', ['Goal completed successfully', 'Worked 1 turn', 'Write a concise final message for the user'], undefined],
     ['blocked', ['Goal blocked.', 'Worked 1 turn', 'concrete blocker'], 'blocked'],
-  ] as const)('%s asks for a final message and ends the work', async (status, texts, left) => {
+  ] as const)('%s asks for a final message and ends the work in the same turn', async (status, texts, left) => {
     const session = await open();
     await session.rpc.createGoal({ objective: 'ship it' });
     model().script(updateGoal(status), say('Here is the summary.'));
     await prompt(session);
-    await session.untilTurnEnd();
-    await session.untilTurnEnd();
+    const ended = await session.untilTurnEnd();
+    expect(ended.filter((event): event is { event: string } => (event as { event?: unknown }).event === 'turn.ended')).toHaveLength(1);
     for (const text of texts) expect(lastResults(1)).toEqual([expect.stringContaining(text)]);
     expect(model().requests('main')).toHaveLength(2);
+    expect(model().requests('main')[1]?.userTextsSinceReply).toEqual([]);
     expect((await goalOf(session))?.status).toBe(left);
     await session.dispose();
   });

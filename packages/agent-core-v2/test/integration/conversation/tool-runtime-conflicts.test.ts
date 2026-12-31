@@ -234,10 +234,10 @@ describe('btw read-only veto x ! shell-command approval and writes', () => {
   });
 });
 
-describe('UpdateGoal stopTurn x ExitPlanMode rejection in the same batch', () => {
+describe('UpdateGoal completion x ExitPlanMode rejection in the same batch', () => {
   const test = base.extend<ConflictFixtures>(conflictFixtures());
 
-  test('ends the tool-calling turn when UpdateGoal completes and ExitPlanMode is rejected in the same step', async ({ agent, model }) => {
+  test('completes the goal and persists both tool results when ExitPlanMode rejection ends the turn without a summary wake-up', async ({ agent, model }) => {
     const goalUpdates: GoalUpdated[] = [];
     agent.get(IEventBus).subscribe(GoalUpdated, (event) => goalUpdates.push(event));
     agent.get(IAgentLoopService).update({ activeToolNames: ['UpdateGoal', 'ExitPlanMode', 'Write'] });
@@ -254,28 +254,24 @@ describe('UpdateGoal stopTurn x ExitPlanMode rejection in the same batch', () =>
         call('UpdateGoal', { status: 'complete' }, { id: 'call_complete_goal' }),
         call('ExitPlanMode', {}, { id: 'call_exit_plan' }),
       ),
-      say('goal summary'),
     );
     await agent.rpc.prompt({ input: [{ type: 'text', text: 'finish the goal and present the plan' }] });
     const approval = await agent.takeApprovalRequest();
     approval.respond({ decision: 'rejected', selectedLabel: 'Reject' });
 
-    const firstTurn = await agent.untilTurnEnd();
-    expect(firstTurn).toContainEqual(
-      expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ reason: 'completed' }) }),
-    );
-    const secondTurn = await agent.untilTurnEnd();
-    expect(secondTurn).toContainEqual(
-      expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ reason: 'completed' }) }),
-    );
+    const ended = await agent.untilTurnEnd();
+    expect(ended.filter((event): event is { event: string; args: { reason?: string } } => (event as { event?: unknown }).event === 'turn.ended')).toEqual([
+      expect.objectContaining({ args: expect.objectContaining({ reason: 'completed' }) }),
+    ]);
     expect((await agent.rpc.getPlan({}))?.id).toBe(plan!.id);
     expect(agent.get(IAgentGoalService).getGoal().goal).toBeNull();
     expect(
       goalUpdates.some((event) => event.change?.kind === 'completion' && event.change.status === 'complete'),
     ).toBe(true);
-    expect(model.requests('main')).toHaveLength(2);
-    expect(
-      toolTextsAt(model, 1).some((text) => text.includes('Plan rejected by user. Plan mode remains active.')),
-    ).toBe(true);
+    // ExitPlanMode rejection returns stopTurn itself, so the turn stops cleanly at step 1 without reopening a summary turn.
+    expect(model.requests('main')).toHaveLength(1);
+    const persisted = JSON.stringify(await agent.persistedWireRecords());
+    expect(persisted).toContain('Goal completed successfully.');
+    expect(persisted).toContain('Plan rejected by user. Plan mode remains active.');
   });
 });

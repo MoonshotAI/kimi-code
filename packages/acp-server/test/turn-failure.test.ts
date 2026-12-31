@@ -315,7 +315,7 @@ describe('when the editor cannot return a permission decision', () => {
   }
 });
 
-test('delivers each goal outcome once to its own session after both prompts end', { timeout: 30_000 }, async ({ model, testHome }) => {
+test('delivers each goal outcome once to its own session', { timeout: 30_000 }, async ({ model, testHome }) => {
   const summary = 'The draft and the signed copy agree.';
   const blocker = 'Which of the two conflicting dates should I use?';
   model.script(
@@ -332,9 +332,9 @@ test('delivers each goal outcome once to its own session after both prompts end'
     }));
 
     const ended = { result: { stopReason: 'end_turn' } };
-    expect(await promptAnswer(client, first, 'Set a goal to check the signed copy.')).toEqual(ended);
+    const firstAnswer = promptAnswer(client, first, 'Set a goal to check the signed copy.');
     await model.hold('summary').reached();
-    expect(await promptAnswer(client, second, 'Set a goal to resolve the publication date.')).toEqual(ended);
+    const secondAnswer = promptAnswer(client, second, 'Set a goal to resolve the publication date.');
     await model.hold('blocker').reached();
 
     const replies = () => [agentText(client, first), agentText(client, second)];
@@ -343,16 +343,18 @@ test('delivers each goal outcome once to its own session after both prompts end'
     model.hold('blocker').release();
     try {
       await expect.poll(replies, { timeout: 5_000 }).toEqual(['', blocker]);
+      expect(await secondAnswer).toEqual(ended);
     } finally {
       model.hold('summary').release();
     }
-    await expect.poll(usage, { timeout: 5_000 }).toEqual([2, 2]);
+    await expect.poll(usage, { timeout: 5_000 }).toEqual([1, 1]);
+    expect(await firstAnswer).toEqual(ended);
     expect(replies()).toEqual([summary, blocker]);
 
     model.script(say('No differences.'), say('I will use Friday.'));
     expect(await promptAnswer(client, first, 'Any differences?')).toEqual(ended);
     expect(await promptAnswer(client, second, 'Use Friday.')).toEqual(ended);
-    await expect.poll(usage, { timeout: 5_000 }).toEqual([3, 3]);
+    await expect.poll(usage, { timeout: 5_000 }).toEqual([2, 2]);
     expect(replies()).toEqual([summary + 'No differences.', blocker + 'I will use Friday.']);
     const followUps = model.requests('main').slice(-2);
     expect(followUps.map((request) => request.texts('assistant').filter(Boolean))).toEqual([[summary], [blocker]]);
