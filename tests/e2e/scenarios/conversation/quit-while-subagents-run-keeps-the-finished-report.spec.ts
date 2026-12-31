@@ -3,31 +3,40 @@ import { agent, bash, batch, held, say } from '@moonshot-ai/testkit/model';
 import { expect, scenario } from '../../support/scenario';
 
 scenario(
-  'keeps the report of the subagent that finished when the user quits while another one works, starts neither again, and carries on when asked',
+  'keeps the earlier answer and the report of the subagent that finished when the user quits while another one works, starts neither again, and carries on when asked',
   {},
   async ({ product, model, workspace }) => {
     const lint = { prompt: 'Lint the sources and report.', description: 'Lint sources' };
     const audit = { prompt: 'Audit the files and report.', description: 'Audit files' };
     const again = { prompt: 'Finish the audit and report.', description: 'Finish audit' };
-    model.script(batch(agent(lint, { id: 'lint' }), agent(audit, { id: 'audit' })));
+    const earlier = 'The project has nine files.';
+    const prompt = 'Lint and audit at the same time.';
+    model.script(say(earlier), batch(agent(lint, { id: 'lint' }), agent(audit, { id: 'audit' })));
     const linting = model.scriptFor(lint.prompt, say('Lint report: two unused files.'));
     const auditing = model.scriptFor(audit.prompt, bash('echo audited >> audit.log'), held('auditing', say('Never said.')));
 
-    await product.send('Lint and audit at the same time.');
+    await product.send('How big is the project?');
+    await product.waitIdle();
+    await product.expectReply(earlier);
+    await product.send(prompt);
     await expect.poll(() => linting.requests()[0]?.state, { message: '先做完的子 agent 已经交了报告' }).toBe('finished');
     await product.approve();
     const cut = await model.hold('auditing').reached();
     await product.restartDuringTurn();
     expect(cut.state, '退出时还在工作的子 agent 停下').toBe('aborted');
     await product.waitIdle();
-    expect([model.requests('main').length, linting.requests().length, auditing.requests().length], '重开后等用户说话，不自己接着做').toEqual([1, 1, 2]);
+    await product.expectTranscript(earlier);
+    await product.expectTranscript(prompt);
+    expect([model.requests('main').length, linting.requests().length, auditing.requests().length], '重开后等用户说话，不自己接着做').toEqual([2, 1, 2]);
 
     model.script(agent(again), say('Both are done.'));
     model.scriptFor(again.prompt, say('Audit report: all good.'));
     await product.send('Go on.');
     await product.waitIdle();
     await product.expectReply('Both are done.');
-    const [, next, last] = model.requests('main');
+    const [, , next, last] = model.requests('main');
+    expect(next!.texts('assistant').filter((text) => text.includes(earlier)), '模型仍能看到之前那一轮的回答').toHaveLength(1);
+    expect(next!.texts('user').filter((text) => text === prompt), '被打断的那句话只发一次').toHaveLength(1);
     const results = next!.texts('tool');
     expect(results, '两个子 agent 各有一个结果').toHaveLength(2);
     expect(results[0], '模型仍能看到已经做完的子 agent 的报告').toContain('Lint report: two unused files.');

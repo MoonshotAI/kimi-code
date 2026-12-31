@@ -18,15 +18,17 @@ scenario(
     const build = 'echo built >> build.log; echo $((40 + 2)) files';
     const publish = 'bash publish.sh; true';
     const check = 'echo checked > check.log';
+    const prompt = 'Build it, then publish it.';
     model.script(bash(build), bash(publish));
 
-    await product.send('Build it, then publish it.');
+    await product.send(prompt);
     await product.approve();
     await product.approve();
     await product.expectTool({ name: 'Bash', target: publish, status: 'running', output: 'ready' });
     await product.restartDuringTurn();
     await workspace.expectExited('publish.pid');
     await product.waitIdle();
+    await product.expectTranscript(prompt);
     await product.expectTool({ name: 'Bash', target: build, status: 'done', output: '42 files' });
     await product.expectTool({ name: 'Bash', target: publish, status: 'failed' });
     expect(model.requests('main'), '重开后等用户说话，不自己接着做').toHaveLength(2);

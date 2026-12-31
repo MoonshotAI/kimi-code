@@ -8,13 +8,15 @@ scenario(
   async ({ product, model, workspace }) => {
     const prepare = 'echo ready >> prepare.log; echo $((40 + 2)) files';
     const deploy = 'echo deployed >> deploy.log';
+    const prompt = 'Prepare it, then deploy it.';
     model.script(bash(prepare), bash(deploy));
 
-    await product.send('Prepare it, then deploy it.');
+    await product.send(prompt);
     await product.approve();
     await product.expectApproval({ name: 'Bash', target: deploy });
     await product.restartDuringTurn();
     await product.waitIdle();
+    await product.expectTranscript(prompt);
     await product.expectTool({ name: 'Bash', target: prepare, status: 'done', output: '42 files' });
     await product.expectTool({ name: 'Bash', target: deploy, status: 'failed' });
     await workspace.expectMissing('deploy.log');
