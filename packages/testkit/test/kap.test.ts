@@ -764,7 +764,7 @@ describe('verifyKapRestart', () => {
   it('matches the original thinking across compaction by turn and item, using only the two existing history reads', async () => {
     const system = { ...completed, kind: 'system', turn_number: undefined, turn_id: 'compact', items: [] };
     const continued = { ...completed, ordinal: 1, items: [span('first', 0), span('second', 52), span('unknown')] };
-    const restored = { ...continued, turn_id: 'restored', started_at: '2026-12-30T12:34:57.000Z', items: [...continued.items].reverse() };
+    const restored = { ...continued, turn_id: 'restored', started_at: '2026-12-30T12:34:57.000Z', items: continued.items.toReversed() };
     const kap = await replay([system, continued], [system, restored]);
     expect((await kap.restExchanges()).filter(e => e.path.endsWith('/turns'))).toHaveLength(2);
   });

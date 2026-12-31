@@ -1,6 +1,6 @@
 import type { KapTurn } from '#/kap/frames';
 
-function turnKey(turn: KapTurn): string {
+function replayIdentity(turn: KapTurn): string {
   // A continuation after compaction can be rebuilt with a different turn_id and started_at.
   const number = turn['turn_number'];
   const prompts = turn['prompt_ids'] ?? turn.items.find(item => item.type === 'user_message' && item['placement'] === 'opener')?.['prompt_ids'];
@@ -25,7 +25,7 @@ type Facts = ReturnType<typeof facts>;
 export function replayFacts(turns: readonly KapTurn[]): Map<string, Facts[]> {
   const byTurn = new Map<string, Facts[]>();
   for (const turn of turns) {
-    const key = turnKey(turn);
+    const key = replayIdentity(turn);
     const group = byTurn.get(key) ?? [];
     group.push(facts(turn));
     byTurn.set(key, group);
