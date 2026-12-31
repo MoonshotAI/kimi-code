@@ -23,6 +23,7 @@ import { ReminderFeature } from '#/features/reminder/reminderFeature';
 import { SessionExportFeature } from '#/features/sessionExport/sessionExportFeature';
 import { SessionInitFeature } from '#/features/sessionInit/sessionInitFeature';
 import { SessionTitleFeature } from '#/features/sessionTitle/sessionTitleFeature';
+import { ServiceRegionFeature } from '#/features/serviceRegion/serviceRegionFeature';
 import { SkillFeature } from '#/features/skill/skillFeature';
 import { SubagentFeature } from '#/features/subagent/subagentFeature';
 import { SwarmFeature } from '#/features/swarm/swarmFeature';
@@ -71,4 +72,5 @@ export const defaultFeatures: readonly ServiceClassRecipe[] = [
   AutoReviewFeature,
   CompactionFeature,
   McpFeature,
+  ServiceRegionFeature,
 ];
