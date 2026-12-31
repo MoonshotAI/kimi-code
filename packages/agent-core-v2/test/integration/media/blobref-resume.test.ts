@@ -2,6 +2,7 @@ import { say } from '@moonshot-ai/testkit/model';
 import { homeFixtures, type HomeFixtures, modelFixtures, verifyModelOnce } from '@moonshot-ai/testkit/vitest';
 import { expect, test as base } from 'vitest';
 
+import { drainAppendLogRetirements } from '#/persistence/backends/node-fs/appendLogStore';
 import { dehydrateLoopJournalRecord } from '#/wire/dehydrate';
 import { IWireService } from '#/wire/wire';
 import type { WireRecord } from '#/wire/record';
@@ -39,6 +40,7 @@ const resumeTest = base.extend<TestkitAgentFixtures & HomeFixtures>({
       verifyModelOnce(model);
     } finally {
       await agent.dispose();
+      await drainAppendLogRetirements();
     }
   },
 });
