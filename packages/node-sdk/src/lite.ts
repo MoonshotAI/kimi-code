@@ -88,13 +88,13 @@ export {
   IMAGE_BYTE_BUDGET,
   IMAGE_COMPRESSION_CAPTION_OPENING,
   MAX_IMAGE_EDGE_PX,
-} from '@moonshot-ai/agent-core-v2/agent/media/image-compress';
+} from '@moonshot-ai/agent-core-v2/features/media/image-compress';
 export {
   buildUnsupportedImageNotice,
   isModelAcceptedImageMime,
   normalizeImageMime,
   parseImageDataUrl,
-} from '@moonshot-ai/agent-core-v2/agent/media/image-format-policy';
+} from '@moonshot-ai/agent-core-v2/features/media/image-format-policy';
 export { compressBase64ForModel, compressImageForModel } from '#/image';
 export type {
   CompressImageOptions,
@@ -144,11 +144,11 @@ export {
   matchSingleMediaPathTag,
   mediaExtensionForMime,
   parseDaemonFileUrl,
-} from '@moonshot-ai/agent-core-v2/agent/media/mediaRef';
+} from '@moonshot-ai/agent-core-v2/features/media/mediaRef';
 export type {
   DaemonFileRef,
   MediaKind,
-} from '@moonshot-ai/agent-core-v2/agent/media/mediaRef';
+} from '@moonshot-ai/agent-core-v2/features/media/mediaRef';
 
 export type {
   FeedbackAttachmentLevel,

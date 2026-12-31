@@ -6,7 +6,7 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { MERGED_READ_PARAMETERS } from '#/agent/tools/os/read/mergedDefinition';
 import { READ_TOOL_NAME } from '#/agent/tools/os/read/read';
-import { READ_MEDIA_FILE_TOOL_NAME } from '#/agent/tools/read-media-file/read-media-file';
+import { READ_MEDIA_FILE_TOOL_NAME } from '#/features/media/tools/read-media-file/read-media-file';
 
 export interface IAgentReadMediaModeService {
   readonly _serviceBrand: undefined;

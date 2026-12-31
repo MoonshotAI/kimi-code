@@ -13,16 +13,16 @@ import {
   IMAGE_BYTE_BUDGET,
   MAX_IMAGE_EDGE_PX,
   READ_IMAGE_BYTE_BUDGET,
-} from '#/agent/media/image-compress';
+} from '#/features/media/image-compress';
 import type { ITelemetryService } from '#/app/telemetry/telemetry';
-import { sniffImageDimensions } from '#/agent/media/file-type';
+import { sniffImageDimensions } from '#/features/media/file-type';
 import {
   buildUnsupportedImageNotice,
   isModelAcceptedImageMime,
   normalizeImageMime,
   unsupportedImageMimeFromUrl,
-} from '#/agent/media/image-format-policy';
-import { buildDaemonFileUrl } from '#/agent/media/mediaRef';
+} from '#/features/media/image-format-policy';
+import { buildDaemonFileUrl } from '#/features/media/mediaRef';
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
 import { mediaUrlOf } from '@moonshot-ai/core/llm/protocol/kit/media';
 

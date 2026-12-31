@@ -1,6 +1,6 @@
 import type { IDisposable } from '@moonshot-ai/agent-core-v2';
 import { IEnvironmentService } from '@moonshot-ai/agent-core-v2/app/environment/environment';
-import { IImageLimitsService } from '@moonshot-ai/agent-core-v2/agent/media/imageLimits';
+import { IImageLimitsService } from '@moonshot-ai/agent-core-v2/features/media/imageLimits';
 import { IHostEnvironment } from '@moonshot-ai/agent-core-v2/os/interface/hostEnvironment';
 import type { ProcessTree } from '@moonshot-ai/agent-core-v2/os/interface/processTree';
 import { windowsBashRuntimeSeed } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostServices';
