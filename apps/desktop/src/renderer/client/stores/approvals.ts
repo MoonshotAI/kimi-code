@@ -2,6 +2,7 @@ import { ref, toRaw } from 'vue';
 import { defineStore } from 'pinia';
 import type { AppApprovalRequest, AppQuestionRequest } from '../../core/api';
 import { applyRecordDiff } from '../../core/client';
+import { clearQuestionDraft } from '../lib/questionDraftState';
 import { clientPinia } from './pinia';
 
 export const useApprovalsStore = defineStore('kimi.approvals', () => {
@@ -46,8 +47,22 @@ export const useApprovalsStore = defineStore('kimi.approvals', () => {
     applyRecordDiff(approvalsBySession.value, next);
   }
 
+  function releaseQuestionDraft(questionId: string): void {
+    for (const list of Object.values(questionsBySession.value)) {
+      if (list.some((q) => q.questionId === questionId)) return;
+    }
+    clearQuestionDraft(questionId);
+  }
+
   function applyQuestionsDiff(next: Record<string, AppQuestionRequest[]>): void {
+    const previousIds = new Set<string>();
+    for (const list of Object.values(questionsBySession.value)) {
+      for (const q of list) previousIds.add(q.questionId);
+    }
     applyRecordDiff(questionsBySession.value, next);
+    for (const questionId of previousIds) {
+      releaseQuestionDraft(questionId);
+    }
   }
 
   function sameEntries<T extends object>(current: readonly T[] | undefined, next: readonly T[]): boolean {
@@ -67,7 +82,13 @@ export const useApprovalsStore = defineStore('kimi.approvals', () => {
 
   function setSessionQuestions(sid: string, list: AppQuestionRequest[]): void {
     if (sameEntries(questionsBySession.value[sid], list)) return;
+    const previous = questionsBySession.value[sid] ?? [];
     questionsBySession.value[sid] = list;
+    for (const q of previous) {
+      if (!list.some((item) => item.questionId === q.questionId)) {
+        releaseQuestionDraft(q.questionId);
+      }
+    }
   }
 
   function removePendingApproval(sid: string, approvalId: string): void {
@@ -78,6 +99,7 @@ export const useApprovalsStore = defineStore('kimi.approvals', () => {
   function removePendingQuestion(sid: string, questionId: string): void {
     const list = questionsBySession.value[sid] ?? [];
     questionsBySession.value[sid] = list.filter((q) => q.questionId !== questionId);
+    releaseQuestionDraft(questionId);
   }
 
   function clearSessionApprovals(sid: string): void {
@@ -98,7 +120,11 @@ export const useApprovalsStore = defineStore('kimi.approvals', () => {
   }
 
   function clearSessionQuestions(sid: string): void {
+    const previous = questionsBySession.value[sid] ?? [];
     delete questionsBySession.value[sid];
+    for (const q of previous) {
+      releaseQuestionDraft(q.questionId);
+    }
   }
 
   function $resetSession(sessionId: string): void {

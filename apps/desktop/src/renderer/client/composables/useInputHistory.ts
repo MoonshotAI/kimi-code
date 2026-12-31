@@ -66,8 +66,12 @@ function loadMap(sessionId: string | undefined): Record<string, InputHistoryEntr
   return {};
 }
 
+function sameEntry(left: InputHistoryEntry | undefined, right: InputHistoryEntry): boolean {
+  return left !== undefined && JSON.stringify(left) === JSON.stringify(right);
+}
+
 function appendEntry(list: InputHistoryEntry[], entry: InputHistoryEntry): InputHistoryEntry[] {
-  if (JSON.stringify(list.at(-1)) === JSON.stringify(entry)) return list;
+  if (sameEntry(list.at(-1), entry)) return list;
   const next = [...list, entry];
   return next.length > MAX_HISTORY ? next.slice(-MAX_HISTORY) : next;
 }
@@ -119,29 +123,43 @@ export function useInputHistory(deps: InputHistoryDeps) {
   let browsingSessionId: string | undefined;
   let recallRevision = 0;
 
-  function push(entry: string, snapshot?: ComposerDocumentSnapshot): void {
+  function push(entry: string, snapshot?: ComposerDocumentSnapshot): boolean {
     const sid = sessionId();
     resetBrowsing();
     const trimmed = entry.trim();
-    if (!trimmed && (snapshot?.attachmentOrder.length ?? 0) === 0) return;
+    if (!trimmed && (snapshot?.attachmentOrder.length ?? 0) === 0) return false;
     const compact = snapshot === undefined ? undefined : { ...snapshot, attachments: snapshot.attachments.map(entry => {
       const { previewUrl: _preview, thumbnailUrl: _thumbnail, ...rest } = entry;
       return rest;
     }) };
     const parsed = compact === undefined ? null : parseComposerSnapshot(compact);
+    if (
+      parsed === null &&
+      (!trimmed || (snapshot?.attachmentOrder.length ?? 0) > 0 || (snapshot?.browserReferences?.length ?? 0) > 0)
+    ) {
+      return false;
+    }
     const stored: InputHistoryEntry = parsed === null ? trimmed : { text: trimmed, snapshot: parsed };
     if (!sid) {
       const workspaceId = deps.workspaceId?.() ?? DRAFT_WITHOUT_WORKSPACE;
-      draftEntriesByWorkspace.set(workspaceId, appendEntry(draftEntriesByWorkspace.get(workspaceId) ?? [], stored));
-      return;
+      const nextDrafts = appendEntry(draftEntriesByWorkspace.get(workspaceId) ?? [], stored);
+      if (!sameEntry(boundedHistory({ [workspaceId]: nextDrafts })[workspaceId]?.at(-1), stored)) {
+        return false;
+      }
+      draftEntriesByWorkspace.set(workspaceId, nextDrafts);
+      return false;
     }
     const persisted = loadMap(sid);
     const list = persisted[sid] ?? historyMap.value[sid] ?? [];
     const next = appendEntry(list, stored);
-    if (next === list) return;
     const { [sid]: _previous, ...others } = persisted;
-    historyMap.value = boundedHistory({ ...others, [sid]: next });
-    safeSetJson(STORAGE_KEYS.inputHistory, historyMap.value);
+    const bounded = boundedHistory({ ...others, [sid]: next });
+    if (!sameEntry(bounded[sid]?.at(-1), stored)) return false;
+    if (next !== list || !sameEntry(historyMap.value[sid]?.at(-1), stored)) {
+      historyMap.value = bounded;
+      safeSetJson(STORAGE_KEYS.inputHistory, historyMap.value);
+    }
+    return true;
   }
 
   function isEmpty(): boolean {

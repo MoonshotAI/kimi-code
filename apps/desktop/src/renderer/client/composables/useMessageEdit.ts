@@ -18,10 +18,16 @@ export interface MessageEditDeps {
 
 export function createMessageEdit({ host, undo }: MessageEditDeps) {
   async function editMessage({ text, attachments, snapshot, turnId }: MessageEdit): Promise<void> {
+    const current = host().composer();
+    if (current && !current.isComposerEmpty() && current.backupComposerDraftForEdit?.() === false) {
+      return;
+    }
     const result = await undo(turnId);
     if (result === null) return;
     await nextTick();
-    host().composer()?.loadComposerForEdit(text, attachments, undefined, snapshot);
+    if (host().composer()?.loadComposerForEdit(text, attachments, undefined, snapshot) === false) {
+      return;
+    }
     host().composer()?.notifyUndone();
   }
 

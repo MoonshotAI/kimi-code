@@ -208,13 +208,14 @@ function openLatestPlan(): void {
 
 const composerRef = ref<{
   loadForEdit: (value: string, snapshot?: ComposerDocumentSnapshot) => boolean;
-  rememberInHistory?: (text: string, snapshot?: ComposerDocumentSnapshot) => void;
+  rememberInHistory?: (text: string, snapshot?: ComposerDocumentSnapshot) => boolean;
   insertQuote: (quote: string, comment?: string, source?: string) => void;
   insertPathMention: (path: string, kind: 'file' | 'folder') => void;
   insertScreenshotAnnotation: (file: File, comment: string) => void;
   addFiles: (files: File[]) => void;
   loadAttachmentsForEdit: (atts: TurnAttachment[]) => void;
   fillDraft?: (value: string, mode?: 'replace' | 'append') => boolean | void;
+  getUnsentDraft?: () => { text: string; snapshot?: ComposerDocumentSnapshot } | null;
   restoreDraftEntries: (entries: AttachmentEntry[]) => void;
   focus: () => void;
   clearAfterDispatch: (expectedSnapshot?: ComposerDocumentSnapshot) => void;
@@ -255,8 +256,12 @@ function fillDraft(value: string, mode: 'replace' | 'append' = 'replace'): boole
   return true;
 }
 
-function rememberInHistory(text: string, snapshot?: ComposerDocumentSnapshot): void {
-  composerRef.value?.rememberInHistory?.(text, snapshot);
+function getUnsentDraft(): { text: string; snapshot?: ComposerDocumentSnapshot } | null {
+  return composerRef.value?.getUnsentDraft?.() ?? null;
+}
+
+function rememberInHistory(text: string, snapshot?: ComposerDocumentSnapshot): boolean {
+  return composerRef.value?.rememberInHistory?.(text, snapshot) ?? false;
 }
 
 function insertQuote(quote: string, comment?: string, source?: string): boolean {
@@ -483,7 +488,7 @@ onUnmounted(() => {
   workBodyResizeObserver = null;
 });
 
-defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScreenshotAnnotation, insertPathMention, addFiles, hasInsertableComposer, loadAttachmentsForEdit, restoreDraftEntries, focus, openModelMenu: (targetSid?: string) => composerRef.value?.openModelMenu?.(targetSid), anyPopupOpen, isEmpty, clearAfterDispatch });
+defineExpose({ loadForEdit, fillDraft, getUnsentDraft, rememberInHistory, insertQuote, insertScreenshotAnnotation, insertPathMention, addFiles, hasInsertableComposer, loadAttachmentsForEdit, restoreDraftEntries, focus, openModelMenu: (targetSid?: string) => composerRef.value?.openModelMenu?.(targetSid), anyPopupOpen, isEmpty, clearAfterDispatch });
 </script>
 
 <template>

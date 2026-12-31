@@ -16,6 +16,7 @@ vi.mock('../../../src/renderer/markdown', async () => {
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import { IconResolverKey } from '../../../src/renderer/ui';
 import type { UIQuestion } from '../../../src/renderer/core/client/types';
+import { clearAllQuestionDrafts } from '../../../src/renderer/client/lib';
 import QuestionCard from '../../../src/renderer/features/chat/QuestionCard.vue';
 
 let app: App | null = null;
@@ -26,6 +27,7 @@ afterEach(() => {
   app = null;
   host?.remove();
   host = null;
+  clearAllQuestionDrafts();
 });
 
 function question(options: { label: string; description?: string }[], multiSelect = false): UIQuestion {
