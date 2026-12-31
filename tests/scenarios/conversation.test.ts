@@ -468,6 +468,41 @@ describe('conversation over KAP', () => {
     expect(await stoppedTool()).toMatchObject({ status: 'ended', outcome: 'interrupted' });
   });
 
+  const denialReason = 'This file is private.';
+  const permissionTest = base.extend<ScenarioFixtures>(scenarioFixtures({
+    config: {
+      extra: {
+        permission: {
+          rules: [
+            { decision: 'ask', pattern: 'Bash(git status)' },
+            { decision: 'deny', pattern: 'Read(private.txt)', reason: denialReason },
+          ],
+        },
+      },
+    },
+  }));
+
+  permissionTest('keeps a denied read distinct from a parallel command stopped at approval after a restart', async ({ kap, model }) => {
+    model.script(batch(bash('git status'), call('Read', { path: 'private.txt' })));
+    const session = await kap.createSession();
+    const tools = async () => (await kap.turns(session.id)).flatMap(turn => turn.items.filter(item => item.type === 'tool_call'));
+    const denied = { name: 'Read', status: 'ended', outcome: 'failed', error: expect.stringContaining(denialReason) };
+
+    await kap.prompt(session.id, 'Check the repository and read private.txt.', { permissionMode: 'manual' });
+    try {
+      expect(await kap.waitForInteraction(session.id)).toMatchObject({ kind: 'approval', tool_call_id: model.callId(0, 0) });
+      await expect.poll(tools, { timeout: TIMEOUTS.wait }).toMatchObject([{ name: 'Bash', status: 'running' }, denied]);
+    } finally {
+      await kap.cancel(session.id);
+    }
+    expect((await kap.waitIdle(session.id)).last_turn_outcome).toBe('interrupted');
+
+    const ended = [{ name: 'Bash', status: 'ended', outcome: 'interrupted' }, denied];
+    expect(await tools()).toMatchObject(ended);
+    await kap.restart();
+    expect(await tools()).toMatchObject(ended);
+  });
+
   test('keeps a background command running on cancel until the client also asks to stop background work, then tells the model it was stopped', async ({ kap, model }) => {
     model.script(bash({ command: 'sleep 10', description: 'long sleep', run_in_background: true }), say('started it'), say('noted the stop'));
     const socket = await kap.connect();
