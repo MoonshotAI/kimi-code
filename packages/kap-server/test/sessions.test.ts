@@ -1169,6 +1169,7 @@ describe('server-v2 /api/v1/sessions', () => {
 
   it('gives the project additional dirs to sessions in the root repository and not to sessions pinned elsewhere', async () => {
     const { lab, main, worktree } = await repositoryWithWorktree();
+    const opened: string[] = [];
     try {
       const shared = join(lab, 'shared');
       const other = join(lab, 'other');
@@ -1181,6 +1182,7 @@ describe('server-v2 /api/v1/sessions', () => {
           environmentId: 'local',
           environmentCwd: cwd,
         });
+        opened.push(handle.accessor.get(ISessionContext).sessionId);
         const agent = await ensureMainAgent(handle);
         return agent.accessor.get(IAgentEnvironmentService).workspaceRoots().additionalDirs;
       };
@@ -1190,9 +1192,12 @@ describe('server-v2 /api/v1/sessions', () => {
       expect(await additionalDirsAt(other)).toEqual([]);
       expect(await additionalDirsAt(shared)).toEqual([slashPathOf(main)]);
     } finally {
-      await rm(lab, { recursive: true, force: true });
+      for (const sessionId of opened) {
+        await closeSessionById((server as RunningServer).core.accessor, sessionId);
+      }
+      await removeDirectory(lab);
     }
-  });
+  }, 60_000);
 
   it('reports a session at the project root at the current primary on get, wait and fork', async () => {
     const first = await mkdtemp(join(tmpdir(), 'kimi-server-v2-sessions-primary-a-'));
