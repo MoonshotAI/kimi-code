@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import type { ExecutableTool as CoreExecutableTool } from '@moonshot-ai/core/tool/types';
 
 export {
@@ -49,10 +51,12 @@ export function toolDefinitionSchemaSignature(
 }
 
 export function toolDefinitionParametersSignature(
-  tool: Pick<ToolDefinition, 'parameters'>,
+  tool: Pick<ToolDefinition, 'name' | 'parameters'>,
 ): string {
   const parameters = tool.parameters ?? { type: 'object', properties: {} };
-  return JSON.stringify(canonicalToolValue(parameters));
+  return createHash('sha256')
+    .update(JSON.stringify([tool.name, canonicalToolValue(parameters)]))
+    .digest('hex');
 }
 
 export type ToolFileAccessOperation = 'read' | 'write' | 'readwrite' | 'search';
