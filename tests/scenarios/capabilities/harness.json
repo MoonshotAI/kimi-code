@@ -15,6 +15,10 @@
     {
       "id": "interactions",
       "behavior": "A file write waits for approval, a rejection reaches the model, an approval writes the file, and an answered interaction cannot be answered again."
+    },
+    {
+      "id": "session-housekeeping",
+      "behavior": "A session is renamed, forked, listed, archived, restored in a batch, has a turn undone and is deleted, and unknown sessions are refused."
     }
   ],
   "divergences": {

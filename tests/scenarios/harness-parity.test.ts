@@ -205,6 +205,46 @@ const scenarios: Readonly<Record<string, Scenario>> = {
     record('interactions of an unknown session', await attempt(entry, () => entry.interactions('missing')));
     record('turns', watch.turns());
   },
+
+  'session-housekeeping': async (entry, record) => {
+    entry.model.script(say('first answer'));
+    const session = await entry.createSession({ cwd: entry.home.workspace, title: 'Original' });
+    const watch = await entry.watch(session.id);
+    await entry.submit(session.id, 'prompt-1', 'hello');
+    await waitIdle(entry, session.id);
+    await settled(watch, 1);
+    await sessionShowing(entry, session.id, 'hello');
+    const titles = async (query?: Readonly<Record<string, string>>): Promise<string[]> => {
+      const page = (await entry.list(query)) as { readonly items: readonly { readonly title: string }[] };
+      return page.items.map((item) => item.title).toSorted();
+    };
+
+    const renamed = (await entry.rename(session.id, 'Renamed')) as {
+      readonly session: unknown;
+      readonly agent: Readonly<Record<string, unknown>>;
+    };
+    expect(renamed.agent['profile_revision']).toEqual(expect.any(Number));
+    record('renamed', { session: renamed.session, agent: { ...renamed.agent, profile_revision: '<revision>' } });
+    record('waiting on an idle session', await entry.wait(session.id));
+    record('warnings', await entry.warnings(session.id));
+    const fork = await entry.fork(session.id, 'Fork');
+    record('fork', fork);
+    record('listed', await titles());
+    record('archived', await entry.archive(fork.id));
+    record('listed without the archived one', await titles());
+    record('only archived', await titles({ archived: 'true' }));
+    record('restored in a batch', await entry.restoreAll([fork.id, 'missing']));
+    record('listed again', await titles());
+    record('undo', await entry.undo(session.id, watch.turns()[0]?.turn_id ?? ''));
+    record('undo of an unknown turn', await attempt(entry, () => entry.undo(session.id, 'missing')));
+    record('deleted', await entry.remove(fork.id));
+    record('listed after deleting', await titles());
+    record('fork of an unknown session', await attempt(entry, () => entry.fork('missing', 'Nope')));
+    record('rename of an unknown session', await attempt(entry, () => entry.rename('missing', 'Nope')));
+    record('archive of an unknown session', await attempt(entry, () => entry.archive('missing')));
+    record('wait on an unknown session', await attempt(entry, () => entry.wait('missing')));
+    record('warnings of an unknown session', await attempt(entry, () => entry.warnings('missing')));
+  },
 };
 
 test('every scenario in the ledger is compared, and nothing else is', () => {

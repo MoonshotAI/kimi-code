@@ -1,11 +1,4 @@
-import {
-  Error2,
-  ErrorCodes,
-  ISessionBtwService,
-  reloadOnStale,
-  resumeSessionById,
-  type Scope,
-} from '@moonshot-ai/agent-core-v2';
+import { closeSessionAgent, type Scope } from '@moonshot-ai/agent-core-v2';
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
@@ -164,18 +157,7 @@ type AgentActionExtra = {
 const agentActions: ActionTable<'close', AgentActionExtra> = {
   close: {
     handle: async ({ core, session_id, id, req, reply }) => {
-      await reloadOnStale(
-        core.accessor,
-        session_id,
-        async () => {
-          const session = await resumeSessionById(core.accessor, session_id);
-          if (session === undefined) {
-            throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${session_id} does not exist`);
-          }
-          await session.accessor.get(ISessionBtwService).close(id);
-        },
-      );
-      reply.send(okEnvelope({ closed: true }, req.id));
+      reply.send(okEnvelope(await closeSessionAgent({ core }, { session_id, agent_id: id }), req.id));
     },
   },
 };

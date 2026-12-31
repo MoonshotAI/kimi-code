@@ -1,3 +1,4 @@
+import { rateSession, type Scope } from '@moonshot-ai/agent-core-v2';
 import type { SessionRatingHost } from '@moonshot-ai/kimi-code-product/session-rating/node';
 import { z } from 'zod';
 
@@ -12,6 +13,7 @@ import type { ConversationService } from '../services/conversation/conversationS
 
 export function registerSessionRatingRoutes(
   app: PostRouteHost,
+  core: Scope,
   sessionRating: SessionRatingHost,
   conversations: ConversationService,
 ): void {
@@ -33,25 +35,7 @@ export function registerSessionRatingRoutes(
       tags: ['sessions'],
     },
     async (req, reply) => {
-      const { session_id } = req.params;
-      const request = req.body;
-      if (request.op === 'evaluate') {
-        const turns = await conversations.mainTurns(session_id);
-        const latest = turns?.findLast((turn) => turn.kind === 'agent');
-        const completed = latest?.turn_id === request.turn_id && latest.status === 'ended';
-        if (completed) await sessionRating.whenReady(session_id);
-        const offer = completed ? sessionRating.evaluate(session_id) : undefined;
-        reply.send(okEnvelope({
-          appearance: offer === undefined
-            ? null
-            : { id: offer.appearanceId, survey: offer.survey },
-        }, req.id));
-        return;
-      }
-      sessionRating.report(session_id, request.op === 'respond'
-        ? { type: 'respond', appearanceId: request.appearance_id, response: request.response }
-        : { type: request.op, appearanceId: request.appearance_id });
-      reply.send(okEnvelope(null, req.id));
+      reply.send(okEnvelope(await rateSession({ core, conversations }, req.params, req.body, sessionRating), req.id));
     },
   );
   app.post(

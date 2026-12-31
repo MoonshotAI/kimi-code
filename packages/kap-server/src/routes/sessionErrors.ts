@@ -1,4 +1,4 @@
-import { ErrorCodes, isError2 } from '@moonshot-ai/agent-core-v2';
+import { ErrorCodes, isError2, isKapError } from '@moonshot-ai/agent-core-v2';
 
 import { requestLog } from '../lib/requestLog';
 import { ErrorCode } from '../protocol/error-codes';
@@ -16,6 +16,15 @@ export function sendMappedError(
   req: { id: string },
   error: unknown,
 ): void {
+  if (isKapError(error) && error.code === ErrorCode.SESSION_UNDO_UNAVAILABLE) {
+    reply.send({
+      code: ErrorCode.SESSION_UNDO_UNAVAILABLE,
+      msg: error.message,
+      data: error.details ?? null,
+      request_id: req.id,
+    });
+    return;
+  }
   if (isError2(error) && error.code === ErrorCodes.SESSION_UNDO_UNAVAILABLE) {
     reply.send({
       code: ErrorCode.SESSION_UNDO_UNAVAILABLE,
