@@ -17,10 +17,13 @@ test('replay sample with streamed reasoning and differently paced replies', { ti
   }
 });
 
-base.for([
-  { count: 200, group: 'baseline' }, { count: 200, group: 'observed' },
-  { count: 400, group: 'observed' }, { count: 400, group: 'baseline' },
-])('replay sample with $count turns across full REST pages ($group)', { timeout: 120_000 }, async ({ count, group }, context) => {
+const pairs = Array.from({ length: 9 }, (_, index) => {
+  const pair = index === 0 ? 'warmup' : String(index);
+  const groups = index % 2 === 1 ? ['baseline', 'observed'] : ['observed', 'baseline'];
+  return groups.map(group => ({ count: 400, group, pair }));
+}).flat();
+
+base.for(pairs)('replay sample with $count turns across full REST pages ($group) pair $pair', { timeout: 120_000 }, async ({ count, group }, context) => {
   vi.stubEnv('REPLAY_CONTROL', group);
   const home = await createTestHome('replay-pages');
   try {
