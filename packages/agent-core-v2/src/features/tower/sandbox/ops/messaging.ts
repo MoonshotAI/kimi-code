@@ -113,7 +113,7 @@ function steerIntoRunningAgent(
             text: `[tower inbox] new message from ${item.from}: "${subject}" — read it now with tower.inbox.list() (via TowerExec) and act on it before continuing.`,
           },
         ],
-        origin: { kind: 'injection', variant: 'tower_inbox_steer' } as PromptOrigin,
+        attributes: { origin: { kind: 'injection', variant: 'tower_inbox_steer' } as PromptOrigin },
       },
     });
     return `\nnote: ${item.to} is mid-turn — the message was steered into its running turn; it sees the directive at its next step boundary.`;

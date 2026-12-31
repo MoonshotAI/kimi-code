@@ -1,6 +1,7 @@
 const groups = {
-  daily: ['stream', 'terminal', 'continuation', 'worktree', 'coding', 'first', 'handoff', 'submit'],
-  web: ['history', 'reading', 'background', 'recovery', 'instrument'],
+  daily: ['stream', 'reading', 'terminal', 'continuation', 'worktree', 'coding', 'first', 'handoff', 'submit'],
+  packaged: ['packaged'],
+  web: ['history', 'background', 'recovery', 'instrument'],
   desktop: ['history', 'stream', 'reading', 'background', 'recovery', 'continuation', 'worktree', 'coding', 'first', 'handoff', 'submit'],
   sessions: ['long', 'editor'],
   windows: ['cost', 'stream', 'continuation', 'first', 'handoff', 'submit'],
@@ -20,7 +21,8 @@ export const indicators = {
   terminal: ['ready', 'first', 'feedback', 'stop', 'resume'],
   editor: ['progress', 'stop', 'resume'],
   history: ['first', 'feedback', 'frame', 'loaded'],
-  reading: ['open', 'scroll', 'restore'],
+  reading: ['open', 'scroll', 'restore', 'page'],
+  packaged: ['start', 'switch', 'open', 'page', 'fresh', 'sent', 'dispatch', 'feedback'],
   recovery: ['input', 'switch'],
   long: ['request', 'turn', 'reopen', 'recovery'],
   agents: ['panel', 'feedback'],
@@ -31,6 +33,7 @@ export const indicators = {
 const casesPerFile = { background: 3, instrument: 8 };
 
 const reference = 'fba05fe11870560d3235453eb4bd5e4d0d66ae06';
+const packagedReference = 'kimi-code-desktop@1.9.0';
 const windowsReference = '885e1d565921212b10caebe41b8043c803e9d0e0';
 const submitReference = '39d41cb5d02ed2e7d9297ba7da98bd97865019dd';
 const windowsCostReference = '2d85444334677e82ecf5dd7ae6a216e0bf38fa53';
@@ -39,13 +42,13 @@ const weekly = ['web', 'desktop', 'sessions', 'windows', 'web', 'macos', 'sessio
 
 export function interactionJobs(day, selection = 'scheduled') {
   if (!Number.isSafeInteger(day) || day < 0) throw new Error('Expected the UTC day from the E2E gate');
-  const names = selection === 'scheduled' ? ['daily', weekly[day % weekly.length]] : selection === 'all' ? Object.keys(groups) : [selection];
+  const names = selection === 'scheduled' ? ['daily', 'packaged', weekly[day % weekly.length]] : selection === 'all' ? Object.keys(groups) : [selection];
   return names.map(name => {
     if (!Object.hasOwn(groups, name)) throw new Error(`Unknown interaction profile: ${name}`);
     return {
-      name, os: name === 'windows' ? 'windows-latest' : name === 'macos' ? 'macos-15' : 'ubuntu-latest',
-      browser: name !== 'sessions', desktop: name === 'desktop',
-      reference: name === 'windows' ? windowsReference : reference,
+      name, os: name === 'windows' || name === 'packaged' ? 'windows-latest' : name === 'macos' ? 'macos-15' : 'ubuntu-latest',
+      browser: name !== 'sessions' && name !== 'packaged', desktop: name === 'desktop', packaged: name === 'packaged',
+      reference: name === 'windows' ? windowsReference : name === 'packaged' ? packagedReference : reference,
       ...(groups[name].includes('submit') && { submitReference }),
       ...(name === 'windows' && { costReference: windowsCostReference }),
       files: groups[name].join(' '),
@@ -99,7 +102,7 @@ export function checkMeasurements(profile, commit, results, metrics, platform = 
       lines.push(`${types.size} providers compared on ${platform} against ${costReference}`);
       continue;
     }
-    const surface = ['terminal', 'editor', 'long'].includes(name) ? name : profile === 'desktop' ? 'desktop' : 'web';
+    const surface = ['terminal', 'editor', 'long', 'packaged'].includes(name) ? name : profile === 'desktop' ? 'desktop' : 'web';
     const previous = buildsBySurface.get(surface);
     const candidate = previous?.candidate ?? rows[0].labels.candidate;
     const reference = name === 'submit' ? rows[0].labels.reference : previous?.reference ?? rows[0].labels.reference;
@@ -161,15 +164,15 @@ export function checkMeasurements(profile, commit, results, metrics, platform = 
 export function interactionProblems(record, documents) {
   const problems = [];
   for (const job of record.jobs) {
-    const profile = /Performance \((daily|web|desktop|sessions|macos|windows)\)$/.exec(job.name)?.[1];
-    if (profile === undefined) continue;
+    const profile = /Performance \((\w+)\)$/.exec(job.name)?.[1];
+    if (profile === undefined || !Object.hasOwn(groups, profile)) continue;
     if (job.conclusion !== 'success') {
       problems.push(`交互性能 ${profile} 未通过，查看对应作业和首次样本`);
       continue;
     }
     const source = `e2e-results-interaction-${profile}`;
     const results = record.results.filter(row => row.source === source);
-    const platform = { windows: 'win32', macos: 'darwin' }[profile] ?? 'linux';
+    const platform = { windows: 'win32', packaged: 'win32', macos: 'darwin' }[profile] ?? 'linux';
     const metrics = { documents: documents.filter(doc => doc.metrics.some(item => item.labels.profile === profile)), problems: [] };
     try {
       if (results.length !== 1) throw new Error(`expected one result file, received ${results.length}`);

@@ -20,7 +20,6 @@ scenario(
     onlyOn: ['desktop', 'web'],
     reason: 'Only these windows list attached images above the message input; the terminal UI keeps a placeholder in the text, and an ACP editor keeps its own input.',
     workspace: { 'shots/dot.png': DOT },
-    provider: { capabilities: ['image_in'] },
   },
   async ({ product, model }) => {
     const question = 'What is in this picture?';

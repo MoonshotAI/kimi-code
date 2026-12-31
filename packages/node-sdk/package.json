@@ -45,6 +45,10 @@
     "./ssh-askpass": {
       "types": "./src/ssh-askpass.ts",
       "default": "./src/ssh-askpass.ts"
+    },
+    "./v2-host": {
+      "types": "./src/v2-host.ts",
+      "default": "./src/v2-host.ts"
     }
   },
   "publishConfig": {

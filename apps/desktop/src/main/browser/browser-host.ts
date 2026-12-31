@@ -1,6 +1,16 @@
 import type { IDisposable } from '@moonshot-ai/agent-core-v2';
 import type { IHostBrowser } from '../../engine/browser/browser-host-contract';
-import { DESKTOP_BROWSER_MESSAGES, DESKTOP_BROWSER_TOOL } from '../../engine/browser/browser-tool-definition';
+import {
+  DESKTOP_BROWSER_DISABLED_ERROR,
+  DESKTOP_BROWSER_DISABLED_REMINDER,
+  DESKTOP_BROWSER_DIRECT_REMINDER,
+  DESKTOP_BROWSER_ENABLED_REMINDER,
+  DESKTOP_BROWSER_MANAGED_DISABLED_REMINDER,
+  DESKTOP_BROWSER_UNAVAILABLE_NOTICE,
+  DESKTOP_BROWSER_TOOL,
+  describeRejectedDesktopBrowserApproval,
+  describeToolPolicyDesktopBrowser,
+} from '../../engine/browser/browser-tool-definition';
 import { Emitter } from '@moonshot-ai/agent-core-v2/_base/event';
 import type { BrowserSubagentRun } from '../../shared/browser-run';
 import {
@@ -11,9 +21,12 @@ import {
 } from './browser-tool';
 import { BrowserSubagentRunRegistry, type DesktopBrowserSubagentRun } from './browser-subagent-control';
 import { observeBrowserMainTurn, restoreBrowserSubagentRuns, revokeBrowserSubagentRun } from './browser-control';
+import { isBrowserAgentHardDisabled } from './browser-policy';
 import type { BrowserControlTrigger } from '../diagnostics/telemetry-events';
 import type { BrowserDialogReminder } from './browser-automation';
 import { formatBrowserDialogReminder } from './browser-dialog-reminder';
+
+export { DESKTOP_BROWSER_MANAGED_DISABLED_REMINDER };
 
 const SUBAGENT_CONTROL_DISABLED: DesktopBrowserAgentControl = { enabled: () => false, onDidChange: () => () => {} };
 
@@ -66,10 +79,28 @@ export function createDesktopBrowserHost(
     kept,
     runs,
     tool: DESKTOP_BROWSER_TOOL,
-    messages: DESKTOP_BROWSER_MESSAGES,
+    messages: {
+      enabledReminder: DESKTOP_BROWSER_ENABLED_REMINDER,
+      directReminder: DESKTOP_BROWSER_DIRECT_REMINDER,
+      get disabledReminder() {
+        return isBrowserAgentHardDisabled()
+          ? DESKTOP_BROWSER_MANAGED_DISABLED_REMINDER
+          : DESKTOP_BROWSER_DISABLED_REMINDER;
+      },
+      unavailableNotice: DESKTOP_BROWSER_UNAVAILABLE_NOTICE,
+      get controlOffGuidance() {
+        return isBrowserAgentHardDisabled()
+          ? DESKTOP_BROWSER_MANAGED_DISABLED_REMINDER
+          : DESKTOP_BROWSER_DISABLED_ERROR;
+      },
+      describeToolPolicy: describeToolPolicyDesktopBrowser,
+      describeRejectedApproval: describeRejectedDesktopBrowserApproval,
+    },
     onDidChangeAvailability: availability.event,
-    allows: (sessionId) => control.enabled() || kept.has(sessionId),
-    keepSession: (sessionId) => { kept.add(sessionId); },
+    allows: (sessionId) => !isBrowserAgentHardDisabled() && (control.enabled() || kept.has(sessionId)),
+    keepSession: (sessionId) => {
+      if (!isBrowserAgentHardDisabled()) kept.add(sessionId);
+    },
     observeMainTurn: observeBrowserMainTurn,
     resolveRun: (sessionId, run) => runs.resolve(sessionId, run),
     run: (request) => runDesktopBrowserTool(host, request),

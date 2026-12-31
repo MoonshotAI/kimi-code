@@ -27,6 +27,22 @@ export const VALID_LOG_LEVELS: readonly ServerLogLevel[] = [
   'silent',
 ];
 
+type EnsureDaemonErrorCode =
+  | 'lock_timeout'
+  | 'start_timeout'
+  | 'ipc_auth_failed'
+  | 'version_mismatch_busy';
+
+export class EnsureDaemonError extends Error {
+  constructor(
+    readonly code: EnsureDaemonErrorCode,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'EnsureDaemonError';
+  }
+}
+
 export interface ParsedServerOptions {
   host: string;
   port: number;

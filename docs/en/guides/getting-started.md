@@ -22,14 +22,12 @@ Kimi Code CLI is a fully interactive TUI application. For the best visual experi
 
 ### Install script (recommended)
 
-On macOS and Linux, the script supports x64 and arm64 (two common 64-bit processor types). On older systems, check the following before running it.
+On macOS and Linux, the install script supports x64 and arm64 and requires:
 
 - **macOS 13.5 or later**. Run `sw_vers -productVersion` to check the system version.
-- **Linux**. You need glibc (a core system library) version 2.28 or later. Run `getconf GNU_LIBC_VERSION` to check. The script does not support systems that use musl (an alternative to glibc), such as Alpine Linux.
+- **Linux**: glibc 2.28 or later—run `getconf GNU_LIBC_VERSION` to check. musl-based systems such as Alpine Linux are not supported.
 
-If your system falls short of these requirements, skip the script. It can replace your current `kimi` or rename the old Python launcher and report success even if the new CLI cannot start.
-
-Reinstalling can overwrite the installer’s `.bak` file. If you need a rollback copy, save the old backup elsewhere before reinstalling and the new one **before running `kimi`**. In some versions, including 2.11.0 and 2.11.1, even `kimi --version` can delete it.
+If your system does not meet these requirements, install with npm instead so the script does not replace an existing `kimi` that cannot start.
 
 ::: code-group
 
@@ -47,7 +45,7 @@ The script automatically downloads the latest release, verifies the checksum, an
 
 ### npm installation
 
-The npm package requires Node.js 24.15.0 or later. On Windows, we recommend the latest Node.js 24.x LTS release (at least 24.16.0) to avoid a crash in 24.15.0. Check your version before installing.
+Requires Node.js 24.15.0 or later (on Windows, 24.16.0 or later to avoid a crash in 24.15.0):
 
 ```sh
 node --version
@@ -159,9 +157,7 @@ Kimi Code CLI stores its local data under `~/.kimi-code/` by default — config 
 
 ## Upgrade and uninstall
 
-[Save any installer backup you need](#install-script-recommended) before checking the version, reinstalling, or switching back to an older release.
-
-Check the installed version.
+After installation, verify that the executable is ready:
 
 ```sh
 kimi --version

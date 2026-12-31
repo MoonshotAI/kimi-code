@@ -13,6 +13,7 @@ import { browserValidators as dialogs } from '../src/shared/browser-dialogs';
 import { browserValidators as overlay } from '../src/shared/browser-overlay';
 import { browserValidators as overlayModel } from '../src/shared/browser-overlay-model';
 import { browserValidators as panelState } from '../src/shared/browser-panel-state';
+import { browserValidators as policy } from '../src/shared/browser-policy';
 import { browserValidators as receipt } from '../src/shared/browser-receipt';
 import { browserValidators as run } from '../src/shared/browser-run';
 import { browserValidators as search } from '../src/shared/browser-search';
@@ -25,7 +26,7 @@ import { browserValidators as zoom } from '../src/shared/browser-zoom';
 const modules = {
   browser, 'browser-bounds': bounds, 'browser-annotation': annotation, 'browser-annotation-details': annotationDetails, 'browser-autoplay': autoplay,
   'browser-automation-ui': automationUi, 'browser-control': control, 'browser-data': data, 'browser-data-records': dataRecords,
-  'browser-device': device, 'browser-dialogs': dialogs, 'browser-overlay': overlay, 'browser-overlay-model': overlayModel, 'browser-panel-state': panelState, 'browser-receipt': receipt, 'browser-run': run, 'browser-search': search,
+  'browser-device': device, 'browser-dialogs': dialogs, 'browser-overlay': overlay, 'browser-overlay-model': overlayModel, 'browser-panel-state': panelState, 'browser-policy': policy, 'browser-receipt': receipt, 'browser-run': run, 'browser-search': search,
   'browser-sites': sites, 'browser-sound': sound, 'browser-toast': toast, 'browser-user-agent': userAgent, 'browser-zoom': zoom,
 };
 

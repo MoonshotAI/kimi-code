@@ -1,8 +1,11 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import { TestInstantiationService } from '#/_base/di/test';
 import { IConfigService } from '#/app/config/config';
 import { IFlagService } from '#/app/flag/flag';
+import { KNOWN_PLUGIN_KIMI_UI_CLASS_SET } from '#/features/plugin/app/uiContract';
 import {
   BUILTIN_SKILLS,
   CREATE_KIMI_PLUGIN_SKILL,
@@ -11,6 +14,7 @@ import {
 } from '#/features/skill/catalog/builtin/builtin';
 import { BuiltinSkillSource } from '#/features/skill/catalog/builtinSkillSource';
 import { BUILTIN_PRODUCT_SKILLS_SECTION } from '#/features/skill/catalog/configSection';
+import { parseSkillText } from '#/features/skill/catalog/parser';
 import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
 
 import { stubFlag } from '../../../app/flag/stubs';
@@ -171,5 +175,49 @@ describe('create-kimi-plugin execution model guidance', () => {
     expect(rendered).toContain('"hooks"');
     expect(rendered).toContain('trustLevel: "local-process"');
     expect(rendered).toContain('127.0.0.1:<port>');
+  });
+
+  it('stays byte-for-byte identical to the public skills/create-kimi-plugin/SKILL.md single source of truth, enforces anti-knockoff-chat & workbench rules, and removes unimplemented kimi plugin CLI commands', () => {
+    const publicSkillPath = fileURLToPath(
+      new URL('../../../../../../skills/create-kimi-plugin/SKILL.md', import.meta.url),
+    );
+    const rawPublicSkill = readFileSync(publicSkillPath, 'utf8');
+    const parsedPublic = parseSkillText({
+      skillMdPath: publicSkillPath,
+      skillDirName: 'create-kimi-plugin',
+      source: 'builtin',
+      text: rawPublicSkill,
+    });
+
+    expect(CREATE_KIMI_PLUGIN_SKILL.content).toBe(parsedPublic.content);
+    expect(CREATE_KIMI_PLUGIN_SKILL.description).toBe(parsedPublic.description);
+
+    expect(rawPublicSkill).not.toMatch(/\bkimi\s+plugin\s+(?:list|install|reload|remove|enable|disable)\b/);
+    expect(rawPublicSkill).toContain('NEVER Rebuild a Chat Client Inside a Plugin `iframe`');
+    expect(rawPublicSkill).toContain('.kc-workbench');
+    expect(rawPublicSkill).toContain('.kc-workbench-rail');
+    expect(rawPublicSkill).toContain('.kc-workbench-main');
+    expect(rawPublicSkill).toContain('/// <reference path="../kimi-plugin.d.ts" />');
+    expect(rawPublicSkill).toContain('// @ts-check');
+    expect(rawPublicSkill).toContain('bytes: Uint8Array');
+    expect(rawPublicSkill).toContain('http://127.0.0.1:*');
+    expect(rawPublicSkill).toContain('ctx.ui.openBrowser');
+    expect(rawPublicSkill).toContain('ctx.ui.sessionCard.setActions');
+    expect(rawPublicSkill).toContain('ctx.ui.registerSelectionAction');
+    expect(rawPublicSkill).toContain('ctx.ui.toast');
+    expect(rawPublicSkill).toContain('.kc-list-item');
+
+    const whitelistSection =
+      /### Canonical `\.kc-\*` Class Whitelist[\s\S]*?(?=\n### Four Visual Prohibitions)/.exec(
+        rawPublicSkill,
+      )?.[0] ?? '';
+    expect(whitelistSection.length).toBeGreaterThan(0);
+    const documentedKcClasses = [
+      ...whitelistSection.matchAll(/`\.(kc-[a-z0-9_-]+)`/g),
+    ].map((m) => m[1]!);
+    expect(documentedKcClasses.length).toBeGreaterThan(30);
+    for (const cls of documentedKcClasses) {
+      expect(KNOWN_PLUGIN_KIMI_UI_CLASS_SET.has(cls), `documented .${cls} must exist in kimi-ui.css`).toBe(true);
+    }
   });
 });

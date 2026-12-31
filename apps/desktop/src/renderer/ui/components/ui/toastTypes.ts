@@ -1,5 +1,6 @@
 import type { Component } from 'vue';
 import type { AppNoticeCopyLink, AppNoticeDetail, AppNoticePosition } from '../../../core/contracts';
+import type { IconName } from '../../icons/icons';
 
 export type ToastTone = 'info' | 'success' | 'warning' | 'danger';
 export type ToastPosition = AppNoticePosition;
@@ -23,4 +24,7 @@ export interface ToastOptions {
   mode?: 'stack' | 'replace';
   running?: boolean;
   dismissLabel?: string;
+  sourceIconUrl?: string;
+  sourceIconName?: IconName;
+  sourceTitle?: string;
 }

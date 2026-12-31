@@ -1,3 +1,4 @@
+import { KIMI_MODELS, kimiModel, kimiModelOptions } from '@moonshot-ai/testkit/model';
 import { serviceError, startKimiServices, type KimiServices } from '@moonshot-ai/testkit/services';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -64,7 +65,7 @@ describe('the testkit Kimi services answer the real managed clients', () => {
     if (granted.kind !== 'success') throw new Error(`expected a token, got ${JSON.stringify(granted)}`);
     expect(granted.token).toMatchObject({ accessToken: `${ACCESS_TOKEN}-2`, refreshToken: 'testkit-refresh-token-2', expiresIn: 3600, tokenType: 'Bearer' });
     const models = await fetchManagedKimiCodeModels({ accessToken: granted.token.accessToken, baseUrl: services.baseUrl });
-    expect(models).toEqual([expect.objectContaining({ id: 'kimi-testkit', displayName: 'Kimi testkit', contextLength: 131072 })]);
+    expect(models).toEqual([expect.objectContaining({ id: services.modelName, displayName: services.modelDisplayName, contextLength: kimiModel('k3.2-flash').limit.context })]);
     const profile = await fetchManagedAccountProfile({
       userInfoUrl: `${services.baseUrl}/me`,
       workspacesUrl: `${services.baseUrl}/workspaces`,
@@ -101,6 +102,23 @@ describe('the testkit Kimi services answer the real managed clients', () => {
     expect(config.providers['managed:kimi-code']).toMatchObject({ type: 'kimi', baseUrl: services.baseUrl });
     expect(usage).toMatchObject({ kind: 'ok' });
     services.verify();
+  });
+
+  it('every Kimi model gets from the testkit the config the product writes for it', async () => {
+    const account = await startKimiServices({ accessToken: ACCESS_TOKEN, managedModels: KIMI_MODELS });
+    try {
+      const models = await fetchManagedKimiCodeModels({ baseUrl: account.baseUrl, accessToken: ACCESS_TOKEN });
+      const config: ManagedKimiConfigShape = { providers: {}, models: {} };
+      applyManagedKimiCodeConfig(config, { models, baseUrl: account.baseUrl, oauthHost: account.origin });
+
+      for (const { id } of KIMI_MODELS) {
+        const { type: _type, modelName, ...expected } = kimiModelOptions(id);
+        const { model, maxContextSize, capabilities, supportEfforts, defaultEffort } = config.models?.[`kimi-code/${id}`] ?? {};
+        expect({ model, maxContextSize, capabilities, supportEfforts, defaultEffort }).toEqual({ model: modelName, ...expected });
+      }
+    } finally {
+      await account.close();
+    }
   });
 
   it('an expired access token is refused until the client refreshes it', async () => {

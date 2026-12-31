@@ -1,7 +1,7 @@
-import { createUserMessage, type ContentPart, type TextPart, type ToolCall, type ToolMessage } from '@moonshot-ai/core/llm/message';
+import { createUserMessage, type ContentPart, type Message, type TextPart, type ToolCall, type ToolMessage } from '@moonshot-ai/core/llm/message';
 import { codePointBoundaryStart, sliceOnCodePointBoundary } from '@moonshot-ai/core/utils/code-points';
 import { isUserPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
-import type { ContextMessage } from '#/agent/contextMemory/types';
+import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { analyzeBashReadOnly } from '#/agent/permissionPolicy/policies/bash-read-only';
 import { DEFAULT_APPROVE_TOOLS } from '#/agent/permissionPolicy/policies/default-tool-approve';
 import type { PermissionPolicyContext } from '#/agent/permissionPolicy/types';
@@ -39,7 +39,7 @@ export interface ReviewCallDecision {
 export type ReviewCallDecisions = Readonly<Record<string, ReviewCallDecision>>;
 
 export function buildReviewMessages(
-  messages: readonly ContextMessage[],
+  messages: readonly Message[],
   inherited: readonly ReviewText[],
   instructions: string | undefined,
   instructionPaths: readonly string[] | undefined,
@@ -83,14 +83,14 @@ function sectionJson(value: unknown): string {
   return JSON.stringify(value).replace(SECTION_TAG, '\\u003c$1');
 }
 
-export function extractAuthorization(messages: readonly ContextMessage[]): ReviewText[] {
+export function extractAuthorization(messages: readonly Message[]): ReviewText[] {
   return messages.flatMap(authorizationEntry);
 }
 
 function authorizationEntry(
-  message: ContextMessage,
+  message: Message,
   index: number,
-  messages: readonly ContextMessage[],
+  messages: readonly Message[],
 ): ReviewText[] {
   if (message.role !== 'user') return [];
   const role = authorizationRole(message);
@@ -101,7 +101,7 @@ function authorizationEntry(
   return [replyTo === undefined ? { role, content } : { role, replyTo, content }];
 }
 
-function replyTarget(messages: readonly ContextMessage[], index: number): string | undefined {
+function replyTarget(messages: readonly Message[], index: number): string | undefined {
   for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
     const message = messages[cursor]!;
     if (message.role === 'assistant') {
@@ -120,9 +120,10 @@ function replyTarget(messages: readonly ContextMessage[], index: number): string
 }
 
 function authorizationRole(
-  message: ContextMessage,
+  message: Message,
 ): 'human-instruction' | 'direct-parent-instruction' | 'constraint' | undefined {
-  const { origin } = message;
+  if (message.role !== 'user') return undefined;
+  const origin = message.attributes?.origin as PromptOrigin | undefined;
   if (origin === undefined) return undefined;
   if (origin.kind === 'user' || origin.kind === 'plugin_command') return 'human-instruction';
   if (origin.kind === 'skill_activation' && origin.trigger === 'user-slash') return 'human-instruction';
@@ -132,7 +133,7 @@ function authorizationRole(
 }
 
 function actionEntries(
-  message: ContextMessage,
+  message: Message,
   toolResults: ReadonlyMap<string, ToolMessage>,
   bashParser: IBashParserService,
   callDecisions: ReviewCallDecisions | undefined,
@@ -188,12 +189,12 @@ function historyCallArguments(call: ToolCall): string {
   });
 }
 
-function messageText(message: ContextMessage): string {
+function messageText(message: Message): string {
   return message.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
 }
 
 function backgroundQuestionCalls(
-  messages: readonly ContextMessage[],
+  messages: readonly Message[],
   toolResults: ReadonlyMap<string, ToolMessage>,
 ): ReadonlyMap<string, ToolCall> {
   const calls = new Map<string, ToolCall>();
@@ -211,11 +212,11 @@ function backgroundQuestionCalls(
 }
 
 function backgroundQuestionEntry(
-  message: ContextMessage,
+  message: Message,
   backgroundQuestions: ReadonlyMap<string, ToolCall>,
 ): unknown {
   if (message.role !== 'user') return undefined;
-  const { origin } = message;
+  const origin = message.attributes?.origin as PromptOrigin | undefined;
   if (origin?.kind !== 'task' || origin.status !== 'completed') return undefined;
   const call = backgroundQuestions.get(origin.taskId);
   if (call === undefined) return undefined;

@@ -174,7 +174,7 @@ describe('tool admission vetoes x authorization bypass', () => {
 
     expect(approvals).toHaveLength(0);
     expect(model.requests('main')).toHaveLength(2);
-    const historyText = JSON.stringify(agent.get(IAgentLoopService).history());
+    const historyText = JSON.stringify(agent.get(IAgentLoopService).messages());
     expect(historyText).toContain('Goal budget exhausted; tool calls are rejected. Write your final message.');
     expect(existsSync(planPath)).toBe(false);
   });

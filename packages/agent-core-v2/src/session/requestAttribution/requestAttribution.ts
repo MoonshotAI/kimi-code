@@ -1,5 +1,9 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
-import type { RequestModel, TurnModelStep } from '#/agent/loop/turnOps';
+import type { RequestModel, TurnModelStep, TurnReplyModel } from './attributionFacts';
+import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
+import type { CanonicalEvent } from '#/wire/v1x/index';
+
+import type { AgentAttributionMeta } from './attributionReducer';
 
 export interface AgentRequestAttribution {
   readonly userInputId?: string;
@@ -8,16 +12,27 @@ export interface AgentRequestAttribution {
   readonly lastRequestId?: string;
 }
 
+export interface TurnAttributionSummary {
+  readonly requestId?: string;
+  readonly replyModel?: TurnReplyModel;
+  readonly modelSteps?: TurnModelStep[];
+}
+
 export interface ISessionRequestAttributionService {
   readonly _serviceBrand: undefined;
 
   of(agentId: string): AgentRequestAttribution;
-  noteUserInput(agentId: string, userInputId: string): void;
-  noteActiveRequest(agentId: string, requestId: string | undefined, active?: boolean, source?: { turnId: number; step?: number }): void;
-  noteSubagentDispatch(agentId: string, parentAgentId: string, turnId?: number): AgentRequestAttribution;
+  requestMetadata(agentId: string): AgentAttributionMeta;
+  observe(agentId: string, event: LoopEmitted, options?: { readonly silent?: boolean; readonly parentAgentId?: string }): void;
+  restoreAgent(
+    agentId: string,
+    events: readonly CanonicalEvent[],
+    parentAgentId: string,
+    activeTurnIds?: ReadonlySet<number>,
+  ): void;
   noteModel(agentId: string, turnId: number, step: number, model: RequestModel): void;
   modelStep(agentId: string, turnId: number, step: number): (TurnModelStep & { providerName?: string; thinkingEffort?: string }) | undefined;
-  finishModelSteps(agentId: string, turnId: number): TurnModelStep[] | undefined;
+  turnSummary(agentId: string, turnId: number): TurnAttributionSummary | undefined;
 }
 
 export const ISessionRequestAttributionService: ServiceIdentifier<ISessionRequestAttributionService> =

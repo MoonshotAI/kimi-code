@@ -147,4 +147,19 @@ describe('subagent restriction policy', () => {
 
     expect(await resolver.resolve(request, ctl)).toBe(request);
   });
+
+  it('leaves a user tool named Agent without the built-in anchor untouched', async () => {
+    const { request } = makeRequest('k3.1-pro', 'Custom prompt.', 'User-provided description.');
+    const resolver = createSubagentRestrictionResolver(() => false);
+    expect(await resolver.resolve(request, ctl)).toBe(request);
+  });
+
+  it('trims trailing newlines before appending the restriction to a cloud Agent description', async () => {
+    const { request } = makeRequest('k3.1-pro', 'Custom prompt.', 'Cloud delegation guidance.\r\n');
+    const resolver = createSubagentRestrictionResolver(() => true);
+    const resolved = await resolver.resolve(request, ctl);
+    expect(resolved.profile?.tools?.[0]?.description).toBe(
+      `Cloud delegation guidance.\n\n${EXPECTED_TOOL_RESTRICTION}`,
+    );
+  });
 });

@@ -57,6 +57,7 @@ import { activeBrowserUserAgent, customBrowserUserAgent, electronUserAgent, rese
 import { baseBrowserUserAgent, createBrowserUserAgentSync, syncContentsUserAgent, type BrowserUserAgentSync } from './browser-user-agent-sync';
 import { rewriteBrowserRequestHeaders } from '../../shared/browser-user-agent';
 import { log, redactUrlForLog } from '../diagnostics/log';
+import { assertBrowserTabAllowed, assertManualBrowserAllowed } from './browser-policy';
 import { localFileAddressUrl } from './browser-local-file';
 import {
   claimBrowserDownloadRetry,
@@ -1040,7 +1041,12 @@ export function takeLocalLinkGrant(url: string): boolean {
   return granted;
 }
 
+export function isAgentBrowserTab(browserId: BrowserId): boolean {
+  return agentAttributedTabs.has(browserId) || isBrowserAgentControlled(browserId);
+}
+
 function openBrowserLink(entry: BrowserEntry, url: string, target: 'tab' | 'foreground-tab' | 'background-tab' | 'window'): void {
+  if (target !== 'window') assertManualBrowserAllowed();
   const localLink = target !== 'window' && isLocalFileUrl(url) && showsLocalFile(entry) && url.length <= BROWSER_STATE_URL_MAX;
   if (!localLink && !isAllowedBrowserUrl(url)) { noteBlockedBrowserUrl(entry.browserId, url); return; }
   if (localLink) localLinkGrants.set(url, [...(localLinkGrants.get(url) ?? []).filter(expiry => expiry >= Date.now()), Date.now() + LOCAL_LINK_GRANT_MS]);
@@ -1071,6 +1077,7 @@ function rebuildBrowserPopupForAutoplay(entry: BrowserEntry, popup: BrowserWindo
 }
 
 function openBrowserPopup(entry: BrowserEntry, url: string, history?: BrowserHistorySnapshot): void {
+  assertBrowserTabAllowed(isAgentBrowserTab(entry.browserId));
   const browserSession = session.fromPartition(BROWSER_PARTITION);
   configureSession(browserSession);
   const autoplayPolicy = browserAutoplayPolicy(url);
@@ -1212,6 +1219,7 @@ function installBrowserWindowOpenHandler(entry: BrowserEntry, contents: WebConte
 
 function ensureBrowserView(entry: BrowserEntry): WebContentsView {
   if (clearingBrowserData !== null) throw new Error('Browser data is being cleared.');
+  assertBrowserTabAllowed(isAgentBrowserTab(entry.browserId));
   const existing = liveView(entry);
   if (existing !== null) return existing;
   const host = liveHost();

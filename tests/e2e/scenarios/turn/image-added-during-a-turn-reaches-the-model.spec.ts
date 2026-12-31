@@ -7,7 +7,6 @@ const GATED = "printf 'rea%s\\n' dy; while [ ! -f gate.txt ]; do sleep 0.1; done
 const OPTIONS = {
   workspace: { 'screenshot.png': SCREENSHOT },
   windowsClipboard: 'screenshot.png',
-  provider: { capabilities: ['image_in'] },
   onlyOn: ['tui'],
   reason: 'Only the terminal UI pastes an image from the clipboard while a turn runs.',
 } as const;

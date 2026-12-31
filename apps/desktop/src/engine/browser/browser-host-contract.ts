@@ -53,11 +53,16 @@ export interface HostBrowserRunResult {
   readonly isError: boolean;
 }
 
+export interface HostBrowserPolicyRestriction {
+  readonly hardDisabled: boolean;
+}
+
 export interface IHostBrowser {
   readonly _serviceBrand: undefined;
   readonly tool: HostBrowserToolDefinition;
   readonly messages: HostBrowserMessages;
   readonly onDidChangeAvailability: Event<void>;
+  setPolicyRestriction?(restriction: HostBrowserPolicyRestriction): void;
   allows(sessionId: string): boolean;
   keepSession(sessionId: string): void;
   observeMainTurn(sessionId: string, turnId: number): void;

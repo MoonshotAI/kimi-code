@@ -169,6 +169,26 @@ describe('engine host bridge', () => {
     expect([engineSide.browser.allows('session-kept'), engineSide.browser.allows('session-other')]).toEqual([true, false]);
   });
 
+  it('blocks kept sessions and switches reminders when policy hard-disables the engine browser', async () => {
+    const { engineSide } = await connect();
+    engineSide.browser.restoreKeptSessions(['session-kept']);
+    expect(engineSide.browser.allows('session-kept')).toBe(true);
+
+    engineSide.browser.setPolicyRestriction({ hardDisabled: true });
+
+    expect(engineSide.browser.allows('session-kept')).toBe(false);
+    expect(engineSide.browser.allows('session-new')).toBe(false);
+    expect(engineSide.browser.messages.disabledReminder).toContain('managed policy');
+    expect(engineSide.browser.messages.controlOffGuidance).toContain('managed policy');
+    engineSide.browser.keepSession('session-kept');
+    engineSide.browser.restoreKeptSessions(['session-kept']);
+    expect(engineSide.browser.allows('session-kept')).toBe(false);
+
+    engineSide.browser.setPolicyRestriction({ hardDisabled: false });
+    expect(engineSide.browser.messages.disabledReminder).not.toContain('managed policy');
+    expect(engineSide.browser.allows('session-new')).toBe(true);
+  });
+
   it('finishes the subagent browser runs of an engine whose connection is gone', async () => {
     const { browser, engineSide } = await connect();
     const closeSubagent = vi.spyOn(browser, 'closeSubagent');

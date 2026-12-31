@@ -157,7 +157,7 @@ entries:
     coverage:
       - kind: kap
         test: tests/scenarios/compaction-cache-recovery.test.ts
-        case: keeps the pending correction across a crash during a question, a smaller window and another restart
+        case: keeps the pending correction across a crash during a question, a switch to a model with a smaller window and another restart
 
   - id: A15
     operation: Keep the pending correction and resume the completed summary across restart after a window-squeezed summary was truncated and retried
@@ -239,7 +239,7 @@ entries:
     promise: keeps
     coverage:
       - kind: explicit
-        test: tests/e2e/scenarios/cache/reload-keeps-the-prefix.spec.ts
+        test: tests/e2e/scenarios/cache/tool-results-keep-the-prefix-across-a-restart-and-a-reload.spec.ts
 
   - id: B9
     operation: Turn a next-session experimental feature on or off with /experiments in the middle of a session
@@ -315,7 +315,7 @@ entries:
     coverage:
       - kind: kap
         test: tests/scenarios/prompt-cache.test.ts
-        case: a deferred MCP server behind progressive tool loading
+        case: an MCP server whose tools the model loads itself
 
   - id: C4
     operation: Use a skill or a slash command between two turns
@@ -703,10 +703,28 @@ sources:
     entries: [A10, A11]
 
   - kind: rebuild
-    name: restoreLoopJournal
-    file: packages/agent-core-v2/src/agent/loop/journal.ts
+    name: decode1xRecords
+    file: packages/agent-core-v2/src/agent/loop/loopService.ts
     affects: request
     entries: [A1, A6, A9]
+
+  - kind: rebuild
+    name: decode1xEntries
+    file: packages/agent-core-v2/src/wire/v1x/decode1x.ts
+    affects: request
+    entries: [A1, A6, A9]
+
+  - kind: rebuild
+    name: decode1xRecords
+    file: packages/node-sdk/src/v2/resume-replay.ts
+    affects: nothing
+    reason: Replays persisted wire records into client-side SDK resume events; engine history and outgoing model requests are untouched.
+
+  - kind: rebuild
+    name: decode1xRecords
+    file: packages/acp-server/src/start.ts
+    affects: nothing
+    reason: Replays persisted wire records into ACP session/load notifications for the editor transcript; engine history and outgoing model requests are untouched.
 
   - kind: record
     name: auto_review.ancestry_recorded
@@ -904,21 +922,6 @@ sources:
     entries: [A1, B3]
 
   - kind: record
-    name: prompt.aborted
-    affects: nothing
-    reason: Prompt lifecycle for clients and the prompt queue; what the model receives goes through the turn.* and context.* records.
-
-  - kind: record
-    name: prompt.completed
-    affects: nothing
-    reason: Prompt lifecycle for clients and the prompt queue; what the model receives goes through the turn.* and context.* records.
-
-  - kind: record
-    name: prompt.steered
-    affects: nothing
-    reason: Takes a steered prompt off the queue; the steered message reaches the model through turn.steer and context.append_message.
-
-  - kind: record
     name: subagent.cancelled
     affects: nothing
     reason: Mirrors a subagent's run into the parent's records for clients; the parent sees the subagent only through the Agent tool result, and the subagent rebuilds its own requests from its own records.
@@ -1091,7 +1094,7 @@ sources:
   - kind: command
     name: exit
     affects: nothing
-    reason: Quits the product; what the next start sends is rebuilt by restoreLoopJournal.
+    reason: Quits the product; what the next start sends is rebuilt by decode1xRecords.
 
   - kind: command
     name: export
@@ -1307,6 +1310,11 @@ sources:
     name: background
     affects: nothing
     reason: Background task timeouts and print-mode limits; none of it is part of a request.
+
+  - kind: config
+    name: browser
+    affects: request
+    gap: Read only by the Desktop host process to gate built-in browser UI entries and HostBrowserFeature reminder/tool availability; CLI, TUI, Web, and ACP never read it, and no cache scenario injects an OS managed directory into Desktop.
 
   - kind: config
     name: builtinProductSkills

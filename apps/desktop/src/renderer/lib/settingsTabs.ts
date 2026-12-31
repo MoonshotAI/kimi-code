@@ -81,11 +81,13 @@ function toSettingsTabDef({ id, labelKey, icon }: SettingsNavTab): SettingsTabDe
   return { id, labelKey, icon };
 }
 
-export function visibleSettingsNavGroups(desktopBridge: boolean): SettingsNavGroup[] {
+export function visibleSettingsNavGroups(desktopBridge: boolean, browserDisabled = false): SettingsNavGroup[] {
   return SETTINGS_NAV_GROUPS.map((group) => ({
     id: group.id,
     items: group.items.filter(
-      (item) => item.kind === 'link' || desktopBridge || item.desktopOnly !== true,
+      (item) =>
+        (item.kind === 'link' || desktopBridge || item.desktopOnly !== true) &&
+        (item.id !== 'browser' || !browserDisabled),
     ),
   })).filter((group) => group.items.length > 0);
 }
@@ -94,8 +96,8 @@ export const SETTINGS_TABS: readonly SettingsTabDef[] = SETTINGS_NAV_GROUPS.flat
   group.items.filter(isSettingsNavTab).map(toSettingsTabDef),
 );
 
-export function visibleSettingsTabs(desktopBridge: boolean): SettingsTabDef[] {
-  return visibleSettingsNavGroups(desktopBridge).flatMap((group) =>
+export function visibleSettingsTabs(desktopBridge: boolean, browserDisabled = false): SettingsTabDef[] {
+  return visibleSettingsNavGroups(desktopBridge, browserDisabled).flatMap((group) =>
     group.items.filter(isSettingsNavTab).map(toSettingsTabDef),
   );
 }

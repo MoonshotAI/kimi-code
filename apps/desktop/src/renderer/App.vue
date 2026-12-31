@@ -1,6 +1,11 @@
 <script setup lang="ts">
 import { setBrowserSeeThroughCovered } from './lib/browserSeeThrough';
 import type { ComposerDocumentSnapshot } from './editor/model';
+import {
+  browserManualAllowed,
+  browserPolicyMode,
+  initBrowserPolicy,
+} from './lib/browserPolicy';
 import { useMenuDragRegions } from './composables/useMenuDragRegions';
 import { computed, nextTick, onMounted, onUnmounted, provide, ref, watch } from 'vue';
 import { useTerminalActivity } from './composables/useTerminalActivity';
@@ -219,6 +224,8 @@ const updateTracker = useUpdateStatus();
 const prPreview = usePrPreview();
 const desktopBridge = hasDesktopBridge();
 const { sessionMentions } = useSessionMentions();
+const stopBrowserPolicy = initBrowserPolicy();
+onUnmounted(() => stopBrowserPolicy());
 useBrowserPageRequests({
   panel: () => panel,
   t: (key, params) => t(key, params ?? {}),
@@ -762,8 +769,20 @@ function reapPanelTabs(ids: readonly string[]): void {
 }
 watch(deadBtwTabIds, reapPanelTabs);
 
+watch([browserPolicyMode, activeSessionId], ([mode]) => {
+  if (mode === 'enabled') return;
+  const ids = panel.panelTabs.value
+    .filter((tab) => {
+      if (tab.type !== 'browser') return false;
+      if (mode === 'disabled') return true;
+      return (tab.payload as BrowserTabPayload | undefined)?.controlled === undefined;
+    })
+    .map((tab) => tab.id);
+  reapPanelTabs(ids);
+}, { immediate: true });
+
 const canOpenTermTab = computed(() => terminalStore.available && !isMobile.value && panel.panelAllowed.value);
-const canOpenBrowserTab = computed(() => canUseNativeBrowser() && !isMobile.value && panel.panelAllowed.value);
+const canOpenBrowserTab = computed(() => canUseNativeBrowser() && !isMobile.value && panel.panelAllowed.value && browserManualAllowed.value);
 const sessionInfoAvailableTabs = computed(() => panelLauncherItems({
   diff: Boolean(activeSessionId.value),
   files: Boolean(activeWorkspaceId.value),
@@ -1071,6 +1090,57 @@ onMounted(() => {
       },
       openPluginDetails: (pluginId) => {
         openPluginSettings(pluginId);
+      },
+      countPluginBrowserTabs: (pluginId) =>
+        panelTabsRef.value?.countPluginBrowserTabs(pluginId) ?? {
+          count: 0,
+          hasTabKey: () => false,
+          isTabUserMuted: () => false,
+        },
+      mutePluginBrowserTabs: async (pluginId) => {
+        await panelTabsRef.value?.mutePluginBrowserTabs(pluginId);
+      },
+      confirmPluginBrowserAudio: async ({ pluginDisplayName, origin, remuteOverride }) =>
+        confirm({
+          title: t('settings.plugins.browserAudioConfirmTitle', { name: pluginDisplayName }),
+          message: t(
+            remuteOverride
+              ? 'settings.plugins.browserAudioRemuteConfirmMessage'
+              : 'settings.plugins.browserAudioConfirmMessage',
+            { name: pluginDisplayName, origin },
+          ),
+          confirmLabel: t('settings.plugins.browserAudioAllowAction'),
+          cancelLabel: t(
+            remuteOverride
+              ? 'settings.plugins.browserAudioKeepMutedAction'
+              : 'settings.plugins.browserAudioOpenMutedAction',
+          ),
+          variant: 'primary',
+          initialFocus: 'cancel',
+        }),
+      openBrowser: async (input) => {
+        if (!canUseNativeBrowser() || isMobile.value) {
+          return { fallbackExternal: true };
+        }
+        if (input.activate !== false) {
+          if (sessionShellStore().mainView !== 'chat') {
+            sessionShellStore().mainView = 'chat';
+          }
+          closeDockWorkPanel();
+        }
+        await nextTick();
+        if (!panelTabsRef.value) {
+          return { fallbackExternal: true };
+        }
+        await panelTabsRef.value.openBrowserUrl(input.url, {
+          pluginOwnerId: input.pluginId,
+          pluginTabKey: input.pluginTabKey,
+          customTitle: input.title,
+          activate: input.activate,
+          muted: input.muted,
+          clearUserMuteOverride: input.clearUserMuteOverride,
+        });
+        return { fallbackExternal: false };
       },
     },
   });
@@ -1868,6 +1938,7 @@ function openPr(url: string): void {
       :px="previewSelectionBubble?.px"
       :py="previewSelectionBubble?.py"
       :quote="previewSelectionBubble?.quote ?? ''"
+      :quote-path="activeQuotePath"
       :focus-on-open="previewSelectionKeyboard"
       :focus-return-el="previewPanelRootEl"
       :boundary-el="previewPanelRootEl"

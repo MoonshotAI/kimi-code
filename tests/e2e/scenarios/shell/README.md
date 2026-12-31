@@ -14,7 +14,7 @@
 | `run-command` | 批准后命令只跑一次，输出交给模型 | #5327，第一期 | 契约：输出里的 `hi` 恰好一行（只跑一次） |
 | `reject-command` | 拒绝后命令不跑，模型知道被拒 | #5327 | 契约。拒绝原文是发给模型的文字 |
 | `failing-command-shows-its-output` | 失败命令打印的内容（含 stderr）在卡片上看得到，模型收到输出和退出码 | #5373 | 契约：`Command failed with exit code: 3.` 是发给模型的文字 |
-| `read-workspace-and-home` | 用 Bash 能读工作区和用户主目录里的文件，路径带空格也行 | 修 bug #5387（Windows 桌面端打包 Bash 运行时） | 契约。价值主要在 Windows：守的是打包的 Bash 能用、`~` 指向用户主目录 |
+| `read-workspace-and-home` | 用 Bash 能读工作区和用户主目录里的文件，路径带空格也行 | 修 bug #5387（Windows 桌面端打包 Bash 运行时） | 契约。价值主要在 Windows：守的是打包的 Bash 能用、`~` 指向用户主目录。夜跑还在一台没装 Git 的 Windows 上跑它（`desktop-windows-bash.yml`），所以工作区不是 git 仓库 |
 | `command-card-survives-restart` | 重启后，成功和失败的命令卡片都在，状态和输出不变 | #5423，迁自 P0 journey | 契约 |
 | `backgrounded-command-reports-back-when-it-finishes` | 用户把运行中的命令转到后台，回合照常结束；命令跑完时产品自动开一个回合告诉模型；重启后不重复通知 | #5623，迁自旧 Desktop journey | 契约：`detached_by_user: true` 和完成通知是发给模型的文字。ACP 排除是协议如此 |
 | `stopping-one-background-command-keeps-the-other-failure-separate` | 同时启动两个后台命令，先停止一个再让另一个失败。界面分别保留两个结局，模型各收到一次通知，只有后者写入文件 | 延伸 #5623 的单任务停止与后台完成场景 | 用工作区文件控制失败时机。TUI 的任务列表会随结束时间重排，依照当前选中项查找。ACP 无法单独停止一个后台命令 |

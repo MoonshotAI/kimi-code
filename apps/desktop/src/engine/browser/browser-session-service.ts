@@ -1,7 +1,6 @@
 import { IInstantiationService } from '@moonshot-ai/agent-core-v2/_base/di/instantiation';
 import { Service } from '@moonshot-ai/agent-core-v2/_base/di/service';
 import { Emitter, type Event } from '@moonshot-ai/agent-core-v2/_base/event';
-import type { ContextMessage } from '@moonshot-ai/agent-core-v2/agent/contextMemory/types';
 import { IAgentLoopService } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
 import { SELECT_TOOLS_TOOL_NAME } from '@moonshot-ai/agent-core-v2/features/toolSelect/toolSelect';
 import { ISessionEventBus } from '@moonshot-ai/agent-core-v2/app/event/eventBus';
@@ -12,7 +11,9 @@ import { SubagentSpawned } from '@moonshot-ai/agent-core-v2/features/subagent/se
 
 import { IHostBrowser, type ISessionHostBrowserService } from './browser-host-contract';
 
-function toolResults(history: readonly ContextMessage[]): Map<string, string> {
+type Message = ReturnType<IAgentLoopService['messages']>[number];
+
+function toolResults(history: readonly Message[]): Map<string, string> {
   const results = new Map<string, string>();
   for (const message of history) {
     if (message.role !== 'tool' || message.toolCallId === undefined) continue;
@@ -22,7 +23,7 @@ function toolResults(history: readonly ContextMessage[]): Map<string, string> {
 }
 
 export function historyUsedHostBrowser(
-  history: readonly ContextMessage[],
+  history: readonly Message[],
   name: string,
   unavailableNotice: string,
 ): boolean {
@@ -98,7 +99,7 @@ export class SessionHostBrowserService extends Service implements ISessionHostBr
   private usedBrowser(host: IHostBrowser): boolean {
     try {
       for (const agent of this.lifecycle.list()) {
-        const history = this.lifecycle.handleOf(agent.agentId)?.accessor.get(IAgentLoopService).history() ?? [];
+        const history = this.lifecycle.handleOf(agent.agentId)?.accessor.get(IAgentLoopService).messages() ?? [];
         if (historyUsedHostBrowser(history, host.tool.name, host.messages.unavailableNotice)) return true;
       }
     } catch {

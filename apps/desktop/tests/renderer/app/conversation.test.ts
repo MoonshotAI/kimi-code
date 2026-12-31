@@ -4,10 +4,12 @@ import { join } from 'node:path';
 
 // @vitest-environment jsdom
 import { ONE_PIXEL_PNG_BASE64 } from '@moonshot-ai/testkit/fixtures';
-import { bash, held, httpError, say, type ModelRequest } from '@moonshot-ai/testkit/model';
-import { describe, expect, it, vi } from 'vitest';
+import { bash, held, httpError, read, say, type ModelRequest } from '@moonshot-ai/testkit/model';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
+import { setLocale } from '../../../src/renderer/locale';
 import {
+  APP_MODEL,
   click,
   conversation,
   eventually,
@@ -24,7 +26,7 @@ import {
   useApp,
   within,
 } from './support/app';
-import { label, starts } from './support/labels';
+import { inChinese, label, starts } from './support/labels';
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 180_000 });
 
@@ -402,7 +404,7 @@ describe('a returning user with one project', () => {
     await sendMessage('Run the build');
     await eventually(() => access(started));
     await eventually(() => {
-      conversation().getByRole('status', { name: label.commandRunning });
+      conversation().getAllByRole('status', { name: label.commandRunning });
       conversation().getByRole('button', { name: label.interrupt });
     });
     await typeMessage('Use the release profile');
@@ -503,6 +505,56 @@ describe('a returning user with one project', () => {
     expect(document.documentElement.dataset['colorScheme']).toBe('light');
     expect(document.documentElement.dataset['fontScale']).toBe('medium');
     await closeSettings();
+  });
+
+  it('changes the open app to Chinese in Settings, and back to English', async () => {
+    onTestFinished(() => setLocale('en'));
+    const settings = await openSettings();
+    await press(() => within(settings).getByRole('tab', { name: '简体中文' }));
+    await eventually(() => screen.getByRole('dialog', { name: inChinese('settings.title') }));
+    screen.getByRole('button', { name: inChinese('sidebar.newChat') });
+    expect(screen.queryByRole('button', { name: label.newSession })).toBeNull();
+    await press(() => within(settings).getByRole('tab', { name: 'English' }));
+    await eventually(() => screen.getByRole('dialog', { name: label.settings }));
+    sidebar();
+    await closeSettings();
+  });
+
+  it('shows the work of a finished turn the way the user picks in Settings', async () => {
+    const flip = async (name: string) => {
+      const settings = await openSettings();
+      await press(() => within(settings).getByRole('tab', { name: label.agentTab }));
+      await press(() => within(settings).getByRole('switch', { name }));
+      await closeSettings();
+    };
+    // A row that is folding away stays in the page, inert, until its animation ends.
+    const files = () =>
+      conversation()
+        .queryAllByRole('button', { name: 'tide.txt' })
+        .filter((row) => row.closest('[inert]:not([inert="false"])') === null);
+    const summary = () => conversation().queryByRole('button', { name: /Read 2 files/ });
+    const folded = () => conversation().queryByRole('button', { name: /^(Work details|Worked )/ });
+
+    running().model.script(read('tide.txt'), read('tide.txt'), say('The tide is high.'));
+    await newSession();
+    await sendMessage('Read the tide twice');
+    await answered('The tide is high.');
+    await eventually(() => expect(summary()).not.toBeNull());
+    expect(files()).toHaveLength(0);
+
+    await flip(label.toolCallSummary);
+    await eventually(() => expect(files()).toHaveLength(2));
+    expect(summary()).toBeNull();
+
+    await flip(label.autoFold);
+    await eventually(() => expect(folded()).not.toBeNull());
+    expect(files()).toHaveLength(0);
+    said('The tide is high.');
+
+    await flip(label.autoFold);
+    await flip(label.toolCallSummary);
+    await eventually(() => expect(summary()).not.toBeNull());
+    expect(folded()).toBeNull();
   });
 
   it('goes from the account page of Settings to the sign-in dialog', async () => {
@@ -679,7 +731,7 @@ describe('a returning user with one project', () => {
       await openFromSidebar('An older question');
       await answered('An older answer');
       const pick = async (from: string, to: string): Promise<HTMLElement> => {
-        await press(() => conversation().getByRole('button', { name: from }));
+        await press(() => conversation().getByRole('button', { name: starts(from) }));
         await press(() => screen.getByRole('menuitem', { name: starts(label.switchProvider) }));
         await press(() => screen.getByRole('menuitemradio', { name: label.kimiSubscription }));
         await press(() => screen.getByRole('menuitemradio', { name: to }));
@@ -690,11 +742,11 @@ describe('a returning user with one project', () => {
         eventually(() =>
           expect(screen.queryByRole('dialog', { name: label.modelSwitchDialog })).toBeNull(),
         );
-      const first = await pick('testkit-model', 'Kimi second');
+      const first = await pick(APP_MODEL, 'Kimi second');
       await press(() => within(first).getByRole('button', { name: label.cancel }));
       await gone();
-      await eventually(() => conversation().getByRole('button', { name: 'testkit-model' }));
-      const second = await pick('testkit-model', 'Kimi second');
+      await eventually(() => conversation().getByRole('button', { name: starts(APP_MODEL) }));
+      const second = await pick(APP_MODEL, 'Kimi second');
       await press(() => within(second).getByRole('button', { name: starts(label.continueAsIs) }));
       await gone();
       await eventually(() => conversation().getByRole('button', { name: 'Kimi second' }));

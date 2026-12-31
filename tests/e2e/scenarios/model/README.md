@@ -17,6 +17,8 @@
 | `switched-model-and-thinking-reach-the-request` | 切到第二个模型、把思考强度设为 low 后，下一次请求的模型名和 `thinking` 字段跟着变；切换前的请求是关闭思考 | #5623，迁自旧 Desktop journey | 契约：请求里的模型名和思考设置。造景：第二个模型的名字、窗口大小、支持的强度列表 |
 | `model-switched-during-a-turn-answers-the-next-message` | 模型正在跑工具、回合还没完，用户换了模型：这个回合剩下的请求仍发给原来的模型，下一条消息发给新模型；重启后还是新模型 | #4621，补「回答进行中」这一段 | 契约：换模型从下一回合生效。引擎内的切换由 `turns.test.ts` 守，这里守四个面把用户的选择在回合进行中交到引擎的那一段 |
 | `model-switched-for-one-session-is-not-the-default` | TUI 用 `Alt+S` 只在本会话切换模型：重启后回到这个会话仍用它，另开的终端用默认模型 | #1020 | 契约：不写成默认。同一个终端里 `/new` 会沿用当前模型，这是现状，场景不检查 |
+| `account-model-switch-asks-first` | 登录 Kimi 账号的用户聊到一半，从 K3.2 Flash 换到 K3.1 Pro 时，产品先问：选「取消」继续用原模型；选「压缩后继续」由原模型先压缩一次，新模型接着摘要回答；选「直接继续」把原样的历史交给新模型。换回 Flash 不问 | 官方服务一直在下发这份配置，E2E 的假服务里没有，弹窗从没出现过 | 契约：三个选项各自的结果。造景：问不问和提示文字来自官方服务 2026-12-30 下发的 `model_switch_confirm`，服务改了规则就更新 `packages/testkit/src/services/kimi-configs.ts` 和这里的提示文字 |
+| `account-effort-switch-asks-first` | 登录 Kimi 账号的用户在新会话里把思考强度调到 Max、在聊过的会话里改成任何强度，产品都先问：取消就保持原强度，确认后下一次请求才用新强度 | 同上 | 契约：取消不改，确认才改。造景：规则和提示文字来自官方服务下发的 `effort_switch_confirm`。提示文字只查前半句，因为终端窄的时候会截掉末尾 |
 
 ## 不在这里
 

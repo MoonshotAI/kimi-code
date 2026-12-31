@@ -1,4 +1,16 @@
+import { getEventListeners } from "node:events";
 import type { Element } from "./element.ts";
+
+export interface EventInit {
+	/** Whether the event goes back up from the target to the root; false by default. */
+	readonly bubbles?: boolean;
+	/** Whether preventDefault() cancels the event; false by default. */
+	readonly cancelable?: boolean;
+}
+
+export interface CustomEventInit<TDetail = unknown> extends EventInit {
+	readonly detail?: TDetail;
+}
 
 export interface ListenerOptions {
 	readonly capture?: boolean;
@@ -12,43 +24,104 @@ const PROPAGATION_STOPPED = 1;
 const IMMEDIATE_STOPPED = 2;
 const DEFAULT_PREVENTED = 4;
 
-export const currentTargetSymbol = Symbol("pi-tui.dom.currentTarget");
-export const targetSymbol = Symbol("pi-tui.dom.target");
+const currentTargetSymbol = Symbol("pi-tui.dom.currentTarget");
+const targetSymbol = Symbol("pi-tui.dom.target");
 const flagsSymbol = Symbol("pi-tui.dom.eventFlags");
-const cancelableSymbol = Symbol("pi-tui.dom.cancelable");
+const trustedSymbol = Symbol("pi-tui.dom.eventTrusted");
+const phaseSymbol = Symbol("pi-tui.dom.eventPhase");
+const pathSymbol = Symbol("pi-tui.dom.eventPath");
+const listenersSymbol = Symbol("pi-tui.dom.listeners");
+export const eventParentSymbol = Symbol("pi-tui.dom.eventParent");
+export const eventMapSymbol = Symbol("pi-tui.dom.eventMap");
 
-/** An event the document sends to an element, as a browser does: down from the root, at the target, and back up. */
-export class TuiEvent<out TCurrent = Element, out TTarget = Element> {
+/**
+ * An event that the document, or other code through `dispatchEvent`, sends to a target, as in a browser: down from the
+ * root to the target, and back up to the root when it bubbles.
+ *
+ * Unlike in a browser, it has no `composed`, as there are no shadow trees, and none of the members that browsers keep
+ * only for old code, such as `returnValue`.
+ */
+export class TuiEvent<out TCurrent = TuiEventTarget, out TTarget = TuiEventTarget> {
+	static readonly NONE = 0;
+	static readonly CAPTURING_PHASE = 1;
+	static readonly AT_TARGET = 2;
+	static readonly BUBBLING_PHASE = 3;
+
 	readonly type: string;
+	readonly bubbles: boolean;
+	readonly cancelable: boolean;
+	/** When the event was created, in milliseconds on the clock of performance.now(). */
+	readonly timeStamp: number = performance.now();
 	/** @internal */
-	[targetSymbol]: Element | null = null;
+	[targetSymbol]: TuiEventTarget | null = null;
 	/** @internal */
-	[currentTargetSymbol]: Element | null = null;
+	[currentTargetSymbol]: TuiEventTarget | null = null;
 	/** @internal */
-	readonly [cancelableSymbol]: boolean;
+	[phaseSymbol]: number = TuiEvent.NONE;
+	/** @internal */
+	[pathSymbol]: readonly TuiEventTarget[] = [];
+	/** @internal */
+	[trustedSymbol] = false;
 	/** @internal */
 	[flagsSymbol] = 0;
 
-	constructor(type: string, options: { readonly cancelable?: boolean } = {}) {
+	constructor(type: string, init: EventInit = {}) {
 		this.type = type;
-		this[cancelableSymbol] = options.cancelable ?? false;
+		this.bubbles = init.bubbles ?? false;
+		this.cancelable = init.cancelable ?? false;
 	}
 
+	get NONE(): 0 {
+		return TuiEvent.NONE;
+	}
+
+	get CAPTURING_PHASE(): 1 {
+		return TuiEvent.CAPTURING_PHASE;
+	}
+
+	get AT_TARGET(): 2 {
+		return TuiEvent.AT_TARGET;
+	}
+
+	get BUBBLING_PHASE(): 3 {
+		return TuiEvent.BUBBLING_PHASE;
+	}
+
+	/** What the event was last sent to; null before that. */
 	get target(): TTarget {
 		return this[targetSymbol] as TTarget;
 	}
 
+	/** What the listener that runs was added to; null while the event is not being sent. */
 	get currentTarget(): TCurrent {
 		return this[currentTargetSymbol] as TCurrent;
+	}
+
+	/** Where the event is on its way: CAPTURING_PHASE, AT_TARGET or BUBBLING_PHASE; NONE while it is not being sent. */
+	get eventPhase(): number {
+		return this[phaseSymbol];
+	}
+
+	/** Whether the document sent the event, rather than other code through `dispatchEvent`. */
+	get isTrusted(): boolean {
+		return this[trustedSymbol];
 	}
 
 	get defaultPrevented(): boolean {
 		return (this[flagsSymbol] & DEFAULT_PREVENTED) !== 0;
 	}
 
-	/** Stops what the document does after the event, as in a browser; it does nothing to one it cannot cancel. */
+	/** The target and its ancestors up to the root, as of when the event was sent; empty while it is not being sent. */
+	composedPath(): TuiEventTarget[] {
+		return this[pathSymbol].slice();
+	}
+
+	/**
+	 * Stops what the document does after the event, and makes `dispatchEvent` return false, as in a browser; it does
+	 * nothing to an event that is not cancelable.
+	 */
 	preventDefault(): void {
-		if (this[cancelableSymbol]) this[flagsSymbol] |= DEFAULT_PREVENTED;
+		if (this.cancelable) this[flagsSymbol] |= DEFAULT_PREVENTED;
 	}
 
 	stopPropagation(): void {
@@ -57,6 +130,16 @@ export class TuiEvent<out TCurrent = Element, out TTarget = Element> {
 
 	stopImmediatePropagation(): void {
 		this[flagsSymbol] |= PROPAGATION_STOPPED | IMMEDIATE_STOPPED;
+	}
+}
+
+/** An event that carries a value for its listeners in `detail`, null by default, as CustomEvent does in a browser. */
+export class TuiCustomEvent<out TDetail = unknown, out TCurrent = TuiEventTarget> extends TuiEvent<TCurrent> {
+	readonly detail: TDetail;
+
+	constructor(type: string, init: CustomEventInit<TDetail> = {}) {
+		super(type, init);
+		this.detail = (init.detail ?? null) as TDetail;
 	}
 }
 
@@ -90,7 +173,7 @@ export class TuiPointerEvent<out TCurrent = Element> extends TuiEvent<TCurrent, 
 	/** Terminals do not report the Meta key with the pointer, so it is always false. */
 	readonly metaKey = false;
 
-	constructor(type: string, init: PointerEventInit, options: { readonly cancelable?: boolean } = {}) {
+	constructor(type: string, init: PointerEventInit, options: EventInit = {}) {
 		super(type, options);
 		this.x = init.x;
 		this.y = init.y;
@@ -104,12 +187,12 @@ export class TuiPointerEvent<out TCurrent = Element> extends TuiEvent<TCurrent, 
 
 	/** The column relative to the left edge of currentTarget. */
 	get offsetX(): number {
-		return this.x - (this[currentTargetSymbol]?.getBoundingClientRect().x ?? 0);
+		return this.x - ((this[currentTargetSymbol] as Element | null)?.getBoundingClientRect().x ?? 0);
 	}
 
 	/** The row relative to the top edge of currentTarget. */
 	get offsetY(): number {
-		return this.y - (this[currentTargetSymbol]?.getBoundingClientRect().y ?? 0);
+		return this.y - ((this[currentTargetSymbol] as Element | null)?.getBoundingClientRect().y ?? 0);
 	}
 }
 
@@ -122,7 +205,7 @@ export class TuiWheelEvent<out TCurrent = Element> extends TuiPointerEvent<TCurr
 	readonly deltaY: number;
 
 	constructor(init: PointerEventInit & { readonly deltaX?: number; readonly deltaY: number }) {
-		super("wheel", init, { cancelable: true });
+		super("wheel", init, { bubbles: true, cancelable: true });
 		this.deltaX = init.deltaX ?? 0;
 		this.deltaY = init.deltaY;
 	}
@@ -135,7 +218,7 @@ export class TuiCancelEvent<out TCurrent = Element> extends TuiEvent<TCurrent, T
 	readonly reason: CancelReason;
 
 	constructor(reason: CancelReason) {
-		super("cancel", { cancelable: true });
+		super("cancel", { bubbles: false, cancelable: true });
 		this.reason = reason;
 	}
 }
@@ -163,7 +246,7 @@ export class TuiKeyboardEvent<out TCurrent = Element> extends TuiEvent<TCurrent,
 	readonly ctrlKey: boolean;
 	readonly metaKey: boolean;
 
-	constructor(type: string, init: KeyboardEventInit, options: { readonly cancelable?: boolean } = { cancelable: true }) {
+	constructor(type: string, init: KeyboardEventInit, options: EventInit = { cancelable: true }) {
 		super(type, options);
 		this.key = init.key;
 		this.sequence = init.sequence;
@@ -179,7 +262,7 @@ export class TuiKeyboardEvent<out TCurrent = Element> extends TuiEvent<TCurrent,
 export class TuiPasteEvent<out TCurrent = Element> extends TuiEvent<TCurrent, Element> {
 	readonly text: string;
 
-	constructor(text: string, options: { readonly cancelable?: boolean } = { cancelable: true }) {
+	constructor(text: string, options: EventInit = { cancelable: true }) {
 		super("paste", options);
 		this.text = text;
 	}
@@ -190,7 +273,7 @@ export class TuiFocusEvent<out TCurrent = Element> extends TuiEvent<TCurrent, El
 	readonly relatedTarget: Element | null;
 
 	constructor(type: "focus" | "blur" | "focusin" | "focusout", relatedTarget: Element | null = null) {
-		super(type, { cancelable: false });
+		super(type, { bubbles: type === "focusin" || type === "focusout", cancelable: false });
 		this.relatedTarget = relatedTarget;
 	}
 }
@@ -214,96 +297,190 @@ export interface ElementEventMap<TSelf = Element> {
 	 * scrolled; see there. It does not bubble, so a listener here gets the ones of the elements inside only with
 	 * capture: true.
 	 */
-	scroll: TuiEvent<TSelf>;
+	scroll: TuiEvent<TSelf, Element>;
 }
+
+type Callback = (event: never) => void;
+
+type AbortState = Pick<AbortSignal, "aborted">;
 
 interface Listener {
 	readonly type: string;
-	readonly callback: (event: never) => void;
+	readonly callback: Callback;
 	readonly capture: boolean;
 	readonly once: boolean;
+	readonly abortState: AbortState | undefined;
 	removed: boolean;
-	abort: (() => void) | undefined;
 }
 
-export type Listeners = Listener[];
+const NO_LISTENERS: readonly Listener[] = [];
 
-export function addListener(
-	listeners: Listeners,
-	type: string,
-	callback: (event: never) => void,
-	options: ListenerOptions | undefined,
-): void {
-	const capture = options?.capture ?? false;
-	const { signal } = options ?? {};
-	if (signal?.aborted) return;
-	if (listeners.some((listener) => matches(listener, type, callback, capture))) return;
-	const once = options?.once ?? false;
-	const listener: Listener = { type, callback, capture, once, removed: false, abort: undefined };
-	if (signal) {
-		const abort = (): void => removeListener(listeners, type, callback, capture);
-		listener.abort = () => signal.removeEventListener("abort", abort);
-		signal.addEventListener("abort", abort, { once: true });
-	}
-	listeners.push(listener);
-}
-
-export function removeListener(
-	listeners: Listeners,
-	type: string,
-	callback: (event: never) => void,
-	capture: boolean,
-): void {
-	const index = listeners.findIndex((listener) => matches(listener, type, callback, capture));
-	if (index < 0) return;
-	const [listener] = listeners.splice(index, 1);
-	listener!.removed = true;
-	listener!.abort?.();
-}
-
-function matches(listener: Listener, type: string, callback: (event: never) => void, capture: boolean): boolean {
-	return listener.type === type && listener.callback === callback && listener.capture === capture;
-}
+type EventMapOf<Target extends TuiEventTarget> = Target[typeof eventMapSymbol];
 
 /**
- * Sends the event along the target's ancestors: capture listeners from the root down, then the target's own
- * listeners, then, for an event that bubbles, the other listeners from the target's parent up. Returns false when a
- * listener cancelled it.
+ * Something that listeners are added to and events are sent to, as EventTarget is in a browser. Every element is one,
+ * and a class can extend it to send events of its own.
+ *
+ * Unlike in a browser:
+ * - A listener is a function, not an object with a handleEvent() method.
+ * - There is no `passive` option, as nothing scrolls before the listeners of a wheel event ran.
+ * - An error that a listener throws is thrown again from a microtask, where a browser reports it to the window's error
+ *   event. As in a browser, it stops neither the other listeners nor the code that sent the event.
  */
-export function dispatch(
-	target: Element,
-	event: TuiEvent<unknown, unknown>,
-	bubbles: boolean,
-	listenersOf: (element: Element) => Listeners | undefined,
-): boolean {
-	const path: Element[] = [];
-	for (let element: Element | null = target; element; element = element.parent) path.push(element);
+export class TuiEventTarget {
+	declare readonly [eventMapSymbol]: object;
+	/** @internal */
+	[listenersSymbol]: readonly Listener[] = NO_LISTENERS;
+
+	/** @internal */
+	[eventParentSymbol](): TuiEventTarget | null {
+		return null;
+	}
+
+	/**
+	 * Runs `listener` for each event of this type that reaches the target, with `this` set to the target, as in a
+	 * browser. Any name can be a type: next to the events of the document, code can send its own with `dispatchEvent`.
+	 * `true` in place of the options is short for { capture: true }.
+	 */
+	addEventListener<K extends keyof EventMapOf<this>>(
+		type: K,
+		listener: (this: this, event: EventMapOf<this>[K]) => void,
+		options?: ListenerOptions | boolean,
+	): void;
+	// The listener declares no `this`: its type would differ between the members of a union such as Input | TextArea,
+	// and a call on a union needs a signature that its members share.
+	addEventListener(
+		type: string,
+		listener: (event: TuiEvent) => void,
+		options?: ListenerOptions | boolean,
+	): void;
+	addEventListener(type: string, callback: Callback, options: ListenerOptions | boolean = {}): void {
+		const { capture = false, once = false, signal } = typeof options === "boolean" ? { capture: options } : options;
+		if (signal?.aborted) return;
+		const listeners = dropRemoved(this);
+		if (findListener(listeners, type, callback, capture)) return;
+		const abortState = signal && abortStateOf(signal);
+		this[listenersSymbol] = [...listeners, { type, callback, capture, once, abortState, removed: false }];
+	}
+
+	/** Removes a listener that was added for the same type and with the same `capture`, as in a browser. */
+	removeEventListener<K extends keyof EventMapOf<this>>(
+		type: K,
+		listener: (this: this, event: EventMapOf<this>[K]) => void,
+		options?: { readonly capture?: boolean } | boolean,
+	): void;
+	removeEventListener(
+		type: string,
+		listener: (event: TuiEvent) => void,
+		options?: { readonly capture?: boolean } | boolean,
+	): void;
+	removeEventListener(type: string, callback: Callback, options: { readonly capture?: boolean } | boolean = {}): void {
+		const { capture = false } = typeof options === "boolean" ? { capture: options } : options;
+		const listener = findListener(this[listenersSymbol], type, callback, capture);
+		if (listener) removeListener(this, listener);
+	}
+
+	/**
+	 * Sends the event to the target, as in a browser: runs the listeners on its way, and then returns false when one of
+	 * them cancelled it. An event can be sent again, but not while its listeners run, which throws an InvalidStateError.
+	 */
+	dispatchEvent(event: TuiEvent<unknown, unknown>): boolean {
+		if (event[phaseSymbol] !== TuiEvent.NONE) {
+			throw new DOMException("The event is already being dispatched", "InvalidStateError");
+		}
+		event[trustedSymbol] = false;
+		return dispatch(this, event);
+	}
+}
+
+function findListener(
+	listeners: readonly Listener[],
+	type: string,
+	callback: Callback,
+	capture: boolean,
+): Listener | undefined {
+	return listeners.find(
+		(listener) => listener.type === type && listener.callback === callback && listener.capture === capture,
+	);
+}
+
+function isRemoved(listener: Listener): boolean {
+	return listener.removed || listener.abortState?.aborted === true;
+}
+
+function removeListener(target: TuiEventTarget, listener: Listener): void {
+	listener.removed = true;
+	dropRemoved(target);
+}
+
+function dropRemoved(target: TuiEventTarget): readonly Listener[] {
+	target[listenersSymbol] = target[listenersSymbol].filter((listener) => !isRemoved(listener));
+	return target[listenersSymbol];
+}
+
+const abortStates = new WeakMap<AbortSignal, AbortState>();
+
+/**
+ * Right before a signal's abort listeners run, a browser removes the listeners added with that signal. Node has no hook
+ * for that moment, so an abort listener that runs before all others marks it. `signal.aborted` would be too early for a
+ * signal from AbortSignal.any(), as it turns true before the abort listeners of the source signals run.
+ */
+function abortStateOf(signal: AbortSignal): AbortState {
+	const known = abortStates.get(signal);
+	if (known) return known;
+	if (getEventListeners(signal, "abort").length > 0) return signal;
+	const state = { aborted: false };
+	abortStates.set(signal, state);
+	const onAbort = (event: Event): void => {
+		if (!event.isTrusted) return;
+		state.aborted = true;
+		// Some versions of Node keep an aborted signal from AbortSignal.any() in memory while it has an abort listener.
+		signal.removeEventListener("abort", onAbort);
+	};
+	signal.addEventListener("abort", onAbort);
+	return state;
+}
+
+export function fireEvent(target: TuiEventTarget, event: TuiEvent<unknown, unknown>): boolean {
+	event[trustedSymbol] = true;
+	return dispatch(target, event);
+}
+
+function dispatch(target: TuiEventTarget, event: TuiEvent<unknown, unknown>): boolean {
+	const path: TuiEventTarget[] = [];
+	for (let next: TuiEventTarget | null = target; next; next = next[eventParentSymbol]()) path.push(next);
 	event[targetSymbol] = target;
-	for (let index = path.length - 1; index > 0 && !stopped(event, PROPAGATION_STOPPED); index--) {
-		invoke(path[index]!, event, listenersOf, true);
+	event[pathSymbol] = path;
+	for (const current of path.toReversed()) {
+		event[phaseSymbol] = current === target ? TuiEvent.AT_TARGET : TuiEvent.CAPTURING_PHASE;
+		invoke(current, event, true);
 	}
-	if (!stopped(event, PROPAGATION_STOPPED)) invoke(target, event, listenersOf, true);
-	if (!stopped(event, PROPAGATION_STOPPED)) invoke(target, event, listenersOf, false);
-	for (let index = 1; bubbles && index < path.length && !stopped(event, PROPAGATION_STOPPED); index++) {
-		invoke(path[index]!, event, listenersOf, false);
+	for (const current of event.bubbles ? path : [target]) {
+		event[phaseSymbol] = current === target ? TuiEvent.AT_TARGET : TuiEvent.BUBBLING_PHASE;
+		invoke(current, event, false);
 	}
+	event[phaseSymbol] = TuiEvent.NONE;
 	event[currentTargetSymbol] = null;
+	event[pathSymbol] = [];
+	event[flagsSymbol] &= ~(PROPAGATION_STOPPED | IMMEDIATE_STOPPED);
 	return !event.defaultPrevented;
 }
 
-function invoke(
-	element: Element,
-	event: TuiEvent<unknown, unknown>,
-	listenersOf: (element: Element) => Listeners | undefined,
-	capture: boolean,
-): void {
-	const listeners = listenersOf(element);
-	if (!listeners || listeners.length === 0) return;
-	event[currentTargetSymbol] = element;
-	for (const listener of listeners.slice()) {
+function invoke(target: TuiEventTarget, event: TuiEvent<unknown, unknown>, capture: boolean): void {
+	const listeners = target[listenersSymbol];
+	if (listeners.length === 0 || stopped(event, PROPAGATION_STOPPED)) return;
+	event[currentTargetSymbol] = target;
+	for (const listener of listeners) {
+		if (listener.abortState?.aborted) removeListener(target, listener);
 		if (listener.removed || listener.type !== event.type || listener.capture !== capture) continue;
-		if (listener.once) removeListener(listeners, listener.type, listener.callback, listener.capture);
-		(listener.callback as (event: TuiEvent<unknown, unknown>) => void)(event);
+		if (listener.once) removeListener(target, listener);
+		try {
+			listener.callback.call(target, event as never);
+		} catch (error) {
+			queueMicrotask(() => {
+				throw error;
+			});
+		}
 		if (stopped(event, IMMEDIATE_STOPPED)) return;
 	}
 }
