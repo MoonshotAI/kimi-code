@@ -28,25 +28,28 @@ function withSystemRestriction(systemPrompt: string | undefined): string | undef
 
 function withToolRestriction(
   tools: readonly ToolDescription[] | undefined,
+  isBuiltin: ((name: string) => boolean) | undefined,
 ): readonly ToolDescription[] | undefined {
   if (tools === undefined) return tools;
   let changed = false;
   const nextTools = tools.map((tool) => {
     if (tool.name !== AGENT_TOOL_NAME) return tool;
     const anchor = `${TOOL_ANCHOR}\n\n`;
-    if (!tool.description.includes(anchor) || tool.description.includes(SUBAGENT_TOOL_RESTRICTION)) {
-      return tool;
-    }
+    if (tool.description.includes(SUBAGENT_TOOL_RESTRICTION)) return tool;
+    const hasAnchor = tool.description.includes(anchor);
+    if (!hasAnchor && !isBuiltin?.(tool.name)) return tool;
     changed = true;
     return {
       ...tool,
-      description: tool.description.replace(anchor, () => `${anchor}${SUBAGENT_TOOL_RESTRICTION}\n\n`),
+      description: hasAnchor
+        ? tool.description.replace(anchor, () => `${anchor}${SUBAGENT_TOOL_RESTRICTION}\n\n`)
+        : `${tool.description.trimEnd()}\n\n${SUBAGENT_TOOL_RESTRICTION}`,
     };
   });
   return changed ? nextTools : tools;
 }
 
-export function createSubagentRestrictionResolver(): LlmResolver {
+export function createSubagentRestrictionResolver(isBuiltin?: (name: string) => boolean): LlmResolver {
   return {
     id: 'subagent-restriction',
     resolve: async (request) => {
@@ -54,7 +57,7 @@ export function createSubagentRestrictionResolver(): LlmResolver {
         return request;
       }
       const systemPrompt = withSystemRestriction(request.profile.systemPrompt);
-      const tools = withToolRestriction(request.profile.tools);
+      const tools = withToolRestriction(request.profile.tools, isBuiltin);
       if (systemPrompt === request.profile.systemPrompt && tools === request.profile.tools) {
         return request;
       }
