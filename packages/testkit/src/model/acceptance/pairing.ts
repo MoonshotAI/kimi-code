@@ -2,7 +2,7 @@ import type { ChatDialect } from '#/model/acceptance/shared';
 import type { ProtocolName, ViewMessage } from '#/model/types';
 
 export interface PairingFault {
-  readonly kind: 'missing-result' | 'unknown-call';
+  readonly kind: 'missing-result' | 'unknown-call' | 'repeated-result';
   readonly ids: readonly string[];
 }
 
@@ -25,7 +25,8 @@ export function pairingMessage(protocol: ProtocolName, dialect: ChatDialect, { k
     case 'openai-responses':
       return missing ? `No tool output found for function call ${names}.` : `No tool call found for function call output with call_id ${names}.`;
     case 'openai':
-      if (missing) return `An assistant message with 'tool_calls' must be followed by tool messages responding to each 'tool_call_id'. The following tool_call_ids did not have response messages: ${names}`;
-      return dialect === 'kimi' ? `Invalid request: tool_call_id ${names} is not found` : "Invalid parameter: messages with role 'tool' must be a response to a preceding message with 'tool_calls'.";
+      if (dialect === 'kimi' && !missing) return kind === 'repeated-result' ? 'Invalid request: tokenization failed' : 'tool_call_id  is not found';
+      if (missing) return `${dialect === 'kimi' ? 'an' : 'An'} assistant message with 'tool_calls' must be followed by tool messages responding to each 'tool_call_id'. The following tool_call_ids did not have response messages: ${names}`;
+      return "Invalid parameter: messages with role 'tool' must be a response to a preceding message with 'tool_calls'.";
   }
 }

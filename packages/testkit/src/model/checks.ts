@@ -13,6 +13,7 @@ export function messageProblems(messages: readonly ViewMessage[]): string[] {
 export function messageFindings(messages: readonly ViewMessage[]): MessageFinding[] {
   const problems: MessageFinding[] = [];
   const pendingCalls = new Set<string>();
+  const answeredCalls = new Set<string>();
   messages.forEach((message, index) => {
     const where = `messages[${index}] (${message.role})`;
     if (message.role === 'user' && message.text.trim() === '' && message.parts.every((part) => part.type === 'text')) {
@@ -26,9 +27,10 @@ export function messageFindings(messages: readonly ViewMessage[]): MessageFindin
       problems.push({ problem: `${where} duplicates the previous user message` });
     }
     if (message.role === 'tool') {
-      if (message.callId === undefined || !pendingCalls.delete(message.callId)) {
-        problems.push({ problem: `${where} answers unknown tool call ${String(message.callId)}`, fault: { kind: 'unknown-call', ids: [String(message.callId)] } });
-      }
+      const id = String(message.callId);
+      if (message.callId !== undefined && pendingCalls.delete(message.callId)) answeredCalls.add(id);
+      else if (answeredCalls.has(id)) problems.push({ problem: `${where} answers tool call ${id} again`, fault: { kind: 'repeated-result', ids: [id] } });
+      else problems.push({ problem: `${where} answers unknown tool call ${id}`, fault: { kind: 'unknown-call', ids: [id] } });
     } else if (pendingCalls.size > 0) {
       problems.push({ problem: `${where} arrives before the results of tool calls ${[...pendingCalls].join(', ')}`, fault: { kind: 'missing-result', ids: [...pendingCalls] } });
     }
