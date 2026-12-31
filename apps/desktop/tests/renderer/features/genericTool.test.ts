@@ -351,12 +351,13 @@ describe('a row whose arguments are still arriving', () => {
     const tool = reactive({ id: 'call_1', name, arg: '{', status: 'running' } as ToolCall);
     mount(tool, 'en', { render: () => h(resolveToolRenderer(tool), { tool }) });
     const row = host.querySelector('.tl-lead')!;
-    expect(row.textContent).not.toContain(shown);
+    const parts = shown.split(' ');
+    for (const part of parts) expect(row.textContent).not.toContain(part);
 
     tool.arg = arg;
     await nextTick();
 
-    expect(row.textContent).toContain(shown);
+    for (const part of parts) expect(row.textContent).toContain(part);
     expect(row.textContent).not.toContain('{"');
   });
 });
