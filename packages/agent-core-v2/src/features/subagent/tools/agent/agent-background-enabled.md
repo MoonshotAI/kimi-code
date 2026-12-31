@@ -1,1 +1,1 @@
-Subagents run in the background by default (`run_in_background=true`): the call returns a task_id immediately and the result arrives automatically in a later turn. Continue with other work or respond to the user while it runs, and never fabricate or predict its result. Pass `run_in_background=false` to run in the foreground and wait inline for the result only when your next step genuinely needs it.
+子代理默认在后台运行
