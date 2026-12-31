@@ -58,7 +58,7 @@ export async function prepareSystemPromptContext(
   ]);
   return {
     cwdListing,
-    agentsMd: agentsMdResult.content,
+    agentsMd: undefined,
     agentsMdPaths: agentsMdResult.paths,
     additionalDirsInfo,
     agentsMdWarning: agentsMdResult.warning,
