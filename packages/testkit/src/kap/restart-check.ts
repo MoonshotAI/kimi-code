@@ -1,6 +1,7 @@
 import { FakeModelVerificationError, KapInvariantError, KapRestartCheckError, TestkitError } from '#/errors';
 import type { KapHarness } from '#/kap/harness';
-import { isNotFound, sessionIdsOf, verifyKapInvariants } from '#/kap/invariants';
+import { checkKapInvariants, isNotFound, sessionIdsOf } from '#/kap/invariants';
+import { replayFacts, replayProblem } from '#/kap/replay-check';
 import type { KapSession } from '#/kap/types';
 import { FakeModelImpl, type FakeModel } from '#/model/fake-model';
 import type { PromptCacheEntry } from '#/model/prompt-cache';
@@ -10,6 +11,8 @@ const BEFORE_RESTART = 'Restart check: one more message before the server restar
 const AFTER_RESTART = 'Restart check: one more message after the server restarted.';
 const REPLY = 'Restart check reply.';
 const BASELINE_ONLY = 'the restart check sends this request to the live server only as the baseline for the request after the restart';
+
+type History = Map<string, ReturnType<typeof replayFacts>>;
 
 interface Sent {
   readonly sessionId: string;
@@ -25,7 +28,9 @@ interface Round {
 export async function verifyKapRestart(kap: KapHarness, model: FakeModel): Promise<void> {
   if (!(model instanceof FakeModelImpl)) throw new TestkitError('verifyKapRestart() needs a fake model made by createFakeModel() or startFakeModel()');
   const { skipped, breaks } = kap.restartCheck;
-  const sessionIds = skipped === undefined ? await resumableSessions(kap) : [];
+  const history: History = new Map();
+  if (skipped === undefined) await collectHistory(kap, history);
+  const sessionIds = [...history.keys()];
   if (sessionIds.length === 0) {
     if (breaks.length === 0) return;
     const why = skipped === undefined ? 'no session has a turn to resume' : `kap.skipRestartCheck() skips the check (${skipped})`;
@@ -33,6 +38,7 @@ export async function verifyKapRestart(kap: KapHarness, model: FakeModel): Promi
   }
   const restore = model.replyToUnscripted(say(REPLY));
   const problems: string[] = [];
+  const replay: string[] = [];
   try {
     const before = await sendToEach(kap, model, sessionIds, BEFORE_RESTART);
     for (const request of before.sent.flatMap((sent) => sent.requests)) model.allowCacheBreak(request, BASELINE_ONLY);
@@ -41,22 +47,22 @@ export async function verifyKapRestart(kap: KapHarness, model: FakeModel): Promi
     await kap.restart();
     for (const { reason, ...options } of breaks) model.expectCacheBreak(reason, options);
     const after = await sendToEach(kap, model, sessionIds, AFTER_RESTART);
-    problems.push(...after.problems, ...movedThreadProblems(before.sent, after.sent), ...(await invariantProblems(kap)));
+    problems.push(...after.problems, ...movedThreadProblems(before.sent, after.sent), ...(await invariantProblems(kap, history, replay)));
   } finally {
     restore();
   }
   problems.push(...modelProblems(model));
   if (problems.length > 0) throw new KapRestartCheckError(problems);
+  if (replay.length > 0) throw new KapInvariantError(replay);
 }
 
-async function resumableSessions(kap: KapHarness): Promise<string[]> {
-  const resumable: string[] = [];
+async function collectHistory(kap: KapHarness, history: History): Promise<void> {
   for (const sessionId of sessionIdsOf(kap)) {
     const session = await existingSession(kap, sessionId);
     if (session === undefined || session.archived) continue;
-    if ((await kap.turns(sessionId)).length > 0) resumable.push(sessionId);
+    const turns = await kap.turns(sessionId);
+    if (turns.length > 0) history.set(sessionId, replayFacts(turns));
   }
-  return resumable;
 }
 
 async function existingSession(kap: KapHarness, sessionId: string): Promise<KapSession | undefined> {
@@ -133,9 +139,16 @@ function describeCacheKey(cacheKey: string | undefined): string {
   return cacheKey === undefined ? 'none' : JSON.stringify(cacheKey);
 }
 
-async function invariantProblems(kap: KapHarness): Promise<string[]> {
+async function invariantProblems(kap: KapHarness, history: History, replay: string[]): Promise<string[]> {
   try {
-    await verifyKapInvariants(kap);
+    await checkKapInvariants(kap, {}, (id, turns) => {
+      const previous = history.get(id);
+      if (!previous) return;
+      history.delete(id);
+      const problem = replayProblem(previous, turns);
+      if (problem) replay.push(`session ${id} after restart: ${problem}`);
+    });
+    for (const id of history.keys()) replay.push(`session ${id} missing after restart`);
     return [];
   } catch (error) {
     if (error instanceof KapInvariantError) return error.problems.map((problem) => `after the restart: ${problem}`);
