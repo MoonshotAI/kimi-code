@@ -12,7 +12,7 @@ export interface ShownMessage {
 
 /** A message, or the line that sums up the tools used at this place in the conversation. */
 export interface ShownEntry {
-  readonly from: ShownMessage['from'] | 'tools' | 'task';
+  readonly from: ShownMessage['from'] | 'tools' | 'task' | 'command';
   readonly text: string;
 }
 
@@ -74,15 +74,17 @@ function comparable(entries: readonly ShownEntry[]): Compared[] {
 
 /** Says where a reopened conversation differs from what the user saw before closing it. Compares from the end: a surface may bring back only the latest turns. */
 export function reopenedProblem(before: ShownConversation, after: ShownConversation): string | undefined {
-  const names = { user: 'the prompt', model: 'the reply', tools: 'the tools', task: 'the background task' };
+  const names = { user: 'the prompt', model: 'the reply', tools: 'the tools', task: 'the background task', command: 'the command' };
   const describe = (entry: ShownEntry | undefined): string => (entry === undefined ? 'nothing' : `${names[entry.from]} ${JSON.stringify(entry.text)}`);
+  const clipped = (short: string, long: string): boolean => short.length > 1 && short.endsWith('…') && long.startsWith(short.slice(0, -1));
   const seen = comparable(before.entries).toReversed();
   const back = comparable(after.entries).toReversed();
   if (seen.length === 0) return undefined;
   let at = 0;
   for (const was of seen) {
     const is = back[at];
-    if (is?.from === was.from && [was.text, was.finished].some((text) => text !== undefined && squash(is.text) === squash(text))) at += 1;
+    if (was.from === 'command' && is?.from === 'command' && (clipped(was.text, is.text) || clipped(is.text, was.text))) at += 1;
+    else if (is?.from === was.from && [was.text, was.finished].some((text) => text !== undefined && squash(is.text) === squash(text))) at += 1;
     else if (was.finished === '' && is?.from !== 'tools') continue;
     else if (is === undefined && !after.whole && at > 0) return undefined;
     else return `the user saw ${describe(was)} before closing, and now ${describe(is)} is in its place, ${at + 1} from the end`;
@@ -109,6 +111,8 @@ export function turnsProblem(messages: readonly ShownMessage[], expected: readon
 
 /** What a summary line says about tools: without the thinking, which has no time after a restart on some surfaces, and without how long the tools took. */
 export function toolsUsed(summary: string): string {
+  const read = /^(Read \d+ files?) · \d+ lines?$/.exec(summary);
+  if (read?.[1]) return read[1];
   const parts = summary.trim().replace(/^(?:Thinking|Thought(?: for [^,·]+)?)\s*(?:[,·]\s*|$)/, '').split(' · ');
   const kept = parts.filter((part) => !/^\d[\d.]*(?:ms|s|m|h)(?: \d+(?:s|m))?$/.test(part.trim())).join(' · ');
   return kept.charAt(0).toUpperCase() + kept.slice(1);

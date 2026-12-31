@@ -16,11 +16,11 @@ import {
   until,
   WaitTimeoutError,
 } from '@moonshot-ai/testkit/fixtures';
-import { FAKE_PROVIDER_DEFAULTS, PLAIN_MODEL } from '@moonshot-ai/testkit/model';
+import { FAKE_PROVIDER_DEFAULTS, PLAIN_MODEL, type ModelRequest } from '@moonshot-ai/testkit/model';
 import type { IPty } from 'node-pty';
 
 import type { DriverEvidence } from '../support/record-data';
-import { toolsUsed, turnsProblem, type Said, type ShownConversation, type ShownEntry, type ShownTurn } from '../support/shown-turns';
+import { saidIn, toolsUsed, turnsProblem, type Said, type ShownConversation, type ShownEntry, type ShownTurn } from '../support/shown-turns';
 import {
   APPROVAL_PENDING,
   APPROVAL_SUBAGENT,
@@ -1873,7 +1873,8 @@ function conversationBlocks(screen: Screen, isGroup: IsGroup = noGroups): Block[
 }
 
 /** Leaves out the notices and the cards that the terminal UI words differently after a restart. */
-export function shownEntries(screen: Screen, said: Said): ShownEntry[] {
+export function shownEntries(screen: Screen, said: Said, requests: readonly Pick<ModelRequest, 'step' | 'userTextsSinceReply'>[] = [], prompted = false): ShownEntry[] {
+  const thought = saidIn(requests.flatMap(({ step }) => step?.kind === 'reply' ? step.parts.flatMap((part) => part.type === 'think' ? [part.text] : []) : []));
   const entries: { readonly from: ShownEntry['from']; text: string }[] = [];
   let open: (typeof entries)[number] | undefined;
   for (const row of screen.transcript) {
@@ -1883,6 +1884,26 @@ export function shownEntries(screen: Screen, said: Said): ShownEntry[] {
     // In scrollback the preview stays above the interruption even when the call was never submitted.
     const last = entries.at(-1);
     if (mark === undefined && line === TURN_STOPPED && last?.from === 'tools' && last.text.startsWith('Using ') && TOOL_CARD.test(last.text)) entries.pop();
+    // Stopping inside the submit hook leaves a prompt on screen that never reached the model.
+    if (prompted && mark === undefined && line === TURN_STOPPED && last?.from === 'user' && !said(last.text)) entries.pop();
+    if (mark === undefined && line === '… 1 messages' && last?.from === 'user') {
+      const matching = requests.filter((request) => request.userTextsSinceReply.at(-1) === last.text);
+      const step = matching.length === 1 ? matching[0]?.step : undefined;
+      if (step?.kind === 'reply' && step.ending.type === 'complete') {
+        const text = step.parts.flatMap((part) => part.type === 'text' ? [part.text] : []).join('');
+        if (text) entries.push({ from: 'model', text });
+      }
+    }
+    if (mark === DONE_MARK && !said(line) && (thought(line) || /^Goal (paused|resumed)( by the user\.)?$/.test(line) || line.startsWith('bash task started in background ('))) {
+      open = undefined;
+      continue;
+    }
+    const command = mark === DONE_MARK ? /^Ran a command · \$ (.+?)(?: · \d+ more lines?)?$/.exec(line)?.[1] : undefined;
+    if (command !== undefined) {
+      entries.push({ from: 'command', text: command });
+      open = undefined;
+      continue;
+    }
     const agent = mark === undefined ? undefined : AGENT_CARD.exec(line)?.[1];
     const tools = agent !== undefined ? `Agent (${agent})` : mark === SHELL_MARK ? line : GROUP_SUMMARY.test(line) || (mark === DONE_MARK && TOOL_CARD.test(line)) ? toolsUsed(line) : undefined;
     if (tools === undefined && mark === undefined && open !== undefined && said(line)) {
@@ -5014,7 +5035,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     return this.wait(`${label}: the dialog that opened meanwhile to point at ${JSON.stringify(first)} again`, (screen) => (dialogChoice(screen) === first ? screen : undefined));
   }
 
-  async shownConversation(said: Said): Promise<ShownConversation> {
+  async shownConversation(said: Said, main: readonly ModelRequest[]): Promise<ShownConversation> {
     let pages = 0;
     let sawPrompt = false;
     const screen = await this.read();
@@ -5025,7 +5046,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
       return (pages += 1) > PAGES_COMPARED && sawPrompt;
     };
     const read = this.fullscreen ? await this.readAcrossPages(screen, enough) : screen;
-    const entries = shownEntries(read, said);
+    const entries = shownEntries(read, said, main, this.prompted);
     if (!showsConversationStart(read)) return { entries: entries.slice(1), whole: false };
     return { entries, whole: entries.filter(({ from }) => from === 'user').length < TURNS_SHOWN_AFTER_RESUME };
   }

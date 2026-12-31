@@ -1,5 +1,7 @@
+import { say } from '@moonshot-ai/testkit/model';
 import { expect, test } from '@playwright/test';
 
+import { reopenedProblem, saidIn } from '../support/shown-turns';
 import { expandedGroup, screenOf, shownEntries, toolGroupsFolded } from './tui';
 
 test('an interrupted tool preview in scrollback is not a completed call to restore', () => {
@@ -48,4 +50,35 @@ test('keeps a new reply with its own marker and leaves out the terminal status l
   expect(shownEntries(screenOf(rows, rows), (line) => line === 'Checked.')).toEqual([
     { from: 'user', text: 'Check it.' }, { from: 'model', text: 'Checked.' }, { from: 'model', text: 'An unexpected answer.' },
   ]);
+});
+
+test('a stopped prompt can disappear only before it reached the model, and cannot be added on replay', () => {
+  const rows = [' ❯ Cancel this.', '   Interrupted by user', ' ❯ Instead.', ' ● Okay.'];
+  const before = shownEntries(screenOf(rows, rows), saidIn(['Instead.', 'Okay.']), [], true);
+  expect(before).toEqual([{ from: 'user', text: 'Instead.' }, { from: 'model', text: 'Okay.' }]);
+  expect(shownEntries(screenOf(rows, rows), saidIn(['Cancel this.', 'Instead.', 'Okay.']), [], true)[0]?.text).toBe('Cancel this.');
+  expect(shownEntries(screenOf(rows, rows), () => false)[0]?.text).toBe('Cancel this.');
+});
+
+test('an answer folded into a one-message step must return with its own text', () => {
+  const rows = [' ❯ Draft it.', ' … 1 messages', ' ● Goal paused by the user.'];
+  const before = shownEntries(screenOf(rows, rows), saidIn(['Draft it.', 'Drafted.']), [{ userTextsSinceReply: ['Draft it.'], step: say('Drafted.') }]);
+  const compare = (...reply: string[]) => {
+    const restored = [' ❯ Draft it.', ...reply, ' ● Goal paused'];
+    return reopenedProblem({ entries: before, whole: true }, { entries: shownEntries(screenOf(restored, restored), () => false), whole: true });
+  };
+  expect(compare(' ● Drafted.')).toBeUndefined();
+  expect(compare()).toContain('Drafted.');
+  expect(compare(' ● Another answer.')).toContain('Drafted.');
+  expect(compare(' ● Drafted.', ' ● Drafted.')).toBeDefined();
+});
+
+test('a clipped command still has to match the visible prefix, and a read still counts its files', () => {
+  const snapshot = (...rows: string[]) => ({ entries: shownEntries(screenOf(rows, rows), () => false), whole: true });
+  const before = snapshot(' ● Read 2 files · 17 lines', ' ● Ran a command · $ bash watch.sh');
+  const compare = (...rows: string[]) => reopenedProblem(before, snapshot(...rows));
+  expect(compare(' ● Read 2 files · 2 lines', ' ● Ran a command · $ bash wat… · 7 more lines')).toBeUndefined();
+  expect(compare(' ● Read 1 file · 2 lines', ' ● Ran a command · $ bash watch.sh')).toBeDefined();
+  expect(compare(' ● Read 2 files · 17 lines', ' ● Ran a command · $ bash oth… · 7 more lines')).toBeDefined();
+  expect(compare(' ● Read 2 files · 17 lines')).toBeDefined();
 });
