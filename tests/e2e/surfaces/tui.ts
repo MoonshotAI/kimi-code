@@ -1872,6 +1872,8 @@ function conversationBlocks(screen: Screen, isGroup: IsGroup = noGroups): Block[
   return blocksOf(screen).filter((block) => block.mark === USER_MARK || SWARM_CARD.test(block.head) || isReply(block, isGroup));
 }
 
+const REPLY_BOUNDARIES = [...TRANSCRIPT_NOTES, ...PLAN_NOTICES, SESSION_RESUMED, TURN_COMPLETED, '◦ '];
+
 /** Leaves out the notices and the cards that the terminal UI words differently after a restart. */
 export function shownEntries(screen: Screen, said: Said, requests: readonly Pick<ModelRequest, 'step' | 'userTextsSinceReply'>[] = [], prompted = false): ShownEntry[] {
   const thought = saidIn(requests.flatMap(({ step }) => step?.kind === 'reply' ? step.parts.flatMap((part) => part.type === 'think' ? [part.text] : []) : []));
@@ -1909,7 +1911,7 @@ export function shownEntries(screen: Screen, said: Said, requests: readonly Pick
     // An indented line immediately following the reply belongs to the same block.
     // Across a blank separator the terminal also prints notices with that indent.
     const continuation = open?.from === 'model' && row.startsWith('   ') && screen.transcript[index - 1]?.trim() !== ''
-      && !TRANSCRIPT_NOTES.some((prefix) => line.startsWith(prefix)) && !PLAN_NOTICES.some((prefix) => line.startsWith(prefix)) && !line.startsWith(TURN_COMPLETED);
+      && !REPLY_BOUNDARIES.some((prefix) => line.startsWith(prefix)) && !/^Worked \d+ turns? over /.test(line);
     if (tools === undefined && mark === undefined && open !== undefined && (continuation || said(line))) {
       open.text += `\n${line}`;
       continue;

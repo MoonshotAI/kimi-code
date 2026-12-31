@@ -53,9 +53,14 @@ test('keeps a new reply with its own marker and leaves out the terminal status l
 });
 
 test('keeps an unexpected continuation in the same reply block without taking in a status notice', () => {
-  const rows = [' ❯ Ready?', ' ● Yes.', '   Leave through the side door.', '   Interrupted by user'];
+  const rows = [' ❯ Ready?', ' ● Yes.', '   Leave through the side door.', '   Resumed session (session_123).'];
   const entries = shownEntries(screenOf(rows, rows), saidIn(['Ready?', 'Yes.']));
   expect(entries).toEqual([{ from: 'user', text: 'Ready?' }, { from: 'model', text: 'Yes.\nLeave through the side door.' }]);
+});
+
+test('the terminal’s goal detail marker and elapsed time do not extend a reply', () => {
+  const rows = [' ● Reported goal blocked', '   ◦ Goal blocked', ' ● ✓ Goal complete.', '   Worked 4 turns over 2s, using 122 tokens.'];
+  expect(shownEntries(screenOf(rows, rows), () => false).map((entry) => entry.text)).toEqual(['Reported goal blocked', '✓ Goal complete.']);
 });
 
 test('a stopped prompt can disappear only before it reached the model, and cannot be added on replay', () => {
