@@ -20,6 +20,7 @@ import { FAKE_PROVIDER_DEFAULTS, PLAIN_MODEL } from '@moonshot-ai/testkit/model'
 import type { IPty } from 'node-pty';
 
 import type { DriverEvidence } from '../support/record-data';
+import { turnsProblem, type ShownTurn } from '../support/shown-turns';
 import {
   APPROVAL_PENDING,
   APPROVAL_SUBAGENT,
@@ -283,7 +284,7 @@ const SCROLLBAR = /[│┃█]$/;
 const TWO_CELL_BMP_CHARACTERS = /[\u1100-\u115f\u2329\u232a\u2e80-\u303e\u3040-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe10-\ufe19\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6]/g;
 const JUMP_TO_BOTTOM = '↓ Jump to bottom';
 const WELCOME = 'Welcome to Kimi Code!';
-const MAX_SCROLLED_PAGES = 40;
+const MAX_SCROLLED_PAGES = 200;
 const GROUPED_TOOLS: Readonly<Record<GroupedTool, GroupedKind>> = {
   Bash: { title: '$', row: 'Bash', past: 'ran', present: 'running', noun: 'command', distinct: false },
   Read: { title: 'Read', row: 'Read', past: 'read', present: 'reading', noun: 'file', distinct: true },
@@ -347,6 +348,9 @@ const FORK_FAILED = ['Failed to fork session:', 'No active session'];
 const SESSION_PICKER_TITLE = /^(Sessions|Project sessions|All sessions)(?: {2}\(type to search\))?$/;
 const PROJECT_SESSIONS = 'Project sessions';
 const SESSION_TABS_HINT = 'Tab switch';
+/** The terminal UI shows only the latest turns of a conversation it resumes. */
+const TURNS_SHOWN_AFTER_RESUME = 10;
+const SENT_PICTURE = /\s*\[image\]$/;
 const SESSION_TAB_COUNT = 3;
 const SESSION_PICKER_CANCEL = 'Esc cancel';
 const SESSION_SEARCH = 'Search: ';
@@ -2485,9 +2489,15 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     await command(changed, '/title', `Session title: ${title}`);
   }
 
-  async openSession(title: string): Promise<void> {
+  async openSession(title: string, turns?: readonly ShownTurn[]): Promise<void> {
     const { cards, target } = await this.otherSessionCard('openSession()', title);
-    await this.resumePickedSession('openSession()', title, cards, target);
+    const latest = turns?.slice(-TURNS_SHOWN_AFTER_RESUME);
+    await this.resumePickedSession('openSession()', title, cards, target, latest?.[0]?.prompt);
+    if (latest === undefined) return;
+    const resumed = await this.read();
+    const whole = this.fullscreen ? await this.readAcrossPages(resumed, showsConversationStart) : resumed;
+    const problem = turnsProblem(conversationBlocks(whole).map(({ mark, text }) => (mark === USER_MARK ? { from: 'user', text: text.replace(SENT_PICTURE, '') } : { from: 'model', text })), latest);
+    if (problem !== undefined) throw this.failure(`openSession() resumed ${JSON.stringify(title)} and read its latest ${latest.length} turns: ${problem}.`, resumed);
   }
 
   async openBrokenSession(title: string, problem: string): Promise<void> {
