@@ -61,7 +61,7 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
 
   return {
     core,
-    context: { core },
+    context: { core, conversations },
     conversations,
     subscribe: async (params, listener) => {
       const subscription = subscribeConversation(

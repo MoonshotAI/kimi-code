@@ -1,16 +1,25 @@
 import {
   abortPrompt,
+  archiveSession,
   cancelSession,
   createHarness,
   createSession,
+  deleteSession,
+  forkSession,
   getSession,
   isKapError,
   listPrompts,
   listSessionInteractions,
+  listSessions,
+  listSessionWarnings,
   NOTIFY_USER_UI_CAPABILITY,
   respondToInteraction,
+  restoreSessions,
   steerPrompts,
   submitPrompt,
+  undoSession,
+  updateSessionProfile,
+  waitForSession,
 } from '@moonshot-ai/agent-core-v2';
 import type { RunningServer } from '@moonshot-ai/kap-server';
 import { createTestHome, mergeKimiConfig, testEnv, TIMEOUTS, WaitTimeoutError, writeKimiConfig, type KimiConfig, type TestHome } from '@moonshot-ai/testkit/fixtures';
@@ -61,6 +70,15 @@ export interface KapEntry {
   interactions(sessionId: string): Promise<readonly KapPendingInteraction[]>;
   respond(sessionId: string, interactionId: string, response: KapInteractionResponse): Promise<unknown>;
   watch(sessionId: string): Promise<EntryWatch>;
+  list(query?: Readonly<Record<string, string>>): Promise<unknown>;
+  rename(sessionId: string, title: string): Promise<unknown>;
+  fork(sessionId: string, title: string): Promise<KapSession>;
+  archive(sessionId: string): Promise<unknown>;
+  restoreAll(sessionIds: readonly string[]): Promise<unknown>;
+  wait(sessionId: string): Promise<unknown>;
+  undo(sessionId: string, turnId: string): Promise<unknown>;
+  warnings(sessionId: string): Promise<unknown>;
+  remove(sessionId: string): Promise<unknown>;
   failure(error: unknown): EntryFailure | undefined;
 }
 
@@ -104,6 +122,15 @@ export function httpEntry(kap: KapHarness<RunningServer>, model: FakeModel): Kap
         turns: () => socket.turns(sessionId),
       };
     },
+    list: (query) => kap.rest.get('/api/v1/sessions', query),
+    rename: (sessionId, title) => kap.rest.post(`${path(sessionId)}/profile`, { title }),
+    fork: (sessionId, title) => kap.rest.post<KapSession>(`${path(sessionId)}:fork`, { title }),
+    archive: (sessionId) => kap.rest.post(`${path(sessionId)}:archive`, {}),
+    restoreAll: (sessionIds) => kap.rest.post('/api/v1/sessions:restore', { ids: sessionIds }),
+    wait: (sessionId) => kap.rest.post(`${path(sessionId)}:wait`, { timeout_ms: 0 }),
+    undo: (sessionId, turnId) => kap.rest.post(`${path(sessionId)}:undo`, { turn_id: turnId }),
+    warnings: (sessionId) => kap.rest.get(`${path(sessionId)}/warnings`),
+    remove: (sessionId) => kap.rest.post(`${path(sessionId)}:delete`, {}),
     failure: (error) => {
       if (!(error instanceof KapEnvelopeError)) return undefined;
       const body = error.body as { readonly msg?: unknown; readonly details?: unknown } | null;
@@ -172,6 +199,15 @@ export async function openInProcessEntry(home: TestHome, model: FakeModel): Prom
       await harness.subscribe({ session_id: sessionId }, (message) => frames.push(structuredClone(message) as unknown as KapFrame));
       return { frames: () => [...frames], turns: () => turnsFromFrames(frames) };
     },
+    list: (query) => listSessions(context, query ?? {}),
+    rename: (sessionId, title) => updateSessionProfile(context, { session_id: sessionId }, { title }),
+    fork: async (sessionId, title) => (await forkSession(context, { session_id: sessionId }, { title })) as unknown as KapSession,
+    archive: (sessionId) => archiveSession(context, { session_id: sessionId }),
+    restoreAll: (sessionIds) => restoreSessions(context, { ids: [...sessionIds] }),
+    wait: (sessionId) => waitForSession(context, { session_id: sessionId }, { timeout_ms: 0 }),
+    undo: (sessionId, turnId) => undoSession(context, { session_id: sessionId }, { turn_id: turnId }),
+    warnings: (sessionId) => listSessionWarnings(context, { session_id: sessionId }),
+    remove: (sessionId) => deleteSession(context, { session_id: sessionId }, {}),
     failure: (error) => (isKapError(error) ? { code: error.code, message: error.message, details: error.details ?? undefined } : undefined),
     close: () => harness.close(),
   };

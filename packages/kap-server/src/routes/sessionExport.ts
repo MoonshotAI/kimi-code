@@ -4,13 +4,7 @@ import type { ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import {
-  ErrorCodes,
-  ILogService,
-  ISessionExportService,
-  isError2,
-  type Scope,
-} from '@moonshot-ai/agent-core-v2';
+import { exportSession, ILogService, isKapError, type Scope } from '@moonshot-ai/agent-core-v2';
 import type { KimiHostIdentity } from '@moonshot-ai/kimi-code-account';
 
 import { sendRawError } from '../lib/rawError';
@@ -106,21 +100,11 @@ export function registerSessionExportRoute(
         }
 
         const outputPath = join(tempDir, 'session.zip');
-        await core.accessor.get(ISessionExportService).export(
-          {
-            sessionId: req.params.session_id,
-            outputPath,
-            includeGlobalLog: true,
-            includeDesktopLog: req.body.desktop === true,
-            version: options.hostIdentity.version,
-            desktopVersion:
-              req.body.desktop === true ? options.hostIdentity.version : undefined,
-          },
-          {
-            webLog: req.body.web_log,
-            signal: exportAbort.signal,
-          },
-        );
+        await exportSession({ core }, req.params, req.body, {
+          outputPath,
+          hostVersion: options.hostIdentity.version,
+          signal: exportAbort.signal,
+        });
         if (aborted) {
           await cleanup();
           return;
@@ -181,11 +165,9 @@ function sanitizeSessionId(sessionId: string): string {
 
 function sendMappedError(reply: SessionExportReply, req: { id: string }, error: unknown): void {
   const requestId = req.id;
-  if (isError2(error)) {
-    if (error.code === ErrorCodes.SESSION_NOT_FOUND) {
-      sendRawError(reply, errEnvelope(ErrorCode.SESSION_NOT_FOUND, error.message, requestId));
-      return;
-    }
+  if (isKapError(error) && error.code === ErrorCode.SESSION_NOT_FOUND) {
+    sendRawError(reply, errEnvelope(ErrorCode.SESSION_NOT_FOUND, error.message, requestId));
+    return;
   }
   requestLog(req)?.error({ err: error }, 'session export failed');
   sendRawError(

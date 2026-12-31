@@ -200,6 +200,7 @@ export async function registerApiV1Routes(
       }
       registerSessionRatingRoutes(
         apiV1 as unknown as Parameters<typeof registerSessionRatingRoutes>[0],
+        core,
         opts.sessionRating,
         opts.conversations,
       );
