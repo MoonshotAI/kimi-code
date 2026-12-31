@@ -184,14 +184,14 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
     return false;
   };
 
-  const showsContent = (row: Element, view: DOMRect): boolean => {
-    const box = row.getBoundingClientRect();
+  const showsContent = (root: Element, view: DOMRect): boolean => {
+    const box = root.getBoundingClientRect();
     const top = Math.max(box.top, view.top);
     const bottom = Math.min(box.bottom, view.bottom);
     for (let y = top + 1; y < bottom; y += LINE) {
       for (const column of COLUMNS) {
         const hit = document.elementFromPoint(box.left + box.width * column, y);
-        if (hit !== null && row.contains(hit) && isContent(hit)) return true;
+        if (hit !== null && root.contains(hit) && isContent(hit)) return true;
       }
     }
     return false;
@@ -359,7 +359,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
           top: Math.round(box.top - view.top),
           bottom: Math.round(box.bottom - view.top),
           own: Math.round((bubble ?? row).getBoundingClientRect().height),
-          content: showsContent(row, view) && shows(row),
+          content: showsContent(bubble ?? row, view) && shows(row),
           texts: textsOf(row),
         });
       }

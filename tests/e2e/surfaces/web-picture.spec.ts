@@ -492,6 +492,17 @@ test('the page observer sees a conversation that is hidden for a single frame', 
   expect(problems[0]).toContain('without content');
 });
 
+test('the page observer sees a short message in a right-aligned bubble as content', async ({ page }) => {
+  const observer = await PageObserver.attach(page.context());
+  const html = `<body style="margin:0"><div class="chat-scroll" style="height:400px;overflow:auto"><div class="transcript-list">
+    <div role="listitem" aria-posinset="1" aria-setsize="1" data-row-key="a"><div data-row-kind="user"><div class="u-turn" style="display:flex;flex-direction:column;align-items:flex-end;width:100%"><div class="u-bub" data-turn-id="a" style="max-width:min(640px,78%);padding:10px 12px"><div class="u-text-wrap"><div class="u-text"><span class="composer-text">Hi.</span></div></div></div></div></div></div>
+  </div></div></body>`;
+  await page.goto(`data:text/html,${encodeURIComponent(html)}`);
+  await expect.poll(() => observer.describe()).toContain('1:user[');
+  expect(observer.describe()).not.toContain('without content');
+  expect(observer.problems()).toEqual([]);
+});
+
 const EXPAND = "const app = document.querySelector('.app'); inFrames(() => { app.className = 'app panel-expanded'; }, () => {}, () => { app.className = 'app'; });";
 
 test('the page observer accepts a panel that is expanded over the conversation', async ({ page }) => {
