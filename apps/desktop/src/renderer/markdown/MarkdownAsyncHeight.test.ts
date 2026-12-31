@@ -116,3 +116,46 @@ it('holds a table in place when the user toggles its width', async () => {
   expect(pin).toHaveBeenCalledTimes(1);
   expect(pin.mock.calls[0]![0]).toBe(host.querySelector('.table-node-wrapper'));
 });
+
+it('keeps manually resized table dimensions after remounting from history state', async () => {
+  const state = new Map<string, unknown>();
+  const text = '| A | B |\n| --- | --- |\n| 1 | 2 |';
+  const renderTable = () => h('div', { class: 'a-msg' }, [h('div', { class: 'msg' }, [h(Markdown, { text, stateKey: 'body' })])]);
+  mount(renderTable, state);
+  let wrapper: HTMLElement | null = null;
+  await vi.waitFor(async () => {
+    await nextTick();
+    wrapper = host.querySelector<HTMLElement>('.table-node-wrapper');
+    expect(host.querySelector<HTMLButtonElement>('.md-table-toggle')).not.toBeNull();
+    expect(wrapper).not.toBeNull();
+  });
+
+  const setBox = (el: HTMLElement, left: number, width: number) => {
+    Object.defineProperty(el, 'clientWidth', { value: width, configurable: true });
+    el.getBoundingClientRect = () => ({ x: left, y: 100, left, top: 100, right: left + width, bottom: 460, width, height: 360, toJSON: () => ({}) }) as DOMRect;
+  };
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 2000 });
+  host.querySelector<HTMLButtonElement>('.md-table-toggle')!.click();
+  const first = wrapper!;
+  const firstHost = first.parentElement!;
+  setBox(firstHost, 200, 1200);
+  setBox(first, 300, 847);
+  const rightHandle = firstHost.querySelector<HTMLElement>('.md-table-edge-right')!;
+  expect(rightHandle).not.toBeNull();
+  rightHandle.dispatchEvent(Object.assign(new Event('pointerdown'), { button: 0, clientX: 1147, pointerId: 1 }));
+  rightHandle.dispatchEvent(Object.assign(new Event('pointermove'), { clientX: 1070, pointerId: 1 }));
+  rightHandle.dispatchEvent(Object.assign(new Event('pointerup'), { clientX: 1070, pointerId: 1 }));
+  expect(first.style.width).toBe('770px');
+  const firstLeft = first.style.left;
+
+  mount(renderTable, state);
+  let restored: HTMLElement | null = null;
+  await vi.waitFor(async () => {
+    await nextTick();
+    restored = host.querySelector<HTMLElement>('.table-node-wrapper');
+    expect(restored?.classList.contains('md-table-wide')).toBe(true);
+    expect(restored?.classList.contains('is-user-resized')).toBe(true);
+  });
+  expect(restored!.style.width).toBe('770px');
+  expect(restored!.style.left).toBe(firstLeft);
+});
