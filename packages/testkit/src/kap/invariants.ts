@@ -26,6 +26,7 @@ interface Deadline {
 }
 
 export interface VerifyKapInvariantsOptions {
+  readonly inspectMain?: (id: string, turns: readonly KapTurn[]) => void;
   readonly timeoutMs?: number;
 }
 
@@ -34,12 +35,12 @@ export async function verifyKapInvariants(kap: KapClient, options: VerifyKapInva
   const deadline: Deadline = { remaining: () => Math.max(0, end - Date.now()) };
   const clients = kap.connectedSockets.map((socket, index) => ({ socket, label: `client #${index + 1}` }));
   const problems: string[] = [];
-  for (const sessionId of sessionIdsOf(kap)) problems.push(...(await sessionProblems(kap, sessionId, clients, deadline)));
+  for (const sessionId of sessionIdsOf(kap)) problems.push(...(await sessionProblems(kap, sessionId, clients, deadline, options.inspectMain)));
   for (const client of clients) problems.push(...interactionOrderProblems(client));
   if (problems.length > 0) throw new KapInvariantError(problems);
 }
 
-async function sessionProblems(kap: KapClient, sessionId: string, clients: readonly Client[], deadline: Deadline): Promise<string[]> {
+async function sessionProblems(kap: KapClient, sessionId: string, clients: readonly Client[], deadline: Deadline, inspectMain?: VerifyKapInvariantsOptions['inspectMain']): Promise<string[]> {
   const settled = await settledState(kap, sessionId, deadline);
   if (settled === undefined) return [];
   if (typeof settled === 'string') return [settled];
@@ -47,6 +48,7 @@ async function sessionProblems(kap: KapClient, sessionId: string, clients: reado
   const open = clients.filter((client) => !client.socket.isClosed);
   const problems: string[] = [];
   for (const [agentId, turns] of await agentTurns(kap, sessionId, open)) {
+    if (agentId === 'main') inspectMain?.(sessionId, turns);
     problems.push(...unfinishedProblems(sessionId, agentId, turns));
     for (const client of open.filter((candidate) => streamedAgents(candidate.socket, sessionId).includes(agentId))) {
       problems.push(...(await foldedTurnsProblems(client, sessionId, agentId, turns, deadline)));

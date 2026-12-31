@@ -1,5 +1,6 @@
 import { FakeModelVerificationError, KapInvariantError, KapRestartCheckError, TestkitError } from '#/errors';
 import type { KapHarness } from '#/kap/harness';
+import { ReplayObservation } from '#/kap/replayObservation';
 import { isNotFound, sessionIdsOf, verifyKapInvariants } from '#/kap/invariants';
 import type { KapSession } from '#/kap/types';
 import { FakeModelImpl, type FakeModel } from '#/model/fake-model';
@@ -25,7 +26,10 @@ interface Round {
 export async function verifyKapRestart(kap: KapHarness, model: FakeModel): Promise<void> {
   if (!(model instanceof FakeModelImpl)) throw new TestkitError('verifyKapRestart() needs a fake model made by createFakeModel() or startFakeModel()');
   const { skipped, breaks } = kap.restartCheck;
-  const sessionIds = skipped === undefined ? await resumableSessions(kap) : [];
+  const start = performance.now();
+  const count = model.requests().length;
+  const replay = process.env['REPLAY_CONTROL'] === 'baseline' ? undefined : new ReplayObservation();
+  const sessionIds = skipped === undefined ? await resumableSessions(kap, replay) : [];
   if (sessionIds.length === 0) {
     if (breaks.length === 0) return;
     const why = skipped === undefined ? 'no session has a turn to resume' : `kap.skipRestartCheck() skips the check (${skipped})`;
@@ -41,20 +45,28 @@ export async function verifyKapRestart(kap: KapHarness, model: FakeModel): Promi
     await kap.restart();
     for (const { reason, ...options } of breaks) model.expectCacheBreak(reason, options);
     const after = await sendToEach(kap, model, sessionIds, AFTER_RESTART);
-    problems.push(...after.problems, ...movedThreadProblems(before.sent, after.sent), ...(await invariantProblems(kap)));
+    problems.push(...after.problems, ...movedThreadProblems(before.sent, after.sent), ...(await invariantProblems(kap, replay)));
   } finally {
     restore();
   }
   problems.push(...modelProblems(model));
   if (problems.length > 0) throw new KapRestartCheckError(problems);
+  const ms = Math.round(performance.now() - start);
+  console.log('REPLAY_OBSERVATION', JSON.stringify({
+    ms, follow: model.requests().length - count, mode: replay ? 'observed' : 'baseline', ...replay?.finish(),
+  }));
 }
 
-async function resumableSessions(kap: KapHarness): Promise<string[]> {
+async function resumableSessions(kap: KapHarness, replay: ReplayObservation | undefined): Promise<string[]> {
   const resumable: string[] = [];
   for (const sessionId of sessionIdsOf(kap)) {
     const session = await existingSession(kap, sessionId);
     if (session === undefined || session.archived) continue;
-    if ((await kap.turns(sessionId)).length > 0) resumable.push(sessionId);
+    const turns = await kap.turns(sessionId);
+    if (turns.length > 0) {
+      replay?.capture(sessionId, turns);
+      resumable.push(sessionId);
+    }
   }
   return resumable;
 }
@@ -133,9 +145,9 @@ function describeCacheKey(cacheKey: string | undefined): string {
   return cacheKey === undefined ? 'none' : JSON.stringify(cacheKey);
 }
 
-async function invariantProblems(kap: KapHarness): Promise<string[]> {
+async function invariantProblems(kap: KapHarness, replay: ReplayObservation | undefined): Promise<string[]> {
   try {
-    await verifyKapInvariants(kap);
+    await verifyKapInvariants(kap, { inspectMain: (id, turns) => replay?.compare(id, turns) });
     return [];
   } catch (error) {
     if (error instanceof KapInvariantError) return error.problems.map((problem) => `after the restart: ${problem}`);

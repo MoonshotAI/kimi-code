@@ -68,3 +68,19 @@ jobs:
       label: ${{ inputs.system }}
       tests: ${{ inputs.tests }}
       shards: ${{ inputs.shards }}
+
+  # One manual comparison on this experiment ref. The ordinary job supplies Windows.
+  replay-sample:
+    if: github.ref == 'refs/heads/tmp/126-kap-clock-1231' && inputs.system == 'windows' && startsWith(inputs.tests, 'tests/scenarios/replay-sample.test.ts ')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, label: linux }
+          - { os: macos-15, label: macos }
+    name: ${{ matrix.label }} replay sample
+    uses: ./.github/workflows/unit-tests.yml
+    with:
+      os: ${{ matrix.os }}
+      label: ${{ matrix.label }}
+      tests: ${{ inputs.tests }}
