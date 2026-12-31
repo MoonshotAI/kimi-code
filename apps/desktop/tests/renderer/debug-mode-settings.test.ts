@@ -79,6 +79,15 @@ describe('debug mode settings', () => {
     await flush();
     expect(contextSwitch()?.getAttribute('aria-checked')).toBe('true');
 
+    const { default: i18n } = await import('../../src/renderer/locale');
+    const debugRow = document
+      .querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${i18n.global.t('settings.debugMode')}"]`)!
+      .closest('.settings-row');
+    const group = document.querySelector<HTMLElement>('.debug-context-row')!.parentElement!;
+    expect(group.contains(debugRow)).toBe(true);
+    expect(group.classList.contains('debug-group--nested')).toBe(true);
+    expect(group.parentElement?.classList.contains('settings-section__list')).toBe(true);
+
     contextSwitch()!.click();
     await flush();
     expect(contextSwitch()?.getAttribute('aria-checked')).toBe('false');
