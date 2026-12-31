@@ -26,13 +26,12 @@ import { onToast } from '../../../src/renderer/client/client';
 import { initClientApi } from '../../../src/renderer/client/client/api';
 import { setProductTracker } from '../../../src/renderer/client/contracts';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
-import PluginSandboxStage from '../../../src/renderer/components/plugins/PluginSandboxStage.vue';
 import {
   __resetUiPluginHostForTests,
   attachUiPluginPort,
   registerUiPluginMetadata,
+  startUiPluginHost,
   useUiPlugins,
-  type UiPluginHostViewKind,
 } from '../../../src/renderer/client/plugins';
 
 const fakes = vi.hoisted(() => ({
@@ -4601,14 +4600,14 @@ describe('ExtensionsView', () => {
     clickButton('Team Hub');
     await settle();
 
-    expect(host.querySelector('[data-testid="ext-custom-marketplace-slot"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="ext-custom-marketplace-iframe"]')).not.toBeNull();
     expect(host.querySelector('.ext-toolbar')).toBeNull();
     expect(host.textContent).not.toContain('Sprint Board');
 
     clickButton('Ops Catalog');
     await settle();
 
-    expect(host.querySelector('[data-testid="ext-custom-marketplace-slot"]')).toBeNull();
+    expect(host.querySelector('[data-testid="ext-custom-marketplace-iframe"]')).toBeNull();
     expect(host.querySelector('.ext-toolbar')).not.toBeNull();
     expect(host.textContent).toContain('Release Guard');
   });
@@ -4722,17 +4721,9 @@ describe('ExtensionsView', () => {
 
     registerUiPluginMetadata(upgradedHubOwner);
 
-    const slotEl = ref<HTMLElement | null>(null);
-    const activeHostView = ref<{
-      pluginId: string;
-      viewKind: UiPluginHostViewKind;
-      viewId: string;
-    } | null>(null);
-
     plugins = makePlugins(rowData);
     plugins.state.uiPluginsEnabled = true;
     plugins.state.installed = [upgradedHubOwner];
-    let mountedInSandbox = 0;
     const channel = new MessageChannel();
 
     authorization = makeAuthorization();
@@ -4740,47 +4731,11 @@ describe('ExtensionsView', () => {
     fakes.skills = makeSkills();
     fakes.authorization = authorization;
 
-    const origGetRect = HTMLElement.prototype.getBoundingClientRect;
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
-      this: HTMLElement,
-    ) {
-      if (this.classList?.contains('ext-custom-marketplace-slot')) {
-        return {
-          x: 200,
-          y: 120,
-          top: 120,
-          left: 200,
-          right: 920,
-          bottom: 720,
-          width: 720,
-          height: 600,
-          toJSON: () => ({}),
-        } as DOMRect;
-      }
-      return origGetRect.call(this);
-    });
+    const stopHost = startUiPluginHost({ enabled: () => true });
 
     try {
       app = createApp({
-        render: () =>
-          h('div', [
-            h(ExtensionsView, {
-              onMarketplaceSlotChange: (el: HTMLElement | null) => {
-                slotEl.value = el;
-              },
-              onMarketplaceHostViewChange: (
-                view: { pluginId: string; viewKind: 'marketplacePage'; viewId: string } | null,
-              ) => {
-                activeHostView.value = view;
-              },
-            }),
-            h(PluginSandboxStage, {
-              pageHostSlotEl: null,
-              panelHostSlotEl: null,
-              marketplaceHostSlotEl: slotEl.value,
-              activeHostView: activeHostView.value,
-            }),
-          ]),
+        render: () => h(ExtensionsView),
       });
       app.use(createKimiI18n({ locale: 'zh' }));
       app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
@@ -4791,7 +4746,7 @@ describe('ExtensionsView', () => {
       await settle();
 
       expect(host.textContent).toContain('Sprint Board');
-      expect(host.querySelector('[data-testid="ext-custom-marketplace-slot"]')).toBeNull();
+      expect(host.querySelector('[data-testid="ext-custom-marketplace-iframe"]')).toBeNull();
 
       await realShelf.approvePendingPermissions('team-hub');
       registerUiPluginMetadata(currentSummary, { eagerBoot: true });
@@ -4801,20 +4756,6 @@ describe('ExtensionsView', () => {
         expect(uiPlugins.hostFrames.value.some((f) => f.pluginId === 'team-hub')).toBe(true);
       });
 
-      const sandboxRoot = { innerHTML: '' };
-      channel.port2.addEventListener('message', (ev: MessageEvent) => {
-        const msg = ev.data as Record<string, unknown> | undefined;
-        if (msg?.type === 'callback.invoke' && msg.kind === 'ui.mount') {
-          mountedInSandbox += 1;
-          sandboxRoot.innerHTML = '<section>Approved Team Hub Ready</section>';
-          channel.port2.postMessage({
-            type: 'callback.result',
-            id: msg.id,
-            ok: true,
-            result: true,
-          });
-        }
-      });
       channel.port2.start();
       attachUiPluginPort(
         {
@@ -4842,27 +4783,47 @@ describe('ExtensionsView', () => {
         },
       });
 
-      await vi.waitFor(() => {
-        expect(host.querySelector('[data-testid="ext-custom-marketplace-slot"]')).not.toBeNull();
-        expect(host.querySelector('.ext-toolbar')).toBeNull();
-        expect(mountedInSandbox).toBe(1);
-        expect(sandboxRoot.innerHTML).toContain('Approved Team Hub Ready');
+      const mpIframe = await vi.waitFor(() => {
+        const el = host.querySelector<HTMLIFrameElement>(
+          'iframe[data-testid="ext-custom-marketplace-iframe"]',
+        );
+        expect(el).not.toBeNull();
+        return el!;
       });
+      expect(host.querySelector('.ext-toolbar')).toBeNull();
+      const mpSrc = mpIframe.getAttribute('src')!;
+      expect(mpSrc).toContain('mode=marketplacePage');
+      expect(mpSrc).toContain('marketplaceId=team-catalog');
 
-      const stageIframe = host.querySelector<HTMLIFrameElement>(
-        'iframe[data-plugin-host-frame="team-hub"]',
+      const mpNonce = new URL(mpSrc).searchParams.get('nonce')!;
+      let mpInitPort: MessagePort | undefined;
+      const fakeMpWin = {
+        postMessage(_data: unknown, _origin: string, ports?: MessagePort[]) {
+          mpInitPort = ports?.[0];
+        },
+      } as unknown as Window;
+      window.dispatchEvent(
+        Object.assign(new Event('message'), {
+          source: fakeMpWin,
+          data: {
+            type: 'kimi.plugin.marketplace.ready',
+            pluginId: 'team-hub',
+            marketplaceId: 'team-catalog',
+            nonce: mpNonce,
+          },
+        }),
       );
-      expect(stageIframe).not.toBeNull();
-      expect(stageIframe?.getAttribute('style')).toContain('width: 720px');
-      expect(stageIframe?.getAttribute('style')).toContain('height: 600px');
+      expect(mpInitPort).toBeDefined();
+      mpInitPort?.close();
     } finally {
+      stopHost();
       channel.port1.close();
       channel.port2.close();
       vi.restoreAllMocks();
     }
   });
 
-  it('automatically switches from the fallback list to the custom marketplace slot and mounts with non-zero bounds when async activate(ctx) registers after the user has already opened the tab', async () => {
+  it('automatically switches from the fallback list to the in-flow custom marketplace iframe when async activate(ctx) registers after the user has already opened the tab', async () => {
     initClientApi(
       createFakeKimiWebApi({
         getPluginAssetUrl: (token, assetPath) => `http://127.0.0.1:4173/api/v1/plugin-assets/${token}/${assetPath}`,
@@ -4928,13 +4889,6 @@ describe('ExtensionsView', () => {
 
     registerUiPluginMetadata(asyncHubOwner);
 
-    const slotEl = ref<HTMLElement | null>(null);
-    const activeHostView = ref<{
-      pluginId: string;
-      viewKind: UiPluginHostViewKind;
-      viewId: string;
-    } | null>(null);
-
     plugins = makePlugins(rowData);
     plugins.state.uiPluginsEnabled = true;
     authorization = makeAuthorization();
@@ -4942,51 +4896,13 @@ describe('ExtensionsView', () => {
     fakes.skills = makeSkills();
     fakes.authorization = authorization;
 
-    const origGetRect = HTMLElement.prototype.getBoundingClientRect;
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
-      this: HTMLElement,
-    ) {
-      if (this.classList?.contains('ext-custom-marketplace-slot')) {
-        return {
-          x: 200,
-          y: 118,
-          top: 118,
-          left: 200,
-          right: 960,
-          bottom: 758,
-          width: 760,
-          height: 640,
-          toJSON: () => ({}),
-        } as DOMRect;
-      }
-      return origGetRect.call(this);
-    });
-
     const channel = new MessageChannel();
     const activateGate = Promise.withResolvers<void>();
-    let mountedCount = 0;
+    const stopHost = startUiPluginHost({ enabled: () => true });
 
     try {
       app = createApp({
-        render: () =>
-          h('div', [
-            h(ExtensionsView, {
-              onMarketplaceSlotChange: (el: HTMLElement | null) => {
-                slotEl.value = el;
-              },
-              onMarketplaceHostViewChange: (
-                view: { pluginId: string; viewKind: 'marketplacePage'; viewId: string } | null,
-              ) => {
-                activeHostView.value = view;
-              },
-            }),
-            h(PluginSandboxStage, {
-              pageHostSlotEl: null,
-              panelHostSlotEl: null,
-              marketplaceHostSlotEl: slotEl.value,
-              activeHostView: activeHostView.value,
-            }),
-          ]),
+        render: () => h(ExtensionsView),
       });
       app.use(createKimiI18n({ locale: 'en' }));
       app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
@@ -4996,24 +4912,10 @@ describe('ExtensionsView', () => {
       clickButton('Team Hub');
       await settle();
 
-      expect(host.querySelector('[data-testid="ext-custom-marketplace-slot"]')).toBeNull();
+      expect(host.querySelector('[data-testid="ext-custom-marketplace-iframe"]')).toBeNull();
       expect(host.querySelector('.ext-toolbar')).not.toBeNull();
       expect(host.textContent).toContain('Sprint Board');
 
-      const sandboxRoot = { innerHTML: '' };
-      channel.port2.addEventListener('message', (ev: MessageEvent) => {
-        const msg = ev.data as Record<string, unknown> | undefined;
-        if (msg?.type === 'callback.invoke' && msg.kind === 'ui.mount') {
-          mountedCount += 1;
-          sandboxRoot.innerHTML = '<section>Late Async Marketplace Mounted</section>';
-          channel.port2.postMessage({
-            type: 'callback.result',
-            id: msg.id,
-            ok: true,
-            result: true,
-          });
-        }
-      });
       channel.port2.start();
       attachUiPluginPort(
         {
@@ -5044,19 +4946,18 @@ describe('ExtensionsView', () => {
       activateGate.resolve();
       await asyncActivateTask;
 
-      await vi.waitFor(() => {
-        expect(host.querySelector('[data-testid="ext-custom-marketplace-slot"]')).not.toBeNull();
-        expect(host.querySelector('.ext-toolbar')).toBeNull();
-        expect(mountedCount).toBe(1);
-        expect(sandboxRoot.innerHTML).toContain('Late Async Marketplace Mounted');
+      const mpIframe = await vi.waitFor(() => {
+        const el = host.querySelector<HTMLIFrameElement>(
+          'iframe[data-testid="ext-custom-marketplace-iframe"]',
+        );
+        expect(el).not.toBeNull();
+        return el!;
       });
-
-      const stageIframe = host.querySelector<HTMLIFrameElement>(
-        'iframe[data-plugin-host-frame="team-hub"]',
-      );
-      expect(stageIframe?.getAttribute('style')).toContain('width: 760px');
-      expect(stageIframe?.getAttribute('style')).toContain('height: 640px');
+      expect(host.querySelector('.ext-toolbar')).toBeNull();
+      expect(mpIframe.getAttribute('src')).toContain('mode=marketplacePage');
+      expect(mpIframe.getAttribute('src')).toContain('marketplaceId=team-catalog');
     } finally {
+      stopHost();
       channel.port1.close();
       channel.port2.close();
       vi.restoreAllMocks();

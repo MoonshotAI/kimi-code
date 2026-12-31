@@ -37,6 +37,9 @@ import {
   registerSessionCardIframeWindow,
   registerUiPluginMetadata,
   reloadPluginSandbox,
+  ensurePluginMarketplacePageFrame,
+  ensurePluginPageFrame,
+  ensurePluginPanelFrame,
   reloadUiPlugin,
   resolvePluginContributionIcon,
   resolvePluginToolPresentation,
@@ -44,15 +47,15 @@ import {
   resolvePromptPluginReferences,
   runPluginSlashCommand,
   searchPluginMentionSource,
-  setActivePluginHostTarget,
   setSessionInfoPanelOpen,
   startUiPluginHost,
   syncUiPluginFromDevToolOutput,
+  teardownPluginMarketplacePageFrame,
+  teardownPluginPageFrame,
   teardownPluginSessionCardFrame,
   teardownUiPlugin,
   touchKeepAlivePluginPanel,
   triggerPluginSessionCardAction,
-  triggerPluginSessionCardToggle,
   useUiPlugins,
   type PluginInstallConfirmationTarget,
   type PluginMessagePortLike,
@@ -717,7 +720,7 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
   });
 
   it('roundtrips activate(ctx) UI views, ctx.ui.pickFile, 2-object ctx.storage/ctx.fs with scope option, settings.set(patch), read-only permissions.contains, and MCP call', async () => {
-    const { ctx, rootContainer, openedPanels, channel } = await bootConnectedBridge();
+    const { ctx, openedPanels, channel } = await bootConnectedBridge();
     const uiPlugins = useUiPlugins();
 
     expect(ctx.pluginId).toBe('acme-board');
@@ -771,57 +774,43 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
     });
 
     let cardActionClicks = 0;
-    const toggleValues: boolean[] = [];
     const card = ctx.ui.registerSessionCard({
       id: 'sprint',
       title: 'Sprint 12',
       order: 2,
       collapsed: true,
-    });
-    card.update({
-      badge: 'On Track',
-      tone: 'success',
-      rows: [{ label: 'Completed', value: '6 / 8', tone: 'success' }],
-      summary: '2 tasks remaining',
-      toggles: [
-        {
-          id: 'auto-sync',
-          label: 'Auto Sync',
-          checked: false,
-          onChange: (checked: boolean) => {
-            toggleValues.push(checked);
-          },
-        },
-      ],
       actions: [
         {
           id: 'refresh',
-          label: 'Refresh',
+          icon: 'refresh',
+          title: 'Refresh',
           onClick: () => {
             cardActionClicks += 1;
           },
         },
       ],
     });
+    card.setSummary('On Track', 'success');
+    card.update({ badge: 'ignored-legacy-payload' });
 
     await vi.waitFor(() => {
       expect(uiPlugins.pages.value.some((p) => p.key === 'acme-board:board')).toBe(true);
       expect(uiPlugins.panels.value.some((p) => p.key === 'acme-board:inspector')).toBe(true);
       expect(uiPlugins.sessionCards.value).toHaveLength(1);
-      expect(uiPlugins.sessionCards.value[0]?.data?.badge).toBe('On Track');
-      expect(uiPlugins.sessionCards.value[0]?.data?.defaultExpanded).toBe(false);
+      expect(uiPlugins.sessionCards.value[0]?.summaryText).toBe('On Track');
+      expect(uiPlugins.sessionCards.value[0]?.summaryTone).toBe('success');
+      expect(uiPlugins.sessionCards.value[0]?.collapsed).toBe(true);
     });
 
     await ctx.ui.openPage('board');
     expect(uiPlugins.activePluginPageKey.value).toBe('acme-board:board');
 
-    setActivePluginHostTarget({ pluginId: 'acme-board', viewKind: 'page', viewId: 'board' });
-    await vi.waitFor(() => expect(mountedCount).toBe(1));
-    expect(rootContainer.innerHTML).toBe('<section>Board Ready</section>');
-    await ctx.permissions.contains({});
-
-    setActivePluginHostTarget(null);
-    await vi.waitFor(() => expect(unmountedCount).toBe(1));
+    const pageFrameSrc = ensurePluginPageFrame('acme-board:board')!;
+    expect(pageFrameSrc).toContain('mode=page');
+    expect(pageFrameSrc).toContain('pageId=board');
+    teardownPluginPageFrame('acme-board:board');
+    expect(mountedCount).toBe(0);
+    expect(unmountedCount).toBe(0);
 
     await ctx.ui.closePage('board');
     expect(uiPlugins.activePluginPageKey.value).toBeNull();
@@ -829,13 +818,9 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
     await ctx.ui.openPanel('inspector');
     expect(openedPanels).toEqual([{ pluginId: 'acme-board', id: 'inspector', expandable: true }]);
 
-    const action = uiPlugins.sessionCards.value[0]!.data!.actions![0]!;
+    const action = uiPlugins.sessionCards.value[0]!.headerActions![0]!;
     await triggerPluginSessionCardAction('acme-board', action.targetId);
     expect(cardActionClicks).toBe(1);
-
-    const toggle = uiPlugins.sessionCards.value[0]!.data!.toggles![0]!;
-    await triggerPluginSessionCardToggle('acme-board', toggle.targetId, true);
-    expect(toggleValues).toEqual([true]);
 
     await ctx.storage.set('draft_filter', { status: 'open' });
     await ctx.storage.set('draft_filter', { status: 'ws-only' }, { scope: 'workspace' });
@@ -2281,7 +2266,8 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
     expect(uiPlugins.sessionCards.value.find((c) => c.key === 'gated-ext:status')?.needsPermissionApproval).toBe(true);
 
     openPluginPage('gated-ext:home');
-    setActivePluginHostTarget({ pluginId: 'gated-ext', viewKind: 'page', viewId: 'home' });
+    expect(ensurePluginPageFrame('gated-ext:home')).toBeUndefined();
+    expect(ensurePluginPanelFrame('gated-ext:insp')).toBeUndefined();
     uiPlugins.activateSessionHookAndToolPlugins();
     expect(ensurePluginSessionCardFrame('gated-ext:status')).toBeUndefined();
     expect(uiPlugins.hostFrames.value).toHaveLength(0);
@@ -2336,7 +2322,8 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
     teardownUiPlugin('acme-board');
     registerUiPluginMetadata(v1Summary);
     openPluginPage('hot-ext:home');
-    setActivePluginHostTarget({ pluginId: 'hot-ext', viewKind: 'page', viewId: 'home' });
+    const firstPageFrameSrc = ensurePluginPageFrame('hot-ext:home')!;
+    expect(firstPageFrameSrc).toContain('mode=page');
 
     expect(uiPlugins.hostFrames.value).toHaveLength(1);
     const firstSrc = uiPlugins.hostFrames.value[0]!.src;
@@ -2355,14 +2342,10 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
     expect(reloadUiPlugin('hot-ext')).toBe(true);
 
     expect(uiPlugins.activePluginPageKey.value).toBe('hot-ext:home');
-    expect(uiPlugins.activeHostTarget.value).toEqual({
-      pluginId: 'hot-ext',
-      viewKind: 'page',
-      viewId: 'home',
-    });
     const updatedPage = uiPlugins.pages.value.find((p) => p.key === 'hot-ext:home')!;
     expect(updatedPage.title).toBe('Updated Live Title');
     expect(updatedPage.bootNonce).toBeGreaterThan(firstNonce);
+    expect(ensurePluginPageFrame('hot-ext:home')).not.toBe(firstPageFrameSrc);
     expect(uiPlugins.hostFrames.value[0]?.src).not.toBe(firstSrc);
 
     const ch = new MessageChannel();
@@ -2879,6 +2862,23 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
   });
 
   it('registers custom marketplace pages without duplicating left-rail pages, rejects undeclared marketplaceIds, eager-boots marketplace plugins, and supports ctx.plugins.exportPackage', async () => {
+    const prevWin = (globalThis as { window?: unknown }).window;
+    const prevMc = (globalThis as { MessageChannel?: unknown }).MessageChannel;
+    const winListeners = new Set<(ev: unknown) => void>();
+    (globalThis as { window?: unknown }).window = {
+      location: { pathname: '/', search: '', origin: 'http://127.0.0.1:4173' },
+      addEventListener: (t: string, fn: (ev: unknown) => void) => {
+        if (t === 'message') winListeners.add(fn);
+      },
+      removeEventListener: (t: string, fn: (ev: unknown) => void) => {
+        if (t === 'message') winListeners.delete(fn);
+      },
+    };
+    (globalThis as { MessageChannel?: unknown }).MessageChannel = class {
+      raw = new MessageChannel();
+      port1 = adaptNodePortForBrowserBridge(this.raw.port1);
+      port2 = adaptNodePortForBrowserBridge(this.raw.port2);
+    };
     const exportPackageSpy = vi.fn(async (pluginId: string) => ({
       pluginId,
       version: '1.3.0',
@@ -3014,18 +3014,46 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
       expect(uiPlugins.pages.value.some((p) => p.id === 'team-catalog')).toBe(false);
       expect(uiPlugins.pages.value.some((p) => p.id === 'bound-static-hub')).toBe(false);
 
-      uiPlugins.setActivePluginHostTarget({
-        pluginId: 'team-hub',
-        viewKind: 'marketplacePage',
-        viewId: 'team-catalog',
+      startUiPluginHost();
+      const mpSrc = ensurePluginMarketplacePageFrame('team-hub:team-catalog')!;
+      expect(mpSrc).toContain('mode=marketplacePage');
+      expect(mpSrc).toContain('marketplaceId=team-catalog');
+      const mpNonce = new URL(mpSrc, 'http://127.0.0.1:4173').searchParams.get('nonce')!;
+      let mpPort: PluginMessagePortLike | undefined;
+      let mpInitData: Record<string, unknown> | undefined;
+      const fakeMpWindow = {
+        postMessage(data: Record<string, unknown>, _origin: string, ports?: PluginMessagePortLike[]) {
+          mpInitData = data;
+          mpPort = ports?.[0];
+        },
+      };
+      for (const fn of winListeners) {
+        fn({
+          source: fakeMpWindow,
+          data: {
+            type: 'kimi.plugin.marketplace.ready',
+            pluginId: 'team-hub',
+            marketplaceId: 'team-catalog',
+            nonce: mpNonce,
+          },
+        });
+      }
+      expect(mpPort).toBeDefined();
+      const mpFrameCtx = createKimiBridge(mpPort!, mpInitData!, container);
+      mpFrameCtx.ui.registerMarketplacePage('team-catalog', {
+        mount(el: { innerHTML: string }) {
+          mountedCount += 1;
+          el.innerHTML = '<section>Custom Team Hub Catalog</section>';
+          return () => {
+            unmountedCount += 1;
+          };
+        },
       });
-      await vi.waitFor(() => {
-        expect(mountedCount).toBe(1);
-        expect(container.innerHTML).toContain('Custom Team Hub Catalog');
-      });
-      await hubCtx.permissions.contains({});
+      await mpFrameCtx.__awaitPendingCardMounts();
+      expect(mountedCount).toBe(1);
+      expect(container.innerHTML).toContain('Custom Team Hub Catalog');
 
-      uiPlugins.setActivePluginHostTarget(null);
+      teardownPluginMarketplacePageFrame('team-hub:team-catalog');
       await vi.waitFor(() => {
         expect(unmountedCount).toBe(1);
       });
@@ -3051,6 +3079,9 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
       expect(exportedByObj.pluginId).toBe('acme-board');
       expect(exportPackageSpy).toHaveBeenCalledTimes(2);
     } finally {
+      __resetUiPluginHostForTests();
+      (globalThis as { window?: unknown }).window = prevWin;
+      (globalThis as { MessageChannel?: unknown }).MessageChannel = prevMc;
       channel.port1.close();
       channel.port2.close();
     }
@@ -3165,7 +3196,7 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
       headerCard.update({ actions: [{ id: 'body-btn', label: 'Body', onClick: () => clicks.push('header:body') }] });
       await triggerPluginSessionCardAction('card-actions-ext', getCard()!.headerActions![0]!.targetId);
       await triggerPluginSessionCardAction('card-actions-ext', 'header:body-btn');
-      expect(clicks).toEqual(['primary:sync', 'frame:sync', 'primary:sync', 'primary:sync', 'header:body']);
+      expect(clicks).toEqual(['primary:sync', 'frame:sync', 'primary:sync', 'primary:sync']);
     } finally {
       stopHost();
       (globalThis as { window?: unknown }).window = prevWindow;

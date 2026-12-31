@@ -7,6 +7,8 @@ import {
   configureUiPluginHostDelegates,
   consumeWebPluginCallbackLocation,
   dispatchPluginDeepLink,
+  ensurePluginPageFrame,
+  ensurePluginPanelFrame,
   ensurePluginSandboxBooted,
   ensurePluginSessionCardFrame,
   findPluginSlashCommand,
@@ -15,7 +17,8 @@ import {
   resolvePluginToolPresentation,
   runPluginSlashCommand,
   searchPluginMentionSource,
-  setActivePluginHostTarget,
+  teardownPluginPageFrame,
+  teardownPluginPanelFrame,
   teardownPluginSessionCardFrame,
   touchKeepAlivePluginPanel,
   useUiPlugins,
@@ -30,6 +33,7 @@ import {
   frameWindow,
   installPlugin,
   installedPlugins,
+  loadAuxiliaryFrame,
   loadPluginFrame,
   resetPluginBench,
   serverPluginsOn,
@@ -597,127 +601,139 @@ describe('the agent uses a plugin tool', () => {
   });
 });
 
-describe('a plugin draws its pages and panels', () => {
-  const show = (viewKind: 'page' | 'panel', viewId: string) =>
-    setActivePluginHostTarget({ pluginId: 'board', viewKind, viewId });
-
-  it('swaps views in its frame and cleans up the one before once that one has finished drawing', async () => {
-    const { ctx, root } = await connectPlugin({ id: 'board' });
-    const log: string[] = [];
-    const view = (id: string) => ({
-      id,
-      title: id,
-      mount(el: { innerHTML: string }) {
-        log.push(`mount ${id}`);
-        el.innerHTML = id;
-        return () => log.push(`unmount ${id}`);
+describe('a plugin draws its pages and panels in dedicated in-flow frames', () => {
+  it('mounts a page in its own page frame and cleans up when torn down', async () => {
+    await connectPlugin({
+      id: 'board',
+      manifest: {
+        pages: [{ id: 'home', title: 'Home' }],
+        panels: [{ id: 'side', title: 'Side' }],
       },
     });
-    ctx.ui.registerPage(view('home'));
-    ctx.ui.registerPanel(view('side'));
-    await eventually(() => expect(useUiPlugins().panels.value).toHaveLength(1));
-
-    show('page', 'home');
-    await eventually(() => expect(root.innerHTML).toBe('home'));
-    await ctx.permissions.contains({});
-    show('panel', 'side');
-    await eventually(() => expect(root.innerHTML).toBe('side'));
-    expect(log).toEqual(['mount home', 'unmount home', 'mount side']);
-
-    ctx.ui.registerPanel(view('side'));
-    await eventually(() => expect(log.filter((line) => line === 'mount side')).toHaveLength(2));
-  });
-
-  it('cleans up a view that the user left while it was still being drawn', async () => {
-    const root = document.createElement('div');
-    const shown = (): string => [...root.children].filter((view) => (view as HTMLElement).style.display !== 'none').map((view) => view.textContent).join('|');
-    const { ctx } = await connectPlugin({ id: 'board', root });
     const log: string[] = [];
-    let finishHome = (): void => {};
-    ctx.ui.registerPage({
+    const pageSrc = ensurePluginPageFrame('board:home')!;
+    expect(pageSrc).toContain('mode=page');
+    expect(pageSrc).toContain('pageId=home');
+
+    const pageFrame = await loadAuxiliaryFrame('board', pageSrc, {
+      type: 'kimi.plugin.page.ready',
+      pageId: 'home',
+    });
+    pageFrame.ctx.ui.registerPage({
       id: 'home',
-      title: 'home',
-      async mount(el: { innerHTML: string }) {
+      title: 'Home',
+      mount(el: { innerHTML: string }) {
         log.push('mount home');
         el.innerHTML = 'home';
-        await new Promise<void>((resolve) => { finishHome = resolve; });
         return () => log.push('unmount home');
       },
     });
-    ctx.ui.registerPanel({
+    await pageFrame.ctx.__awaitPendingCardMounts();
+    pageFrame.post({ type: 'kimi.plugin.page.activated', pluginId: 'board', pageId: 'home' });
+    expect(pageFrame.root.innerHTML).toBe('home');
+
+    teardownPluginPageFrame('board:home');
+    await eventually(() => expect(log).toEqual(['mount home', 'unmount home']));
+
+    const panelSrc = ensurePluginPanelFrame('board:side')!;
+    expect(panelSrc).toContain('mode=panel');
+    expect(panelSrc).toContain('panelId=side');
+    const panelFrame = await loadAuxiliaryFrame('board', panelSrc, {
+      type: 'kimi.plugin.panel.ready',
+      panelId: 'side',
+    });
+    panelFrame.ctx.ui.registerPanel({
       id: 'side',
-      title: 'side',
+      title: 'Side',
       mount(el: { innerHTML: string }) {
         log.push('mount side');
         el.innerHTML = 'side';
         return () => log.push('unmount side');
       },
     });
-    await eventually(() => expect(useUiPlugins().panels.value).toHaveLength(1));
+    await panelFrame.ctx.__awaitPendingCardMounts();
+    expect(panelFrame.root.innerHTML).toBe('side');
 
-    show('page', 'home');
-    await eventually(() => expect(shown()).toBe('home'));
-    show('panel', 'side');
-    await eventually(() => expect(shown()).toContain('side'));
-
-    finishHome();
-    await eventually(() => expect(log).toContain('unmount home'));
-    expect(shown()).toBe('side');
+    teardownPluginPanelFrame('board:side');
+    await eventually(() =>
+      expect(log).toEqual(['mount home', 'unmount home', 'mount side', 'unmount side']),
+    );
   });
 
-  it('draws the page the user opened while it was still starting', async () => {
-    await installPlugin({ id: 'board' });
-    void ensurePluginSandboxBooted('board');
-    show('page', 'home');
-    const { ctx, root, post } = await loadPluginFrame('board');
-    ctx.ui.registerPage({
+  it('delivers initial and updated panel params to a dedicated panel frame', async () => {
+    const { ctx } = await connectPlugin({
+      id: 'board',
+      manifest: {
+        panels: [{ id: 'side', title: 'Side', keepAlive: true }],
+      },
+    });
+    await ctx.ui.openPanel('side', { docId: 'first' });
+
+    const panelSrc = ensurePluginPanelFrame('board:side')!;
+    const panelFrame = await loadAuxiliaryFrame('board', panelSrc, {
+      type: 'kimi.plugin.panel.ready',
+      panelId: 'side',
+    });
+    const receivedParams: unknown[] = [];
+    panelFrame.ctx.ui.registerPanel({
+      id: 'side',
+      title: 'Side',
+      keepAlive: true,
+      mount(el: { innerHTML: string }, params?: unknown) {
+        receivedParams.push(['mount', params]);
+        el.innerHTML = JSON.stringify(params);
+      },
+      onParams(params: unknown) {
+        receivedParams.push(['update', params]);
+      },
+    });
+    await panelFrame.ctx.__awaitPendingCardMounts();
+    expect(receivedParams).toEqual([['mount', { docId: 'first' }]]);
+
+    await ctx.ui.openPanel('side', { docId: 'second' });
+    await eventually(() =>
+      expect(receivedParams).toEqual([
+        ['mount', { docId: 'first' }],
+        ['update', { docId: 'second' }],
+      ]),
+    );
+    teardownPluginPanelFrame('board:side');
+  });
+
+  it('tells the user when a page frame fails to activate and clears the crash when reloaded', async () => {
+    await connectPlugin({
+      id: 'board',
+      manifest: {
+        pages: [{ id: 'home', title: 'Home' }],
+      },
+    });
+    const firstSrc = ensurePluginPageFrame('board:home')!;
+    const brokenFrame = await loadAuxiliaryFrame('board', firstSrc, {
+      type: 'kimi.plugin.page.ready',
+      pageId: 'home',
+    });
+    brokenFrame.post({ type: 'kimi.plugin.error', message: 'chart library missing' });
+    await eventually(() =>
+      expect(useUiPlugins().pluginCrashErrors['board']).toBe('chart library missing'),
+    );
+
+    teardownPluginPageFrame('board:home');
+    const retrySrc = ensurePluginPageFrame('board:home')!;
+    const healthyFrame = await loadAuxiliaryFrame('board', retrySrc, {
+      type: 'kimi.plugin.page.ready',
+      pageId: 'home',
+    });
+    healthyFrame.ctx.ui.registerPage({
       id: 'home',
       title: 'Home',
       mount(el: { innerHTML: string }) {
         el.innerHTML = 'chart';
       },
     });
-    await ctx.permissions.contains({});
-    expect(root.innerHTML).toBe('');
-    post({ type: 'kimi.plugin.activated', pluginId: 'board' });
-    await eventually(() => expect(root.innerHTML).toBe('chart'));
-  });
-
-  it('tells the user when a page cannot be drawn and tries again when it is opened next', async () => {
-    const { ctx, root } = await connectPlugin({ id: 'board' });
-    const mount = vi.fn((el: { innerHTML: string }) => {
-      el.innerHTML = 'chart';
-    });
-    mount.mockImplementationOnce(() => {
-      throw new Error('chart library missing');
-    });
-    ctx.ui.registerPage({ id: 'home', title: 'Home', mount });
-    await eventually(() => expect(useUiPlugins().pages.value).toHaveLength(1));
-    expect(useUiPlugins().pluginCrashErrors['board']).toBeUndefined();
-    show('page', 'home');
-    await eventually(() => expect(useUiPlugins().pluginCrashErrors['board']).toBe('chart library missing'));
-
-    setActivePluginHostTarget(null);
-    show('page', 'home');
-    await eventually(() => expect(root.innerHTML).toBe('chart'));
-  });
-
-  it('draws a page that failed once its plugin adds the next view', async () => {
-    const { ctx, root } = await connectPlugin({ id: 'board' });
-    const mount = vi.fn((el: { innerHTML: string }) => {
-      el.innerHTML = 'chart';
-    });
-    mount.mockImplementationOnce(() => {
-      throw new Error('data not loaded yet');
-    });
-    ctx.ui.registerPage({ id: 'home', title: 'Home', mount });
-    await eventually(() => expect(useUiPlugins().pages.value).toHaveLength(1));
-    show('page', 'home');
-    await eventually(() => expect(useUiPlugins().pluginCrashErrors['board']).toBe('data not loaded yet'));
-    expect(root.innerHTML).toBe('');
-
-    ctx.ui.registerPanel({ id: 'side', title: 'Side', html: '<p>Side</p>' });
-    await eventually(() => expect(root.innerHTML).toBe('chart'));
+    await healthyFrame.ctx.__awaitPendingCardMounts();
+    healthyFrame.post({ type: 'kimi.plugin.page.activated', pluginId: 'board', pageId: 'home' });
+    await eventually(() => expect(useUiPlugins().pluginCrashErrors['board']).toBeUndefined());
+    expect(healthyFrame.root.innerHTML).toBe('chart');
   });
 
   it('gives an expanded session card a frame of its own and refuses an impostor', async () => {

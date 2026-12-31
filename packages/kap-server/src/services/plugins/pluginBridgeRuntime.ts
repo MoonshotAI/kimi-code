@@ -1,15 +1,13 @@
 export interface RenderPluginHostHtmlOptions {
   readonly bridgeSrc?: string;
   readonly inlineBridgeJs?: string;
+  readonly csp?: string;
   readonly cspNonce?: string;
   readonly cssSrc?: string;
   readonly inlineCss?: string;
   readonly pluginId?: string;
   readonly entrySrc?: string;
-  readonly inlineEntryBase64?: string;
-  readonly inlineEntryMime?: string;
-  readonly allowEntrySrcFallback?: boolean;
-  readonly inlineModuleMapJson?: string;
+  readonly importMapJson?: string;
   readonly theme?: 'light' | 'dark';
 }
 
@@ -28,10 +26,6 @@ function escapeInlineStyleCss(css: string): string {
 
 function escapeInlineScriptJs(js: string): string {
   return js.replace(/<\/(script)/gi, '<\\/$1').replace(/<!--/g, '<\\!--');
-}
-
-function sanitizeBase64Payload(b64: string): string {
-  return b64.replace(/[^A-Za-z0-9+/=_-]/g, '');
 }
 
 function escapeInlineJsonScript(jsonText: string): string {
@@ -57,21 +51,20 @@ export function renderPluginHostHtml(
     opts.pluginId !== undefined ? ` data-plugin-id="${escapeHtmlAttr(opts.pluginId)}"` : '';
   const entryAttr =
     opts.entrySrc !== undefined ? ` data-entry-src="${escapeHtmlAttr(opts.entrySrc)}"` : '';
+  const nonceAttr =
+    opts.cspNonce !== undefined ? ` nonce="${escapeHtmlAttr(opts.cspNonce)}"` : '';
+  const cspMetaMarkup =
+    opts.csp !== undefined
+      ? `\n    <meta http-equiv="Content-Security-Policy" content="${escapeHtmlAttr(opts.csp)}" />`
+      : '';
+  const importMapMarkup =
+    opts.importMapJson !== undefined
+      ? `\n    <script id="kimi-plugin-importmap" type="importmap"${nonceAttr}>${escapeInlineJsonScript(opts.importMapJson)}</script>`
+      : '';
   const stylesheetMarkup =
     opts.inlineCss !== undefined
       ? `<style id="kimi-plugin-ui-css">${escapeInlineStyleCss(opts.inlineCss)}</style>`
       : `<link rel="stylesheet" href="${escapeHtmlAttr(cssSrc)}" />`;
-  const fallbackAttr = opts.allowEntrySrcFallback === true ? ' data-allow-src-fallback="true"' : '';
-  const inlineEntryMarkup =
-    opts.inlineEntryBase64 !== undefined
-      ? `\n    <script id="kimi-plugin-entry-b64" type="application/octet-stream" data-mime="${escapeHtmlAttr(opts.inlineEntryMime ?? 'text/javascript')}"${fallbackAttr}>${sanitizeBase64Payload(opts.inlineEntryBase64)}</script>`
-      : '';
-  const inlineModulesMarkup =
-    opts.inlineModuleMapJson !== undefined
-      ? `\n    <script id="kimi-plugin-modules-json" type="application/json">${escapeInlineJsonScript(opts.inlineModuleMapJson)}</script>`
-      : '';
-  const nonceAttr =
-    opts.cspNonce !== undefined ? ` nonce="${escapeHtmlAttr(opts.cspNonce)}"` : '';
   const bridgeScriptMarkup =
     opts.inlineBridgeJs !== undefined
       ? `<script type="module"${nonceAttr}>${escapeInlineScriptJs(opts.inlineBridgeJs)}</script>`
@@ -81,7 +74,7 @@ export function renderPluginHostHtml(
 <html data-color-scheme="${theme}">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />${cspMetaMarkup}${importMapMarkup}
     ${stylesheetMarkup}
     <style>
       html, body, #kimi-plugin-root {
@@ -115,7 +108,7 @@ export function renderPluginHostHtml(
     </style>
   </head>
   <body>
-    <div id="kimi-plugin-root"${pluginAttr}${entryAttr}></div>${inlineEntryMarkup}${inlineModulesMarkup}
+    <div id="kimi-plugin-root"${pluginAttr}${entryAttr}></div>
     ${bridgeScriptMarkup}
   </body>
 </html>
@@ -377,130 +370,6 @@ function resolveStorageScope(opts) {
   return opts && typeof opts === 'object' && opts.scope === 'workspace' ? 'workspace' : 'global';
 }
 
-function renderLegacySessionCardDom(container, data) {
-  if (!container || typeof document === 'undefined') return;
-  container.replaceChildren();
-  if (!data || typeof data !== 'object') return;
-
-  const wrap = document.createElement('div');
-  wrap.style.display = 'flex';
-  wrap.style.flexDirection = 'column';
-  wrap.style.gap = '6px';
-  wrap.style.fontSize = '12px';
-
-  if (data.progress && typeof data.progress.ratio === 'number') {
-    const track = document.createElement('div');
-    track.style.height = '4px';
-    track.style.borderRadius = '999px';
-    track.style.overflow = 'hidden';
-    track.style.background = 'var(--color-line)';
-    const fill = document.createElement('div');
-    const clamped = Math.min(1, Math.max(0, Number.isFinite(data.progress.ratio) ? data.progress.ratio : 0));
-    fill.style.height = '100%';
-    fill.style.width = Math.round(clamped * 100) + '%';
-    fill.style.borderRadius = '999px';
-    fill.style.background =
-      data.progress.tone === 'danger'
-        ? 'var(--color-danger)'
-        : data.progress.tone === 'warning'
-          ? 'var(--color-warning)'
-          : 'var(--color-accent)';
-    track.append(fill);
-    wrap.append(track);
-  }
-
-  if (Array.isArray(data.rows)) {
-    for (const row of data.rows) {
-      if (!row || typeof row !== 'object') continue;
-      const line = document.createElement('div');
-      line.style.display = 'flex';
-      line.style.alignItems = 'center';
-      line.style.justifyContent = 'space-between';
-      line.style.gap = '12px';
-      line.style.minHeight = '20px';
-      const label = document.createElement('span');
-      label.style.color = 'var(--color-text-muted)';
-      label.style.overflow = 'hidden';
-      label.style.textOverflow = 'ellipsis';
-      label.style.whiteSpace = 'nowrap';
-      label.textContent = String(row.label ?? '');
-      const val = document.createElement('span');
-      val.style.fontVariantNumeric = 'tabular-nums';
-      val.style.color =
-        row.tone === 'success'
-          ? 'var(--color-success)'
-          : row.tone === 'warning'
-            ? 'var(--color-warning)'
-            : row.tone === 'danger'
-              ? 'var(--color-danger)'
-              : 'var(--color-text)';
-      val.textContent = String(row.value ?? '');
-      line.append(label, val);
-      wrap.append(line);
-    }
-  }
-
-  if (Array.isArray(data.toggles)) {
-    for (const toggle of data.toggles) {
-      if (!toggle || typeof toggle !== 'object') continue;
-      const line = document.createElement('label');
-      line.style.display = 'flex';
-      line.style.alignItems = 'center';
-      line.style.justifyContent = 'space-between';
-      line.style.gap = '12px';
-      line.style.minHeight = '22px';
-      line.style.cursor = 'pointer';
-      const text = document.createElement('span');
-      text.style.color = 'var(--color-text-muted)';
-      text.textContent = String(toggle.label ?? '');
-      const input = document.createElement('input');
-      input.type = 'checkbox';
-      input.checked = Boolean(toggle.checked);
-      if (typeof toggle.onChange === 'function') {
-        input.addEventListener('change', () => {
-          void toggle.onChange(input.checked);
-        });
-      }
-      line.append(text, input);
-      wrap.append(line);
-    }
-  }
-
-  if (typeof data.summary === 'string' && data.summary.trim().length > 0) {
-    const p = document.createElement('p');
-    p.style.margin = '0';
-    p.style.color = 'var(--color-text-muted)';
-    p.style.lineHeight = '1.5';
-    p.textContent = data.summary;
-    wrap.append(p);
-  }
-
-  if (Array.isArray(data.actions) && data.actions.length > 0) {
-    const bar = document.createElement('div');
-    bar.style.display = 'flex';
-    bar.style.alignItems = 'center';
-    bar.style.gap = '8px';
-    bar.style.marginTop = '2px';
-    for (const action of data.actions.slice(0, 3)) {
-      if (!action || typeof action !== 'object') continue;
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'kc-btn';
-      btn.style.flex = '1 1 0';
-      btn.textContent = String(action.label ?? '');
-      if (typeof action.onClick === 'function') {
-        btn.addEventListener('click', () => {
-          void action.onClick();
-        });
-      }
-      bar.append(btn);
-    }
-    wrap.append(bar);
-  }
-
-  container.append(wrap);
-}
-
 function normalizeFetchHeaders(rawHeaders) {
   const out = {};
   if (!rawHeaders) return out;
@@ -696,9 +565,20 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
       ? 'sessionCard'
       : initialEnv.viewMode === 'page'
         ? 'page'
-        : 'primary';
+        : initialEnv.viewMode === 'panel'
+          ? 'panel'
+          : initialEnv.viewMode === 'marketplacePage'
+            ? 'marketplacePage'
+            : 'primary';
   const targetCardId = typeof initialEnv.targetCardId === 'string' ? initialEnv.targetCardId : '';
   const targetPageId = typeof initialEnv.targetPageId === 'string' ? initialEnv.targetPageId : '';
+  const targetPanelId = typeof initialEnv.targetPanelId === 'string' ? initialEnv.targetPanelId : '';
+  const targetMarketplaceId =
+    typeof initialEnv.targetMarketplaceId === 'string' ? initialEnv.targetMarketplaceId : '';
+  let pendingPanelParams =
+    initialEnv.hasInitialPanelParams === true
+      ? { hasParams: true, params: initialEnv.initialPanelParams }
+      : null;
 
   const pendingRpc = new Map();
   const eventListeners = new Map();
@@ -711,9 +591,7 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
   const sessionCards = new Map();
   const selectionActions = new Map();
   const sessionCardHandles = new Map();
-  const sessionCardActions = new Map();
   const sessionCardHeaderActions = new Map();
-  const sessionCardToggles = new Map();
   const tools = new Map();
   const hooks = new Map();
   const commands = new Map();
@@ -1050,19 +928,7 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
     const def = store.get(viewId) ?? (viewKind === 'marketplacePage' ? pages.get(viewId) : undefined), container = getRoot(targetContainer);
     if (!def || !container) return false;
     const hasParams = mountArgs?.hasParams === true, paramsVal = hasParams ? mountArgs.params : undefined, useDomSlots = canUseDomChildSlots(container);
-    for (const [otherKey, other] of viewSlots.entries()) {
-      if (otherKey === key || !other.mounted) continue;
-      if (other.isDomSlot && other.el) { other.el.hidden = true; other.el.style.display = 'none'; }
-      else if (!other.isDomSlot && other.visible) { other.savedHtml = container.innerHTML; other.visible = false; }
-    }
     const existing = viewSlots.get(key);
-    if (existing?.mounted && mountArgs?.remount !== true && viewKind === 'panel' && def.keepAlive === true) {
-      if (existing.isDomSlot && existing.el) { existing.el.hidden = false; existing.el.style.display = ''; }
-      else if (existing.savedHtml !== undefined) container.innerHTML = existing.savedHtml;
-      existing.visible = true;
-      if (hasParams && typeof def.onParams === 'function') await def.onParams(paramsVal);
-      return true;
-    }
     const prevCleanup = existing?.cleanup ?? activeMountCleanups.get(key);
     if (typeof prevCleanup === 'function') try { prevCleanup(); } catch {}
     activeMountCleanups.delete(key);
@@ -1076,30 +942,28 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
     if (typeof def.html === 'string' && typeof fn !== 'function') {
       slotEl.innerHTML = def.html;
       const cleanupFn = () => clearEl(slotEl);
-      viewSlots.set(key, { el: slotEl, mounted: true, visible: true, cleanup: cleanupFn, savedHtml: undefined, isDomSlot: useDomSlots });
+      viewSlots.set(key, { el: slotEl, mounted: true, visible: true, cleanup: cleanupFn, isDomSlot: useDomSlots });
       activeMountCleanups.set(key, cleanupFn);
       return true;
     }
     if (typeof fn !== 'function') return false;
     const rawCleanup = viewKind === 'sessionCard' || (viewKind === 'panel' && hasParams) ? await fn(slotEl, viewKind === 'sessionCard' ? sessionCardHandles.get(viewId) : paramsVal) : await fn(slotEl);
     const cleanupFn = typeof rawCleanup === 'function' ? rawCleanup : rawCleanup && typeof rawCleanup.dispose === 'function' ? () => rawCleanup.dispose() : null;
-    viewSlots.set(key, { el: slotEl, mounted: true, visible: true, cleanup: cleanupFn, savedHtml: undefined, isDomSlot: useDomSlots });
+    viewSlots.set(key, { el: slotEl, mounted: true, visible: true, cleanup: cleanupFn, isDomSlot: useDomSlots });
     if (cleanupFn) activeMountCleanups.set(key, cleanupFn);
-    return true;
-  }
-
-  function hideRegisteredView(viewKind, viewId) {
-    const slot = viewSlots.get(viewKind + ':' + viewId);
-    if (!slot?.mounted) return true;
-    if (slot.isDomSlot && slot.el) { slot.el.hidden = true; slot.el.style.display = 'none'; }
-    else { const c = getRoot(); if (c && slot.visible) { slot.savedHtml = c.innerHTML; clearEl(c); } }
-    slot.visible = false;
     return true;
   }
 
   async function deliverPanelParams(viewId, paramsVal) {
     const def = panels.get(viewId);
-    if (!def || typeof def.onParams !== 'function') return false;
+    if (!def) {
+      if (viewMode === 'panel' && viewId === targetPanelId) {
+        pendingPanelParams = { hasParams: true, params: paramsVal };
+        return true;
+      }
+      return false;
+    }
+    if (typeof def.onParams !== 'function') return false;
     await def.onParams(paramsVal);
     return true;
   }
@@ -1188,18 +1052,10 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
         return '';
       }
       case 'sessionCard.action': {
-        const handler = targetId.startsWith('header\u0000')
-          ? sessionCardHeaderActions.get(targetId.slice(7))
-          : sessionCardActions.get(targetId);
+        const key = targetId.startsWith('header\u0000') ? targetId.slice(7) : targetId;
+        const handler = sessionCardHeaderActions.get(key);
         if (typeof handler === 'function') {
           await handler();
-        }
-        return null;
-      }
-      case 'sessionCard.toggle': {
-        const handler = sessionCardToggles.get(targetId);
-        if (typeof handler === 'function') {
-          await handler(Boolean(args?.checked));
         }
         return null;
       }
@@ -1211,9 +1067,6 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
       }
       case 'ui.mount': {
         return await mountRegisteredView(resolveCallbackViewKind(args), targetId, undefined, args);
-      }
-      case 'ui.hide': {
-        return hideRegisteredView(resolveCallbackViewKind(args), targetId);
       }
       case 'ui.panelParams': {
         return await deliverPanelParams(targetId, args?.params);
@@ -1609,13 +1462,16 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
       },
       registerPage(def) {
         const pageId = String(def?.id ?? '');
-        if (viewMode === 'sessionCard' || (viewMode === 'page' && pageId !== targetPageId)) return createNoopDisposable();
+        const isTargetPageFrame =
+          (viewMode === 'page' && pageId === targetPageId) ||
+          (viewMode === 'marketplacePage' && targetPageId && pageId === targetPageId);
+        if (viewMode !== 'primary' && !isTargetPageFrame) return createNoopDisposable();
         const prevDef = pages.get(def.id), hasMount = typeof (def.mount ?? def.render) === 'function';
-        const preserveMount = viewMode === 'page' || shouldPreserveExistingMount('page', def.id, prevDef, def);
+        const preserveMount = isTargetPageFrame || shouldPreserveExistingMount('page', def.id, prevDef, def);
         const normalizedTitle = normalizeTitleSpecInput(def.title);
         pages.set(def.id, def);
         void rpc('ui.registerPage', { id: def.id, ...(normalizedTitle !== undefined ? { title: normalizedTitle } : {}), icon: def.icon, url: def.url, html: def.html, hasMount, ...(preserveMount ? { preserveMount: true } : {}) }).catch(() => {});
-        if (viewMode === 'page' && pageId === targetPageId && (hasMount || typeof def.html === 'string') && !viewSlots.get('page:' + pageId)?.mounted) pendingCardMountPromises.push(mountRegisteredView('page', pageId));
+        if (isTargetPageFrame && (hasMount || typeof def.html === 'string') && !viewSlots.get('page:' + pageId)?.mounted) pendingCardMountPromises.push(mountRegisteredView('page', pageId));
         return attachSetTitle(toHybridDisposable(() => {
           if (pages.get(def.id) === def) pages.delete(def.id);
           unmountRegisteredView('page', def.id);
@@ -1629,9 +1485,6 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
         return rpc('ui.closePage', { id }).then(() => undefined);
       },
       registerMarketplacePage(idOrDef, maybeDef) {
-        if (viewMode !== 'primary') {
-          return createNoopDisposable();
-        }
         const isObjFirst = idOrDef !== null && typeof idOrDef === 'object' && !Array.isArray(idOrDef);
         const marketplaceId = isObjFirst
           ? String(idOrDef.id ?? idOrDef.marketplaceId ?? '').trim()
@@ -1649,13 +1502,19 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
         if (!rawDef) {
           throw new TypeError('ctx.ui.registerMarketplacePage requires a page definition');
         }
+        const isTargetMarketplaceFrame =
+          viewMode === 'marketplacePage' && marketplaceId === targetMarketplaceId;
+        if (viewMode !== 'primary' && !isTargetMarketplaceFrame) {
+          return createNoopDisposable();
+        }
         const normalizedTitle = normalizeTitleSpecInput(rawDef.title);
+        const hasMount = typeof (rawDef.mount ?? rawDef.render) === 'function';
         const payload = {
           marketplaceId,
           ...(typeof normalizedTitle === 'string' ? (normalizedTitle.trim() ? { title: normalizedTitle.trim() } : {}) : titleProp(normalizedTitle)),
           ...(typeof rawDef.url === 'string' ? { url: rawDef.url } : {}),
           ...(typeof rawDef.html === 'string' ? { html: rawDef.html } : {}),
-          hasMount: typeof (rawDef.mount ?? rawDef.render) === 'function',
+          hasMount,
         };
         if (Array.isArray(effectiveScopes) && !effectiveScopes.includes('plugins:manage')) {
           void rpc('ui.registerMarketplacePage', payload).catch(() => {});
@@ -1668,24 +1527,35 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
         const def = { ...rawDef, id: marketplaceId };
         marketplacePages.set(marketplaceId, def);
         void rpc('ui.registerMarketplacePage', payload).catch(() => { if (marketplacePages.get(marketplaceId) === def) marketplacePages.delete(marketplaceId); });
+        if (isTargetMarketplaceFrame && (hasMount || typeof rawDef.html === 'string') && !viewSlots.get('marketplacePage:' + marketplaceId)?.mounted) {
+          pendingCardMountPromises.push(mountRegisteredView('marketplacePage', marketplaceId));
+        }
         return attachSetTitle(toHybridDisposable(() => {
           if (marketplacePages.get(marketplaceId) === def) {
             marketplacePages.delete(marketplaceId);
             unmountRegisteredView('marketplacePage', marketplaceId);
-            void rpc('ui.unregisterMarketplacePage', { marketplaceId }).catch(() => {});
+            if (viewMode === 'primary') void rpc('ui.unregisterMarketplacePage', { marketplaceId }).catch(() => {});
           }
         }), 'marketplacePage', marketplaceId, null);
       },
       registerPanel(def) {
-        if (viewMode !== 'primary') return createNoopDisposable();
-        const preserveMount = shouldPreserveExistingMount('panel', def.id, panels.get(def.id), def);
+        const panelId = String(def?.id ?? '');
+        const isTargetPanelFrame = viewMode === 'panel' && panelId === targetPanelId;
+        if (viewMode !== 'primary' && !isTargetPanelFrame) return createNoopDisposable();
+        const prevDef = panels.get(def.id), hasMount = typeof (def.mount ?? def.render) === 'function';
+        const preserveMount = shouldPreserveExistingMount('panel', def.id, prevDef, def);
         const normalizedTitle = normalizeTitleSpecInput(def.title);
         panels.set(def.id, def);
-        void rpc('ui.registerPanel', { id: def.id, ...(normalizedTitle !== undefined ? { title: normalizedTitle } : {}), icon: def.icon, expandable: def.expandable, keepAlive: def.keepAlive, url: def.url, html: def.html, hasMount: typeof (def.mount ?? def.render) === 'function', ...(preserveMount ? { preserveMount: true } : {}) }).catch(() => {});
+        void rpc('ui.registerPanel', { id: def.id, ...(normalizedTitle !== undefined ? { title: normalizedTitle } : {}), icon: def.icon, expandable: def.expandable, keepAlive: def.keepAlive, url: def.url, html: def.html, hasMount, ...(preserveMount ? { preserveMount: true } : {}) }).catch(() => {});
+        if (isTargetPanelFrame && (hasMount || typeof def.html === 'string') && !(preserveMount && viewSlots.get('panel:' + panelId)?.mounted)) {
+          const initialArgs = pendingPanelParams;
+          pendingPanelParams = null;
+          pendingCardMountPromises.push(mountRegisteredView('panel', panelId, undefined, initialArgs));
+        }
         return attachSetTitle(toHybridDisposable(() => {
           if (panels.get(def.id) === def) panels.delete(def.id);
           unmountRegisteredView('panel', def.id);
-          void rpc('ui.unregisterPanel', { id: def.id }).catch(() => {});
+          if (viewMode === 'primary') void rpc('ui.unregisterPanel', { id: def.id }).catch(() => {});
         }), 'panel', def.id, panels);
       },
       openPanel(id, params) {
@@ -1717,11 +1587,14 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
         return rpc('ui.openBrowser', payload, rOpts).then(() => undefined);
       },
       registerSessionCard(def) {
-        const cardId = String(def?.id ?? '');
-        if (viewMode === 'page' || (viewMode === 'sessionCard' && cardId !== targetCardId)) {
+        const cardId =
+          typeof def?.id === 'string' && def.id.trim()
+            ? def.id.trim()
+            : targetCardId || 'default';
+        if (viewMode !== 'primary' && !(viewMode === 'sessionCard' && cardId === targetCardId)) {
           return { setSummary() {}, setActions: () => Promise.resolve(), setTitle: () => Promise.resolve(), update() {}, dispose() {} };
         }
-        const hasMount = typeof (def.mount ?? def.render) === 'function', cardPrefix = cardId + ':', headerPrefix = JSON.stringify(cardId) + ':';
+        const hasMount = typeof (def?.mount ?? def?.render) === 'function', headerPrefix = JSON.stringify(cardId) + ':';
         const serializeHeaderActions = (rawList) => {
           for (const key of Array.from(sessionCardHeaderActions.keys())) {
             if (key.startsWith(headerPrefix)) sessionCardHeaderActions.delete(key);
@@ -1746,14 +1619,15 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
           });
         };
         const initialHeaderActions = Array.isArray(def?.actions) ? serializeHeaderActions(def.actions) : undefined;
-        sessionCards.set(cardId, def);
+        const normalizedDef = { ...def, id: cardId };
+        sessionCards.set(cardId, normalizedDef);
         void rpc('ui.registerSessionCard', {
           id: cardId,
-          ...titleProp(normalizeTitleSpecInput(def.title)),
-          ...(typeof def.order === 'number' ? { order: def.order } : {}),
-          ...(typeof def.collapsed === 'boolean' ? { collapsed: def.collapsed } : {}),
-          ...(typeof def.url === 'string' ? { url: def.url } : {}),
-          ...(typeof def.html === 'string' ? { html: def.html } : {}),
+          ...titleProp(normalizeTitleSpecInput(def?.title)),
+          ...(typeof def?.order === 'number' ? { order: def.order } : {}),
+          ...(typeof def?.collapsed === 'boolean' ? { collapsed: def.collapsed } : {}),
+          ...(typeof def?.url === 'string' ? { url: def.url } : {}),
+          ...(typeof def?.html === 'string' ? { html: def.html } : {}),
           ...(initialHeaderActions !== undefined ? { actions: initialHeaderActions } : {}),
           hasMount,
         }).catch(() => {});
@@ -1771,75 +1645,7 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
               actions: serializeHeaderActions(Array.isArray(nextActions) ? nextActions : []),
             }).then(() => undefined, () => undefined);
           },
-          update(data) {
-            for (const key of Array.from(sessionCardActions.keys())) {
-              if (key.startsWith(cardPrefix)) sessionCardActions.delete(key);
-            }
-            for (const key of Array.from(sessionCardToggles.keys())) {
-              if (key.startsWith(cardPrefix)) sessionCardToggles.delete(key);
-            }
-            let serialized = null;
-            if (data !== null && data !== undefined && typeof data === 'object') {
-              const actions = Array.isArray(data.actions)
-                ? data.actions.map((action, index) => {
-                    const actionId =
-                      typeof action.id === 'string' && action.id.length > 0
-                        ? action.id
-                        : 'action_' + index;
-                    const targetKey = cardPrefix + actionId;
-                    if (typeof action.onClick === 'function') {
-                      sessionCardActions.set(targetKey, action.onClick);
-                    }
-                    return { id: actionId, label: action.label, targetId: targetKey };
-                  })
-                : undefined;
-              const toggles = Array.isArray(data.toggles)
-                ? data.toggles.map((toggle, index) => {
-                    const toggleId =
-                      typeof toggle.id === 'string' && toggle.id.length > 0
-                        ? toggle.id
-                        : 'toggle_' + index;
-                    const targetKey = cardPrefix + toggleId;
-                    if (typeof toggle.onChange === 'function') {
-                      sessionCardToggles.set(targetKey, toggle.onChange);
-                    }
-                    return {
-                      id: toggleId,
-                      label: toggle.label,
-                      checked: Boolean(toggle.checked),
-                      targetId: targetKey,
-                    };
-                  })
-                : undefined;
-              const defaultExpanded =
-                typeof data.defaultExpanded === 'boolean'
-                  ? data.defaultExpanded
-                  : typeof data.collapsed === 'boolean'
-                    ? !data.collapsed
-                    : typeof def.collapsed === 'boolean'
-                      ? !def.collapsed
-                      : undefined;
-              serialized = {
-                badge: data.badge,
-                tone: data.tone,
-                defaultExpanded,
-                progress: data.progress,
-                rows: data.rows,
-                summary: data.summary,
-                toggles,
-                actions,
-              };
-            }
-            if (viewMode === 'sessionCard' && !hasMount && typeof def.url !== 'string') {
-              const container =
-                rootContainer ??
-                (typeof document !== 'undefined'
-                  ? document.getElementById('kimi-plugin-root')
-                  : null);
-              renderLegacySessionCardDom(container, data);
-            }
-            void rpc('ui.updateSessionCard', { id: cardId, data: serialized }).catch(() => {});
-          },
+          update() {},
           dispose() {
             sessionCards.delete(cardId);
             sessionCardHandles.delete(cardId);
@@ -1850,19 +1656,13 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
               unmountRegisteredView('sessionCard', cardId);
               return;
             }
-            for (const key of Array.from(sessionCardActions.keys())) {
-              if (key.startsWith(cardPrefix)) sessionCardActions.delete(key);
-            }
-            for (const key of Array.from(sessionCardToggles.keys())) {
-              if (key.startsWith(cardPrefix)) sessionCardToggles.delete(key);
-            }
             void rpc('ui.unregisterSessionCard', { id: cardId }).catch(() => {});
           },
         }, 'sessionCard', cardId, sessionCards);
 
         sessionCardHandles.set(cardId, cardHandle);
 
-        if (viewMode === 'sessionCard' && cardId === targetCardId && (hasMount || typeof def.html === 'string')) {
+        if (viewMode === 'sessionCard' && cardId === targetCardId && (hasMount || typeof def?.html === 'string')) {
           pendingCardMountPromises.push(mountRegisteredView('sessionCard', cardId));
         }
 
@@ -2316,129 +2116,6 @@ function attachSessionCardAutoHeightObserver(root, cardId, reportHeight) {
   }
 }
 
-const RELATIVE_IMPORT_SPECIFIER_RE =
-  /(?:\\bfrom\\s*|\\bimport\\s*\\(\\s*|\\bimport\\s+)(['"])(\\.\\.?\\/[^'"\\r\\n]+)\\1/g;
-const retainedModuleBlobUrls = [];
-
-function normalizePosixRelPath(rawPath) {
-  const parts = String(rawPath || '').replace(/\\\\/g, '/').split('/');
-  const out = [];
-  for (const part of parts) {
-    if (!part || part === '.') continue;
-    if (part === '..') {
-      if (out.length === 0) return null;
-      out.pop();
-      continue;
-    }
-    out.push(part);
-  }
-  return out.length > 0 ? out.join('/') : null;
-}
-
-function resolveRelativeModuleSpec(fromModulePath, rawSpec) {
-  const cleanSpec = String(rawSpec || '').split('?', 1)[0].split('#', 1)[0];
-  const slashIdx = fromModulePath.lastIndexOf('/');
-  const baseParts = slashIdx >= 0 ? fromModulePath.slice(0, slashIdx).split('/') : [];
-  for (const seg of cleanSpec.split('/')) {
-    if (!seg || seg === '.') continue;
-    if (seg === '..') {
-      if (baseParts.length === 0) return null;
-      baseParts.pop();
-      continue;
-    }
-    baseParts.push(seg);
-  }
-  return baseParts.length > 0 ? baseParts.join('/') : null;
-}
-
-async function importInlineModuleBytes(bytes, mime = 'text/javascript') {
-  const canUseBlobUrl =
-    typeof Blob !== 'undefined' &&
-    typeof URL !== 'undefined' &&
-    typeof URL.createObjectURL === 'function';
-  if (!canUseBlobUrl) {
-    return import('data:' + mime + ';base64,' + bytesToBase64(bytes));
-  }
-  const blobUrl = URL.createObjectURL(new Blob([bytes], { type: mime }));
-  try {
-    return await import(blobUrl);
-  } catch (error) {
-    if (error && typeof error === 'object' && error.code === 'ERR_UNSUPPORTED_ESM_URL_SCHEME') {
-      return await import('data:' + mime + ';base64,' + bytesToBase64(bytes));
-    }
-    throw error;
-  } finally {
-    if (typeof URL.revokeObjectURL === 'function') {
-      URL.revokeObjectURL(blobUrl);
-    }
-  }
-}
-
-function createSubmoduleObjectUrl(sourceText, mime = 'text/javascript') {
-  const bytes = new TextEncoder().encode(sourceText);
-  const isNodeRuntime =
-    typeof process !== 'undefined' &&
-    Boolean(process && process.versions && process.versions.node);
-  if (
-    !isNodeRuntime &&
-    typeof Blob !== 'undefined' &&
-    typeof URL !== 'undefined' &&
-    typeof URL.createObjectURL === 'function'
-  ) {
-    const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
-    retainedModuleBlobUrls.push(url);
-    return url;
-  }
-  return 'data:' + mime + ';base64,' + bytesToBase64(bytes);
-}
-
-function buildLinkedEntrySourceFromModuleMap(payload) {
-  if (!payload || typeof payload !== 'object') return null;
-  const entryKey = normalizePosixRelPath(payload.entry);
-  const rawModules = payload.modules;
-  if (!entryKey || !rawModules || typeof rawModules !== 'object') return null;
-  const decodedSources = new Map();
-  const decoder = new TextDecoder('utf-8');
-  for (const [key, b64] of Object.entries(rawModules)) {
-    const norm = normalizePosixRelPath(key);
-    if (norm && typeof b64 === 'string') {
-      decodedSources.set(norm, decoder.decode(base64ToBytes(b64)));
-    }
-  }
-  if (!decodedSources.has(entryKey)) return null;
-
-  const visiting = new Set();
-  const linkedUrls = new Map();
-
-  function linkModule(modPath, isEntry) {
-    if (!isEntry && linkedUrls.has(modPath)) return linkedUrls.get(modPath);
-    if (visiting.has(modPath)) return null;
-    const rawCode = decodedSources.get(modPath);
-    if (typeof rawCode !== 'string') return null;
-    visiting.add(modPath);
-    let cycleDetected = false;
-    const rewritten = rawCode.replace(RELATIVE_IMPORT_SPECIFIER_RE, (full, quote, spec) => {
-      const targetPath = resolveRelativeModuleSpec(modPath, spec);
-      if (!targetPath || !decodedSources.has(targetPath)) return full;
-      const childUrl = linkModule(targetPath, false);
-      if (!childUrl) {
-        cycleDetected = true;
-        return full;
-      }
-      const prefixEnd = full.indexOf(quote);
-      return full.slice(0, prefixEnd) + quote + childUrl + quote;
-    });
-    visiting.delete(modPath);
-    if (cycleDetected) return null;
-    if (isEntry) return rewritten;
-    const url = createSubmoduleObjectUrl(rewritten);
-    linkedUrls.set(modPath, url);
-    return url;
-  }
-
-  return linkModule(entryKey, true);
-}
-
 export async function loadSandboxedPluginModule(options = {}) {
   const doc = options.document ?? (typeof document !== 'undefined' ? document : null);
   const bakedEntrySrc = typeof options.entrySrc === 'string' ? options.entrySrc : '';
@@ -2449,45 +2126,34 @@ export async function loadSandboxedPluginModule(options = {}) {
         ? window.location.href
         : '';
   const bootVersion = typeof options.bootVersion === 'string' ? options.bootVersion : '';
-
-  const moduleMapEl = doc ? doc.getElementById('kimi-plugin-modules-json') : null;
-  const inlineEntryEl = doc ? doc.getElementById('kimi-plugin-entry-b64') : null;
-  const inlineMime =
-    (inlineEntryEl && inlineEntryEl.getAttribute('data-mime')) || 'text/javascript';
-  const allowSrcFallback = Boolean(
-    inlineEntryEl && inlineEntryEl.getAttribute('data-allow-src-fallback') === 'true',
-  );
-
-  if (moduleMapEl && typeof moduleMapEl.textContent === 'string' && moduleMapEl.textContent.trim()) {
-    let parsedMap = null;
-    try {
-      parsedMap = JSON.parse(moduleMapEl.textContent);
-    } catch {}
-    const linkedEntrySource = buildLinkedEntrySourceFromModuleMap(parsedMap);
-    if (typeof linkedEntrySource === 'string') {
-      return importInlineModuleBytes(new TextEncoder().encode(linkedEntrySource), inlineMime);
-    }
+  const isBrowserWindow =
+    typeof window !== 'undefined' &&
+    doc === (typeof document !== 'undefined' ? document : null) &&
+    !(typeof process !== 'undefined' && process?.versions?.node);
+  const importMapEl = doc ? doc.getElementById('kimi-plugin-importmap') : null;
+  if (
+    isBrowserWindow &&
+    importMapEl &&
+    typeof importMapEl.textContent === 'string' &&
+    importMapEl.textContent.trim()
+  ) {
+    return import('kimi-plugin-entry');
   }
-
-  const inlineB64 =
-    inlineEntryEl && typeof inlineEntryEl.textContent === 'string'
-      ? inlineEntryEl.textContent.trim()
-      : '';
-  if (inlineB64.length > 0) {
-    try {
-      return await importInlineModuleBytes(base64ToBytes(inlineB64), inlineMime);
-    } catch (inlineError) {
-      if (!allowSrcFallback || !bakedEntrySrc || !(inlineError instanceof TypeError)) {
-        throw inlineError;
-      }
-    }
-  }
-
   if (!bakedEntrySrc) {
     throw new Error('Plugin host HTML has no server-verified entry module');
   }
-  const resolvedEntryUrl = new URL(bakedEntrySrc, locationHref);
-  if (bootVersion && !resolvedEntryUrl.searchParams.has('v')) {
+  const resolvedEntryUrl =
+    bakedEntrySrc.startsWith('http://') ||
+    bakedEntrySrc.startsWith('https://') ||
+    bakedEntrySrc.startsWith('file://') ||
+    bakedEntrySrc.startsWith('data:')
+      ? new URL(bakedEntrySrc)
+      : new URL(bakedEntrySrc, locationHref);
+  if (
+    bootVersion &&
+    (resolvedEntryUrl.protocol === 'http:' || resolvedEntryUrl.protocol === 'https:') &&
+    !resolvedEntryUrl.searchParams.has('v')
+  ) {
     resolvedEntryUrl.searchParams.set('v', bootVersion);
   }
   return import(resolvedEntryUrl.href);
@@ -2503,9 +2169,19 @@ export function setupHostBootstrap(targetWindow, targetDocument) {
   const bakedPluginId = root.getAttribute('data-plugin-id') || '', bakedEntrySrc = root.getAttribute('data-entry-src') || '';
   const params = new URLSearchParams(win.location ? win.location.search : ''), handshakeNonce = params.get('nonce') || '';
   const initialTheme = params.get('theme'), rawMode = params.get('mode');
-  const viewMode = rawMode === 'sessionCard' ? 'sessionCard' : rawMode === 'page' ? 'page' : 'primary';
+  const viewMode =
+    rawMode === 'sessionCard'
+      ? 'sessionCard'
+      : rawMode === 'page'
+        ? 'page'
+        : rawMode === 'panel'
+          ? 'panel'
+          : rawMode === 'marketplacePage'
+            ? 'marketplacePage'
+            : 'primary';
   const targetCardId = params.get('cardId') || '', targetPageId = params.get('pageId') || '';
-  if ((viewMode === 'sessionCard' || viewMode === 'page') && doc.documentElement) doc.documentElement.setAttribute('data-kimi-view-mode', viewMode);
+  const targetPanelId = params.get('panelId') || '', targetMarketplaceId = params.get('marketplaceId') || '';
+  if (viewMode !== 'primary' && doc.documentElement) doc.documentElement.setAttribute('data-kimi-view-mode', viewMode);
   if (initialTheme === 'dark' || initialTheme === 'light') syncDocumentTheme(initialTheme);
 
   let initialized = false, hostPort = null, activeCtx = null, readyRetryTimer = null, readyRetries = 0;
@@ -2514,9 +2190,6 @@ export function setupHostBootstrap(targetWindow, targetDocument) {
   win.addEventListener('pagehide', () => {
     stopReadyRetry();
     if (activeCtx && typeof activeCtx.__disposeBridge === 'function') try { activeCtx.__disposeBridge(); } catch {}
-    if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
-      while (retainedModuleBlobUrls.length > 0) { const url = retainedModuleBlobUrls.pop(); if (url) URL.revokeObjectURL(url); }
-    }
   });
 
   win.addEventListener('error', (ev) => {
@@ -2551,7 +2224,9 @@ export function setupHostBootstrap(targetWindow, targetDocument) {
       ...data,
       viewMode,
       targetCardId,
-      targetPageId,
+      targetPageId: targetPageId || (typeof data.targetPageId === 'string' ? data.targetPageId : ''),
+      targetPanelId,
+      targetMarketplaceId,
       pluginId: bakedPluginId || (typeof data.pluginId === 'string' ? data.pluginId : ''),
     };
     const ctx = createKimiBridge(port, initEnv, root);
@@ -2593,6 +2268,18 @@ export function setupHostBootstrap(targetWindow, targetDocument) {
           pluginId: ctx.pluginId,
           pageId: targetPageId,
         });
+      } else if (viewMode === 'panel' && targetPanelId) {
+        port.postMessage({
+          type: 'kimi.plugin.panel.activated',
+          pluginId: ctx.pluginId,
+          panelId: targetPanelId,
+        });
+      } else if (viewMode === 'marketplacePage' && targetMarketplaceId) {
+        port.postMessage({
+          type: 'kimi.plugin.marketplace.activated',
+          pluginId: ctx.pluginId,
+          marketplaceId: targetMarketplaceId,
+        });
       } else {
         port.postMessage({ type: 'kimi.plugin.activated', pluginId: ctx.pluginId });
       }
@@ -2610,6 +2297,8 @@ export function setupHostBootstrap(targetWindow, targetDocument) {
       const base = { pluginId: bakedPluginId || undefined, nonce: handshakeNonce, ...(isRetry ? { retry: true } : {}) };
       const msg = viewMode === 'sessionCard' && targetCardId ? { type: 'kimi.plugin.card.ready', cardId: targetCardId, ...base }
         : viewMode === 'page' && targetPageId ? { type: 'kimi.plugin.page.ready', pageId: targetPageId, ...base }
+        : viewMode === 'panel' && targetPanelId ? { type: 'kimi.plugin.panel.ready', panelId: targetPanelId, ...base }
+        : viewMode === 'marketplacePage' && targetMarketplaceId ? { type: 'kimi.plugin.marketplace.ready', marketplaceId: targetMarketplaceId, ...base }
         : { type: 'kimi.plugin.ready', ...base };
       win.parent.postMessage(msg, '*');
     };

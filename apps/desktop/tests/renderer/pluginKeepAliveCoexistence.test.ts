@@ -2,7 +2,10 @@
 import { computed, createApp, defineComponent, h, nextTick, ref, type App } from 'vue';
 import { createPinia } from 'pinia';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { PLUGIN_BRIDGE_JS } from '../../../../packages/kap-server/src/services/plugins/pluginBridgeRuntime';
+import {
+  PLUGIN_BRIDGE_JS,
+  renderPluginHostHtml,
+} from '../../../../packages/kap-server/src/services/plugins/pluginBridgeRuntime';
 import type {
   AppPluginSummary,
   AppPluginUiPermissions,
@@ -36,7 +39,6 @@ import {
   teardownPluginPageFrame,
   useUiPlugins,
   type PluginMessagePortLike,
-  type UiPluginHostViewKind,
 } from '../../src/renderer/client/plugins';
 import { connectionStore, setEventConn, sessionShellStore } from '../../src/renderer/client/stores';
 import { createFakeKimiWebApi, showOnlyWorkspace } from '../../src/renderer/client/testing';
@@ -107,7 +109,6 @@ vi.mock('../../src/renderer/components/terminal/PanelTermTab.vue', () => ({
 
 import PanelTabs from '../../src/renderer/components/panel/PanelTabs.vue';
 import PluginPageView from '../../src/renderer/components/plugins/PluginPageView.vue';
-import PluginSandboxStage from '../../src/renderer/components/plugins/PluginSandboxStage.vue';
 
 interface BridgeModule {
   createKimiBridge: (
@@ -438,33 +439,7 @@ describe('UI plugin true keepAlive, page+panel coexistence, ctx.i18n, handshake 
     });
   }
 
-  function stubSlotRects(): void {
-    const origGetRect = HTMLElement.prototype.getBoundingClientRect;
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
-      this: HTMLElement,
-    ) {
-      if (
-        this.classList.contains('pt-plugin-host-slot') ||
-        this.classList.contains('ppv-host-slot')
-      ) {
-        return {
-          top: 48,
-          left: 320,
-          right: 760,
-          bottom: 648,
-          width: 440,
-          height: 600,
-          x: 320,
-          y: 48,
-          toJSON: () => ({}),
-        } as DOMRect;
-      }
-      return origGetRect.call(this);
-    });
-  }
-
-  it('keeps mount(el) keepAlive:true panels alive in dedicated data-kimi-slot DOM across tab switches and unmounts only on tab close', async () => {
-    stubSlotRects();
+  it('keeps mount(el) keepAlive:true panels alive in in-flow PanelTabs iframes via v-show across tab switches and unmounts only on tab close', async () => {
     const { createKimiBridge } = await loadBridge();
     const notesSummary = makeSummary('sample-notes', {
       displayName: 'Sample Notes',
@@ -504,75 +479,8 @@ describe('UI plugin true keepAlive, page+panel coexistence, ctx.i18n, handshake 
       },
     });
 
-    const notesInst = bootstrapUiPlugin(notesSummary)!;
-    const diagramInst = bootstrapUiPlugin(diagramSummary)!;
-
-    const notesChild = createFakeChildWindow();
-    notesChild.postToHost({
-      type: 'kimi.plugin.ready',
-      pluginId: 'sample-notes',
-      nonce: notesInst.handshakeNonce,
-    });
-    expect(notesChild.received).toHaveLength(1);
-    const notesPort = adaptWorkerPort(notesChild.received[0]!.port!);
-    const notesRoot = document.createElement('div');
-    notesRoot.id = 'kimi-plugin-root';
-    const notesCtx = createKimiBridge(notesPort, notesChild.received[0]!.data, notesRoot);
-
-    const diagramChild = createFakeChildWindow();
-    diagramChild.postToHost({
-      type: 'kimi.plugin.ready',
-      pluginId: 'diagram-preview',
-      nonce: diagramInst.handshakeNonce,
-    });
-    const diagramPort = adaptWorkerPort(diagramChild.received[0]!.port!);
-    const diagramRoot = document.createElement('div');
-    const diagramCtx = createKimiBridge(diagramPort, diagramChild.received[0]!.data, diagramRoot);
-
-    let editorMountCount = 0;
-    let editorUnmountCount = 0;
-    let scratchMountCount = 0;
-    let scratchUnmountCount = 0;
-    let internalEditCounter = 0;
-
-    notesCtx.ui.registerPanel({
-      id: 'editor',
-      keepAlive: true,
-      mount(slotEl: HTMLElement) {
-        editorMountCount += 1;
-        internalEditCounter += 10;
-        const textarea = document.createElement('textarea');
-        textarea.className = 'note-editor-input';
-        textarea.value = 'initial draft';
-        slotEl.appendChild(textarea);
-        return () => {
-          editorUnmountCount += 1;
-        };
-      },
-    });
-
-    notesCtx.ui.registerPanel({
-      id: 'scratch',
-      keepAlive: false,
-      mount(slotEl: HTMLElement) {
-        scratchMountCount += 1;
-        slotEl.textContent = 'ephemeral scratch';
-        return () => {
-          scratchUnmountCount += 1;
-        };
-      },
-    });
-
-    diagramCtx.ui.registerPanel({
-      id: 'canvas',
-      keepAlive: true,
-      mount(slotEl: HTMLElement) {
-        slotEl.textContent = 'diagram canvas v1';
-      },
-    });
-
-    notesPort.postMessage({ type: 'kimi.plugin.activated', pluginId: 'sample-notes' });
-    diagramPort.postMessage({ type: 'kimi.plugin.activated', pluginId: 'diagram-preview' });
+    registerUiPluginMetadata(notesSummary);
+    registerUiPluginMetadata(diagramSummary);
 
     const uiPlugins = useUiPlugins();
     await vi.waitFor(() => {
@@ -583,52 +491,26 @@ describe('UI plugin true keepAlive, page+panel coexistence, ctx.i18n, handshake 
       ]);
     });
 
-    const panelTabsRef = ref<InstanceType<typeof PanelTabs> | null>(null);
-    const activeHostView = computed<{
-      pluginId: string;
-      viewKind: UiPluginHostViewKind;
-      viewId: string;
-    } | null>(() => {
-      if (!panel.panelVisible.value) return null;
-      const tab = panel.activeTab.value;
-      if (!tab || tab.type !== 'plugin' || tab.payload === undefined) return null;
-      const payload = tab.payload as PluginTabPayload;
-      const entry = uiPlugins.panels.value.find(
-        (item) => item.key === `${payload.pluginId}:${payload.panelId}`,
-      );
-      return entry?.usesHostFrame
-        ? { pluginId: entry.pluginId, viewKind: 'panel', viewId: entry.id }
-        : null;
-    });
-
     app = createApp(
       defineComponent({
         render: () =>
-          h('div', [
-            h(PanelTabs, {
-              ref: panelTabsRef,
-              panel,
-              filePreview: {
-                previewLoadStartedSeq: ref(0),
-                previewLoadedSeq: ref(0),
-                previewTarget: ref(null),
-                openFilePreview: vi.fn(async () => {}),
-                closeFilePreview: vi.fn(),
-              } as never,
-              onOpenMedia: vi.fn(),
-              onOpenBtw: vi.fn(),
-              onOpenTerm: vi.fn(),
-              canOpenTerm: false,
-              canOpenBrowser: false,
-              browserOccluded: false,
-              onQuoteAction: vi.fn(),
-            }),
-            h(PluginSandboxStage, {
-              pageHostSlotEl: null,
-              panelHostSlotEl: panelTabsRef.value?.pluginHostSlotEl ?? null,
-              activeHostView: activeHostView.value,
-            }),
-          ]),
+          h(PanelTabs, {
+            panel,
+            filePreview: {
+              previewLoadStartedSeq: ref(0),
+              previewLoadedSeq: ref(0),
+              previewTarget: ref(null),
+              openFilePreview: vi.fn(async () => {}),
+              closeFilePreview: vi.fn(),
+            } as never,
+            onOpenMedia: vi.fn(),
+            onOpenBtw: vi.fn(),
+            onOpenTerm: vi.fn(),
+            canOpenTerm: false,
+            canOpenBrowser: false,
+            browserOccluded: false,
+            onQuoteAction: vi.fn(),
+          }),
       }),
     );
     app.use(createPinia());
@@ -638,6 +520,46 @@ describe('UI plugin true keepAlive, page+panel coexistence, ctx.i18n, handshake 
     app.mount(mountHost!);
     await nextTick();
 
+    let editorMountCount = 0;
+    let editorUnmountCount = 0;
+    let scratchMountCount = 0;
+    let scratchUnmountCount = 0;
+    let internalEditCounter = 0;
+
+    const bootPanelIframe = async (
+      panelKey: string,
+      pluginId: string,
+      panelId: string,
+      registerFn: (ctx: Record<string, any>) => void,
+    ) => {
+      const iframe = await vi.waitFor(() => {
+        const el = mountHost!.querySelector<HTMLIFrameElement>(
+          `iframe[data-plugin-panel-frame="${panelKey}"]`,
+        );
+        expect(el).not.toBeNull();
+        return el!;
+      });
+      const src = iframe.getAttribute('src')!;
+      expect(src).toContain('mode=panel');
+      expect(src).toContain(`panelId=${panelId}`);
+      const nonce = new URL(src).searchParams.get('nonce')!;
+      const child = createFakeChildWindow(iframe.contentWindow);
+      child.postToHost({
+        type: 'kimi.plugin.panel.ready',
+        pluginId,
+        panelId,
+        nonce,
+      });
+      const port = adaptWorkerPort(child.received[0]!.port!);
+      const root = document.createElement('div');
+      root.id = 'kimi-plugin-root';
+      const ctx = createKimiBridge(port, child.received[0]!.data, root);
+      registerFn(ctx);
+      await ctx.__awaitPendingCardMounts();
+      port.postMessage({ type: 'kimi.plugin.panel.activated', pluginId, panelId });
+      return { iframe, root, ctx };
+    };
+
     const editorEntry = uiPlugins.panels.value.find((p) => p.key === 'sample-notes:editor')!;
     const editorTab = panel.openPluginPanel({
       pluginId: editorEntry.pluginId,
@@ -645,9 +567,32 @@ describe('UI plugin true keepAlive, page+panel coexistence, ctx.i18n, handshake 
       title: editorEntry.title,
       expandable: editorEntry.expandable,
     });
-    await vi.waitFor(() => expect(editorMountCount).toBe(1));
+    const { iframe: editorIframe, root: editorRoot } = await bootPanelIframe(
+      'sample-notes:editor',
+      'sample-notes',
+      'editor',
+      (ctx) => {
+        ctx.ui.registerPanel({
+          id: 'editor',
+          keepAlive: true,
+          mount(slotEl: HTMLElement) {
+            editorMountCount += 1;
+            internalEditCounter += 10;
+            const textarea = document.createElement('textarea');
+            textarea.className = 'note-editor-input';
+            textarea.value = 'initial draft';
+            slotEl.appendChild(textarea);
+            return () => {
+              editorUnmountCount += 1;
+            };
+          },
+        });
+      },
+    );
+    expect(editorMountCount).toBe(1);
+    expect(editorIframe.style.display).toBe('');
 
-    const editorSlot = notesRoot.querySelector<HTMLElement>('[data-kimi-slot="panel:editor"]')!;
+    const editorSlot = editorRoot.querySelector<HTMLElement>('[data-kimi-slot="panel:editor"]')!;
     expect(editorSlot).not.toBeNull();
     const textarea = editorSlot.querySelector<HTMLTextAreaElement>('textarea.note-editor-input')!;
     textarea.value = 'unsaved paragraph line 42';
@@ -657,8 +602,8 @@ describe('UI plugin true keepAlive, page+panel coexistence, ctx.i18n, handshake 
 
     const filesTab = panel.openFilesPanel();
     await nextTick();
-    await vi.waitFor(() => expect(editorSlot.hidden).toBe(true));
-    expect(editorSlot.style.display).toBe('none');
+    await vi.waitFor(() => expect(editorIframe.style.display).toBe('none'));
+    expect(mountHost!.contains(editorIframe)).toBe(true);
     expect(editorUnmountCount).toBe(0);
 
     const scratchEntry = uiPlugins.panels.value.find((p) => p.key === 'sample-notes:scratch')!;
@@ -668,9 +613,27 @@ describe('UI plugin true keepAlive, page+panel coexistence, ctx.i18n, handshake 
       title: scratchEntry.title,
       expandable: scratchEntry.expandable,
     });
-    await vi.waitFor(() => expect(scratchMountCount).toBe(1));
-    expect(notesRoot.querySelectorAll('[data-kimi-slot]')).toHaveLength(2);
-    expect(editorSlot.hidden).toBe(true);
+    const { iframe: scratchIframe } = await bootPanelIframe(
+      'sample-notes:scratch',
+      'sample-notes',
+      'scratch',
+      (ctx) => {
+        ctx.ui.registerPanel({
+          id: 'scratch',
+          keepAlive: false,
+          mount(slotEl: HTMLElement) {
+            scratchMountCount += 1;
+            slotEl.textContent = 'ephemeral scratch';
+            return () => {
+              scratchUnmountCount += 1;
+            };
+          },
+        });
+      },
+    );
+    expect(scratchMountCount).toBe(1);
+    expect(scratchIframe.style.display).toBe('');
+    expect(editorIframe.style.display).toBe('none');
     expect(editorUnmountCount).toBe(0);
 
     const canvasEntry = uiPlugins.panels.value.find((p) => p.key === 'diagram-preview:canvas')!;
@@ -680,12 +643,24 @@ describe('UI plugin true keepAlive, page+panel coexistence, ctx.i18n, handshake 
       title: canvasEntry.title,
       expandable: canvasEntry.expandable,
     });
+    await bootPanelIframe('diagram-preview:canvas', 'diagram-preview', 'canvas', (ctx) => {
+      ctx.ui.registerPanel({
+        id: 'canvas',
+        keepAlive: true,
+        mount(slotEl: HTMLElement) {
+          slotEl.textContent = 'diagram canvas v1';
+        },
+      });
+    });
     await vi.waitFor(() => expect(scratchUnmountCount).toBe(1));
+    expect(mountHost!.contains(scratchIframe)).toBe(false);
     expect(editorUnmountCount).toBe(0);
 
     panel.activateTab(editorTab.id);
-    await vi.waitFor(() => expect(editorSlot.hidden).toBe(false));
-    expect(editorSlot.style.display).toBe('');
+    await vi.waitFor(() => expect(editorIframe.style.display).toBe(''));
+    expect(
+      mountHost!.querySelector('iframe[data-plugin-panel-frame="sample-notes:editor"]'),
+    ).toBe(editorIframe);
     expect(editorMountCount).toBe(1);
     expect(editorUnmountCount).toBe(0);
     expect(internalEditCounter).toBe(10);
@@ -700,11 +675,10 @@ describe('UI plugin true keepAlive, page+panel coexistence, ctx.i18n, handshake 
 
     panel.closeTab(editorTab.id);
     await vi.waitFor(() => expect(editorUnmountCount).toBe(1));
-    expect(notesRoot.querySelector('[data-kimi-slot="panel:editor"]')).toBeNull();
+    expect(mountHost!.contains(editorIframe)).toBe(false);
   });
 
-  it('coexists left PluginPageView and right PanelTabs simultaneously with separate iframes, openPanel(id, params), and cross-frame storage.onChange', async () => {
-    stubSlotRects();
+  it('coexists left PluginPageView and right PanelTabs simultaneously with separate in-flow iframes, openPanel(id, params), and cross-frame storage.onChange', async () => {
     const { createKimiBridge } = await loadBridge();
     const notesSummary = makeSummary('sample-notes', {
       displayName: 'Sample Notes',
@@ -739,38 +713,14 @@ describe('UI plugin true keepAlive, page+panel coexistence, ctx.i18n, handshake 
     registerUiPluginMetadata(notesSummary);
     const uiPlugins = useUiPlugins();
 
-    const pageViewRef = ref<InstanceType<typeof PluginPageView> | null>(null);
-    const panelTabsRef = ref<InstanceType<typeof PanelTabs> | null>(null);
-    const activeHostView = computed<{
-      pluginId: string;
-      viewKind: UiPluginHostViewKind;
-      viewId: string;
-    } | null>(() => {
-      if (panel.panelVisible.value) {
-        const tab = panel.activeTab.value;
-        if (tab && tab.type === 'plugin' && tab.payload !== undefined) {
-          const payload = tab.payload as PluginTabPayload;
-          const entry = uiPlugins.panels.value.find(
-            (item) => item.key === `${payload.pluginId}:${payload.panelId}`,
-          );
-          if (entry?.usesHostFrame) {
-            return { pluginId: entry.pluginId, viewKind: 'panel', viewId: entry.id };
-          }
-        }
-      }
-      return null;
-    });
-
     app = createApp(
       defineComponent({
         render: () =>
           h('div', [
             h(PluginPageView, {
-              ref: pageViewRef,
               onClose: () => closePluginPage(),
             }),
             h(PanelTabs, {
-              ref: panelTabsRef,
               panel,
               filePreview: {
                 previewLoadStartedSeq: ref(0),
@@ -786,11 +736,6 @@ describe('UI plugin true keepAlive, page+panel coexistence, ctx.i18n, handshake 
               canOpenBrowser: false,
               browserOccluded: false,
               onQuoteAction: vi.fn(),
-            }),
-            h(PluginSandboxStage, {
-              pageHostSlotEl: pageViewRef.value?.hostSlotEl ?? null,
-              panelHostSlotEl: panelTabsRef.value?.pluginHostSlotEl ?? null,
-              activeHostView: activeHostView.value,
             }),
           ]),
       }),
@@ -816,44 +761,6 @@ describe('UI plugin true keepAlive, page+panel coexistence, ctx.i18n, handshake 
     expect(pageSrc).toContain('mode=page');
     expect(pageSrc).toContain('pageId=overview');
     const pageNonce = new URL(pageSrc).searchParams.get('nonce')!;
-
-    const primaryFrameDesc = await vi.waitFor(() => {
-      const found = uiPlugins.hostFrames.value.find((f) => f.pluginId === 'sample-notes');
-      expect(found).toBeDefined();
-      return found!;
-    });
-
-    const primaryIframe = await vi.waitFor(() => {
-      const el = mountHost!.querySelector<HTMLIFrameElement>(
-        'iframe[data-plugin-host-frame="sample-notes"]',
-      );
-      expect(el).not.toBeNull();
-      return el!;
-    });
-
-    const primaryChild = createFakeChildWindow(primaryIframe.contentWindow);
-    primaryChild.postToHost({
-      type: 'kimi.plugin.ready',
-      pluginId: 'sample-notes',
-      nonce: primaryFrameDesc.handshakeNonce,
-    });
-    const primaryPort = adaptWorkerPort(primaryChild.received[0]!.port!);
-    const primaryRoot = document.createElement('div');
-    const primaryCtx = createKimiBridge(primaryPort, primaryChild.received[0]!.data, primaryRoot);
-
-    const pageChild = createFakeChildWindow(pageIframe.contentWindow);
-    pageChild.postToHost({
-      type: 'kimi.plugin.page.ready',
-      pluginId: 'sample-notes',
-      pageId: 'overview',
-      nonce: pageNonce,
-    });
-    expect(pageChild.received).toHaveLength(1);
-    expect(pageChild.received[0]!.data['viewMode']).toBe('page');
-    expect(pageChild.received[0]!.data['targetPageId']).toBe('overview');
-    const pagePort = adaptWorkerPort(pageChild.received[0]!.port!);
-    const pageRoot = document.createElement('div');
-    const pageCtx = createKimiBridge(pagePort, pageChild.received[0]!.data, pageRoot);
 
     let pageMountCount = 0;
     let pageUnmountCount = 0;
@@ -888,10 +795,22 @@ describe('UI plugin true keepAlive, page+panel coexistence, ctx.i18n, handshake 
       });
     };
 
-    activatePlugin(primaryCtx);
+    const pageChild = createFakeChildWindow(pageIframe.contentWindow);
+    pageChild.postToHost({
+      type: 'kimi.plugin.page.ready',
+      pluginId: 'sample-notes',
+      pageId: 'overview',
+      nonce: pageNonce,
+    });
+    expect(pageChild.received).toHaveLength(1);
+    expect(pageChild.received[0]!.data['viewMode']).toBe('page');
+    expect(pageChild.received[0]!.data['targetPageId']).toBe('overview');
+    const pagePort = adaptWorkerPort(pageChild.received[0]!.port!);
+    const pageRoot = document.createElement('div');
+    const pageCtx = createKimiBridge(pagePort, pageChild.received[0]!.data, pageRoot);
+
     activatePlugin(pageCtx);
     await pageCtx.__awaitPendingCardMounts();
-    primaryPort.postMessage({ type: 'kimi.plugin.activated', pluginId: 'sample-notes' });
     pagePort.postMessage({
       type: 'kimi.plugin.page.activated',
       pluginId: 'sample-notes',
@@ -905,9 +824,6 @@ describe('UI plugin true keepAlive, page+panel coexistence, ctx.i18n, handshake 
 
     const panelStorageEvents: Array<Record<string, unknown>> = [];
     const pageWorkspaceStorageEvents: Array<Record<string, unknown>> = [];
-    primaryCtx.storage.onChange((ev: Record<string, unknown>) => {
-      panelStorageEvents.push(ev);
-    });
     pageCtx.storage.onChange('workspace', (ev: Record<string, unknown>) => {
       pageWorkspaceStorageEvents.push(ev);
     });
@@ -915,16 +831,48 @@ describe('UI plugin true keepAlive, page+panel coexistence, ctx.i18n, handshake 
     await pageCtx.ui.openPanel('inspector', { docId: '42' });
     await nextTick();
 
-    await vi.waitFor(() => expect(panelMountParams).toEqual([{ docId: '42' }]));
+    const panelIframe = await vi.waitFor(() => {
+      const el = mountHost!.querySelector<HTMLIFrameElement>(
+        'iframe[data-plugin-panel-frame="sample-notes:inspector"]',
+      );
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    const panelSrc = panelIframe.getAttribute('src')!;
+    expect(panelSrc).toContain('mode=panel');
+    expect(panelSrc).toContain('panelId=inspector');
+    const panelNonce = new URL(panelSrc).searchParams.get('nonce')!;
+    const panelChild = createFakeChildWindow(panelIframe.contentWindow);
+    panelChild.postToHost({
+      type: 'kimi.plugin.panel.ready',
+      pluginId: 'sample-notes',
+      panelId: 'inspector',
+      nonce: panelNonce,
+    });
+    const panelPort = adaptWorkerPort(panelChild.received[0]!.port!);
+    const panelRoot = document.createElement('div');
+    const panelCtx = createKimiBridge(panelPort, panelChild.received[0]!.data, panelRoot);
+    panelCtx.storage.onChange((ev: Record<string, unknown>) => {
+      panelStorageEvents.push(ev);
+    });
+    activatePlugin(panelCtx);
+    await panelCtx.__awaitPendingCardMounts();
+    panelPort.postMessage({
+      type: 'kimi.plugin.panel.activated',
+      pluginId: 'sample-notes',
+      panelId: 'inspector',
+    });
+
+    expect(panelMountParams).toEqual([{ docId: '42' }]);
     expect(uiPlugins.activePluginPageKey.value).toBe('sample-notes:overview');
     expect(pageUnmountCount).toBe(0);
     expect(
       mountHost!.querySelector('iframe[data-plugin-page-frame="sample-notes:overview"]'),
     ).not.toBeNull();
     expect(
-      mountHost!.querySelector('iframe[data-plugin-host-frame="sample-notes"]'),
+      mountHost!.querySelector('iframe[data-plugin-panel-frame="sample-notes:inspector"]'),
     ).not.toBeNull();
-    expect(primaryRoot.querySelector('[data-kimi-slot="panel:inspector"]')?.textContent).toContain(
+    expect(panelRoot.querySelector('[data-kimi-slot="panel:inspector"]')?.textContent).toContain(
       '"docId":"42"',
     );
 
@@ -935,8 +883,8 @@ describe('UI plugin true keepAlive, page+panel coexistence, ctx.i18n, handshake 
 
     await pageCtx.storage.set('activeDoc', { docId: '99' });
     await pageCtx.storage.remove('activeDoc');
-    await primaryCtx.storage.set('wsDraft', 'line-1', { scope: 'workspace' });
-    await primaryCtx.storage.clear({ scope: 'workspace' });
+    await panelCtx.storage.set('wsDraft', 'line-1', { scope: 'workspace' });
+    await panelCtx.storage.clear({ scope: 'workspace' });
 
     await vi.waitFor(() => {
       expect(panelStorageEvents).toEqual([
@@ -958,7 +906,6 @@ describe('UI plugin true keepAlive, page+panel coexistence, ctx.i18n, handshake 
   });
 
   it('provides ctx.i18n with locale hot-switching and updates titles via handle.setTitle without unmounting DOM', async () => {
-    stubSlotRects();
     const { createKimiBridge } = await loadBridge();
     const hostLocale = ref('en-US');
     const notesSummary = makeSummary('sample-notes', {
@@ -1047,7 +994,7 @@ describe('UI plugin true keepAlive, page+panel coexistence, ctx.i18n, handshake 
         el.textContent = 'Canvas';
       },
     });
-    const panelHandle = ctx.ui.registerPanel({
+    ctx.ui.registerPanel({
       id: 'editor',
       keepAlive: true,
       mount: mountEditor,
@@ -1068,35 +1015,26 @@ describe('UI plugin true keepAlive, page+panel coexistence, ctx.i18n, handshake 
       expect(uiPlugins.sessionCards.value[0]?.title).toBe('Sync Status');
     });
 
-    const panelTabsRef = ref<InstanceType<typeof PanelTabs> | null>(null);
     app = createApp(
       defineComponent({
         render: () =>
-          h('div', [
-            h(PanelTabs, {
-              ref: panelTabsRef,
-              panel,
-              filePreview: {
-                previewLoadStartedSeq: ref(0),
-                previewLoadedSeq: ref(0),
-                previewTarget: ref(null),
-                openFilePreview: vi.fn(async () => {}),
-                closeFilePreview: vi.fn(),
-              } as never,
-              onOpenMedia: vi.fn(),
-              onOpenBtw: vi.fn(),
-              onOpenTerm: vi.fn(),
-              canOpenTerm: false,
-              canOpenBrowser: false,
-              browserOccluded: false,
-              onQuoteAction: vi.fn(),
-            }),
-            h(PluginSandboxStage, {
-              pageHostSlotEl: null,
-              panelHostSlotEl: panelTabsRef.value?.pluginHostSlotEl ?? null,
-              activeHostView: { pluginId: 'sample-notes', viewKind: 'panel', viewId: 'editor' },
-            }),
-          ]),
+          h(PanelTabs, {
+            panel,
+            filePreview: {
+              previewLoadStartedSeq: ref(0),
+              previewLoadedSeq: ref(0),
+              previewTarget: ref(null),
+              openFilePreview: vi.fn(async () => {}),
+              closeFilePreview: vi.fn(),
+            } as never,
+            onOpenMedia: vi.fn(),
+            onOpenBtw: vi.fn(),
+            onOpenTerm: vi.fn(),
+            canOpenTerm: false,
+            canOpenBrowser: false,
+            browserOccluded: false,
+            onQuoteAction: vi.fn(),
+          }),
       }),
     );
     app.use(createPinia());
@@ -1107,7 +1045,37 @@ describe('UI plugin true keepAlive, page+panel coexistence, ctx.i18n, handshake 
     await nextTick();
 
     await ctx.ui.openPanel('editor');
-    await vi.waitFor(() => expect(editorMountCount).toBe(1));
+    const editorPanelIframe = await vi.waitFor(() => {
+      const el = mountHost!.querySelector<HTMLIFrameElement>(
+        'iframe[data-plugin-panel-frame="sample-notes:editor"]',
+      );
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    const editorPanelNonce = new URL(editorPanelIframe.getAttribute('src')!).searchParams.get(
+      'nonce',
+    )!;
+    const editorPanelChild = createFakeChildWindow(editorPanelIframe.contentWindow);
+    editorPanelChild.postToHost({
+      type: 'kimi.plugin.panel.ready',
+      pluginId: 'sample-notes',
+      panelId: 'editor',
+      nonce: editorPanelNonce,
+    });
+    const editorPanelPort = adaptWorkerPort(editorPanelChild.received[0]!.port!);
+    const editorPanelRoot = document.createElement('div');
+    const editorPanelCtx = createKimiBridge(
+      editorPanelPort,
+      editorPanelChild.received[0]!.data,
+      editorPanelRoot,
+    );
+    const panelHandle = editorPanelCtx.ui.registerPanel({
+      id: 'editor',
+      keepAlive: true,
+      mount: mountEditor,
+    });
+    await editorPanelCtx.__awaitPendingCardMounts();
+    expect(editorMountCount).toBe(1);
 
     hostLocale.value = 'zh-TW';
     await nextTick();
@@ -1131,7 +1099,7 @@ describe('UI plugin true keepAlive, page+panel coexistence, ctx.i18n, handshake 
     expect(editorMountCount).toBe(1);
     expect(editorUnmountCount).toBe(0);
 
-    ctx.ui.registerPanel({
+    editorPanelCtx.ui.registerPanel({
       id: 'editor',
       title: '编辑中 (已保存)',
       keepAlive: true,
@@ -1199,6 +1167,33 @@ describe('UI plugin true keepAlive, page+panel coexistence, ctx.i18n, handshake 
         postedToParent.push(payload);
       },
     };
+    const entryDataUrl = `data:text/javascript;base64,${Buffer.from('export function activate() {}', 'utf8').toString('base64')}`;
+    const srcdocHtml = renderPluginHostHtml({
+      inlineCss: '.kc-page { padding: 24px; }',
+      inlineBridgeJs: PLUGIN_BRIDGE_JS,
+      csp: "default-src 'none'; script-src 'self' 'nonce-bootNonce123456' http://127.0.0.1:54321/api/v1/plugin-assets/tok-diagram-preview/;",
+      cspNonce: 'bootNonce123456',
+      pluginId: 'diagram-preview',
+      entrySrc: entryDataUrl,
+      importMapJson: JSON.stringify({
+        imports: {
+          'kimi-plugin-entry': 'http://127.0.0.1:54321/api/v1/plugin-assets/tok-diagram-preview/diagram-preview/dist/index.js?v=1',
+        },
+      }),
+      theme: 'dark',
+    });
+    expect(srcdocHtml).toContain('<script id="kimi-plugin-importmap" type="importmap" nonce="bootNonce123456">');
+    expect(srcdocHtml).toContain('<meta http-equiv="Content-Security-Policy"');
+    expect(srcdocHtml).not.toContain('kimi-plugin-entry-b64');
+    expect(srcdocHtml).not.toContain('kimi-plugin-modules-json');
+    const parsedSrcdoc = new DOMParser().parseFromString(srcdocHtml, 'text/html');
+    expect(parsedSrcdoc.getElementById('kimi-plugin-importmap')?.getAttribute('type')).toBe('importmap');
+    const srcdocIframe = document.createElement('iframe');
+    srcdocIframe.setAttribute('sandbox', 'allow-scripts');
+    srcdocIframe.srcdoc = srcdocHtml;
+    mountHost!.appendChild(srcdocIframe);
+    expect(srcdocIframe.getAttribute('sandbox')).toBe('allow-scripts');
+
     const fakeBootDoc = {
       documentElement: { setAttribute: vi.fn() },
       getElementById(id: string) {
@@ -1206,15 +1201,8 @@ describe('UI plugin true keepAlive, page+panel coexistence, ctx.i18n, handshake 
           return {
             getAttribute(attr: string) {
               if (attr === 'data-plugin-id') return 'diagram-preview';
+              if (attr === 'data-entry-src') return entryDataUrl;
               return '';
-            },
-          };
-        }
-        if (id === 'kimi-plugin-entry-b64') {
-          return {
-            textContent: Buffer.from('export function activate() {}', 'utf8').toString('base64'),
-            getAttribute(attr: string) {
-              return attr === 'data-mime' ? 'text/javascript' : null;
             },
           };
         }

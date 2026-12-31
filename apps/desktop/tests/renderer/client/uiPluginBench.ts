@@ -337,6 +337,19 @@ export async function loadPluginFrame(id: string, root: ViewRoot = viewRoot()): 
   return { ...(await runPlugin(id, init.port, init.data, root)), frame, src };
 }
 
+export async function loadAuxiliaryFrame(
+  id: string,
+  src: string,
+  readyPayload: Record<string, unknown>,
+  root: ViewRoot = viewRoot(),
+): Promise<LoadedPlugin> {
+  const frame = frameWindow();
+  frame.say({ ...readyPayload, pluginId: id, nonce: new URL(src).searchParams.get('nonce') });
+  const [init] = frame.received;
+  if (init?.port === undefined) throw new Error(`The host did not accept auxiliary frame of ${id}`);
+  return { ...(await runPlugin(id, init.port, init.data, root)), frame, src };
+}
+
 export function diagnosticsOf(pluginId: string): Array<{ kind: string; method?: string; message: string }> {
   return (useUiPlugins().pluginDiagnostics[pluginId] ?? []).map(({ kind, method, message }) => ({
     kind,

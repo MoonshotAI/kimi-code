@@ -348,9 +348,10 @@ describe('PanelTabs plugin crash bar dismiss', () => {
     await nextTick();
 
     expect(host!.querySelector('.pt-plugin-bar')).toBeNull();
-    const hostSlot = host!.querySelector('.pt-plugin-host-slot');
-    expect(hostSlot).not.toBeNull();
-    expect(hostSlot?.classList.contains('has-bar')).toBe(false);
+    expect(host!.querySelector('.pt-plugin-host-slot')).toBeNull();
+    const panelFrame = host!.querySelector('iframe.pt-plugin-frame');
+    expect(panelFrame).not.toBeNull();
+    expect(panelFrame?.classList.contains('has-bar')).toBe(false);
 
     const headerReloadBtn = host!.querySelector<HTMLButtonElement>(
       '.panel-tab-bar .ptb-tail [data-testid="plugin-panel-reload-btn"]',

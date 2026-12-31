@@ -89,7 +89,6 @@ vi.mock('../../src/renderer/client/plugins', async (importOriginal) => {
       openPluginPage: fakes.openPluginPage,
       closePluginPage: fakes.closePluginPage,
       triggerSessionCardAction: vi.fn(),
-      triggerSessionCardToggle: vi.fn(),
       ensureSessionCardFrame: vi.fn(),
       teardownSessionCardFrame: vi.fn(),
       registerSessionCardIframeWindow: vi.fn(),
@@ -261,7 +260,6 @@ describe('PluginQuickActionsMenu across 4 host touchpoints', () => {
         iframeSandbox: 'allow-scripts',
         iframeAllow: '',
         hasMount: true,
-        usesHostFrame: true,
         needsPermissionApproval: false,
         bootNonce: 1,
       },
@@ -275,7 +273,6 @@ describe('PluginQuickActionsMenu across 4 host touchpoints', () => {
         title: 'Quota Card',
         order: 0,
         collapsed: true,
-        data: null,
       },
     ];
     fakes.closePluginPage.mockImplementation(() => {

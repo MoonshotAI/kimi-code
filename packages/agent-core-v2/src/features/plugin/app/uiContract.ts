@@ -905,10 +905,30 @@ export function computeEffectiveUiPermissions(
 
 export interface BuildPluginAssetCspOptions {
   readonly scriptNonce?: string;
-  readonly allowBlobScript?: boolean;
+  readonly assetOriginPrefix?: string;
 }
 
 const VALID_CSP_SCRIPT_NONCE_RE = /^[A-Za-z0-9+/_=-]{8,256}$/;
+const FORBIDDEN_CSP_SOURCE_CHARS_RE = /[\s\x00-\x1f\x7f;,'"`\\*?#@]/;
+
+function sanitizeAssetOriginPrefix(raw: string | undefined): string | undefined {
+  if (typeof raw !== 'string' || raw.length === 0 || !raw.endsWith('/')) return undefined;
+  if (FORBIDDEN_CSP_SOURCE_CHARS_RE.test(raw)) return undefined;
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return undefined;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return undefined;
+  if (parsed.username !== '' || parsed.password !== '' || parsed.search !== '' || parsed.hash !== '') {
+    return undefined;
+  }
+  if (!/^\/api\/v1\/plugin-assets\/[A-Za-z0-9_-]+\/$/.test(parsed.pathname)) {
+    return undefined;
+  }
+  return parsed.href;
+}
 
 export function buildPluginAssetCsp(
   effectivePermissions?: PluginUiPermissions,
@@ -916,8 +936,12 @@ export function buildPluginAssetCsp(
 ): string {
   const normalized = normalizeUiPermissions(effectivePermissions);
   const networkOrigins = normalized.network ?? [];
+  const assetPrefix = sanitizeAssetOriginPrefix(options?.assetOriginPrefix);
 
   const connectSources: string[] = [];
+  if (assetPrefix !== undefined) {
+    connectSources.push(assetPrefix);
+  }
   for (const origin of networkOrigins) {
     if (!connectSources.includes(origin)) connectSources.push(origin);
     const wsEquiv = toWebSocketOrigin(origin);
@@ -933,10 +957,11 @@ export function buildPluginAssetCsp(
   ) {
     scriptSources.push(`'nonce-${options.scriptNonce}'`);
   }
-  if (options?.allowBlobScript === true) {
-    scriptSources.push('blob:');
+  if (assetPrefix !== undefined) {
+    scriptSources.push(assetPrefix);
   }
 
+  const assetExtra = assetPrefix !== undefined ? ` ${assetPrefix}` : '';
   const imgExtra = networkOrigins.length > 0 ? ` ${networkOrigins.join(' ')}` : '';
   const connectExtra = connectSources.length > 0 ? ` ${connectSources.join(' ')}` : '';
 
@@ -944,9 +969,9 @@ export function buildPluginAssetCsp(
     "default-src 'none'",
     `script-src ${scriptSources.join(' ')}`,
     "worker-src 'self' blob:",
-    "style-src 'self' 'unsafe-inline'",
-    `img-src 'self' data: blob:${imgExtra}`,
-    "font-src 'self' data:",
+    `style-src 'self' 'unsafe-inline'${assetExtra}`,
+    `img-src 'self' data: blob:${assetExtra}${imgExtra}`,
+    `font-src 'self' data:${assetExtra}`,
     `connect-src 'self'${connectExtra}`,
     "frame-src 'none'",
     "object-src 'none'",

@@ -16,7 +16,6 @@ import { ResizeHandle } from './features';
 import ConversationPane from './components/chat/ConversationPane.vue';
 import PanelTabs from './components/panel/PanelTabs.vue';
 import PluginPageView from './components/plugins/PluginPageView.vue';
-import PluginSandboxStage from './components/plugins/PluginSandboxStage.vue';
 import { focusAfterTabClose, focusClosedPanelToggle } from './components/panel/tabCloseFocus';
 import { ExtensionsView, SessionAdminView, useSessionAdminBatch, PluginDeepLinkInstallDialog, PluginPermissionDialog, buildPluginHumanSummaryItems } from './features';
 import { SelectionActionBubble } from './features';
@@ -50,12 +49,13 @@ import { InsertPathMentionKey, ModelDisplayKey, OpenWithDefaultAppKey, ResolveSw
 import { OpenFileLinkKey, OpenHtmlFileInPanelKey, OpenLocalHtmlFileKey, OpenPluginLinkKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, ResolveImageKey } from './core/contracts';
 import {
   dispatchPluginDeepLink,
+  registerHostIframeWindow,
   removeKeepAlivePluginPanel,
+  reportPluginSandboxCrash,
   startUiPluginHost,
   stopUiPluginHost,
   useUiPlugins,
   type PluginInstallConfirmationTarget,
-  type UiPluginHostViewKind,
 } from './client/plugins';
 import { getKimiWebApi } from './api';
 import { useAccount, useConfirmDialog, useExtensionsNavigation, useSelectionQuoteBubble, useUpdateStatus, useSidebarSessionLists, useSessionToasts, useFlatSessions, useSessionActions, useConversationStatus, useDocumentBaseTitle, useModelSwitching, useManagedAccount, useActiveSkills, useQueuedPrompts, usePromptPipeline, useSendDrafts, useSendGates, registerSendFlowHost, useSideChat, useSessionActivity, useConversationViews, useMainTranscript, useTaskViews, useConversations, useKimiConnection, useActiveSession, useWorkspaceBoot, useSessionSelection, useSessionModes, useSessionPermission } from './client/composables';
@@ -457,17 +457,8 @@ useAppMenu({
 
 const sidebarRef = ref<InstanceType<typeof Sidebar> | null>(null);
 const settingsDialogRef = ref<InstanceType<typeof SettingsDialog> | null>(null);
-const pluginPageViewRef = ref<InstanceType<typeof PluginPageView> | null>(null);
-const extensionsViewRef = ref<InstanceType<typeof ExtensionsView> | null>(null);
-const extensionsMarketplaceSlotEl = ref<HTMLElement | null>(null);
-const extensionsMarketplaceHostView = ref<{
-  pluginId: string;
-  viewKind: 'marketplacePage';
-  viewId: string;
-} | null>(null);
 const {
-  pages: registeredPluginPages,
-  panels: registeredPluginPanels,
+  hostFrames,
   activePluginPageKey,
   closePluginPage,
 } = useUiPlugins();
@@ -995,43 +986,6 @@ watch(
     }
   },
 );
-
-const activePluginHostView = computed<{
-  pluginId: string;
-  viewKind: UiPluginHostViewKind;
-  viewId: string;
-} | null>(() => {
-  if (mainView.value === 'extensions' && activePluginPageKey.value === null) {
-    return (
-      extensionsMarketplaceHostView.value ??
-      extensionsViewRef.value?.activeMarketplaceHostView ??
-      null
-    );
-  }
-  if (
-    panel.panelVisible.value &&
-    (mainView.value === 'chat' || activePluginPageKey.value !== null)
-  ) {
-    const tab = panel.activeTab.value;
-    if (tab && tab.type === 'plugin' && tab.payload !== undefined) {
-      const payload = tab.payload as PluginTabPayload;
-      const key = `${payload.pluginId}:${payload.panelId}`;
-      const panelEntry = registeredPluginPanels.value.find((entry) => entry.key === key);
-      if (panelEntry?.usesHostFrame) {
-        return { pluginId: panelEntry.pluginId, viewKind: 'panel', viewId: panelEntry.id };
-      }
-    }
-  }
-  if (activePluginPageKey.value !== null) {
-    const page = registeredPluginPages.value.find(
-      (entry) => entry.key === activePluginPageKey.value,
-    );
-    if (page?.usesHostFrame && page.frameSrc === undefined) {
-      return { pluginId: page.pluginId, viewKind: 'page', viewId: page.id };
-    }
-  }
-  return null;
-});
 
 onMounted(() => {
   const media =
@@ -1850,16 +1804,12 @@ function openPr(url: string): void {
 
     <PluginPageView
       v-show="activePluginPageKey !== null"
-      ref="pluginPageViewRef"
       @close="closePluginPage()"
     />
 
     <ExtensionsView
       v-show="mainView === 'extensions' && activePluginPageKey === null"
-      ref="extensionsViewRef"
       :active="mainView === 'extensions'"
-      @marketplace-slot-change="extensionsMarketplaceSlotEl = $event"
-      @marketplace-host-view-change="extensionsMarketplaceHostView = $event"
     />
 
     <PanelTabs
@@ -2217,14 +2167,19 @@ function openPr(url: string): void {
       @dismiss="announcement.dismiss"
     />
     <BusinessMembershipRevokedDialog @relogin="openLogin()" />
-    <PluginSandboxStage
-      :page-host-slot-el="pluginPageViewRef?.hostSlotEl ?? null"
-      :panel-host-slot-el="panelTabsRef?.pluginHostSlotEl ?? null"
-      :marketplace-host-slot-el="extensionsMarketplaceSlotEl ?? extensionsViewRef?.customMarketplaceSlotEl ?? null"
-      :active-host-view="activePluginHostView"
-      :occluded="anyOverlayOpen || pendingPluginInstallConfirm !== null || extensionsViewRef?.hasOpenDialog === true"
-      :layout-moving="layoutMotion.layoutMoving.value || panel.panelDragging.value"
-      :layout-sync-key="`${activePluginPageKey ?? ''}:${panel.panelVisible.value}:${panel.panelExpanded.value}:${panel.previewPanelWidth.value}:${sidebarCollapsed}:${sessionColWidth}`"
+    <iframe
+      v-for="frame in hostFrames"
+      :key="frame.bootKey"
+      :ref="(el) => registerHostIframeWindow(frame.pluginId, el instanceof HTMLIFrameElement ? el.contentWindow : null)"
+      hidden
+      aria-hidden="true"
+      style="display: none"
+      :src="frame.src"
+      :sandbox="frame.sandbox"
+      :allow="frame.allow || undefined"
+      :data-plugin-host-frame="frame.pluginId"
+      @load="registerHostIframeWindow(frame.pluginId, ($event.currentTarget as HTMLIFrameElement)?.contentWindow ?? null)"
+      @error="reportPluginSandboxCrash(frame.pluginId, 'Failed to load extension sandbox frame')"
     />
   </div>
 </template>
