@@ -27,5 +27,4 @@ export interface SpawnedSubagent {
   readonly profileName: string;
   readonly model: string;
   readonly modelSource?: SubagentModelSource;
-  readonly promptText: string;
 }

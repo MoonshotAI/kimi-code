@@ -221,7 +221,6 @@ export * from '#/app/agentProfileCatalog/builtinAgentProfileLoader';
 export * from '#/app/agentProfileCatalog/builtinAgentProfileLoaderService';
 export * from '#/app/agentProfileCatalog/organizationInstructions';
 export * from '#/app/agentProfileCatalog/profile-shared';
-export * from '#/app/agentProfileCatalog/promptPrefix';
 export {
   registerAgentProfile,
   getAgentProfileContributions,
@@ -537,7 +536,6 @@ export * from '#/app/bashParser/bashParser';
 export * from '#/project/projectFs/internal/errors';
 export * from '#/project/projectFs/fs';
 export * from '#/project/projectFs/fsService';
-export * from '#/session/agentLifecycle/profile/gitContext';
 export * from '#/project/projectFs/internal/rgLocator';
 export * from '#/project/projectGit/projectGit';
 export * from '#/project/projectGit/projectGitService';

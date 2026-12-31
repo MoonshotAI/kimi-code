@@ -206,7 +206,7 @@ export class SubagentTool implements ISubagentTool {
     let profileName: string;
     let displayModel: string | undefined;
     let displayModelSource: SubagentModelSource | undefined;
-    let promptText = args.prompt;
+    const promptText = args.prompt;
     if (isResume) {
       const target = await this.resolveResumeTarget(resumeAgentId, controller.signal);
       agentId = target.id;
@@ -229,7 +229,6 @@ export class SubagentTool implements ISubagentTool {
       profileName = spawned.profileName;
       displayModel = spawned.model;
       displayModelSource = spawned.modelSource;
-      promptText = spawned.promptText;
     }
 
     const target = this.agentLifecycle.handleOf(agentId);

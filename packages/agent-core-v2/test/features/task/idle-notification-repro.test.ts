@@ -284,7 +284,6 @@ describe('task notification → main agent (real Agent instance)', () => {
           agentId: 'agent-child',
           profileName: options.plan.profileName ?? 'coder',
           model: options.plan.model,
-          promptText: options.prompt,
         }));
         vi.spyOn(main.get(ISessionSubagentService), 'run').mockImplementation(async (_agent, _request, options) =>
           runAgentTurn(
