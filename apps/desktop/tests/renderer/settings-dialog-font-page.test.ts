@@ -1,14 +1,24 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, h, nextTick, type App } from 'vue';
-import { resetClientApi, resetKimiClientDeps } from '../../src/renderer/client/client';
+import { useRunningSendMode } from '../../src/renderer/client';
+import { initClientApi, resetClientApi, resetKimiClientDeps, setKimiClientDeps, startKimiClient } from '../../src/renderer/client/client';
+import { useConfirmDialog } from '../../src/renderer/client/composables';
+import { clientPinia, workspacesStore } from '../../src/renderer/client/stores';
 import { createFakeKimiWebApi } from '../../src/renderer/client/testing';
+import { KimiI18nKey } from '../../src/renderer/i18n';
+import { i18n } from '../../src/renderer/locale';
+import SettingsDialog from '../../src/renderer/components/settings/SettingsDialog.vue';
+import { IconResolverKey } from '../../src/renderer/ui';
 
-vi.mock('../../src/renderer/markdown', () => ({
-  Markdown: defineComponent({ render: () => h('div') }),
-  HistoryImageCacheKey: Symbol('HistoryImageCache'),
-  createHistoryImageCache: () => ({}),
-}));
+vi.mock('../../src/renderer/markdown', async () => {
+  const { defineComponent: defineComp, h: createVNode } = await import('vue');
+  return {
+    Markdown: defineComp({ render: () => createVNode('div') }),
+    HistoryImageCacheKey: Symbol('HistoryImageCache'),
+    createHistoryImageCache: () => ({}),
+  };
+});
 
 let app: App | null = null;
 let stopClient: () => void = () => {};
@@ -26,12 +36,6 @@ async function flush(): Promise<void> {
 }
 
 it('grows the real Settings dialog to fit a font page and handles Escape without focusing the back button', async () => {
-  const { IconResolverKey } = await import('../../src/renderer/ui');
-  const { KimiI18nKey } = await import('../../src/renderer/i18n');
-  const { initClientApi, setKimiClientDeps, startKimiClient } = await import('../../src/renderer/client/client');
-  const { clientPinia } = await import('../../src/renderer/client/stores');
-  const { default: i18n } = await import('../../src/renderer/locale');
-  const { default: SettingsDialog } = await import('../../src/renderer/components/settings/SettingsDialog.vue');
   initClientApi(createFakeKimiWebApi());
   setKimiClientDeps({ t: (key: string) => key } as never);
   stopClient = startKimiClient();
@@ -88,12 +92,6 @@ it('grows the real Settings dialog to fit a font page and handles Escape without
 }, 60_000);
 
 it('scrolls the settings body back to the top when switching tabs', async () => {
-  const { IconResolverKey } = await import('../../src/renderer/ui');
-  const { KimiI18nKey } = await import('../../src/renderer/i18n');
-  const { initClientApi, setKimiClientDeps, startKimiClient } = await import('../../src/renderer/client/client');
-  const { clientPinia } = await import('../../src/renderer/client/stores');
-  const { default: i18n } = await import('../../src/renderer/locale');
-  const { default: SettingsDialog } = await import('../../src/renderer/components/settings/SettingsDialog.vue');
   initClientApi(createFakeKimiWebApi());
   setKimiClientDeps({ t: (key: string) => key } as never);
   stopClient = startKimiClient();
@@ -132,13 +130,6 @@ it('opens Agent & Sessions on initialTab="agent", scrolls to and highlights runn
     configurable: true,
     value: scrollIntoView,
   });
-  const { IconResolverKey } = await import('../../src/renderer/ui');
-  const { KimiI18nKey } = await import('../../src/renderer/i18n');
-  const { initClientApi, setKimiClientDeps, startKimiClient } = await import('../../src/renderer/client/client');
-  const { useRunningSendMode } = await import('../../src/renderer/client');
-  const { clientPinia } = await import('../../src/renderer/client/stores');
-  const { default: i18n } = await import('../../src/renderer/locale');
-  const { default: SettingsDialog } = await import('../../src/renderer/components/settings/SettingsDialog.vue');
   initClientApi(createFakeKimiWebApi());
   setKimiClientDeps({ t: (key: string) => key } as never);
   stopClient = startKimiClient();
@@ -197,13 +188,6 @@ it('exposes confirmDiscard so external shortcut or menu toggles respect unsaved 
     observe(): void {}
     disconnect(): void {}
   });
-  const { IconResolverKey } = await import('../../src/renderer/ui');
-  const { KimiI18nKey } = await import('../../src/renderer/i18n');
-  const { initClientApi, setKimiClientDeps, startKimiClient } = await import('../../src/renderer/client/client');
-  const { useConfirmDialog } = await import('../../src/renderer/client/composables');
-  const { clientPinia } = await import('../../src/renderer/client/stores');
-  const { default: i18n } = await import('../../src/renderer/locale');
-  const { default: SettingsDialog } = await import('../../src/renderer/components/settings/SettingsDialog.vue');
   initClientApi(createFakeKimiWebApi({
       getMeta: async () => ({ homeDir: '/home/test' }),
       readHostTextFile: async () => ({ path: '/home/test/AGENTS.md', content: '# Existing\n', revision: 'original' }),
@@ -258,12 +242,6 @@ it('exposes confirmDiscard so external shortcut or menu toggles respect unsaved 
 }, 60_000);
 
 it('groups and filters archived sessions by project under its name, and by session directory when the project is not listed', async () => {
-  const { IconResolverKey } = await import('../../src/renderer/ui');
-  const { KimiI18nKey } = await import('../../src/renderer/i18n');
-  const { initClientApi, setKimiClientDeps, startKimiClient } = await import('../../src/renderer/client/client');
-  const { clientPinia, workspacesStore } = await import('../../src/renderer/client/stores');
-  const { default: i18n } = await import('../../src/renderer/locale');
-  const { default: SettingsDialog } = await import('../../src/renderer/components/settings/SettingsDialog.vue');
   const archived = (title: string, workspaceId: string, cwd: string) => ({
     id: title, title, workspaceId, cwd, archived: true, createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
   });
@@ -320,12 +298,6 @@ it('groups and filters archived sessions by project under its name, and by sessi
 }, 60_000);
 
 it('keeps two archived projects named alike as separate filter options', async () => {
-  const { IconResolverKey } = await import('../../src/renderer/ui');
-  const { KimiI18nKey } = await import('../../src/renderer/i18n');
-  const { initClientApi, setKimiClientDeps, startKimiClient } = await import('../../src/renderer/client/client');
-  const { clientPinia, workspacesStore } = await import('../../src/renderer/client/stores');
-  const { default: i18n } = await import('../../src/renderer/locale');
-  const { default: SettingsDialog } = await import('../../src/renderer/components/settings/SettingsDialog.vue');
   const archived = (title: string, workspaceId: string, cwd: string) => ({
     id: title, title, workspaceId, cwd, archived: true, createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
   });
