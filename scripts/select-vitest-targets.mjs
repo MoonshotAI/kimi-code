@@ -70,7 +70,7 @@ const SESSION_LOCK = /^packages\/agent-core-v2\/src\/persistence\/(?:backends\/n
 export const AFTER_MERGE = [
   { test: 'tests/scenarios/process-cleanup.test.ts', unless: [SCENARIO_TOOLS, /^packages\/agent-core-v2\/src\/(?:features\/(?:mcp|task)|mcpCore|os)\//] },
   { test: 'tests/scenarios/prompt-cache.test.ts', unless: [SCENARIO_TOOLS, /^packages\/agent-core-v2\/src\/(?:agent\/(?:contextMemory|prompt)|features\/(?:compaction|reminder))\//] },
-  { test: 'tests/scenarios/two-clients.test.ts', unless: [SCENARIO_TOOLS, /^packages\/kap-server\/src\/(?:routes|transport)\//, SESSION_LOCK, /^packages\/agent-core-v2\/src\/app\/sessionTakeover\//] },
+  { test: 'tests/scenarios/two-clients.test.ts', unless: [SCENARIO_TOOLS, /^packages\/kap-server\/src\/(?:routes|transport)\//, SESSION_LOCK, /^packages\/agent-core-v2\/src\/app\/sessionTakeover\//, /^packages\/agent-core-v2\/src\/kap\/operations\//] },
   { test: 'tests/scenarios/providers.test.ts', unless: [SCENARIO_TOOLS, /^packages\/(?:core\/src\/llm|agent-core-v2\/src\/features\/providerCatalog)\//] },
   { test: 'tests/scenarios/session-lifecycle.test.ts', unless: [SCENARIO_TOOLS, /^packages\/agent-core-v2\/src\/features\/compaction\//] },
   { test: 'tests/scenarios/compaction-cache-recovery.test.ts', unless: [SCENARIO_TOOLS, /^packages\/agent-core-v2\/src\/features\/compaction\//] },
