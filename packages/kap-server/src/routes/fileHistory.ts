@@ -1,11 +1,12 @@
 import {
-  IAgentFileHistoryService,
-  resumeSessionById,
+  listTurnFileChanges,
+  readTurnFileContent,
+  type KapOperationContext,
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
 import { z } from 'zod';
 
-import { errEnvelope, okEnvelope } from '../envelope';
+import { replyWithOperation } from '../lib/kapOperation';
 import { defineRoute, type GetRouteHost } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import {
@@ -14,13 +15,13 @@ import {
   fileHistoryContentQuerySchema,
   fileHistoryContentResponseSchema,
 } from '../protocol/rest-file-history';
-import { ensureMainAgent } from '../transport/mainAgent';
 
 const sessionIdParamSchema = z.object({
   session_id: z.string().min(1),
 });
 
 export function registerFileHistoryRoutes(app: GetRouteHost, core: Scope): void {
+  const context: KapOperationContext = { core };
   const changesRoute = defineRoute(
     {
       method: 'GET',
@@ -36,25 +37,7 @@ export function registerFileHistoryRoutes(app: GetRouteHost, core: Scope): void 
       tags: ['sessions'],
     },
     async (req, reply) => {
-      const { session_id } = req.params;
-      const session = await resumeSessionById(core.accessor, session_id);
-      if (session === undefined) {
-        reply.send(
-          errEnvelope(ErrorCode.SESSION_NOT_FOUND, `session ${session_id} does not exist`, req.id),
-        );
-        return;
-      }
-      const agent = await ensureMainAgent(session);
-      const history = agent.accessor.get(IAgentFileHistoryService);
-      reply.send(
-        okEnvelope(
-          {
-            changes: await history.changes(req.query.turn_number),
-            recorded: await history.turnRecorded(req.query.turn_number),
-          },
-          req.id,
-        ),
-      );
+      await replyWithOperation(req, reply, () => listTurnFileChanges(context, req.params, req.query));
     },
   );
   app.get(
@@ -78,18 +61,7 @@ export function registerFileHistoryRoutes(app: GetRouteHost, core: Scope): void 
       tags: ['sessions'],
     },
     async (req, reply) => {
-      const { session_id } = req.params;
-      const session = await resumeSessionById(core.accessor, session_id);
-      if (session === undefined) {
-        reply.send(
-          errEnvelope(ErrorCode.SESSION_NOT_FOUND, `session ${session_id} does not exist`, req.id),
-        );
-        return;
-      }
-      const agent = await ensureMainAgent(session);
-      const history = agent.accessor.get(IAgentFileHistoryService);
-      const content = await history.contentAt(req.query.turn_number, req.query.path, req.query.phase);
-      reply.send(okEnvelope({ content: content ?? null }, req.id));
+      await replyWithOperation(req, reply, () => readTurnFileContent(context, req.params, req.query));
     },
   );
   app.get(

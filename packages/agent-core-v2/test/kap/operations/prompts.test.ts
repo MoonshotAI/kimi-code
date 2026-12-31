@@ -1,11 +1,12 @@
 import type { TestHome } from '@moonshot-ai/testkit/fixtures';
 import { homeFixtures, type HomeFixtures } from '@moonshot-ai/testkit/vitest';
-import { expect, test as base, vi } from 'vitest';
+import { expect, test as base } from 'vitest';
 
 import {
   abortPrompt,
   abortQueuedPrompt,
   bootstrap,
+  ISessionIndex,
   ISessionManager,
   KapError,
   listPrompts,
@@ -16,11 +17,16 @@ import {
   submitLegacyPrompt,
   submitPrompt,
   type KapOperationContext,
-  type KapWorktreeHooks,
   type Scope,
 } from '#/index';
 import { ErrorCode } from '#/kap/protocol/error-codes';
-import type { PromptItem, PromptSubmission } from '#/kap/protocol/rest-prompt';
+import type { SessionWorktreeService } from '#/kap/worktrees/sessionWorktreeService';
+import type { PromptSubmission } from '#/kap/protocol/rest-prompt';
+import {
+  storedSessionWorktree,
+  writeStoredWorktree,
+  type StoredSessionWorktree,
+} from '#/kap/worktrees/sessionWorktreeState';
 
 import { stubClientIdentity } from '../../app/bootstrap/stubs';
 
@@ -44,20 +50,24 @@ const test = base.extend<HomeFixtures & OperationFixtures>({
 
 const hello: PromptSubmission = { content: [{ type: 'text', text: 'hello' }] };
 
-function holdingWorktree(overrides: Partial<KapWorktreeHooks> = {}): KapWorktreeHooks {
-  return {
-    holdPrompt: async (_sessionId, promptId, submission): Promise<PromptItem> => ({
-      prompt_id: promptId,
-      user_message_id: promptId,
-      status: 'queued',
-      content: submission.content,
-      created_at: '2026-01-01T00:00:00.000Z',
-      metadata: submission.metadata,
-    }),
-    withdrawHeldPrompt: async () => false,
-    skillsForCheckout: async (_sessionId, skills) => (skills === undefined ? undefined : [...skills]),
-    ...overrides,
-  };
+const settingUp: StoredSessionWorktree = {
+  repo_root: '/repo',
+  setup: {
+    status: 'running',
+    purpose: 'create',
+    request: { source_branch: 'main' },
+    steps: [],
+    commands_ran: 0,
+    started_at: '2026-01-01T00:00:00.000Z',
+  },
+};
+
+/** Stands in for a running worktree service: holding a prompt only needs one to exist. */
+const worktrees = {} as SessionWorktreeService;
+
+async function heldPromptId(core: Scope, sessionId: string): Promise<string | undefined> {
+  const summary = await core.accessor.get(ISessionIndex).get(sessionId);
+  return storedSessionWorktree(summary?.custom)?.held_prompt?.prompt_id;
 }
 
 async function failure(run: Promise<unknown>): Promise<KapError> {
@@ -92,9 +102,9 @@ test('moving or aborting a prompt that is not queued is reported as not found', 
   expect(unknown.code).toBe(ErrorCode.PROMPT_NOT_FOUND);
 });
 
-test('a submission the worktree holds is acknowledged as queued, and a repeat gets the same answer', async ({ kap: { core, sessionId } }) => {
-  const holdPrompt = vi.fn(holdingWorktree().holdPrompt);
-  const context: KapOperationContext = { core, worktree: holdingWorktree({ holdPrompt }) };
+test('a prompt sent while the worktree is being set up is held and acknowledged as queued', async ({ kap: { core, sessionId } }) => {
+  await writeStoredWorktree(core, sessionId, () => settingUp);
+  const context: KapOperationContext = { core, worktrees };
   const target = { session_id: sessionId, prompt_id: 'prompt-1' };
 
   const first = await submitPrompt(context, target, hello, { clientKind: 'cli' });
@@ -102,19 +112,19 @@ test('a submission the worktree holds is acknowledged as queued, and a repeat ge
     prompt_id: 'prompt-1',
     user_message_id: 'prompt-1',
     content: hello.content,
-    created_at: '2026-01-01T00:00:00.000Z',
+    created_at: expect.any(String),
     status: 'queued',
     accepted_as: 'queue',
     submitted: true,
   });
-  expect(holdPrompt).toHaveBeenCalledWith(sessionId, 'prompt-1', hello, 'cli', expect.any(Function));
+  expect(await heldPromptId(core, sessionId)).toBe('prompt-1');
 
   expect(await submitPrompt(context, target, hello)).toBe(first);
-  expect(holdPrompt).toHaveBeenCalledTimes(1);
 });
 
 test('reusing a prompt id for a different request is a conflict', async ({ kap: { core, sessionId } }) => {
-  const context: KapOperationContext = { core, worktree: holdingWorktree() };
+  await writeStoredWorktree(core, sessionId, () => settingUp);
+  const context: KapOperationContext = { core, worktrees };
   const target = { session_id: sessionId, prompt_id: 'prompt-1' };
   await submitPrompt(context, target, hello);
 
@@ -123,7 +133,8 @@ test('reusing a prompt id for a different request is a conflict', async ({ kap: 
 });
 
 test('the legacy submission returns the held prompt as a queued item', async ({ kap: { core, sessionId } }) => {
-  const context: KapOperationContext = { core, worktree: holdingWorktree() };
+  await writeStoredWorktree(core, sessionId, () => settingUp);
+  const context: KapOperationContext = { core, worktrees };
 
   const item = await submitLegacyPrompt(context, { session_id: sessionId }, { ...hello, prompt_id: 'prompt-1' });
 
@@ -131,9 +142,10 @@ test('the legacy submission returns the held prompt as a queued item', async ({ 
 });
 
 test('a prompt the worktree still holds is withdrawn instead of cancelled', async ({ kap: { core, sessionId } }) => {
-  const withdrawHeldPrompt = vi.fn(async () => true);
-  const context: KapOperationContext = { core, worktree: holdingWorktree({ withdrawHeldPrompt }) };
+  await writeStoredWorktree(core, sessionId, () => settingUp);
+  const context: KapOperationContext = { core, worktrees };
+  await submitPrompt(context, { session_id: sessionId, prompt_id: 'prompt-1' }, hello);
 
   expect(await abortPrompt(context, { session_id: sessionId, prompt_id: 'prompt-1' })).toEqual({ aborted: true });
-  expect(withdrawHeldPrompt).toHaveBeenCalledWith(sessionId, 'prompt-1');
+  expect(await heldPromptId(core, sessionId)).toBeUndefined();
 });

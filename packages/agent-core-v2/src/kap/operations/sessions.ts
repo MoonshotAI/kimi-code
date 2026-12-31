@@ -29,7 +29,10 @@ import type { CancelSessionRequest, SessionCancelResponse } from '../protocol/re
 import type { Session, SessionCreate } from '../protocol/session';
 import { customSessionMetadata } from '../sessions/sessionMetadata';
 import { readWireSession, sessionAccessWire, toLiveWireSession } from '../sessions/sessionWire';
-import type { KapOperationContext, KapPlannedSessionWorktree } from './context';
+import { sessionWorktreeFacts } from '../worktrees/sessionWorktreeFacts';
+import type { PlannedWorktreeSetup } from '../worktrees/sessionWorktreeService';
+import { sessionWorktreeWire, withStoredSessionWorktree } from '../worktrees/sessionWorktreeState';
+import type { KapOperationContext } from './context';
 import { applyAgentConfigToSession, creationMainAgentBinding } from './sessionAgentConfig';
 
 export interface SessionCreateOptions {
@@ -117,7 +120,7 @@ export async function resolveSessionCreateTarget(
 }
 
 export function createSessionAt(
-  { core, sessionWorktrees }: KapOperationContext,
+  { core, worktrees }: KapOperationContext,
   { workDir, workspaceId }: SessionCreateTarget,
   body: SessionCreate,
   options: SessionCreateOptions = {},
@@ -127,18 +130,19 @@ export function createSessionAt(
     const touched = workspaceId === undefined ? undefined : await registry.touch(workspaceId);
     const callerKind = options.clientKind;
     const clientKind = body.hidden === true ? 'acp' : callerKind;
-    let planned: KapPlannedSessionWorktree | undefined;
+    let planned: PlannedWorktreeSetup | undefined;
     if (body.worktree !== undefined) {
-      if (sessionWorktrees?.planCreate === undefined) {
+      if (worktrees === undefined) {
         throw new KapError(ErrorCode.WORKTREE_UNSUPPORTED, 'worktrees are not available here');
       }
-      planned = await sessionWorktrees.planCreate(
+      planned = await worktrees.planCreate(
         touched ?? (await registry.resolveImplicit(workDir, callerKind)),
         body.worktree,
       );
     }
     const clientCustom = customSessionMetadata(body.metadata);
-    const custom = planned === undefined ? clientCustom : planned.withMetadata(clientCustom);
+    const custom =
+      planned === undefined ? clientCustom : withStoredSessionWorktree(clientCustom, planned.stored);
     const agentConfig = body.agent_config ?? {};
     const mainAgentBinding = await creationMainAgentBinding(core, agentConfig);
     const {
@@ -172,11 +176,11 @@ export function createSessionAt(
         { touchUpdatedAt: false },
       );
     }
-    const session = await toLiveWireSession(core, handle, sessionWorktrees?.wire);
+    const session = await toLiveWireSession(core, handle, sessionWorktreeWire);
     core.accessor.get(IEventService).publish(
       new SessionCreated({ payload: { agentId: 'main', sessionId: session.id, session } }),
     );
-    planned?.start(session.id);
+    if (planned !== undefined) worktrees?.start(session.id, planned);
     return session;
   });
 }
@@ -186,14 +190,14 @@ export async function hasSession({ core }: KapOperationContext, { session_id }: 
 }
 
 export async function getSession(
-  { core, sessionWorktrees }: KapOperationContext,
+  { core, worktrees }: KapOperationContext,
   { session_id }: SessionParams,
 ): Promise<Session> {
   const summary = await core.accessor.get(ISessionIndex).get(session_id);
   if (summary === undefined) {
     throw new KapError(ErrorCode.SESSION_NOT_FOUND, `session ${session_id} does not exist`);
   }
-  const session = await readWireSession(core, session_id, sessionWorktrees);
+  const session = await readWireSession(core, session_id, sessionWorktreeFacts(worktrees));
   if (session === undefined) {
     throw new KapError(ErrorCode.SESSION_NOT_FOUND, `session ${session_id} has no recoverable cwd`);
   }
@@ -201,7 +205,7 @@ export async function getSession(
 }
 
 export function restoreSession(
-  { core, sessionWorktrees }: KapOperationContext,
+  { core }: KapOperationContext,
   { session_id }: SessionParams,
 ): Promise<Session> {
   return asKapOperation(async () => {
@@ -209,7 +213,7 @@ export function restoreSession(
     if (restored === undefined) {
       throw new KapError(ErrorCode.SESSION_NOT_FOUND, `session ${session_id} does not exist`);
     }
-    return toLiveWireSession(core, restored, sessionWorktrees?.wire);
+    return toLiveWireSession(core, restored, sessionWorktreeWire);
   });
 }
 

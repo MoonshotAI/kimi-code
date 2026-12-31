@@ -41,6 +41,7 @@ import {
   resolvePromptSessionMediaRefs,
   type PromptMediaPreparation,
 } from './promptMedia';
+import { skillsForCheckout } from '../worktrees/checkoutSkillPaths';
 import { projectPromptSnapshot, projectSubmissionAck, type SubmissionOutcome } from './promptProjection';
 import { watchPromptSettlements } from './promptTracking';
 
@@ -129,10 +130,8 @@ export async function performPromptSubmission(
   control: PromptSubmissionControl,
   clientKind?: ClientKind,
 ): Promise<SubmissionOutcome> {
-  const { core, worktree } = context;
-  const skills = worktree === undefined
-    ? submission.skills
-    : await worktree.skillsForCheckout(session_id, submission.skills);
+  const { core } = context;
+  const skills = await skillsForCheckout(core, session_id, submission.skills);
   const body: PromptSubmission = skills === undefined ? submission : { ...submission, skills };
   const clientMetadata = body.metadata === undefined ? undefined : [structuredClone(body.metadata)];
   const checkpoint = (): void => {

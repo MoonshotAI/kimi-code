@@ -19,6 +19,10 @@
     {
       "id": "session-housekeeping",
       "behavior": "A session is renamed, forked, listed, archived, restored in a batch, has a turn undone and is deleted, and unknown sessions are refused."
+    },
+    {
+      "id": "workspaces-and-context",
+      "behavior": "A workspace is registered, renamed, trusted, untrusted and removed, bad roots and unknown workspaces are refused, and a session's context outline and a turn's file changes can be read."
     }
   ],
   "divergences": {

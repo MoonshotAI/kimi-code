@@ -13,11 +13,13 @@ import {
 
   IProjectService,
   ISkillManager,
+  holdSkillActivationForWorktree,
   isError2,
   listProjectSkills,
   isUserActivatableSkillType,
   reloadOnStale,
   resumeSessionById,
+  skillsForCheckout,
   type ISessionScopeHandle,
   type Scope,
   type SkillEntry,
@@ -69,8 +71,6 @@ import {
   sendMappedError as sendSessionMappedError,
   sessionConflictErrors,
 } from './sessionErrors';
-import { holdSkillActivationForWorktree } from './worktreeHold';
-import { skillsForCheckout } from './checkoutSkillPaths';
 
 type SkillsRouteHost = GetRouteHost & PostRouteHost;
 

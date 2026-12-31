@@ -4,21 +4,33 @@ import {
   cancelSession,
   createHarness,
   createSession,
+  createWorkspace,
   deleteSession,
+  deleteWorkspace,
   forkSession,
+  getContextItem,
+  getContextSummary,
   getSession,
+  getWorkspaceTrust,
   isKapError,
+  listContextOutline,
   listPrompts,
   listSessionInteractions,
   listSessions,
   listSessionWarnings,
+  listTurnFileChanges,
+  listWorkspaceGitBranches,
+  listWorkspaces,
   NOTIFY_USER_UI_CAPABILITY,
   respondToInteraction,
   restoreSessions,
   steerPrompts,
   submitPrompt,
+  trustWorkspace,
   undoSession,
+  untrustWorkspace,
   updateSessionProfile,
+  updateWorkspace,
   waitForSession,
 } from '@moonshot-ai/agent-core-v2';
 import type { RunningServer } from '@moonshot-ai/kap-server';
@@ -79,6 +91,16 @@ export interface KapEntry {
   undo(sessionId: string, turnId: string): Promise<unknown>;
   warnings(sessionId: string): Promise<unknown>;
   remove(sessionId: string): Promise<unknown>;
+  workspaces(): Promise<unknown>;
+  createWorkspace(body: Readonly<Record<string, unknown>>): Promise<unknown>;
+  updateWorkspace(workspaceId: string, body: Readonly<Record<string, unknown>>): Promise<unknown>;
+  removeWorkspace(workspaceId: string): Promise<unknown>;
+  workspaceTrust(workspaceId: string, change?: 'trust' | 'untrust'): Promise<unknown>;
+  workspaceBranches(workspaceId: string): Promise<unknown>;
+  contextSummary(sessionId: string): Promise<unknown>;
+  contextItems(sessionId: string, query?: Readonly<Record<string, string>>): Promise<unknown>;
+  contextItem(sessionId: string, itemId: string): Promise<unknown>;
+  fileChanges(sessionId: string, turnNumber: number): Promise<unknown>;
   failure(error: unknown): EntryFailure | undefined;
 }
 
@@ -131,6 +153,20 @@ export function httpEntry(kap: KapHarness<RunningServer>, model: FakeModel): Kap
     undo: (sessionId, turnId) => kap.rest.post(`${path(sessionId)}:undo`, { turn_id: turnId }),
     warnings: (sessionId) => kap.rest.get(`${path(sessionId)}/warnings`),
     remove: (sessionId) => kap.rest.post(`${path(sessionId)}:delete`, {}),
+    workspaces: () => kap.rest.get('/api/v1/workspaces'),
+    createWorkspace: (body) => kap.rest.post('/api/v1/workspaces', body),
+    updateWorkspace: (workspaceId, body) => kap.rest.patch(`/api/v1/workspaces/${workspaceId}`, body),
+    removeWorkspace: (workspaceId) => kap.rest.delete(`/api/v1/workspaces/${workspaceId}`),
+    workspaceTrust: (workspaceId, change) =>
+      change === undefined
+        ? kap.rest.get(`/api/v1/workspaces/${workspaceId}/trust`)
+        : kap.rest.post(`/api/v1/workspaces/${workspaceId}/${change}`, {}),
+    workspaceBranches: (workspaceId) => kap.rest.get(`/api/v1/workspaces/${workspaceId}/git/branches`),
+    contextSummary: (sessionId) => kap.rest.get(`${path(sessionId)}/context/summary`),
+    contextItems: (sessionId, query) => kap.rest.get(`${path(sessionId)}/context/items`, query),
+    contextItem: (sessionId, itemId) => kap.rest.get(`${path(sessionId)}/context/items/${encodeURIComponent(itemId)}`),
+    fileChanges: (sessionId, turnNumber) =>
+      kap.rest.get(`${path(sessionId)}/file-history/changes`, { turn_number: String(turnNumber) }),
     failure: (error) => {
       if (!(error instanceof KapEnvelopeError)) return undefined;
       const body = error.body as { readonly msg?: unknown; readonly details?: unknown } | null;
@@ -208,6 +244,20 @@ export async function openInProcessEntry(home: TestHome, model: FakeModel): Prom
     undo: (sessionId, turnId) => undoSession(context, { session_id: sessionId }, { turn_id: turnId }),
     warnings: (sessionId) => listSessionWarnings(context, { session_id: sessionId }),
     remove: (sessionId) => deleteSession(context, { session_id: sessionId }, {}),
+    workspaces: () => listWorkspaces(context),
+    createWorkspace: (body) => createWorkspace(context, body as never),
+    updateWorkspace: (workspaceId, body) => updateWorkspace(context, { workspace_id: workspaceId }, body as never),
+    removeWorkspace: (workspaceId) => deleteWorkspace(context, { workspace_id: workspaceId }),
+    workspaceTrust: (workspaceId, change) =>
+      (change === undefined ? getWorkspaceTrust : change === 'trust' ? trustWorkspace : untrustWorkspace)(context, {
+        workspace_id: workspaceId,
+      }),
+    workspaceBranches: (workspaceId) => listWorkspaceGitBranches(context, { workspace_id: workspaceId }),
+    contextSummary: (sessionId) => getContextSummary(context, { session_id: sessionId }),
+    contextItems: (sessionId, query) => listContextOutline(context, { session_id: sessionId }, query),
+    contextItem: (sessionId, itemId) => getContextItem(context, { session_id: sessionId, item_id: itemId }),
+    fileChanges: (sessionId, turnNumber) =>
+      listTurnFileChanges(context, { session_id: sessionId }, { turn_number: turnNumber }),
     failure: (error) => (isKapError(error) ? { code: error.code, message: error.message, details: error.details ?? undefined } : undefined),
     close: () => harness.close(),
   };

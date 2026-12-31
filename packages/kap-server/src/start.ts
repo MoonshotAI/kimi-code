@@ -63,6 +63,7 @@ import {
   ConnectionRegistry,
   type IConnectionRegistry,
 } from './transport/ws/connectionRegistry';
+import { mapError } from './transport/errors';
 import { extractWsBearerToken } from './transport/ws/bearerProtocol';
 import { SessionEventBroadcaster, toConfigWarningItems } from './transport/ws/v1/sessionEventBroadcaster';
 import { registerWsV1, WS_PATH as WS_PATH_V1 } from './transport/ws/v1/registerWsV1';
@@ -335,7 +336,14 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     idleReclaimMs,
   );
 
-  const worktrees = new SessionWorktreeService(core, { logger, dispatchHeld: heldPromptDispatcher(core) });
+  const worktrees = new SessionWorktreeService(core, {
+    logger,
+    dispatchHeld: heldPromptDispatcher(core),
+    describeHeldFailure: (error) => {
+      const { code, msg } = mapError(error, '');
+      return { code, msg };
+    },
+  });
   try {
     await worktrees.recoverInterrupted();
   } catch (error) {

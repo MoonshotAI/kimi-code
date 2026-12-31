@@ -95,6 +95,13 @@ import {
   type SessionWireFields,
 } from '../sessions/sessionWire';
 import { workspaceRootOf } from '../sessions/workspaceVisibility';
+import {
+  sessionWorktreeWire,
+  storedSessionWorktree,
+  withoutHeldPrompt,
+  withStoredSessionWorktree,
+} from '../worktrees/sessionWorktreeState';
+import { stateInvalid } from '../worktrees/worktreeError';
 import type { KapOperationContext } from './context';
 import { applySessionAgentConfig } from './sessionAgentConfig';
 
@@ -155,7 +162,7 @@ const CONTINUE_INTERRUPTED_REMINDER =
   'No new user message was sent. Continue the interrupted work from where it stopped; do not repeat steps that already completed.';
 
 export function forkSession(
-  { core, sessionWorktrees }: KapOperationContext,
+  { core, worktrees }: KapOperationContext,
   { session_id: id }: SessionParams,
   body: ForkSessionRequest,
   options: SessionForkOptions = {},
@@ -166,7 +173,9 @@ export function forkSession(
       throw new KapError(ErrorCode.SESSION_NOT_FOUND, `session ${id} does not exist`);
     }
     try {
-      await sessionWorktrees?.assertForkable?.(id);
+      if ((await worktrees?.read(id))?.setup.status === 'running') {
+        throw stateInvalid('wait for worktree setup to finish before forking this session');
+      }
       const forked = await core.accessor.get(ISessionManager).fork({
         sourceSessionId: id,
         title: body.title,
@@ -174,12 +183,12 @@ export function forkSession(
         turnIndex: body.turn_index,
         clientKind: options.clientKind,
       });
-      const withoutHold = sessionWorktrees?.dropInheritedHold?.(forked.custom);
+      const inherited = storedSessionWorktree(forked.custom);
       const meta =
-        withoutHold === undefined
+        inherited?.held_prompt === undefined
           ? forked
           : ((await patchSessionMetadata(core.accessor, forked.id, (current) => ({
-              custom: withoutHold(current.custom),
+              custom: withStoredSessionWorktree(current.custom, withoutHeldPrompt(inherited)),
             }))) ?? forked);
       const workspaceId = lease.instance.program.workspaceId;
       const session = toWireSession(
@@ -187,7 +196,7 @@ export function forkSession(
         sessionWorkDir(meta, lease.instance.root),
         resolveSessionFacts(core, meta.id),
         undefined,
-        sessionWorktrees?.wire(meta.custom),
+        sessionWorktreeWire(meta.custom),
       );
       core.accessor
         .get(IEventService)
@@ -427,25 +436,25 @@ export function takeoverSession(
 }
 
 export function deleteSession(
-  { core, sessionWorktrees }: KapOperationContext,
+  { core, worktrees }: KapOperationContext,
   { session_id: id }: SessionParams,
   body: DeleteSessionRequest,
 ): Promise<DeleteSessionResponse> {
   return asKapOperation(async () => {
-    await sessionWorktrees?.stopSetup?.(id);
+    await worktrees?.stopSetup(id);
     const directory =
       body.remove_worktree === true ? (await core.accessor.get(ISessionIndex).get(id))?.cwd : undefined;
     await core.accessor.get(ISessionManager).delete(id);
     const worktree =
       directory === undefined
         ? undefined
-        : await sessionWorktrees?.removeAfterSessionDeletion?.(directory, body.delete_branch === true);
+        : await worktrees?.inventory.removeAfterSessionDeletion(directory, body.delete_branch === true);
     return { deleted: true, worktree };
   });
 }
 
 export function reloadSession(
-  { core, sessionWorktrees }: KapOperationContext,
+  { core }: KapOperationContext,
   { session_id: id }: SessionParams,
 ): Promise<Session> {
   return asKapOperation(async () => {
@@ -497,7 +506,7 @@ export function reloadSession(
       await main.accessor.get(IAgentChangeNotifierService).notifyAllChanges();
       main.accessor.get(IAgentLoopService).flushReminders();
     }
-    return toLiveWireSession(core, handle, sessionWorktrees?.wire);
+    return toLiveWireSession(core, handle, sessionWorktreeWire);
   });
 }
 
@@ -599,7 +608,7 @@ export function waitForSession(
 }
 
 export function updateSessionProfile(
-  { core, sessionWorktrees }: KapOperationContext,
+  { core }: KapOperationContext,
   { session_id }: SessionParams,
   body: UpdateSessionProfileRequest,
 ): Promise<UpdateSessionProfileResponse> {
@@ -614,7 +623,7 @@ export function updateSessionProfile(
       fields.root,
       resolveSessionFacts(core, fields.id),
       undefined,
-      sessionWorktrees?.wire(fields.custom),
+      sessionWorktreeWire(fields.custom),
     );
     const main =
       agent_config !== undefined
@@ -802,7 +811,7 @@ export function closeSessionAgent(
 }
 
 async function readWaitSnapshot(
-  { core, sessionWorktrees }: KapOperationContext,
+  { core }: KapOperationContext,
   id: string,
   stopPoint: SessionStopPoint | undefined,
 ): Promise<{
@@ -814,7 +823,7 @@ async function readWaitSnapshot(
   const live = getLiveSessionById(core.accessor, id);
   let baseSession: Session;
   if (live !== undefined) {
-    baseSession = await toLiveWireSession(core, live, sessionWorktrees?.wire);
+    baseSession = await toLiveWireSession(core, live, sessionWorktreeWire);
   } else {
     const summary = await core.accessor.get(ISessionIndex).get(id);
     if (summary === undefined) {
@@ -829,7 +838,7 @@ async function readWaitSnapshot(
       cwd,
       resolveSessionFacts(core, id),
       undefined,
-      sessionWorktrees?.wire(summary.custom),
+      sessionWorktreeWire(summary.custom),
     );
   }
   const pendingInteractions = listPendingInteractions(id);

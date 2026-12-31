@@ -1,10 +1,18 @@
-import { IHostFileSystem, IProjectService, visibilityClientKind, type Scope } from '@moonshot-ai/agent-core-v2';
-import { sameDir, toAbsoluteDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
-import { locateCheckout } from '@moonshot-ai/agent-core-v2/app/git/workTree';
-import { canonicalPath } from '@moonshot-ai/agent-core-v2/features/worktree/app/worktreeCheckout';
+import {
+  inspectWorktrees,
+  listWorkspaceGitBranches,
+  listWorktrees,
+  lookupWorktree,
+  removeWorktree,
+  runSessionWorktreeAction,
+  visibilityClientKind,
+  type KapOperationContext,
+  type Scope,
+} from '@moonshot-ai/agent-core-v2';
 import { z } from 'zod';
 
-import { errEnvelope, okEnvelope } from '../envelope';
+import { okEnvelope } from '../envelope';
+import { replyWithOperation } from '../lib/kapOperation';
 import { callerClientKind } from '../lib/requestClientKind';
 import { requestLog } from '../lib/requestLog';
 import { defineRoute } from '../middleware/defineRoute';
@@ -26,12 +34,8 @@ import {
   type SessionWorktreeAction,
 } from '../protocol/rest-worktree';
 import { sessionSchema } from '../protocol/session';
-import { loadWorkspaceVisibility } from '../services/workspaceVisibility';
-import { isDirty, listLocalBranches } from '../services/worktrees/gitRefs';
 import type { SessionWorktreeService } from '../services/worktrees/sessionWorktreeService';
 import { sendMappedError, sessionConflictErrors } from './sessionErrors';
-import { readWireSession } from './sessions';
-import { toWireWorkspace } from './workspaces';
 
 type WorktreeRouteHandler = (
   req: { id: string; query: unknown; body: unknown; params: unknown },
@@ -62,6 +66,7 @@ export function registerWorktreeRoutes(
   core: Scope,
   worktrees: SessionWorktreeService,
 ): void {
+  const context: KapOperationContext = { core, worktrees };
   for (const action of sessionWorktreeActionSchema.options) {
     const actionRoute = defineRoute(
       {
@@ -84,21 +89,19 @@ export function registerWorktreeRoutes(
         operationId: `runSessionWorktree${action.replaceAll(/(^|_)([a-z])/g, (_match, _sep, letter: string) => letter.toUpperCase())}Action`,
       },
       async (req, reply) => {
-        const { session_id } = req.params;
-        try {
-          await worktrees.act(session_id, action, req.body);
-          const session = await readWireSession(core, worktrees, session_id);
-          if (session === undefined) {
-            reply.send(
-              errEnvelope(ErrorCode.SESSION_NOT_FOUND, `session ${session_id} does not exist`, req.id),
+        await replyWithOperation(
+          req,
+          reply,
+          async () => {
+            const session = await runSessionWorktreeAction(context, req.params, action, req.body);
+            requestLog(req)?.info(
+              { session_id: req.params.session_id, action: `worktree:${action}` },
+              'session action completed',
             );
-            return;
-          }
-          requestLog(req)?.info({ session_id, action: `worktree:${action}` }, 'session action completed');
-          reply.send(okEnvelope(session, req.id));
-        } catch (error) {
-          sendMappedError(reply, req, error);
-        }
+            return session;
+          },
+          (error) => sendMappedError(reply, req, error),
+        );
       },
     );
     app.post(
@@ -122,74 +125,7 @@ export function registerWorktreeRoutes(
       tags: ['worktrees'],
     },
     async (req, reply) => {
-      const workspace = await core.accessor.get(IProjectService).get(req.params.workspace_id);
-      if (workspace === undefined) {
-        reply.send(
-          errEnvelope(
-            ErrorCode.WORKSPACE_NOT_FOUND,
-            `workspace ${req.params.workspace_id} does not exist`,
-            req.id,
-          ),
-        );
-        return;
-      }
-      const hostFs = core.accessor.get(IHostFileSystem);
-      const rootDir = toAbsoluteDir(workspace.root);
-      const location = rootDir === undefined ? undefined : await locateCheckout(hostFs, rootDir);
-      if (rootDir === undefined || location?.kind !== 'grouped') {
-        const reason =
-          location !== undefined &&
-          (location.kind === 'rejected' || (location.kind === 'own' && location.reason !== 'not-a-repo'))
-            ? 'invalid_git_metadata'
-            : 'not_git_repo';
-        reply.send(
-          okEnvelope(
-            { is_repo: false, dirty: false, remotes: [], branches: [], worktree_unavailable_reason: reason },
-            req.id,
-          ),
-        );
-        return;
-      }
-      if (!sameDir(await canonicalPath(hostFs, location.checkoutRoot), await canonicalPath(hostFs, rootDir))) {
-        reply.send(
-          okEnvelope(
-            {
-              is_repo: false,
-              dirty: false,
-              remotes: [],
-              branches: [],
-              worktree_unavailable_reason: 'repo_subdirectory',
-            },
-            req.id,
-          ),
-        );
-        return;
-      }
-      const [listed, dirty] = await Promise.all([
-        listLocalBranches(workspace.root),
-        isDirty(workspace.root),
-      ]);
-      reply.send(
-        okEnvelope(
-          {
-            is_repo: true,
-            head_branch: listed.headBranch,
-            dirty,
-            remotes: listed.remotes,
-            branches: listed.branches.map((branch) => ({
-              name: branch.name,
-              committed_at: branch.committedAt,
-              remote_ref: branch.remote?.ref,
-              remote: branch.remote?.remote,
-              remote_source: branch.remote?.source,
-            })),
-            ...(listed.unavailableReason === undefined
-              ? {}
-              : { worktree_unavailable_reason: listed.unavailableReason }),
-          },
-          req.id,
-        ),
-      );
+      await replyWithOperation(req, reply, () => listWorkspaceGitBranches(context, req.params));
     },
   );
   app.get(
@@ -209,18 +145,8 @@ export function registerWorktreeRoutes(
       tags: ['worktrees'],
     },
     async (req, reply) => {
-      const clientKind = visibilityClientKind(callerClientKind(core, req.headers));
-      const { visibleWorkspaceIds } = await loadWorkspaceVisibility(core, clientKind);
-      reply.send(
-        okEnvelope(
-          await worktrees.inventory.list(
-            req.query.refresh === 'sizes',
-            { clientKind, visibleWorkspaceIds },
-            req.query.size_status === '1',
-          ),
-          req.id,
-        ),
-      );
+      const visibleTo = visibilityClientKind(callerClientKind(core, req.headers));
+      reply.send(okEnvelope(await listWorktrees(context, req.query, { visibleTo }), req.id));
     },
   );
   app.get(
@@ -243,14 +169,8 @@ export function registerWorktreeRoutes(
       tags: ['worktrees'],
     },
     async (req, reply) => {
-      const clientKind = visibilityClientKind(callerClientKind(core, req.headers));
-      const { visibleWorkspaceIds } = await loadWorkspaceVisibility(core, clientKind);
-      reply.send(
-        okEnvelope(
-          await worktrees.inventory.inspect(req.body.paths, { clientKind, visibleWorkspaceIds }),
-          req.id,
-        ),
-      );
+      const visibleTo = visibilityClientKind(callerClientKind(core, req.headers));
+      reply.send(okEnvelope(await inspectWorktrees(context, req.body, { visibleTo }), req.id));
     },
   );
   app.post(
@@ -275,17 +195,16 @@ export function registerWorktreeRoutes(
       tags: ['worktrees'],
     },
     async (req, reply) => {
-      try {
-        const removed = await worktrees.inventory.remove(
-          req.body.path,
-          req.body.delete_branch === true,
-          req.body.batch_count,
-        );
-        requestLog(req)?.info({ path: req.body.path, action: 'worktree:remove' }, 'worktree removed');
-        reply.send(okEnvelope(removed, req.id));
-      } catch (error) {
-        sendMappedError(reply, req, error);
-      }
+      await replyWithOperation(
+        req,
+        reply,
+        async () => {
+          const removed = await removeWorktree(context, req.body);
+          requestLog(req)?.info({ path: req.body.path, action: 'worktree:remove' }, 'worktree removed');
+          return removed;
+        },
+        (error) => sendMappedError(reply, req, error),
+      );
     },
   );
   app.post(
@@ -308,30 +227,7 @@ export function registerWorktreeRoutes(
       tags: ['worktrees'],
     },
     async (req, reply) => {
-      const [found, enclosing] = await Promise.all([
-        worktrees.inventory.lookup(req.body.path),
-        worktrees.inventory.enclosingRepoRoot(req.body.path),
-      ]);
-      reply.send(
-        okEnvelope(
-          {
-            worktree:
-              found === undefined
-                ? null
-                : {
-                    repo_root: found.repoRoot,
-                    branch: found.branch,
-                    workspace:
-                      found.workspace === undefined
-                        ? undefined
-                        : await toWireWorkspace(core, found.workspace),
-                    session_count: found.sessionCount,
-                  },
-            enclosing_repo_root: enclosing ?? null,
-          },
-          req.id,
-        ),
-      );
+      reply.send(okEnvelope(await lookupWorktree(context, req.body), req.id));
     },
   );
   app.post(

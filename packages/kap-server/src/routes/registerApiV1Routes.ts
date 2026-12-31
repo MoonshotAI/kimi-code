@@ -240,6 +240,7 @@ export async function registerApiV1Routes(
         apiV1 as unknown as Parameters<typeof registerPromptsRoutes>[0],
         core,
         opts.conversations,
+        opts.worktrees,
       );
       registerRemoteControlRoutes(
         apiV1 as unknown as Parameters<typeof registerRemoteControlRoutes>[0],
