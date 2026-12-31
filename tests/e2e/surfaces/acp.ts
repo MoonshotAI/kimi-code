@@ -40,7 +40,7 @@ import { FAKE_PROVIDER_DEFAULTS } from '@moonshot-ai/testkit/model';
 
 import type { DriverEvidence } from '../support/record-data';
 import { recordMode, REPLAY_TYPES, WireRecorder, type Recording } from '../support/replay';
-import { turnsProblem, type Said, type ShownConversation, type ShownEntry, type ShownMessage, type ShownTurn } from '../support/shown-turns';
+import { turnsProblem, type ShownConversation, type ShownEntry, type ShownMessage, type ShownTurn } from '../support/shown-turns';
 import { quote, TOOL_STATUS_WORDS } from '../support/steps';
 import {
   APPROVAL_PENDING,
@@ -1085,14 +1085,13 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
   }
 
   /** The agent does not send the user's own prompts back while the editor has them, only when it reopens the session. */
-  async shownConversation(said: Said): Promise<ShownConversation> {
+  async shownConversation(): Promise<ShownConversation> {
     await this.wait('the agent to send every session/update it announced', () => (this.decodedUpdates >= this.receivedUpdates ? true : undefined));
     const entries: { readonly from: ShownEntry['from']; text: string }[] = [];
     const add = (from: 'user' | 'model', text: string): void => {
-      const kept = text.split('\n').filter((line) => said(line)).join('\n');
       const last = entries.at(-1);
-      if (last?.from === from) last.text += kept;
-      else if (kept.trim() !== '') entries.push({ from, text: kept });
+      if (last?.from === from) last.text += text;
+      else if (text.trim() !== '') entries.push({ from, text });
     };
     const addPrompt = ({ text, link = '' }: (typeof this.prompts)[number]): void => add('user', `${link}${text}`);
     // The product keeps no record of a call that the user stopped before the model had finished writing it.
@@ -1103,6 +1102,8 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     for (const [index, update] of this.updates.entries()) {
       while (prompts[0] !== undefined && prompts[0].at <= index) addPrompt(prompts.shift()!);
       if (retried.has(update)) continue;
+      // The agent also sends local command feedback as a text chunk, with its own local message ID.
+      if (update.sessionUpdate === 'agent_message_chunk' && /^local_[0-9a-f-]{36}$/.test(update.messageId ?? '')) continue;
       for (const { from, text } of shownMessagesOf([update])) add(from, text);
       if (update.sessionUpdate !== 'tool_call') continue;
       const tool = tools.get(update.toolCallId);

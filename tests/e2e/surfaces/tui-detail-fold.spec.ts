@@ -42,3 +42,10 @@ test('knows a group that starts with thinking, during the turn and in a reopened
   expect(folded([' ● Thought, read 1 file', ...steps])).toBe(false);
   expect(folded(['   Thought, read 1 file'])).toBe(true);
 });
+
+test('keeps a new reply with its own marker and leaves out the terminal status line', () => {
+  const rows = [' ❯ Check it.', ' ● Checked.', '   Plan mode: ON', ' ● An unexpected answer.'];
+  expect(shownEntries(screenOf(rows, rows), (line) => line === 'Checked.')).toEqual([
+    { from: 'user', text: 'Check it.' }, { from: 'model', text: 'Checked.' }, { from: 'model', text: 'An unexpected answer.' },
+  ]);
+});

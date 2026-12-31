@@ -126,7 +126,7 @@ test('retry notices discard just the streamed attempts, including one sent in se
   };
   await editor.driver.send('When?');
   await editor.driver.waitIdle();
-  expect((await editor.driver.shownConversation(() => true)).entries).toEqual([{ from: 'user', text: 'When?' }, { from: 'model', text: 'Leaving at nine.' }]);
+  expect((await editor.driver.shownConversation()).entries).toEqual([{ from: 'user', text: 'When?' }, { from: 'model', text: 'Leaving at nine.' }]);
 });
 
 test('a retry after a submitted call keeps the text that preceded that call', async ({ editor }) => {
@@ -140,7 +140,23 @@ test('a retry after a submitted call keeps the text that preceded that call', as
   };
   await editor.driver.send('Read it.');
   await editor.driver.waitIdle();
-  expect((await editor.driver.shownConversation(() => true)).entries).toEqual([
+  expect((await editor.driver.shownConversation()).entries).toEqual([
     { from: 'user', text: 'Read it.' }, { from: 'model', text: 'Checking the file.' }, { from: 'tools', text: 'Read done' }, { from: 'model', text: 'Done.' },
+  ]);
+});
+
+test('keeps unexpected replayed messages even when they say the same thing as a local notice', async ({ editor }) => {
+  editor.onLoad = (id) => {
+    editor.replay(id);
+    editor.notify(id, { sessionUpdate: 'notice', severity: 'warning', title: 'Try again.' });
+    const content = { type: 'text', text: 'Compaction cancelled.' };
+    editor.notify(id, { sessionUpdate: 'agent_message_chunk', messageId: 'local_00112233-4455-4677-8899-aabbccddeeff', content });
+    editor.notify(id, { sessionUpdate: 'user_message_chunk', messageId: 'extra-question', content: { type: 'text', text: 'Try again.' } });
+    editor.notify(id, { sessionUpdate: 'agent_message_chunk', messageId: 'extra-answer', content });
+  };
+  await editor.driver.open('a');
+  expect((await editor.driver.shownConversation()).entries).toEqual([
+    { from: 'user', text: 'question' }, { from: 'model', text: 'earlier answer' },
+    { from: 'user', text: 'Try again.' }, { from: 'model', text: 'Compaction cancelled.' },
   ]);
 });

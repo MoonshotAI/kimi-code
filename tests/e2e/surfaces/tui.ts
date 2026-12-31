@@ -1892,7 +1892,7 @@ export function shownEntries(screen: Screen, said: Said): ShownEntry[] {
     open = undefined;
     if (tools === '') continue;
     if (tools !== undefined) entries.push({ from: 'tools', text: tools });
-    else if (mark === USER_MARK || (mark === DONE_MARK && said(line))) {
+    else if (mark === USER_MARK || mark === DONE_MARK) {
       open = { from: mark === USER_MARK ? 'user' : 'model', text: line.replaceAll(PICTURE_MARK, '') };
       entries.push(open);
     }
