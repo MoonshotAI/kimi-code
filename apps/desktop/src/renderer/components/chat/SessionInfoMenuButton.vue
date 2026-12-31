@@ -119,7 +119,6 @@ const nativeMenu = registerBrowserOverlayMenu({
             label: item.label ?? '',
             ...(item.icon !== undefined ? { icon: item.icon } : {}),
             ...(item.selected === undefined ? {} : { selected: item.selected }),
-            ...(item.description !== undefined ? { description: item.description } : {}),
             ...(sessionInfoSectionKeyFromMenuId(item.id) !== undefined ? { keepOpen: true } : {}),
           },
     ),
@@ -199,16 +198,17 @@ onUnmounted(() => closeMenu());
           <MenuItem
             v-else
             :role="item.selected === undefined ? 'menuitem' : 'menuitemcheckbox'"
-            :selected="item.selected"
-            :description="item.description"
+            :aria-checked="item.selected"
             :data-session-info-menu-item="item.id"
             @click="onAction(item.id)"
           >
             <template #icon>
               <Icon v-if="item.icon" :name="item.icon" size="sm" />
             </template>
-            <span v-if="item.description === undefined" class="ch-si-menu-label">{{ item.label }}</span>
-            <span v-else>{{ item.label }}</span>
+            <span class="ch-si-menu-label">{{ item.label }}</span>
+            <span v-if="item.selected !== undefined" class="ch-si-menu-check" aria-hidden="true">
+              <Icon v-if="item.selected" name="check" size="sm" />
+            </span>
           </MenuItem>
         </template>
       </Menu>
@@ -218,19 +218,22 @@ onUnmounted(() => closeMenu());
 
 <style scoped>
 .ch-si-caret {
-  width: 18px;
-  height: 24px;
-  border-radius: 0;
+  width: var(--space-4);
+  height: var(--icon-button-sm);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-faint);
 }
 .ch-si-caret :deep(svg) { width: 12px; height: 12px; }
-.ch-si-caret.open { background: var(--color-selected); color: var(--color-text); }
+.ch-si-caret.open { background: var(--color-well); color: var(--color-text); }
 .ch-si-caret,
 .ch-si-menu,
 .ch-si-menu * { -webkit-app-region: no-drag; }
 .ch-si-menu { max-height: min(60vh, 420px); overflow-y: auto; }
 .ch-si-menu-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Checkbox rows communicate state via aria-checked + trailing check, not a filled selection pill. */
-.ch-si-menu :deep(.ui-menu-item[role="menuitemcheckbox"].is-selected:not(:disabled)) { background: transparent; }
-.ch-si-menu :deep(.ui-menu-item[role="menuitemcheckbox"]:hover:not(:disabled)) { background: var(--color-hover); }
-.ch-si-menu :deep(.ui-menu-item.is-selected .ui-menu-item__check) { color: var(--color-accent); }
+.ch-si-menu-check {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  color: var(--color-accent);
+}
 </style>

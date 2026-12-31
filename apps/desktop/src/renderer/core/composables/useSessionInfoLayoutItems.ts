@@ -21,7 +21,6 @@ export interface SessionInfoMenuItem {
   icon?: IconName;
   label?: string;
   selected?: boolean;
-  description?: string;
 }
 
 export const SESSION_INFO_MENU_INLINE_MAX_ITEMS = 7;
@@ -49,7 +48,7 @@ export function sessionInfoSectionKeyFromMenuId(id: string): string | undefined 
 }
 
 export function buildSessionInfoMenuItems(input: {
-  t: (key: string, plural?: number) => string;
+  t: (key: string) => string;
   visible: boolean;
   rows: readonly SessionInfoSectionRow[];
 }): SessionInfoMenuItem[] {
@@ -60,7 +59,6 @@ export function buildSessionInfoMenuItems(input: {
   const inlineRows = foldCards
     ? rows.filter(row => sessionInfoCardKeyFromItem(row.key) === undefined)
     : rows;
-  const foldedCards = rows.length - inlineRows.length;
   return [
     {
       id: SESSION_INFO_MENU_TOGGLE_ID,
@@ -80,9 +78,6 @@ export function buildSessionInfoMenuItems(input: {
       id: SESSION_INFO_MENU_CUSTOMIZE_ID,
       icon: 'sliders',
       label: t('header.customizeSessionInfo'),
-      ...(foldedCards > 0
-        ? { description: t('header.sessionInfoLayoutMenuMoreCards', foldedCards) }
-        : {}),
     },
   ];
 }

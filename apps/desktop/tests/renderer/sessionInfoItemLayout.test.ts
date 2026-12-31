@@ -730,7 +730,15 @@ describe('session info header dropdown and sidebar menus', () => {
       'section:available-tabs',
       'customize-layout',
     ]);
-    expect(items.at(-1)?.textContent).toContain('2 张插件卡片');
+    // Compact single-line menu rows matching existing menus: no wrapped description lines,
+    // no plugin cards inline past the item budget, trailing check marks for checked rows.
+    expect(menu.querySelectorAll('.ui-menu-item__description')).toHaveLength(0);
+    expect(items.at(-1)?.textContent?.trim()).toBe('自定义侧栏…');
+    expect(items[0]?.getAttribute('role')).toBe('menuitemcheckbox');
+    expect(items[1]?.querySelectorAll('.ch-si-menu-check svg').length).toBe(1);
+    // Header stays plain icon buttons (caret sits beside the toggle with no pill divider).
+    expect(document.querySelector('.ch-si-sep')).toBeNull();
+    expect(document.querySelector('.ch-si-group')?.classList.contains('has-menu')).toBe(false);
     expect(items[0]?.getAttribute('aria-checked')).toBe('true');
     expect(document.activeElement).toBe(items[0]);
     menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
@@ -808,7 +816,10 @@ describe('session info header dropdown and sidebar menus', () => {
     const sideRows = Array.from(ctxMenu.querySelectorAll<HTMLButtonElement>('.ui-menu-item')).map(rowState);
     expect(sideRows.length).toBeGreaterThan(1);
     expect(sideRows).toEqual(headerRows);
-    expect(ctxMenu.textContent).toContain('2 张插件卡片');
+    expect(ctxMenu.querySelectorAll('.ui-menu-item__description')).toHaveLength(0);
+    // Rows sit on a single horizontal line (icon, label, trailing check).
+    const firstCheckRow = ctxMenu.querySelectorAll<HTMLElement>('.ui-menu-item')[1]!;
+    expect(Array.from(firstCheckRow.children).map(el => el.tagName)).toEqual(['svg', 'SPAN', 'SPAN']);
     findMenuItem(ctxMenu, '上下文').click();
     await nextTick();
     expect(useSessionInfoItemLayout().isItemHidden('context')).toBe(true);
@@ -824,7 +835,7 @@ describe('session info header dropdown and sidebar menus', () => {
 
 describe('session info menu inline budget', () => {
   it('inlines all rows within the item budget and folds plugin cards into Customize beyond it', () => {
-    const t = (key: string, plural?: number) => (plural === undefined ? key : `${key}#${plural}`);
+    const t = (key: string) => key;
     const builtins = ['folders', 'context', 'opened-tabs', 'available-tabs'].map(key => ({ key, label: key, shown: true }));
     const withOneCard = buildSessionInfoMenuItems({
       t,
@@ -834,7 +845,7 @@ describe('session info menu inline budget', () => {
     const oneCardItems = withOneCard.filter(item => item.kind !== 'separator');
     expect(oneCardItems).toHaveLength(SESSION_INFO_MENU_INLINE_MAX_ITEMS);
     expect(oneCardItems.map(item => item.id)).toContain('section:card:a');
-    expect(oneCardItems.at(-1)?.description).toBeUndefined();
+    expect(oneCardItems.every(item => !('description' in item))).toBe(true);
 
     const withTwoCards = buildSessionInfoMenuItems({
       t,
@@ -844,7 +855,7 @@ describe('session info menu inline budget', () => {
     const twoCardItems = withTwoCards.filter(item => item.kind !== 'separator');
     expect(twoCardItems.some(item => item.id.startsWith('section:card:'))).toBe(false);
     expect(twoCardItems[0]?.selected).toBe(false);
-    expect(twoCardItems.at(-1)?.description).toBe('header.sessionInfoLayoutMenuMoreCards#2');
+    expect(twoCardItems.every(item => !('description' in item))).toBe(true);
   });
 });
 

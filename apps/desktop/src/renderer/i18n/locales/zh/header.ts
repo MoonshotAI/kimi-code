@@ -41,7 +41,6 @@ export default {
   debugContextMenu: '显示隐藏上下文',
   customizeSessionInfo: '自定义侧栏…',
   sessionInfoMenu: '侧栏设置',
-  sessionInfoLayoutMenuMoreCards: '调整排序，含 {count} 张插件卡片',
   sessionInfoFolders: '目录与改动',
   sessionInfoLayoutTitle: '自定义侧栏',
   sessionInfoLayoutDesc: '拖动调整顺序，开关控制模块显示',
