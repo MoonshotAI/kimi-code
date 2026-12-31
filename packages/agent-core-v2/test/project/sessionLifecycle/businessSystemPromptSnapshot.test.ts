@@ -16,7 +16,7 @@ import { IBusinessSystemPromptService } from '#/features/systemPrompt/business/b
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { drainAppendLogRetirements } from '#/persistence/backends/node-fs/appendLogStore';
 import { drainQueryStoreDisposals } from '#/persistence/backends/sqlite/sqliteQueryStore';
-import { ORGANIZATION_INSTRUCTIONS_HINT } from '#/app/agentProfileCatalog/organizationInstructions';
+import { ORGANIZATION_INSTRUCTIONS_HINT } from '#/features/agentProfile/catalog/organizationInstructions';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { ensureMainAgent } from '#/session/agentLifecycle/mainAgent';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';

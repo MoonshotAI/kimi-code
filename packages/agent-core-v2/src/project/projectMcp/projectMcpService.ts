@@ -1,7 +1,7 @@
 import { Disposable } from '#/_base/di/lifecycle';
 import { Emitter } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
-import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
+import { IAgentIdentity } from '#/features/agentProfile/identity/agentIdentity';
 import { ICapabilityService } from '#/app/capability/capability';
 import type { CapabilityId } from '#/app/capability/types';
 import { IEnvironmentService, type EnvironmentResolver } from '#/app/environment/environment';

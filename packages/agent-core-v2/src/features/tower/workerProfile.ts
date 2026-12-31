@@ -1,11 +1,11 @@
 import {
   normalizeAgentProfile,
   type AgentProfile,
-} from '#/app/agentProfileCatalog/agentProfileCatalog';
+} from '#/features/agentProfile/catalog/agentProfileCatalog';
 import {
   renderSystemPromptResult,
   TASK_AGENT_ROLE_PREFIX,
-} from '#/app/agentProfileCatalog/profile-shared';
+} from '#/features/agentProfile/catalog/profile-shared';
 import { isToolActive } from '#/features/permission/agent/toolPolicy/evaluate';
 import { isMcpToolName } from '#/tool/toolContract';
 

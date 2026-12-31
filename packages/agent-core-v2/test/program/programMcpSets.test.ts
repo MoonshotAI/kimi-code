@@ -29,7 +29,7 @@ import type { IProjectDirs } from '#/project/projectDirs/projectDirs';
 import type { ProjectTrustChange } from '#/features/managedPolicy/trust/projectTrust';
 
 import { stubLog } from '../_base/log/stubs';
-import { stubAgentIdentity } from '../app/agentIdentity/stubs';
+import { stubAgentIdentity } from '../features/agentProfile/identity/stubs';
 import { bareRepository, forgedPointer, linkedWorktree, mainCheckout } from '../app/git/checkoutLayouts';
 import { fakeMcpServerName } from '@moonshot-ai/testkit/fixtures';
 

@@ -4,7 +4,7 @@ import type { SyncDescriptor } from '#/_base/di/descriptors';
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import type { ISessionScopeHandle } from '#/_base/di/scope';
 import { type Event, type IWaitUntil } from '#/_base/event';
-import type { BindAgentInput } from '#/agent/profile/profile';
+import type { BindAgentInput } from '#/features/agentProfile/agent/profile';
 import type { McpServerConfig } from '#/mcpCore/config-schema';
 import type { AdditionalDirsMode } from '#/session/additionalDirs/additionalDirs';
 import type { SessionMeta } from '#/session/sessionMetadata/sessionMetadata';

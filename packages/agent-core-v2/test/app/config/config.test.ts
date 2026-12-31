@@ -7,8 +7,8 @@ import { call, reply, say } from '@moonshot-ai/testkit/model';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { IAgentLoopService } from '#/agent/loop/loop';
-import type { ResolvedAgentProfile } from '#/agent/profile/profile';
-import { normalizeAgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
+import type { ResolvedAgentProfile } from '#/features/agentProfile/agent/profile';
+import { normalizeAgentProfile } from '#/features/agentProfile/catalog/agentProfileCatalog';
 import {
   Error2,
   ErrorCodes,

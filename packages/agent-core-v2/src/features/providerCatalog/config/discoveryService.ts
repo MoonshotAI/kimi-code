@@ -12,7 +12,7 @@ import { Emitter, type Event } from '#/_base/event';
 import { Error2 } from '#/_base/errors/errors';
 import { IOAuthService } from '#/features/auth/auth';
 import { AuthErrors } from '#/features/auth/errors';
-import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
+import { IAgentIdentity } from '#/features/agentProfile/identity/agentIdentity';
 import { IConfigService } from '#/app/config/config';
 import { IEventService } from '#/app/event/event';
 import { ModelCatalogErrors } from '#/features/providerCatalog/catalog/model/errors';

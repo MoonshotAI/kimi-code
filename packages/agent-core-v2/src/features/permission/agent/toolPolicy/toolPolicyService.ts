@@ -1,7 +1,7 @@
 import type { CollectionView } from '#/_base/di/collection';
 import { IInstantiationService } from '#/_base/di/instantiation';
 import { Disposable } from '#/_base/di/lifecycle';
-import { ProfileError, ProfileErrors } from '#/agent/profile/profile';
+import { ProfileError, ProfileErrors } from '#/features/agentProfile/agent/profile';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { isToolAvailable } from '#/agent/toolActivation/toolAvailability';

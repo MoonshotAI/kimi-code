@@ -24,7 +24,7 @@ import { SessionMcpService } from '#/features/mcp/session/sessionMcpService';
 import { makeSessionContext } from '#/session/sessionContext/sessionContext';
 
 import { stubLog } from '../_base/log/stubs';
-import { deferredAgentIdentityStub, stubAgentIdentity } from '../app/agentIdentity/stubs';
+import { deferredAgentIdentityStub, stubAgentIdentity } from '../features/agentProfile/identity/stubs';
 import { createMemoryMcpOAuthStore, cwdStdioServer, hostPathClass, mockStdioServer } from '../mcpCore/stubs';
 
 const PROCESS_TIMEOUT_MS = 20_000;

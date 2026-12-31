@@ -21,7 +21,7 @@ import {
 } from '#/features/managedPolicy/managedPolicy';
 import { ManagedPolicyService } from '#/features/managedPolicy/managedPolicyService';
 import { IManagedPolicyTrustChecker } from '#/features/managedPolicy/trust';
-import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
+import { IAgentIdentity } from '#/features/agentProfile/identity/agentIdentity';
 import { IEnvironmentService } from '#/app/environment/environment';
 import { IMcpConfigStore } from '#/features/mcp/app/mcpConfig/configStore';
 import { IMcpOAuthService } from '#/features/mcp/app/mcpConfig/oauthService';
@@ -51,7 +51,7 @@ import {
   testkitAgentFixtures,
 } from '../../harness';
 import { stubLog } from '../../_base/log/stubs';
-import { stubAgentIdentity } from '../../app/agentIdentity/stubs';
+import { stubAgentIdentity } from '../agentProfile/identity/stubs';
 import { stubBootstrap } from '../../app/bootstrap/stubs';
 import { hostTrustChecker } from './stubs';
 import { waitForPrompt } from '../../agent/loop/stubs';

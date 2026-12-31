@@ -20,7 +20,7 @@ import { ModelCatalogErrors } from '#/features/providerCatalog/catalog/model/err
 import { OsFsErrors } from '#/os/interface/hostFsErrors';
 import { OsProcessErrors } from '#/os/interface/hostProcess';
 import { PluginErrors } from '#/features/plugin/app/errors';
-import { ProfileErrors } from '#/agent/profile/errors';
+import { ProfileErrors } from '#/features/agentProfile/agent/errors';
 import { PromptErrors } from '#/agent/prompt/errors';
 import { ModelsDevImportErrors } from '#/features/providerCatalog/config/errors';
 import { SessionExportErrors } from '#/features/sessionExport/errors';
@@ -58,7 +58,7 @@ export { ModelCatalogErrors } from '#/features/providerCatalog/catalog/model/err
 export { OsFsErrors } from '#/os/interface/hostFsErrors';
 export { OsProcessErrors } from '#/os/interface/hostProcess';
 export { PluginErrors } from '#/features/plugin/app/errors';
-export { ProfileErrors } from '#/agent/profile/errors';
+export { ProfileErrors } from '#/features/agentProfile/agent/errors';
 export { PromptErrors } from '#/agent/prompt/errors';
 export { ModelsDevImportErrors } from '#/features/providerCatalog/config/errors';
 export { SessionExportErrors } from '#/features/sessionExport/errors';

@@ -4,7 +4,7 @@ import { isManagedKimiCodeBaseUrl } from '@moonshot-ai/kimi-code-account';
 import { ILogService, type LogContext } from '#/_base/log/log';
 import { isAbortError } from '#/_base/utils/abort';
 import { retryErrorFields } from '#/_base/utils/retry';
-import { WarningIssued } from '#/agent/profile/profileOps';
+import { WarningIssued } from '#/features/agentProfile/agent/profileOps';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { cacheProbeUsage } from '#/features/usage/agent/cacheProbe';

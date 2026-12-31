@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Emitter } from '#/_base/event';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolPolicyService } from '#/features/permission/agent/toolPolicy/toolPolicy';
-import { DEFAULT_AGENT_PROFILE_NAME } from '#/app/agentProfileCatalog/agentProfileCatalog';
+import { DEFAULT_AGENT_PROFILE_NAME } from '#/features/agentProfile/catalog/agentProfileCatalog';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import type { SkillCatalog } from '#/features/skill/catalog/types';
 import {

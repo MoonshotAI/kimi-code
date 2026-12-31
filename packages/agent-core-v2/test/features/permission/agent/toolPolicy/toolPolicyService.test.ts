@@ -7,7 +7,7 @@ import { createServices } from '#/_base/di/test';
 import { Event } from '#/_base/event';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import type { ProfileData } from '#/agent/profile/profile';
+import type { ProfileData } from '#/features/agentProfile/agent/profile';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { TOOLS_SECTION } from '#/features/permission/agent/toolPolicy/configSection';
 import { IAgentToolPolicyService } from '#/features/permission/agent/toolPolicy/toolPolicy';

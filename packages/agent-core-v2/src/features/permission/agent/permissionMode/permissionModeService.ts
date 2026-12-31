@@ -15,7 +15,7 @@ import {
 import { Error2 } from '#/errors';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { PermissionModeInjection } from '#/features/permission/agent/permissionMode/injection/permissionModeInjection';
-import { WarningIssued, profileManagedFallbackWarningsKey } from '#/agent/profile/profileOps';
+import { WarningIssued, profileManagedFallbackWarningsKey } from '#/features/agentProfile/agent/profileOps';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { ITelemetryService } from '#/app/telemetry/telemetry';

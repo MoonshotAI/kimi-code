@@ -36,7 +36,7 @@ import { SessionMcpService } from '#/features/mcp/session/sessionMcpService';
 import { makeSessionContext } from '#/session/sessionContext/sessionContext';
 
 import { stubLog } from '../../_base/log/stubs';
-import { registerAgentIdentityStub, stubAgentIdentity } from '../../app/agentIdentity/stubs';
+import { registerAgentIdentityStub, stubAgentIdentity } from '../../features/agentProfile/identity/stubs';
 import {
   createMemoryMcpOAuthStore,
   hostPathClass,

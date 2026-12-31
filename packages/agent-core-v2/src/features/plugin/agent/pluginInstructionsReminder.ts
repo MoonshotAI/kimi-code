@@ -5,7 +5,7 @@ import { ILogService } from '#/_base/log/log';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
-import { PLUGIN_SECTIONS_PROSE } from '#/app/agentProfileCatalog/profile-shared';
+import { PLUGIN_SECTIONS_PROSE } from '#/features/agentProfile/catalog/profile-shared';
 import { hashReminderText } from '#/features/reminder/hashStateFold';
 import {
   hashEntryBlocks,
@@ -17,7 +17,7 @@ import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { defineState } from '#/state/state';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
-import { WarningIssued } from '#/agent/profile/profileOps';
+import { WarningIssued } from '#/features/agentProfile/agent/profileOps';
 import { IPluginService } from '../app/plugin';
 
 export const PLUGIN_INSTRUCTIONS_REMINDER_VARIANT = 'plugin_instructions';

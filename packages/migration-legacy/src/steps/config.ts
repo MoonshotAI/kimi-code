@@ -25,7 +25,7 @@ import '@moonshot-ai/agent-core-v2/features/permission/agent/permissionRules/con
 import '@moonshot-ai/agent-core-v2/features/tokenCounting/agent/configSection';
 import '@moonshot-ai/agent-core-v2/features/permission/agent/toolPolicy/configSection';
 import '@moonshot-ai/agent-core-v2/agent/tools/os/read/configSection';
-import '@moonshot-ai/agent-core-v2/app/agentIdentity/configSection';
+import '@moonshot-ai/agent-core-v2/features/agentProfile/identity/configSection';
 import '@moonshot-ai/agent-core-v2/app/flag/flag';
 import '@moonshot-ai/agent-core-v2/app/hostsConfig/configSection';
 import '@moonshot-ai/agent-core-v2/app/update/configSection';
@@ -33,7 +33,7 @@ import '@moonshot-ai/agent-core-v2/app/watch/configSection';
 import '@moonshot-ai/agent-core-v2/features/cron/configSection';
 import '@moonshot-ai/agent-core-v2/features/plan/configSection';
 import '@moonshot-ai/agent-core-v2/features/swarm/configSection';
-import '@moonshot-ai/agent-core-v2/project/projectAgentProfileLoader/configSection';
+import '@moonshot-ai/agent-core-v2/features/agentProfile/project/configSection';
 import '@moonshot-ai/agent-core-v2/features/managedPolicy/trust/configSection';
 import '@moonshot-ai/agent-core-v2/remote/declaration/configSection';
 import '@moonshot-ai/agent-core-v2/features/subagent/session/configSection';

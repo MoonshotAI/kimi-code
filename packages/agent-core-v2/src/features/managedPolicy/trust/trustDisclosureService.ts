@@ -6,8 +6,8 @@ import {
   type AgentProfileRegistration,
   type AgentProfileViewer,
   type IAgentProfileRegistry,
-} from '#/app/agentProfileCatalog/agentProfileRegistry';
-import { BUILTIN_AGENT_PROFILE_SOURCE_ID } from '#/app/agentProfileCatalog/builtinAgentProfileLoader';
+} from '#/features/agentProfile/catalog/agentProfileRegistry';
+import { BUILTIN_AGENT_PROFILE_SOURCE_ID } from '#/features/agentProfile/catalog/builtinAgentProfileLoader';
 import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import type { IConfigService } from '#/app/config/config';
 import type { IManagedPolicyService } from '#/features/managedPolicy/managedPolicy';
@@ -22,7 +22,7 @@ import { projectRootsForDirs } from '#/features/skill/catalog/skillRoots';
 import type { IProjectSkillCatalog } from '#/features/skill/project/projectSkillCatalog';
 import type { McpServerConfig } from '#/mcpCore/config-schema';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
-import type { IProjectAgentProfileLoader } from '#/project/projectAgentProfileLoader/projectAgentProfileLoader';
+import type { IProjectAgentProfileLoader } from '#/features/agentProfile/project/projectAgentProfileLoader';
 import type { IProjectDirs } from '#/project/projectDirs/projectDirs';
 import type { IProjectInstructionsService } from '#/project/projectInstructions/projectInstructions';
 

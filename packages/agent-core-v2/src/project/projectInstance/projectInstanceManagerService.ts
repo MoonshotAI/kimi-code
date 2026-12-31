@@ -1,9 +1,9 @@
 import { IInstantiationService, ref, type LiveRef } from '#/_base/di/instantiation';
 import { Emitter } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
-import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
-import { IBuiltinAgentProfileLoader } from '#/app/agentProfileCatalog/builtinAgentProfileLoader';
-import { IAgentProfileRegistry } from '#/app/agentProfileCatalog/agentProfileRegistry';
+import { IAgentIdentity } from '#/features/agentProfile/identity/agentIdentity';
+import { IBuiltinAgentProfileLoader } from '#/features/agentProfile/catalog/builtinAgentProfileLoader';
+import { IAgentProfileRegistry } from '#/features/agentProfile/catalog/agentProfileRegistry';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { ICapabilityService } from '#/app/capability/capability';
 import type { ClientKind } from '#/app/clientKind/clientKind';

@@ -1,6 +1,6 @@
 import type { LiveRef } from '#/_base/di/instantiation';
 import { Event } from '#/_base/event';
-import { agentProfileRegistryInContext } from '#/app/agentProfileCatalog/agentProfileRegistry';
+import { agentProfileRegistryInContext } from '#/features/agentProfile/catalog/agentProfileRegistry';
 import type { IEnvironmentService } from '#/app/environment/environment';
 import type { IGitService } from '#/app/git/git';
 import { GitService } from '#/app/git/gitService';
@@ -27,14 +27,14 @@ import type { IProjectGitService } from '#/project/projectGit/projectGit';
 import { ProjectGitService } from '#/project/projectGit/projectGitService';
 import type { IProjectInstructionsService } from '#/project/projectInstructions/projectInstructions';
 import { ProjectInstructionsService } from '#/project/projectInstructions/projectInstructionsService';
-import type { IExplicitAgentProfileLoader } from '#/project/projectAgentProfileLoader/explicitAgentProfileLoader';
-import { ExplicitAgentProfileLoaderService } from '#/project/projectAgentProfileLoader/explicitAgentProfileLoaderService';
-import type { IExtraAgentProfileLoader } from '#/project/projectAgentProfileLoader/extraAgentProfileLoader';
-import { ExtraAgentProfileLoaderService } from '#/project/projectAgentProfileLoader/extraAgentProfileLoaderService';
-import type { IUserAgentProfileLoader } from '#/project/projectAgentProfileLoader/userAgentProfileLoader';
+import type { IExplicitAgentProfileLoader } from '#/features/agentProfile/project/explicitAgentProfileLoader';
+import { ExplicitAgentProfileLoaderService } from '#/features/agentProfile/project/explicitAgentProfileLoaderService';
+import type { IExtraAgentProfileLoader } from '#/features/agentProfile/project/extraAgentProfileLoader';
+import { ExtraAgentProfileLoaderService } from '#/features/agentProfile/project/extraAgentProfileLoaderService';
+import type { IUserAgentProfileLoader } from '#/features/agentProfile/project/userAgentProfileLoader';
 import type { IProjectTrustDisclosure } from '#/features/managedPolicy/trust/trustDisclosure';
-import type { IProjectAgentProfileLoader } from '#/project/projectAgentProfileLoader/projectAgentProfileLoader';
-import { ProjectAgentProfileLoaderService } from '#/project/projectAgentProfileLoader/projectAgentProfileLoaderService';
+import type { IProjectAgentProfileLoader } from '#/features/agentProfile/project/projectAgentProfileLoader';
+import { ProjectAgentProfileLoaderService } from '#/features/agentProfile/project/projectAgentProfileLoaderService';
 
 import type { ProgramDependencies } from './programDependencies';
 

@@ -13,7 +13,7 @@ import { ILogService } from '#/_base/log/log';
 import { drainLogCloses } from '#/_base/log/logService';
 import { parseBooleanEnv } from '#/_base/utils/env';
 import { isAncestorOrSelf, sameDir } from '#/_base/utils/workdir-slug';
-import { IAgentChangeNotifierService } from '#/agent/changeNotifier/changeNotifier';
+import { IAgentChangeNotifierService } from '#/features/agentProfile/changeNotifier/changeNotifier';
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import {
     EnvironmentSetBinding,
@@ -102,7 +102,7 @@ import { ISessionAdditionalDirs } from '#/session/additionalDirs/additionalDirs'
 import { SessionAdditionalDirsService, withoutDirs } from '#/project/projectDirs/sessionAdditionalDirsService';
 import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
 import { ISessionActivityView } from '#/session/sessionActivity/sessionActivity';
-import { sessionAgentProfileCatalogSeed } from '#/session/sessionAgentProfileCatalog/agentProfileCatalogSeed';
+import { sessionAgentProfileCatalogSeed } from '#/features/agentProfile/session/agentProfileCatalogSeed';
 import { ISessionContext, makeSessionContext, sessionContextSeed } from '#/session/sessionContext/sessionContext';
 import { ISessionInstructionsProvider } from '#/session/sessionInstructions/instructionsProvider';
 import {
@@ -134,8 +134,8 @@ import {
     MANAGED_PLUGIN_SKILL_SOURCE_ID,
     PLUGIN_SKILL_SOURCE_ID,
 } from '#/features/skill/catalog/skillSource';
-import { IPluginAgentProfileLoader } from '#/project/projectAgentProfileLoader/pluginAgentProfileLoader';
-import { IUserAgentProfileLoader } from '#/project/projectAgentProfileLoader/userAgentProfileLoader';
+import { IPluginAgentProfileLoader } from '#/features/agentProfile/project/pluginAgentProfileLoader';
+import { IUserAgentProfileLoader } from '#/features/agentProfile/project/userAgentProfileLoader';
 import { IProjectContext } from '#/project/projectContext/projectContext';
 import type { IProjectMcpService } from '#/project/projectMcp/projectMcp';
 import { IProjectTrust } from '#/features/managedPolicy/trust/projectTrust';

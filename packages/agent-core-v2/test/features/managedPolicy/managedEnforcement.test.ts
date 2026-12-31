@@ -21,7 +21,7 @@ import { IAgentPermissionModeService } from '#/features/permission/agent/permiss
 import { IAgentPermissionPolicyService } from '#/features/permission/agent/permissionPolicy/permissionPolicy';
 import { IAgentPermissionRulesService } from '#/features/permission/agent/permissionRules/permissionRules';
 import { matchesGlobRuleSubject } from '#/tool/rule-match';
-import { IAgentProfileService } from '#/agent/profile/profile';
+import { IAgentProfileService } from '#/features/agentProfile/agent/profile';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentToolPolicyService } from '#/features/permission/agent/toolPolicy/toolPolicy';
 import { IWireService } from '#/wire/wire';

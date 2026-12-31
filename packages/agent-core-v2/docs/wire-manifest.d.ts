@@ -29,8 +29,8 @@
 // Index (63 record types)
 //   auto_review.ancestry_recorded      autoReview.ancestry                                            src/features/autoReview/autoReviewEvents.ts
 //   auto_review.decision               autoReview.callDecisions                                       src/features/autoReview/autoReviewEvents.ts
-//   changeNotifier.snapshot            changeNotifier.snapshot                                        src/agent/changeNotifier/changeNotifierOps.ts
-//   config.update                      (none)                                                         src/agent/profile/profileOps.ts
+//   changeNotifier.snapshot            changeNotifier.snapshot                                        src/features/agentProfile/changeNotifier/changeNotifierOps.ts
+//   config.update                      (none)                                                         src/features/agentProfile/agent/profileOps.ts
 //   context.append_loop_event          (none)                                                         src/wire/v1x/loopRecords.ts
 //   context.append_message             changeNotifier.snapshot                                        src/agent/contextMemory/contextFoldEvents.ts
 //   context.apply_compaction           changeNotifier.snapshot, toolSelect                            src/agent/contextMemory/contextFoldEvents.ts
@@ -65,7 +65,7 @@
 //   plan_mode.exit                     plan                                                           src/features/plan/planOps.ts
 //   plan.revision                      plan                                                           src/features/plan/planOps.ts
 //   plugin.session_start               pluginSessionStartSnapshot                                     src/features/plugin/agent/agentPluginOps.ts
-//   profile.bind                       (none)                                                         src/agent/profile/profileOps.ts
+//   profile.bind                       (none)                                                         src/features/agentProfile/agent/profileOps.ts
 //   subagent.cancelled                 (none)                                                         src/features/subagent/session/mirrorAgentRun.ts
 //   subagent.completed                 (none)                                                         src/features/subagent/session/mirrorAgentRun.ts
 //   subagent.failed                    (none)                                                         src/features/subagent/session/mirrorAgentRun.ts
@@ -78,8 +78,8 @@
 //   tool_select.initialized            toolSelect                                                     src/features/toolSelect/toolSelectOps.ts
 //   tool_select.tools_changed          toolSelect                                                     src/features/toolSelect/toolSelectOps.ts
 //   tools.register_user_tool           userTool                                                       src/agent/userTool/userToolOps.ts
-//   tools.reset_active_tools           (none)                                                         src/agent/profile/profileOps.ts
-//   tools.set_active_tools             (none)                                                         src/agent/profile/profileOps.ts
+//   tools.reset_active_tools           (none)                                                         src/features/agentProfile/agent/profileOps.ts
+//   tools.set_active_tools             (none)                                                         src/features/agentProfile/agent/profileOps.ts
 //   tools.settled                      (none)                                                         src/wire/v1x/loopRecords.ts
 //   tools.unregister_user_tool         userTool                                                       src/agent/userTool/userToolOps.ts
 //   tools.update_store                 (none)                                                         src/features/todo/todoOps.ts
@@ -124,7 +124,7 @@ interface AutoReviewDecisionPayload {
 
 /**
  * states: changeNotifier.snapshot
- * owner: src/agent/changeNotifier/changeNotifierOps.ts
+ * owner: src/features/agentProfile/changeNotifier/changeNotifierOps.ts
  */
 interface ChangeNotifierSnapshotPayload {
   _name: 'changeNotifier.snapshot';
@@ -146,7 +146,7 @@ interface ChangeNotifierSnapshotPayload {
 
 /**
  * states: (none)
- * owner: src/agent/profile/profileOps.ts
+ * owner: src/features/agentProfile/agent/profileOps.ts
  */
 interface ConfigUpdatePayload {
   _name: 'config.update';
@@ -661,7 +661,7 @@ interface PluginSessionStartPayload {
 
 /**
  * states: (none)
- * owner: src/agent/profile/profileOps.ts
+ * owner: src/features/agentProfile/agent/profileOps.ts
  */
 interface ProfileBindPayload {
   _name: 'profile.bind';
@@ -820,7 +820,7 @@ interface ToolsRegisterUserToolPayload {
 
 /**
  * states: (none)
- * owner: src/agent/profile/profileOps.ts
+ * owner: src/features/agentProfile/agent/profileOps.ts
  */
 interface ToolsResetActiveToolsPayload {
   _name: 'tools.reset_active_tools';
@@ -829,7 +829,7 @@ interface ToolsResetActiveToolsPayload {
 
 /**
  * states: (none)
- * owner: src/agent/profile/profileOps.ts
+ * owner: src/features/agentProfile/agent/profileOps.ts
  */
 interface ToolsSetActiveToolsPayload {
   _name: 'tools.set_active_tools';

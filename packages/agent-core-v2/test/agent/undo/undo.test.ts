@@ -10,11 +10,11 @@ import {
   setUnexpectedErrorHandler,
 } from '#/_base/errors/unexpectedError';
 import { IAgentConversationUndoParticipantRegistry } from '#/agent/contextMemory/conversationUndoParticipants';
-import { IAgentChangeNotifierService } from '#/agent/changeNotifier/changeNotifier';
+import { IAgentChangeNotifierService } from '#/features/agentProfile/changeNotifier/changeNotifier';
 import {
   ChangeNotifierSnapshotEvent,
   changeNotifierSnapshotKey,
-} from '#/agent/changeNotifier/changeNotifierOps';
+} from '#/features/agentProfile/changeNotifier/changeNotifierOps';
 import { ContextApplyCompaction, ContextClear } from '#/agent/contextMemory/contextFoldEvents';
 import { isUndoAnchorTurnPrompt } from '#/wire/v1x/undo1x';
 import { userPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';

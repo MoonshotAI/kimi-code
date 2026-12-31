@@ -2,13 +2,13 @@ import { createDecorator } from '#/_base/di/instantiation';
 import type { Fiber, ServiceFunctionRecipe } from '#/_base/di/fiber';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolPolicyService } from '#/features/permission/agent/toolPolicy/toolPolicy';
-import type { AgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
-import { delegatableSubagentAllowlist } from '#/app/agentProfileCatalog/profile-shared';
+import type { AgentProfile } from '#/features/agentProfile/catalog/agentProfileCatalog';
+import { delegatableSubagentAllowlist } from '#/features/agentProfile/catalog/profile-shared';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
 import type { Message } from '@moonshot-ai/core/llm/message';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import type { ReminderFold } from '#/features/reminder/types';
-import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
+import { ISessionAgentProfileCatalog } from '#/features/agentProfile/session/sessionAgentProfileCatalog';
 
 export const SUBAGENT_ROLES_REMINDER_VARIANT = 'subagent_roles';
 

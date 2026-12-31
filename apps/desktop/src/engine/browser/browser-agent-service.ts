@@ -7,7 +7,7 @@ import { onLoopEvent, onLoopTurnStarted } from '@moonshot-ai/agent-core-v2/agent
 import { ISessionMediaStore } from '@moonshot-ai/agent-core-v2/features/media/sessionMediaStore';
 import { IImageLimitsService } from '@moonshot-ai/agent-core-v2/features/media/imageLimits';
 import { mcpResultToToolResultData, mcpResultToToolReturn } from '@moonshot-ai/agent-core-v2/features/mcp/agent/output';
-import { IAgentProfileService } from '@moonshot-ai/agent-core-v2/agent/profile/profile';
+import { IAgentProfileService } from '@moonshot-ai/agent-core-v2/features/agentProfile/agent/profile';
 import { IAgentScopeContext } from '@moonshot-ai/agent-core-v2/agent/scopeContext/scopeContext';
 import { IAgentToolExecutorService, type AgentCoreTool, type AgentToolDecisionContext } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutor';
 import { IAgentToolResultPipelineService } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolResultPipeline';

@@ -19,7 +19,7 @@ import type { SkillDiscoveryResult } from '#/features/skill/catalog/skillDiscove
 import type { SkillRoot } from '#/features/skill/catalog/types';
 import { BugIndicatingError, Error2, ErrorCodes, PluginErrors } from '#/errors';
 import type { McpServerConfig } from '#/mcpCore/config-schema';
-import { parseAgentFileText } from '#/project/projectAgentProfileLoader/internal/agentFile';
+import { parseAgentFileText } from '#/features/agentProfile/project/internal/agentFile';
 
 import {
   assertValidZipBuffer,

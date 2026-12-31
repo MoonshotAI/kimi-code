@@ -76,7 +76,7 @@ import {
   type ProfileUpdateData,
   type ResolvedAgentProfile,
   type SystemPromptContext,
-} from '#/agent/profile/profile';
+} from '#/features/agentProfile/agent/profile';
 import type {
   LlmRequest,
   LlmRequestModel,
@@ -94,7 +94,7 @@ import type { ModelOverrides } from '#/features/providerCatalog/catalog/model/mo
 import { getProviderDefinition } from '#/features/providerCatalog/catalog/provider/provider-definition';
 import { THINKING_SECTION } from '#/features/providerCatalog/config/configSection';
 import { IProviderDiscoveryService } from '#/features/providerCatalog/config/discovery';
-import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
+import { ISessionAgentProfileCatalog } from '#/features/agentProfile/session/sessionAgentProfileCatalog';
 import { AgentSpaceImpl } from '#/agent/agentContext/agentSpace';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';

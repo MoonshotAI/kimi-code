@@ -31,7 +31,7 @@ import { newMessageId } from '#/agent/contextMemory/messageId';
 import type { StepStoppingEvent, StepStoppingVerdict } from '@moonshot-ai/core/loop/index';
 import { onLoopEvent, onLoopTurnStarted } from '#/agent/loop/agentLoopEvent';
 import { isAbortError } from '#/_base/utils/abort';
-import type { ProfileModelContext } from '#/agent/profile/profile';
+import type { ProfileModelContext } from '#/features/agentProfile/agent/profile';
 import { agentContextOfScope, IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';

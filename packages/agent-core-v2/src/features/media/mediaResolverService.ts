@@ -8,7 +8,7 @@ import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import { IAgentBlobService, MISSING_MEDIA_PLACEHOLDER } from '#/agent/blob/agentBlobService';
 import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
-import { WarningIssued } from '#/agent/profile/profileOps';
+import { WarningIssued } from '#/features/agentProfile/agent/profileOps';
 import { IFileService } from '#/app/file/fileService';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { ImageUploadUnsupportedError } from '#/features/providerCatalog/catalog/errors';

@@ -6,7 +6,7 @@ import { createScopedTestHost } from '#/_base/di/test';
 import { isError2 } from '#/_base/errors/errors';
 import { ILogService, type LogPayload } from '#/_base/log/log';
 import { IOAuthService } from '#/features/auth/auth';
-import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
+import { IAgentIdentity } from '#/features/agentProfile/identity/agentIdentity';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import { ConfigRegistry } from '#/app/config/configService';
@@ -34,7 +34,7 @@ import {
 
 import { StubConfigService, stubModelOAuthTokens, stubOAuthService, stubTokenProvider } from '../../../stubs';
 import { stubBootstrap } from '../../../app/bootstrap/stubs';
-import { stubAgentIdentity } from '../../../app/agentIdentity/stubs';
+import { stubAgentIdentity } from '../../agentProfile/identity/stubs';
 import {
   IProviderCatalogService,
   ProviderCatalogService,

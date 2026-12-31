@@ -4,7 +4,7 @@ import { combinedDisposable } from '#/_base/di/lifecycle';
 import { ILogService } from '#/_base/log/log';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolPolicyService } from '#/features/permission/agent/toolPolicy/toolPolicy';
-import { SKILLS_SECTION_PROSE } from '#/app/agentProfileCatalog/profile-shared';
+import { SKILLS_SECTION_PROSE } from '#/features/agentProfile/catalog/profile-shared';
 import { hashReminderText } from '#/features/reminder/hashStateFold';
 import {
   hashEntryBlocks,

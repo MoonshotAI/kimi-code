@@ -13,15 +13,15 @@ import type { IProjectTrust } from '#/features/managedPolicy/trust/projectTrust'
 import { ProjectTrustService } from '#/features/managedPolicy/trust/projectTrustService';
 import type { IProjectTrustDisclosure } from '#/features/managedPolicy/trust/trustDisclosure';
 import { ProjectTrustDisclosureService } from '#/features/managedPolicy/trust/trustDisclosureService';
-import type { IPluginAgentProfileLoader } from '#/project/projectAgentProfileLoader/pluginAgentProfileLoader';
-import { PluginAgentProfileLoaderService } from '#/project/projectAgentProfileLoader/pluginAgentProfileLoaderService';
-import type { IUserAgentProfileLoader } from '#/project/projectAgentProfileLoader/userAgentProfileLoader';
-import { UserAgentProfileLoaderService } from '#/project/projectAgentProfileLoader/userAgentProfileLoaderService';
-import type { IProjectAgentProfileLoader } from '#/project/projectAgentProfileLoader/projectAgentProfileLoader';
+import type { IPluginAgentProfileLoader } from '#/features/agentProfile/project/pluginAgentProfileLoader';
+import { PluginAgentProfileLoaderService } from '#/features/agentProfile/project/pluginAgentProfileLoaderService';
+import type { IUserAgentProfileLoader } from '#/features/agentProfile/project/userAgentProfileLoader';
+import { UserAgentProfileLoaderService } from '#/features/agentProfile/project/userAgentProfileLoaderService';
+import type { IProjectAgentProfileLoader } from '#/features/agentProfile/project/projectAgentProfileLoader';
 import { PluginSkillSource } from '#/features/skill/project/pluginSkillSource';
 import { EnvironmentSkillDiscovery } from '#/features/skill/project/environmentSkillDiscovery';
 import type { IProjectSkillCatalog } from '#/features/skill/project/projectSkillCatalog';
-import { isVisibleAgentProfileSource } from '#/app/agentProfileCatalog/agentProfileRegistry';
+import { isVisibleAgentProfileSource } from '#/features/agentProfile/catalog/agentProfileRegistry';
 import type { IEnvironmentService } from '#/app/environment/environment';
 
 import type { ProgramDependencies } from './programDependencies';

@@ -1,4 +1,5 @@
 import type { ServiceClassRecipe } from '#/_base/di/fiber';
+import { AgentProfileFeature } from '#/features/agentProfile/agentProfileFeature';
 import { AuthFeature } from '#/features/auth/authFeature';
 import { AutoReviewFeature } from '#/features/autoReview/autoReviewFeature';
 import { BrowserPolicyFeature } from '#/features/browserPolicy/browserPolicyFeature';
@@ -83,4 +84,5 @@ export const defaultFeatures: readonly ServiceClassRecipe[] = [
   MediaFeature,
   BrowserPolicyFeature,
   SystemPromptFeature,
+  AgentProfileFeature,
 ];

@@ -43,9 +43,9 @@ import {
   reduceProfileBindingFrames,
   type ProfileBindPayload,
   type ProfileBindingSnapshot,
-} from '#/agent/profile/profileReducer';
+} from '#/features/agentProfile/agent/profileReducer';
 import type { FullCompactionBegin } from '#/features/compaction/compactionOps';
-import type { ConfigUpdatePayload } from '#/agent/profile/profileOps';
+import type { ConfigUpdatePayload } from '#/features/agentProfile/agent/profileOps';
 
 import { normalizeLegacyTurnSteerRecords } from '../human';
 import { WireError, WireErrors } from '../errors';

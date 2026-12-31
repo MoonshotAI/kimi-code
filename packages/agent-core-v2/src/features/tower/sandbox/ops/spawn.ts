@@ -12,7 +12,7 @@ import type {
 import type { AgentContext } from '#/agent/agentContext/agentContext';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IWireService } from '#/wire/wire';
-import { type ProfileUpdateData } from '#/agent/profile/profile';
+import { type ProfileUpdateData } from '#/features/agentProfile/agent/profile';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentPermissionModeService } from '#/features/permission/agent/permissionMode/permissionMode';
 import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';

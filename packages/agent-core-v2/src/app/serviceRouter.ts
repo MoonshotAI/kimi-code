@@ -1,6 +1,6 @@
 import type { ServiceIdentifier, ServicesAccessor } from '#/_base/di/instantiation';
 import type { IScopeHandle, Scope } from '#/_base/di/scope';
-import { IAgentCommandService } from '#/agent/command/agentCommand';
+import { IAgentCommandService } from '#/features/agentProfile/command/agentCommand';
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import { IAgentLoopService } from '#/agent/loop/loop';

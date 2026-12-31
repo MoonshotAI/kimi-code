@@ -18,7 +18,7 @@ import type {
   ResolvedAgentProfile,
   SystemPromptContext,
   ApplyProfileOptions,
-} from '#/agent/profile/profile';
+} from '#/features/agentProfile/agent/profile';
 import { LoopErrors } from './errors';
 import type { RecordedTurnEnd } from './outcome';
 import type { ToolCompletionFactory } from '@moonshot-ai/core/loop/tool/outcome';

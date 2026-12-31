@@ -12,7 +12,7 @@ import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import type { IAgentLoopService } from '#/agent/loop/loop';
 import type { IAgentPermissionGate } from '#/features/permission/agent/permissionGate/permissionGate';
 import { PermissionRecordApprovalResult } from '#/features/permission/agent/permissionRules/permissionRulesOps';
-import { WarningIssued } from '#/agent/profile/profileOps';
+import { WarningIssued } from '#/features/agentProfile/agent/profileOps';
 import { makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import type { IAgentStateService } from '#/agent/state/agentState';
 import type { PermissionPolicyContext } from '#/features/permission/agent/permissionPolicy/types';

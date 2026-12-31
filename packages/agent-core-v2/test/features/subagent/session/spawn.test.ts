@@ -16,9 +16,9 @@ import { ILogService } from '#/_base/log/log';
 import {
   normalizeAgentProfile,
   type AgentProfile,
-} from '#/app/agentProfileCatalog/agentProfileCatalog';
+} from '#/features/agentProfile/catalog/agentProfileCatalog';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import type { ProfileData } from '#/agent/profile/profile';
+import type { ProfileData } from '#/features/agentProfile/agent/profile';
 import { IAgentPermissionModeService } from '#/features/permission/agent/permissionMode/permissionMode';
 import { IAgentUserToolService } from '#/agent/userTool/userTool';
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
@@ -27,7 +27,7 @@ import { type Model } from '#/features/providerCatalog/catalog/model/catalog';
 import type { EnvironmentBinding } from '#/environment/environment';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
+import { ISessionAgentProfileCatalog } from '#/features/agentProfile/session/sessionAgentProfileCatalog';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { SECONDARY_MODEL_SECTION } from '#/features/subagent/session/configSection';
 import { ISessionSubagentService } from '#/features/subagent/session/subagent';

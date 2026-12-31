@@ -44,7 +44,7 @@ import {
 } from '#/project/projectMcpConfig/projectMcpConfig';
 
 import { stubLog } from '../../_base/log/stubs';
-import { registerAgentIdentityStub, stubAgentIdentity } from '../../app/agentIdentity/stubs';
+import { registerAgentIdentityStub, stubAgentIdentity } from '../../features/agentProfile/identity/stubs';
 import {
   createMemoryMcpOAuthStore,
   hostPathClass,

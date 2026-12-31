@@ -49,12 +49,12 @@
 //     workspaceContext.workDir           src/session/workspaceContext/workspaceContextService.ts
 //   Agent
 //     agentPlugin.sessionStartRefreshPending            src/features/plugin/agent/agentPluginService.ts
-//     agentsMdReminder.cwd                              src/agent/agentsMdReminder/agentsMdReminderService.ts
-//     agentsMdReminder.known                            src/agent/agentsMdReminder/agentsMdReminderService.ts
-//     agentsMdReminder.seeded                           src/agent/agentsMdReminder/agentsMdReminderService.ts
+//     agentsMdReminder.cwd                              src/features/agentProfile/agentsMdReminder/agentsMdReminderService.ts
+//     agentsMdReminder.known                            src/features/agentProfile/agentsMdReminder/agentsMdReminderService.ts
+//     agentsMdReminder.seeded                           src/features/agentProfile/agentsMdReminder/agentsMdReminderService.ts
 //     autoReview.ancestry                               src/features/autoReview/autoReviewEvents.ts
 //     autoReview.callDecisions                          src/features/autoReview/autoReviewEvents.ts
-//     changeNotifier.snapshot                           src/agent/changeNotifier/changeNotifierOps.ts
+//     changeNotifier.snapshot                           src/features/agentProfile/changeNotifier/changeNotifierOps.ts
 //     contextProjector.lastRepairSignature              src/agent/loop/requestObservation.ts
 //     environmentBinding                                src/agent/environmentBinding/environmentBindingOps.ts
 //     fileHistory                                       src/features/fileHistory/fileHistoryOps.ts
@@ -85,10 +85,10 @@
 //     plan.wasActive                                    src/features/plan/injection/planModeInjection.ts
 //     pluginInstructionsReminder.emittedBudgetWarnings  src/features/plugin/agent/pluginInstructionsReminder.ts
 //     pluginSessionStartSnapshot                        src/features/plugin/agent/agentPluginOps.ts
-//     profile.agentsMdWarning                           src/agent/profile/profileService.ts
-//     profile.emittedThinkingEffortWarnings             src/agent/profile/profileService.ts
-//     profile.emittedToolPatternWarnings                src/agent/profile/profileService.ts
-//     profile.managedFallbackWarnings                   src/agent/profile/profileOps.ts
+//     profile.agentsMdWarning                           src/features/agentProfile/agent/profileService.ts
+//     profile.emittedThinkingEffortWarnings             src/features/agentProfile/agent/profileService.ts
+//     profile.emittedToolPatternWarnings                src/features/agentProfile/agent/profileService.ts
+//     profile.managedFallbackWarnings                   src/features/agentProfile/agent/profileOps.ts
 //     shellCommand.tasks                                src/agent/shellCommand/shellCommandService.ts
 //     swarm                                             src/features/swarm/swarmOps.ts
 //     task                                              src/features/task/agent/taskOps.ts
@@ -1039,29 +1039,6 @@ export type SessionStateKey = keyof SessionStateSnapshot;
 
 /** Agent-scope keys registered into IAgentStateService. */
 export interface AgentStateSnapshot {
-  // src/agent/agentsMdReminder/agentsMdReminderService.ts
-  'agentsMdReminder.cwd': string | undefined;
-  'agentsMdReminder.known': Set<string>;
-  'agentsMdReminder.seeded': boolean;
-  // src/agent/changeNotifier/changeNotifierOps.ts
-  // replayable · durable · undoable — folds: ContextClear, ContextApplyCompaction, ContextAppendMessage, ChangeNotifierSnapshotEvent
-  'changeNotifier.snapshot': /* ChangeNotifierSnapshotState — packages/agent-core-v2/src/agent/changeNotifier/changeNotifierOps.ts */ {
-    readonly pendingChanges?: readonly {
-      id: string;
-      variant: 'agents_md_change' | 'subagents_change' | 'workspace_dirs_change';
-      content: string;
-    }[];
-    readonly agentsMdHash?: string;
-    readonly agentsMdFiles?: Readonly<Record<string, string>>;
-    readonly skillsHash?: string;
-    readonly subagentNames?: readonly string[];
-    readonly modelPool?: /* SubagentModelPoolSnapshot — packages/agent-core-v2/src/agent/changeNotifier/changeNotifier.ts */ {
-      readonly defaultModel?: string;
-      readonly models: Readonly<Record<string, string>>;
-    };
-    readonly workspacePrimaryByWorkspace?: Readonly<Record<string, string>>;
-    readonly workspaceAdditionalDirs?: readonly string[];
-  };
   // src/agent/environmentBinding/environmentBindingOps.ts
   // replayable · durable — folds: EnvironmentSetBinding
   'environmentBinding': /* EnvironmentBinding — packages/agent-core-v2/src/environment/environment.ts */ {
@@ -1104,12 +1081,6 @@ export interface AgentStateSnapshot {
     readonly messageCount: number;
     readonly historyHash: string;
   } | undefined;
-  // src/agent/profile/profileOps.ts
-  'profile.managedFallbackWarnings': Set<string>;
-  // src/agent/profile/profileService.ts
-  'profile.agentsMdWarning': string | undefined;
-  'profile.emittedThinkingEffortWarnings': Set<string>;
-  'profile.emittedToolPatternWarnings': Set<string>;
   // src/agent/shellCommand/shellCommandService.ts
   'shellCommand.tasks': Map<string, string>;
   // src/agent/toolDedupe/toolDedupeService.ts
@@ -1137,6 +1108,35 @@ export interface AgentStateSnapshot {
     readonly parameters: Record<string, unknown>;
     readonly disclosure?: 'inline' | 'deferred';
   }>;
+  // src/features/agentProfile/agent/profileOps.ts
+  'profile.managedFallbackWarnings': Set<string>;
+  // src/features/agentProfile/agent/profileService.ts
+  'profile.agentsMdWarning': string | undefined;
+  'profile.emittedThinkingEffortWarnings': Set<string>;
+  'profile.emittedToolPatternWarnings': Set<string>;
+  // src/features/agentProfile/agentsMdReminder/agentsMdReminderService.ts
+  'agentsMdReminder.cwd': string | undefined;
+  'agentsMdReminder.known': Set<string>;
+  'agentsMdReminder.seeded': boolean;
+  // src/features/agentProfile/changeNotifier/changeNotifierOps.ts
+  // replayable · durable · undoable — folds: ContextClear, ContextApplyCompaction, ContextAppendMessage, ChangeNotifierSnapshotEvent
+  'changeNotifier.snapshot': /* ChangeNotifierSnapshotState — packages/agent-core-v2/src/features/agentProfile/changeNotifier/changeNotifierOps.ts */ {
+    readonly pendingChanges?: readonly {
+      id: string;
+      variant: 'agents_md_change' | 'subagents_change' | 'workspace_dirs_change';
+      content: string;
+    }[];
+    readonly agentsMdHash?: string;
+    readonly agentsMdFiles?: Readonly<Record<string, string>>;
+    readonly skillsHash?: string;
+    readonly subagentNames?: readonly string[];
+    readonly modelPool?: /* SubagentModelPoolSnapshot — packages/agent-core-v2/src/features/agentProfile/changeNotifier/changeNotifier.ts */ {
+      readonly defaultModel?: string;
+      readonly models: Readonly<Record<string, string>>;
+    };
+    readonly workspacePrimaryByWorkspace?: Readonly<Record<string, string>>;
+    readonly workspaceAdditionalDirs?: readonly string[];
+  };
   // src/features/autoReview/autoReviewEvents.ts
   // replayable · durable — folds: AutoReviewAncestryRecorded
   'autoReview.ancestry': /* AutoReviewAncestry — packages/agent-core-v2/src/features/autoReview/autoReviewEvents.ts */ {

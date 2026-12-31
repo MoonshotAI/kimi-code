@@ -18,7 +18,7 @@ import { STATE_FILE, TowerProtocolError, TowerStore } from '#/features/tower/pro
 import type { TowerState } from '#/features/tower/protocol/index';
 import { IAgentTowerService } from '#/features/tower/tower';
 import { ITowerRateLimitService } from '#/features/tower/towerRateLimit';
-import type { ProfileUpdateData } from '#/agent/profile/profile';
+import type { ProfileUpdateData } from '#/features/agentProfile/agent/profile';
 import { IAgentToolExecutorService, type AgentToolContext, type AgentToolExecutionHandler } from '#/agent/toolExecutor/toolExecutor';
 import {
   ToolExecutor as HandlerToolExecutor,

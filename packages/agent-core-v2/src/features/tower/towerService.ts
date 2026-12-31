@@ -13,7 +13,7 @@ import { IAgentLoopService, type LoopNotifyHandle } from '#/agent/loop/loop';
 import { isRecordedTurnEndedEnvelope, turnEndedFactsOf, type TurnEndedFacts } from '#/agent/loop/outcome';
 import { IWireService } from '#/wire/wire';
 import { IAgentModeMutexService } from '#/features/permission/agent/modeMutex/modeMutex';
-import { WarningIssued } from '#/agent/profile/profileOps';
+import { WarningIssued } from '#/features/agentProfile/agent/profileOps';
 import { PromptSubmitted } from '#/agent/prompt/promptEvents';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { ContextUndone } from '#/agent/undo/undoService';

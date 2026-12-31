@@ -20,11 +20,11 @@
 #   defaultPlanMode          src/features/plan/configSection.ts
 #   environments             src/remote/declaration/configSection.ts
 #   experimental             src/app/flag/flag.ts
-#   extraAgentDirs           src/project/projectAgentProfileLoader/configSection.ts
+#   extraAgentDirs           src/features/agentProfile/project/configSection.ts
 #   extraSkillDirs           src/features/skill/catalog/configSection.ts
 #   hooks                    src/features/externalHooks/configSection.ts
 #   hosts                    src/app/hostsConfig/configSection.ts
-#   identity                 src/app/agentIdentity/configSection.ts
+#   identity                 src/features/agentProfile/identity/configSection.ts
 #   image                    src/features/media/configSection.ts
 #   loopControl              src/agent/loop/configSection.ts
 #   mcp                      src/features/mcp/app/mcpConfig/configSection.ts
@@ -186,7 +186,7 @@ default_plan_mode = false
 
 # ##########################################################################
 # extraAgentDirs (config.toml: extra_agent_dirs)
-#   owner: src/project/projectAgentProfileLoader/configSection.ts
+#   owner: src/features/agentProfile/project/configSection.ts
 #   scope: core
 # ##########################################################################
 
@@ -233,7 +233,7 @@ extra_skill_dirs = []
 
 # ##########################################################################
 # identity
-#   owner: src/app/agentIdentity/configSection.ts
+#   owner: src/features/agentProfile/identity/configSection.ts
 #   scope: core
 #   hooks: stripEnv
 #   env:

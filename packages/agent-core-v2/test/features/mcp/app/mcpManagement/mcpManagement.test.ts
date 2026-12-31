@@ -17,7 +17,7 @@ import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import {
   IAgentIdentity,
   type AgentIdentitySnapshot,
-} from '#/app/agentIdentity/agentIdentity';
+} from '#/features/agentProfile/identity/agentIdentity';
 import { IConfigService } from '#/app/config/config';
 import { IMcpConfigStore, McpConfigStore } from '#/features/mcp/app/mcpConfig/configStore';
 import { IMcpOAuthService } from '#/features/mcp/app/mcpConfig/oauthService';
@@ -60,7 +60,7 @@ import {
   startEchoHttpMcpServer,
   mockStdioServer,
 } from '../../../../mcpCore/stubs';
-import { stubAgentIdentity } from '../../../../app/agentIdentity/stubs';
+import { stubAgentIdentity } from '../../../agentProfile/identity/stubs';
 
 function stdioServer(name: string, command = 'npx'): GlobalMcpServerConfig {
   return { name, transport: 'stdio', command };

@@ -17,7 +17,7 @@ import {
   runReminderTurn,
   runSubagentReminderTurn,
 } from '../../harness/stateReminders';
-import { DEFAULT_AGENT_PROFILE_NAME } from '#/app/agentProfileCatalog/agentProfileCatalog';
+import { DEFAULT_AGENT_PROFILE_NAME } from '#/features/agentProfile/catalog/agentProfileCatalog';
 import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
 
 function projectInfoOverride(additionalDirs: string[] = [], onDidChange?: Event<void>): TestAgentServiceOverride {
