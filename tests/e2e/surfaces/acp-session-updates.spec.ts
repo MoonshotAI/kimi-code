@@ -162,6 +162,51 @@ test('keeps unexpected replayed messages even when they say the same thing as a 
   ]);
 });
 
+test('the editor keeps each Agent outcome with its call, including an unfinished background launch', async ({ editor }) => {
+  const input = { prompt: 'Count.', run_in_background: true };
+  const receipt = 'task_id: count\nstatus: running\nagent_id: agent-2';
+  const evidence = [{
+    userTextsSinceReply: [] as string[],
+    view: { system: '', stream: true, tools: [], messages: [
+      { role: 'assistant' as const, text: '', parts: [], calls: [{ id: 'third', name: 'Agent', arguments: JSON.stringify(input) }] },
+      { role: 'tool' as const, text: receipt, parts: [], calls: [], callId: 'third' },
+    ] },
+  }];
+  const card = (toolCallId: string, status: string, text: string, rawInput: object = { prompt: 'Count.' }) => ({
+    sessionUpdate: 'tool_call', toolCallId, status, title: 'Agent', rawInput,
+    content: [{ type: 'content', content: { type: 'text', text } }],
+  });
+  await editor.driver.open(undefined);
+  const replay = async (first: string, second: string, launch: string, requests = evidence, live = 'in_progress') => {
+    editor.onPrompt = (id) => {
+      editor.notify(id, card('0:first', 'completed', 'agent_id: agent-0'));
+      editor.notify(id, card('0:second', 'failed', 'agent_id: agent-1'));
+      editor.notify(id, card('0:third', live, live === 'in_progress' ? '' : 'agent_id: agent-2', input));
+    };
+    await editor.driver.newSession();
+    await editor.driver.send('question');
+    await editor.driver.waitIdle();
+    const seen = await editor.driver.shownConversation(undefined, requests);
+    editor.onLoad = (id) => {
+      editor.notify(id, { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'question' } });
+      editor.notify(id, card('replayed:1:first', first, 'agent_id: agent-0'));
+      editor.notify(id, card('replayed:1:second', second, 'agent_id: agent-1'));
+      editor.notify(id, card('replayed:1:third', 'completed', launch, input));
+    };
+    await editor.driver.openSession('question');
+    return reopenedProblem(seen, await editor.driver.shownConversation(undefined, requests));
+  };
+  expect(await replay('completed', 'failed', receipt)).toBeUndefined();
+  expect(await replay('failed', 'completed', receipt)).toContain('the tools');
+  expect(await replay('completed', 'failed', receipt.replace('count', 'other'))).toContain('background task');
+  expect(await replay('completed', 'failed', receipt.replace('agent-2', 'agent-1'))).toContain('background task');
+  expect(await replay('completed', 'failed', receipt, [])).toContain('the tools');
+  const failure = (agent: string) => [{ ...evidence[0]!, userTextsSinceReply: [`<notification id="task:count:failed" source_kind="background_task" source_id="count" agent_id="${agent}">`] }];
+  expect(await replay('completed', 'failed', receipt, failure('agent-2'), 'failed')).toBeUndefined();
+  expect(await replay('completed', 'failed', receipt, failure('agent-1'), 'failed')).toBeDefined();
+  expect(await replay('completed', 'failed', receipt, failure('agent-2'), 'completed')).toBeDefined();
+});
+
 test('a background launch receipt belongs to one command and does not replace a rejection or an unconfirmed outcome', async ({ editor }) => {
   const input = { command: 'watch north', run_in_background: true };
   const receipt = 'task_id: north\nstatus: running';

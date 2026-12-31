@@ -195,6 +195,7 @@ interface ToolView {
   status: ToolStatus | undefined;
   path: string | undefined;
   command: string | undefined;
+  backgroundPrompt?: string;
   questions: readonly string[];
   shownText: string;
 }
@@ -238,6 +239,8 @@ function toolsOf(updates: readonly SessionUpdate[]): ToolView[] {
     if (location !== undefined) tool.path = location;
     const command = property(update.rawInput, 'command');
     if (typeof command === 'string') tool.command = command;
+    const prompt = property(update.rawInput, 'prompt');
+    if (typeof prompt === 'string' && property(update.rawInput, 'run_in_background') === true) tool.backgroundPrompt = prompt;
     const questions = questionsOf(update.rawInput);
     if (questions.length > 0) tool.questions = questions;
     const parts = update.content ?? [];
@@ -361,43 +364,61 @@ function startedTask(text: string): string | undefined {
   return /^status: running$/m.test(text) ? /^task_id: (\S+)$/m.exec(text)?.[1] : undefined;
 }
 
-// A live background command card follows the process to its end. Loading the
-// session replays the launch receipt. Require independent evidence of both.
+// Loading a conversation renumbers the turns but preserves the original call ID.
+const originalCallId = (tool: ToolView): string => tool.id.replace(/^(?:replayed:)?\d+:/, '');
+const agentId = (text: string): string | undefined => /^agent_id: (\S+)$/m.exec(text)?.[1];
+
+// A live background card follows the task. Loading the session replays the
+// launch receipt. Match the two only with evidence from the model's requests.
 function backgroundTasks(requests: readonly TaskEvidence[]) {
-  const launches = new Map<string, { id: string; command: string } | null>();
-  const outcomes = new Map<string, 'done' | 'failed'>();
+  const launches = new Map<string, { id: string; target: string; agent: string | undefined } | null>();
+  const outcomes = new Map<string, { status: 'done' | 'failed'; agent: string | undefined }>();
   for (const { view, userTextsSinceReply } of requests) {
     for (const text of userTextsSinceReply) {
-      const [, id, outcome] = /^<notification id="task:([^"]+):(completed|killed|failed|timed_out)" /m.exec(text) ?? [];
-      if (id && text.includes('source_kind="background_task"') && text.includes(`source_id="${id}"`)) outcomes.set(id, outcome === 'completed' ? 'done' : 'failed');
+      const [header, id, outcome] = /^<notification id="task:([^"]+):(completed|killed|failed|timed_out)" [^>\n]*>/m.exec(text) ?? [];
+      if (id && header?.includes('source_kind="background_task"') && header.includes(`source_id="${id}"`)) {
+        const agent = / agent_id="([^"]+)"/.exec(header)?.[1];
+        outcomes.set(id, { status: outcome === 'completed' ? 'done' : 'failed', agent });
+      }
     }
     for (const result of view.messages) {
       if (result.role !== 'tool' || !result.callId) continue;
       const id = startedTask(result.text);
       if (!id) continue;
       const [call, duplicate] = view.messages.flatMap((message) => message.calls).filter((candidate) => candidate.id === result.callId);
-      if (call?.name !== 'Bash' || duplicate) continue;
+      if ((call?.name !== 'Bash' && call?.name !== 'Agent') || duplicate) continue;
       let input: unknown;
       try {
         input = JSON.parse(call.arguments);
       } catch {
         continue;
       }
-      const command = property(input, 'command');
-      if (typeof command !== 'string' || property(input, 'run_in_background') !== true) continue;
+      const target = property(input, call.name === 'Agent' ? 'prompt' : 'command');
+      if (typeof target !== 'string' || property(input, 'run_in_background') !== true) continue;
+      const agent = call.name === 'Agent' ? agentId(result.text) : undefined;
+      if (call.name === 'Agent' && !agent) continue;
       // Later model requests repeat earlier receipts. Conflicting receipts prove no identity.
       const known = launches.get(call.id);
-      if (known === undefined) launches.set(call.id, { id, command });
-      else if (known?.id !== id || known.command !== command) launches.set(call.id, null);
+      if (known === undefined) launches.set(call.id, { id, target, agent });
+      else if (known?.id !== id || known.target !== target || known.agent !== agent) launches.set(call.id, null);
     }
   }
   return (tool: ToolView, live: boolean): string | undefined => {
-    // Loading a conversation renumbers the turns but preserves the original call ID.
-    const callId = tool.id.replace(/^(?:replayed:)?\d+:/, '');
+    const callId = originalCallId(tool);
     const launch = launches.get(callId);
-    if (!launch || launch.command !== tool.command || !outcomes.has(launch.id)) return undefined;
-    const { id } = launch;
-    if (live) return tool.status === outcomes.get(id) ? id : undefined;
+    if (!launch) return undefined;
+    const { id, target, agent } = launch;
+    const outcome = outcomes.get(id);
+    if (agent) {
+      if (tool.name !== 'Agent' || tool.backgroundPrompt !== target) return undefined;
+      if (live) {
+        if (tool.status !== (outcome?.status ?? 'running')) return undefined;
+        if (outcome && (outcome.agent !== agent || agentId(tool.shownText) !== agent)) return undefined;
+      } else if (tool.status !== 'done' || startedTask(tool.shownText) !== id || agentId(tool.shownText) !== agent) return undefined;
+      return `Agent ${callId} ${agent} ${id}`;
+    }
+    if (tool.name !== 'Bash' || target !== tool.command || !outcome) return undefined;
+    if (live) return tool.status === outcome.status ? id : undefined;
     return tool.status === 'done' && startedTask(tool.shownText) === id ? id : undefined;
   };
 }
@@ -1167,6 +1188,7 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
         (update.sessionUpdate === 'agent_message_chunk' && !localFeedback(update)));
     });
     const background = new Set(this.updates.flatMap((update) => ('toolCallId' in update && cardStage(update) === 'background' ? [update.toolCallId] : [])));
+    for (const tool of tools.values()) if (tool.name === 'Agent' && tool.backgroundPrompt !== undefined) background.add(tool.id);
     const taskOf = background.size > 0 ? backgroundTasks(main) : undefined;
     const liveFrom = this.prompts[0]?.at ?? Infinity;
     const retried = retriedChunks(this.updates, prompts);
@@ -1178,9 +1200,12 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
       if (update.sessionUpdate !== 'tool_call') continue;
       const tool = tools.get(update.toolCallId);
       if (tool === undefined || !tools.delete(tool.id)) continue;
-      const task = tool.name === 'Bash' && background.has(tool.id) ? taskOf?.(tool, index >= liveFrom) : undefined;
+      const task = background.has(tool.id) ? taskOf?.(tool, index >= liveFrom) : undefined;
       if (task) entries.push({ from: 'task', text: task });
-      else entries.push({ from: 'tools', text: tool.name === 'Agent' ? tool.name : `${tool.name} ${tool.status ?? 'running'}` });
+      else {
+        const name = tool.name === 'Agent' ? [tool.name, originalCallId(tool), agentId(tool.shownText), startedTask(tool.shownText)].filter(Boolean).join(' ') : tool.name;
+        entries.push({ from: 'tools', text: `${name} ${tool.status ?? 'running'}` });
+      }
     }
     for (const prompt of prompts) addPrompt(prompt);
     return { entries, whole: true };

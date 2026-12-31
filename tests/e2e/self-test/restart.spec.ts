@@ -121,6 +121,20 @@ selfTest('restart', {
     },
   },
   negative: {
+    'rejects a missing Agent result when the editor still shows the call and answer': {
+      onlyOn: ['acp'],
+      reason: 'The editor reports a call without a result as failed on replay.',
+      run: async ({ product, model, workspace }) => {
+        model.script(agent({ prompt: 'Count the files.', description: 'Count files' }), say('Counted.'));
+        model.lane('subagent').script(say('42 files'));
+        await product.send('Count with a helper.');
+        await product.waitIdle();
+        await product.expectReply('Counted.');
+        await editSavedSession(workspace, 1, (record) => record.includes('"type":"tool.result"') ? [] : [record]);
+        await expect(product.restart()).rejects.toThrow('the user saw the tools');
+        await product.expectReply('Counted.');
+      },
+    },
     'rejects the loss of a standalone agent card even when its final answer comes back': {
       onlyOn: ['web', 'desktop'],
       reason: 'The windows put agents in their own cards outside the activity summary.',
