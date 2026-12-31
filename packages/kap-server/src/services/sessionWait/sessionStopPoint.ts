@@ -4,12 +4,6 @@ import {
   IAgentLoopService,
   IEventBus,
   interactions,
-  isTurnStartingBlocked,
-  PromptAborted,
-  PromptCompleted,
-  PromptQueued,
-  PromptSteered,
-  PromptSubmitted,
   type IDisposable,
   type ISessionScopeHandle,
   type LoopSnapshot,
@@ -54,26 +48,6 @@ export function watchSessionStopPoint(
           if (snapshot !== undefined && !isTerminal(snapshot.state)) work.receive(promptId);
         }
         work.observeInFlight(promptIntake.inFlight(sessionId, MAIN_AGENT_ID));
-        check();
-      }),
-      bus.subscribe(PromptSubmitted, (event) => {
-        work.receiveIfPending(event.promptId);
-        check();
-      }),
-      bus.subscribe(PromptQueued, (event) => {
-        work.receiveIfPending(event.promptId);
-        check();
-      }),
-      bus.subscribe(PromptCompleted, (event) => {
-        work.settle(event.promptId);
-        check();
-      }),
-      bus.subscribe(PromptSteered, (event) => {
-        work.attachToActiveTurn(event.promptIds);
-        check();
-      }),
-      bus.subscribe(PromptAborted, (event) => {
-        work.settle(event.promptId);
         check();
       }),
       bus.subscribe(AgentLoopEvent, (envelope) => {
@@ -154,6 +128,15 @@ class MainAgentWork {
   }
 
   project(event: LoopEmitted): void {
+    if (event.type === 'prompt.submitted' || event.type === 'prompt.notified') {
+      const promptId = event.message.attributes?.promptId;
+      if (promptId !== undefined) this.receiveIfPending(promptId);
+      return;
+    }
+    if (event.type === 'prompt.steered') {
+      this.attachToActiveTurn(event.promptIds);
+      return;
+    }
     if (event.type === 'turn.starting' || event.type === 'turn.started' || event.type === 'turn.resumed') {
       this.turnActive = true;
       this.activeTurnId = event.turnId;
@@ -184,12 +167,11 @@ class MainAgentWork {
           if (id !== undefined) stillLive.add(id);
         }
       }
-      const preserveNotify = isTurnStartingBlocked(event.outcome) && this.turnTriggers.get(event.turnId) === 'notify';
       for (const promptId of event.promptIds ?? []) {
-        if (!preserveNotify && !stillLive.has(promptId)) this.received.delete(promptId);
+        if (!stillLive.has(promptId)) this.received.delete(promptId);
       }
       for (const promptId of this.turnPromptIds.get(event.turnId) ?? []) {
-        if (!preserveNotify && !stillLive.has(promptId)) this.received.delete(promptId);
+        if (!stillLive.has(promptId)) this.received.delete(promptId);
       }
       this.turnPromptIds.delete(event.turnId);
       this.turnTriggers.delete(event.turnId);

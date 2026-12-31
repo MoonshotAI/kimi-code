@@ -19,7 +19,7 @@ import {
   type WireRecord,
   type PromptOrigin,
   IEventBus,
-  PromptCompleted,
+  onLoopEvent,
 } from '#/index';
 import { decode1xRecords } from '#/wire/v1x/index';
 import { IAgentPlanService } from '#/features/plan/plan';
@@ -299,7 +299,9 @@ describe('Agent resume', () => {
 
     try {
       const completed: string[] = [];
-      ctx.get(IEventBus).subscribe(PromptCompleted, (event) => completed.push(event.promptId));
+      onLoopEvent(ctx.get(IEventBus), 'turn.ended', (event) => {
+        if (event.outcome.type === 'done') completed.push(...(event.promptIds ?? []));
+      });
       await ctx.restorePersisted();
       modelOf(ctx).script(say('done'));
       const prompt = await ctx.rpc.prompt({ input: [{ type: 'text', text: 'hello' }] });

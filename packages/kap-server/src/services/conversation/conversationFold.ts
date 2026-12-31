@@ -400,6 +400,12 @@ export function reduceConversationFrame(
       if (promptId !== undefined) state.promptTurnNumbers.delete(promptId);
       return;
     }
+    case 'prompt.canceled': {
+      if (!event.canceled) return;
+      state.awaitingContinuationTurnNumber = undefined;
+      state.promptTurnNumbers.delete(event.promptId);
+      return;
+    }
     case 'interaction.request':
       applyInteractionRequest(state, event, time);
       return;
@@ -446,7 +452,6 @@ export function reduceConversationFrame(
     case 'llm.started':
     case 'llm.tools_snapshot':
     case 'profile.bind':
-    case 'prompt.canceled':
     case 'prompt.notified':
     case 'prompt.reminded':
     case 'prompt.submitted':
@@ -915,8 +920,8 @@ function applyUnrecordedTurnEnded(state: ConversationState, record: Record<strin
     ? record['promptIds'].filter((id): id is string => typeof id === 'string' && id.length > 0)
     : [];
   if (promptIds.length === 0) return;
-  state.trailingRejectedPrompt = true;
   if (record['reason'] !== 'blocked' && record['reason'] !== 'failed') return;
+  state.trailingRejectedPrompt = true;
   const turn = addTurn(state, time, 'agent', turnNumber);
   turn.prompt_ids = promptIds;
   endTurn(state, turn, turnEndOf(record['reason'], errorInfoOf(record['error'], undefined), undefined), time);

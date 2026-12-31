@@ -158,7 +158,7 @@ async function settleTurnEvents(
   seen: readonly Record<string, unknown>[],
 ): Promise<void> {
   await loop.settled();
-  await waitFor(() => seen.some((event) => event['type'] === 'turn.ended' || event['type'] === 'prompt.completed'), 5_000);
+  await waitFor(() => seen.some((event) => event['type'] === 'turn.ended'), 5_000);
 }
 
 async function modelSections(config: Klient['global']['config']): Promise<Record<string, unknown>> {

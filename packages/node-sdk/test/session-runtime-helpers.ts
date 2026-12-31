@@ -78,7 +78,8 @@ async function readWireEvents(homeDir: string, sessionId: string): Promise<reado
 
   try {
     const raw = await readFile(join(sessionDir, 'agents', 'main', 'wire.jsonl'), 'utf-8');
-    return raw
+    const complete = raw.endsWith('\n') ? raw : raw.slice(0, raw.lastIndexOf('\n') + 1);
+    return complete
       .split('\n')
       .filter(Boolean)
       .map((line) => JSON.parse(line) as unknown);

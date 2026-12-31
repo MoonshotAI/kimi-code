@@ -688,9 +688,11 @@ describe('server-v2 /api/v1 prompts', () => {
         reason: turnOutcomeReason(outcome),
         ...(outcome.type === 'failed' ? { error: toKimiErrorPayload(outcome.error) } : {}),
       });
-    });
-    const promptSub = bus.subscribe((event) => {
-      if (event.type === 'prompt.completed') completed.push(event as (typeof completed)[number]);
+      const state = outcome.type === 'aborted' ? 'cancelled'
+        : outcome.type === 'failed' ? 'failed'
+        : outcome.type === 'blocked' ? (outcome.cause.reason === 'blocked' ? 'blocked' : 'failed')
+        : 'completed';
+      if (state !== 'cancelled') completed.push({ reason: state });
     });
     const submitted = await call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
       content: [{ type: 'text', text: 'hello' }],
@@ -702,7 +704,6 @@ describe('server-v2 /api/v1 prompts', () => {
       expect(completed).toContainEqual(expect.objectContaining({ reason: 'failed' }));
     });
     subscription.dispose();
-    promptSub.dispose();
     expect(ended[0]).toMatchObject({
       reason: 'failed',
       error: { code: 'model.not_configured', message: 'Model not set' },
@@ -726,9 +727,11 @@ describe('server-v2 /api/v1 prompts', () => {
         reason: turnOutcomeReason(outcome),
         ...(outcome.type === 'failed' ? { error: toKimiErrorPayload(outcome.error) } : {}),
       });
-    });
-    const promptSub = bus.subscribe((event) => {
-      if (event.type === 'prompt.completed') completed.push(event as (typeof completed)[number]);
+      const state = outcome.type === 'aborted' ? 'cancelled'
+        : outcome.type === 'failed' ? 'failed'
+        : outcome.type === 'blocked' ? (outcome.cause.reason === 'blocked' ? 'blocked' : 'failed')
+        : 'completed';
+      if (state !== 'cancelled') completed.push({ reason: state });
     });
     const submitted = await call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
       content: [{ type: 'text', text: 'hello' }],
@@ -743,7 +746,6 @@ describe('server-v2 /api/v1 prompts', () => {
       { timeout: 15000 },
     );
     subscription.dispose();
-    promptSub.dispose();
     expect(ended[0]?.reason).toBe('failed');
     expect(ended[0]?.error?.message).toContain('stub');
   });
@@ -1440,10 +1442,11 @@ describe('server-v2 /api/v1 prompts', () => {
       },
     };
     const core = (event: LoopEmitted) => new AgentLoopEvent({ agentId: 'main', event });
-    const turnEnded = (turnId: number, _promptIds: string[]): LoopEmitted => ({
+    const turnEnded = (turnId: number, promptIds: string[]): LoopEmitted => ({
       type: 'turn.ended',
       turnId,
       outcome: { type: 'done' },
+      promptIds,
     });
 
     const discard = vi.fn();
@@ -1469,13 +1472,11 @@ describe('server-v2 /api/v1 prompts', () => {
     const steered = vi.fn();
     const steeredTracker = watchPromptSettlements(events as never);
     steeredTracker.settle('msg_3', steered);
-    handlers[2]!({ type: 'prompt.steered', promptIds: ['msg_3'], activePromptId: 'msg_parent' });
+    handlers[2]!(core({ type: 'prompt.steered', promptIds: ['msg_3'], activeTurnId: 4 }));
     expect(steered).not.toHaveBeenCalled();
     handlers[2]!(core(turnEnded(3, ['msg_other'])));
     expect(steered).not.toHaveBeenCalled();
-    handlers[2]!(core(turnEnded(4, ['msg_parent'])));
-    expect(steered).not.toHaveBeenCalled();
-    handlers[2]!({ type: 'prompt.completed', promptId: 'msg_3', reason: 'completed' });
+    handlers[2]!(core(turnEnded(4, ['msg_parent', 'msg_3'])));
     expect(steered).toHaveBeenCalledTimes(1);
 
     const injected = vi.fn();
@@ -1489,13 +1490,13 @@ describe('server-v2 /api/v1 prompts', () => {
       message: { role: 'user', content: [{ type: 'text', text: 'steer' }], attributes: { promptId: 'msg_6' } },
     }));
     expect(injected).not.toHaveBeenCalled();
-    handlers[3]!(core(turnEnded(5, ['msg_parent'])));
+    handlers[3]!(core(turnEnded(5, ['msg_parent', 'msg_6'])));
     expect(injected).toHaveBeenCalledTimes(1);
 
     const aborted = vi.fn();
     const abortedTracker = watchPromptSettlements(events as never);
     abortedTracker.settle('msg_4', aborted);
-    handlers[4]!({ type: 'prompt.aborted', promptId: 'msg_4' });
+    handlers[4]!(core({ type: 'prompt.canceled', promptId: 'msg_4', canceled: true }));
     expect(aborted).toHaveBeenCalledTimes(1);
 
     const canceled = vi.fn();
@@ -1654,7 +1655,7 @@ describe('server-v2 /api/v1 prompts', () => {
     await expect(stepped).resolves.toBe('running');
   });
 
-  it('resolves waitForLegacyPromptStatus from prompt.completed without seeing turn.started', async () => {
+  it('resolves waitForLegacyPromptStatus from turn.ended.promptIds without seeing turn.started', async () => {
     const cases: Array<{ reason: 'blocked' | 'failed' | 'completed'; expected: string }> = [
       { reason: 'blocked', expected: 'blocked' },
       { reason: 'failed', expected: 'failed' },
@@ -1669,8 +1670,17 @@ describe('server-v2 /api/v1 prompts', () => {
         },
       };
       const loop = { promptSnapshot: () => undefined };
-      const statusPromise = waitForLegacyPromptStatus(loop as never, events as never, `p_${reason}`, 'turn');
-      handlers[0]!({ type: 'prompt.completed', promptId: `p_${reason}`, reason });
+      const promptId = `p_${reason}`;
+      const statusPromise = waitForLegacyPromptStatus(loop as never, events as never, promptId, 'turn');
+      const outcome = reason === 'blocked'
+        ? { type: 'blocked' as const, at: 'turn.starting' as const, cause: { by: 'hook' as const, reason: 'blocked' as const, message: 'no' } }
+        : reason === 'failed'
+          ? { type: 'failed' as const, error: new Error('boom') }
+          : { type: 'done' as const };
+      handlers[0]!(new AgentLoopEvent({
+        agentId: 'main',
+        event: { type: 'turn.ended', turnId: 7, outcome, promptIds: [promptId], continuation: 'none' },
+      }));
       await expect(statusPromise).resolves.toBe(expected);
     }
   });

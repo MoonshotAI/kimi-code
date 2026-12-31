@@ -35,7 +35,7 @@ function releaseFlushGate(): void {
   for (const run of deferredFlushes.splice(0)) run();
 }
 
-describe('turn settlement boundary (turn.ended / PromptCompleted / ConversationFeed flush)', () => {
+describe('turn settlement boundary (turn.ended / prompt ledger / ConversationFeed flush)', () => {
   afterEach(() => {
     releaseFlushGate();
   });

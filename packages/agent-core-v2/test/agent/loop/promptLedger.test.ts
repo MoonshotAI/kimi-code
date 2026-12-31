@@ -1,9 +1,9 @@
 import { say } from '@moonshot-ai/testkit/model';
 import { describe, expect, test as base } from 'vitest';
 
-import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
+import { AgentLoopEvent, onLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { PromptAborted, PromptCompleted, PromptQueued, PromptSubmitted } from '#/agent/prompt/promptEvents';
+import { queuedPromptQueueLength } from '#/agent/prompt/promptQueueFacts';
 import { IEventBus } from '#/app/event/eventBus';
 import { permissionModeServices, testkitAgentFixtures, type TestkitAgentFixtures } from '../../harness';
 
@@ -52,21 +52,24 @@ describe('AgentLoopService prompt ledger', () => {
     }
   });
 
-  ledgerTest('publishes loop turn.ended before PromptCompleted on the bus', async ({ agent: ctx, model }) => {
+  ledgerTest('publishes loop turn.ended on the bus before settling the prompt ledger', async ({ agent: ctx, model }) => {
     ctx.configure({});
     const bus = ctx.get(IEventBus);
+    const loop = ctx.get(IAgentLoopService);
     const order: string[] = [];
     const subscriptions = [
       bus.subscribe(AgentLoopEvent, (envelope) => {
-        if (envelope.event.type === 'turn.ended') order.push('loop:turn.ended');
+        if (envelope.event.type === 'turn.ended') {
+          order.push(`loop:turn.ended:${loop.promptSnapshot('p_order')?.state ?? 'missing'}`);
+        }
       }),
-      bus.subscribe(PromptCompleted, () => order.push('prompt.completed')),
     ];
     try {
       model.script(say('ok'));
-      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'hello' }] });
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'hello' }], promptId: 'p_order' });
       await ctx.untilTurnEnd();
-      expect(order).toEqual(['loop:turn.ended', 'prompt.completed']);
+      expect(order).toEqual(['loop:turn.ended:pending']);
+      expect(loop.promptSnapshot('p_order')?.state).toBe('completed');
     } finally {
       for (const sub of subscriptions) sub.dispose();
     }
@@ -116,14 +119,14 @@ describe('AgentLoopService prompt ledger', () => {
     }
   });
 
-  ledgerTest('preserves cancelled queued message metadata, exposes snapshot inside PromptSubmitted, hides historical prompts after reset, and clears turnId on restored blocked notify (P1-1, P1-2, P2-1, P2-3)', async ({ agent: ctx, model }) => {
+  ledgerTest('preserves cancelled queued message metadata, exposes snapshot inside Core prompt.submitted, hides historical prompts after reset, and clears turnId on restored blocked notify (P1-1, P1-2, P2-1, P2-3)', async ({ agent: ctx, model }) => {
     ctx.configure({});
     const loop = ctx.get(IAgentLoopService);
     const bus = ctx.get(IEventBus);
     await loop.ready();
     let seenInSubmitted: ReturnType<typeof loop.promptSnapshot> | undefined;
-    const submittedSub = bus.subscribe(PromptSubmitted, (event) => {
-      if (event.promptId === 'p_sync') seenInSubmitted = loop.promptSnapshot('p_sync');
+    const submittedSub = onLoopEvent(bus, 'prompt.submitted', (event) => {
+      if (event.message.attributes?.promptId === 'p_sync') seenInSubmitted = loop.promptSnapshot('p_sync');
     });
     try {
       model.script(say('first reply'));
@@ -198,16 +201,22 @@ describe('AgentLoopService prompt ledger', () => {
     }
   });
 
-  ledgerTest('does not duplicate active prompt in snapshot().queue during message.appending or emit spurious PromptQueued for idle notify (P1-3, P1-4)', async ({ agent: ctx, model }) => {
+  ledgerTest('does not duplicate active prompt in snapshot().queue during message.appending or report idle notify as queued (P1-3, P1-4)', async ({ agent: ctx, model }) => {
     ctx.configure({});
     const loop = ctx.get(IAgentLoopService);
     const bus = ctx.get(IEventBus);
     await loop.ready();
     const queuedEvents: Array<{ promptId: string; queueLength: number }> = [];
     const abortedEvents: string[] = [];
+    const recordAdmission = (event: Parameters<typeof queuedPromptQueueLength>[1]): void => {
+      const promptId = event.message.attributes?.promptId;
+      const queueLength = queuedPromptQueueLength(loop, event);
+      if (promptId !== undefined && queueLength !== undefined) queuedEvents.push({ promptId, queueLength });
+    };
     const subs = [
-      bus.subscribe(PromptQueued, (event) => queuedEvents.push({ promptId: event.promptId, queueLength: event.queueLength })),
-      bus.subscribe(PromptAborted, (event) => abortedEvents.push(event.promptId)),
+      onLoopEvent(bus, 'prompt.submitted', recordAdmission),
+      onLoopEvent(bus, 'prompt.notified', recordAdmission),
+      onLoopEvent(bus, 'prompt.canceled', (event) => { if (event.canceled) abortedEvents.push(event.promptId); }),
     ];
     let releaseAppend: (() => void) | undefined;
     let resolveEntered!: () => void;
@@ -231,7 +240,7 @@ describe('AgentLoopService prompt ledger', () => {
       releaseAppend?.();
       await loop.settled();
 
-      // Core-emitted notify while idle must not produce a spurious PromptQueued.
+      // Core-emitted notify while idle must not be reported as queued.
       queuedEvents.length = 0;
       model.script(say('notify reply'));
       loop.loop.notify({ role: 'user', content: [{ type: 'text', text: 'idle bg note' }], attributes: { promptId: 'n_idle', origin: { kind: 'task' } } });

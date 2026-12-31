@@ -6,7 +6,7 @@ import { homeFixtures, modelFixtures, type HomeFixtures, type ModelFixtures } fr
 import { join, normalize } from 'pathe';
 import { afterEach, expect, test as base } from 'vitest';
 
-import { bootstrap, ensureMainAgentHandle, IAgentGoalService, IAgentLoopService, IEventBus, ISessionManager, logSeed, resolveLoggingConfig, type Scope, onLoopEvent } from '#/index';
+import { AgentLoopEvent, bootstrap, ensureMainAgentHandle, IAgentGoalService, IAgentLoopService, IEventBus, ISessionManager, logSeed, resolveLoggingConfig, type Scope, onLoopEvent } from '#/index';
 
 import { stubClientIdentity } from '../../app/bootstrap/stubs';
 
@@ -41,16 +41,30 @@ afterEach(quit);
 async function conversation(session: Awaited<ReturnType<ISessionManager['resume']>>) {
   const agent = (await ensureMainAgentHandle(session!, { binding: { profile: 'agent' } }))!.accessor;
   const loop = agent.get(IAgentLoopService);
-  const heard: { readonly type: string; readonly promptId?: string }[] = [];
+  const heard: { readonly type: string }[] = [];
+  const cancelledQueued: { readonly promptId: string }[] = [];
+  const abortedTurnPrompts: { readonly promptId: string }[] = [];
   const answering = deferred();
-  agent.get(IEventBus).subscribe((event) => { heard.push(event); });
-  onLoopEvent(agent.get(IEventBus), 'llm.delta.part', ({ part }) => { if (part.type === 'text') answering.resolve(); });
+  const bus = agent.get(IEventBus);
+  bus.subscribe((event) => {
+    if (!(event instanceof AgentLoopEvent)) heard.push(event);
+  });
+  onLoopEvent(bus, 'prompt.canceled', (event) => {
+    if (event.canceled) cancelledQueued.push({ promptId: event.promptId });
+  });
+  onLoopEvent(bus, 'turn.ended', (event) => {
+    if (event.outcome.type !== 'aborted') return;
+    for (const promptId of event.promptIds ?? []) abortedTurnPrompts.push({ promptId });
+  });
+  onLoopEvent(bus, 'llm.delta.part', ({ part }) => { if (part.type === 'text') answering.resolve(); });
   return {
     loop,
     goals: agent.get(IAgentGoalService),
     answering: answering.promise,
     send: (promptId: string) => loop.submit({ role: 'user', content: [{ type: 'text', text: promptId }], attributes: { promptId } }),
     told: (type: string) => heard.filter((event) => event.type === type),
+    cancelledQueued: () => cancelledQueued,
+    abortedPromptIds: () => [...cancelledQueued, ...abortedTurnPrompts].map(({ promptId }) => promptId),
   };
 }
 
@@ -65,7 +79,7 @@ const sent = (model: FakeModel) => model.requests('main').map(({ view }) => view
 
 test('closing a session or quitting stops what it is doing, and it only goes on with the next message after it is opened again', async ({ model, testHome }) => {
   const { sessions, create } = await start(testHome, model);
-  const { loop, answering, send, told } = await conversation(await create());
+  const { loop, answering, send, told, abortedPromptIds } = await conversation(await create());
   const serve = nodeShellCommand('setInterval(() => {}, 1_000)');
   model.script(bash({ command: serve, description: 'Serve', run_in_background: true }), held('answer', reply(say('It runs'), say(' on port 80.')), 1));
   send('Serve it.');
@@ -76,7 +90,7 @@ test('closing a session or quitting stops what it is doing, and it only goes on 
   await Promise.all([sessions.close(ID), sessions.close(ID)]);
   expect(sessions.get(ID)).toBeUndefined();
   expect(() => send('Too late.')).toThrow('Agent loop disposed');
-  expect(told('prompt.aborted').map(({ promptId }) => promptId).toSorted()).toEqual(['And now?', 'Is it up?', 'Serve it.']);
+  expect(abortedPromptIds().toSorted()).toEqual(['And now?', 'Is it up?', 'Serve it.']);
   expect(told('task.terminated')).toMatchObject([{ info: { description: 'Serve', status: 'killed' } }]);
   const records = await saved(testHome);
   expect(records.filter(({ type }) => type === 'turn.cancel' || type === 'turn.ended')).toMatchObject([
@@ -121,7 +135,7 @@ test('the first messages wait until the MCP servers have connected, and a sessio
   onTestFinished(() => server.close());
   await writeFile(join(testHome.dataDir, 'mcp.json'), JSON.stringify({ mcpServers: { notes: { type: 'http', url: server.url } } }));
   const { sessions, create } = await start(testHome, model, { extra: { mcp: { startup_wait_ms: 60_000 } } });
-  const { loop, send, told } = await conversation(await create());
+  const { loop, send, cancelledQueued } = await conversation(await create());
   const closed = await conversation(await create('session_2'));
   const archived = await conversation(await create('session_3'));
   expect(['taken back', 'first', 'second'].map((text) => send(text).acceptedAs)).toEqual(['queue', 'queue', 'queue']);
@@ -129,7 +143,7 @@ test('the first messages wait until the MCP servers have connected, and a sessio
   closed.send('never sent');
   archived.send('never sent either');
   const closing = Promise.all([sessions.close('session_2'), sessions.archive('session_3')]);
-  await expect.poll(() => [closed, archived].flatMap((one) => one.told('prompt.aborted')).length, WAIT).toBe(2);
+  await expect.poll(() => [closed, archived].flatMap((one) => one.cancelledQueued()).length, WAIT).toBe(2);
   expect(() => closed.send('too late')).toThrow('Agent loop disposed');
   expect(model.requests()).toEqual([]);
 
@@ -138,7 +152,7 @@ test('the first messages wait until the MCP servers have connected, and a sessio
   await Promise.all([closing, loop.settled()]);
   expect(sent(model)).toEqual([['first'], ['first', 'One.', 'second']]);
   expect(model.requests('main')[0]!.rawBody).toContain('mcp__notes__append');
-  expect(told('prompt.aborted').map(({ promptId }) => promptId)).toEqual(['taken back']);
+  expect(cancelledQueued()).toEqual([{ promptId: 'taken back' }]);
 });
 
 test('a fork takes what was said so far, and the session it came from answers all its messages', async ({ model, testHome }) => {

@@ -20,22 +20,19 @@ import type { ContentPart } from '@moonshot-ai/agent-core-v2/human/message';
 
 import type { Klient } from '../src/index.js';
 import type { AgentHandle } from '../src/core/klient.js';
-import type { KlientEvents } from '../src/core/events/hub.js';
 import { KlientValidationError } from '../src/core/validation.js';
 import { createKlient as createMemoryKlient } from '../src/transports/memory/index.js';
 import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 import { toKimiErrorPayload } from '@moonshot-ai/agent-core-v2/errors';
 import { removeDirectory, until, waitForEvent } from '@moonshot-ai/testkit/fixtures';
 
-function waitForPrompt<TPayloadMap extends object>(
-  events: KlientEvents<TPayloadMap>,
-  names: readonly (keyof TPayloadMap & string)[],
-  timeoutMs: number,
-): Promise<void> {
+function waitForTurnEnded(agent: AgentHandle, timeoutMs: number): Promise<void> {
   return waitForEvent<void>((settle) => {
-    const subscriptions = names.map(name => events.on(name, () => settle()));
-    return () => subscriptions.forEach(sub => sub.dispose());
-  }, { timeoutMs, describe: () => names.join(' or ') });
+    const subscription = agent.events.on('agent.loop.event', ({ event }) => {
+      if (event.type === 'turn.ended') settle();
+    });
+    return () => subscription.dispose();
+  }, { timeoutMs, describe: () => 'turn.ended' });
 }
 
 type ProviderKind = 'openai' | 'openai-vision' | 'kimi' | 'anthropic' | 'google';
@@ -179,8 +176,6 @@ async function newCase(kind: ProviderKind, label: string): Promise<CaseContext> 
     }
   });
   agent.events.on('error', record('error'));
-  agent.events.on('prompt.completed', record('prompt.completed'));
-  agent.events.on('prompt.aborted', record('prompt.aborted'));
 
   return {
     agent,
@@ -201,7 +196,7 @@ function requestAt(model: FakeModel, callIndex: number): ModelRequest {
 }
 
 async function promptAndWait(ctx: CaseContext, input: readonly ContentPart[]): Promise<void> {
-  const settled = waitForPrompt(ctx.agent.events, ['prompt.completed', 'prompt.aborted'], 60_000);
+  const settled = waitForTurnEnded(ctx.agent, 60_000);
   await ctx.agent.prompt({ input });
   await settled;
 }
@@ -266,7 +261,7 @@ describe('l1: klient input validation', () => {
     expect(ctx.model.requests()).toHaveLength(1);
     const messages = openAiMessages(ctx, 0);
     expect(messages.every((message) => message['role'] === 'system')).toBe(true);
-    expect(ctx.payloads('prompt.completed')[0]?.['reason']).toBe('completed');
+    expect(ctx.payloads('turn.ended')[0]?.['reason']).toBe('completed');
   }, 30_000);
 });
 
@@ -289,7 +284,7 @@ describe('image blocks with invalid data', () => {
       const wireText = JSON.stringify(ctx.body(0));
       expect(wireText, label).toContain('unsupported image format image/tiff');
       expect(wireText, label).not.toContain('image/tiff;base64');
-      expect(ctx.payloads('prompt.completed')[0]?.['reason'], label).toBe('completed');
+      expect(ctx.payloads('turn.ended')[0]?.['reason'], label).toBe('completed');
     }
   }, 60_000);
 
@@ -310,7 +305,7 @@ describe('image blocks with invalid data', () => {
       const wireText = JSON.stringify(ctx.body(0));
       expect(wireText.includes('image/bmp;base64'), label).toBe(accepted);
       expect(wireText.includes('unsupported image format image/bmp'), label).toBe(!accepted);
-      expect(ctx.payloads('prompt.completed')[0]?.['reason'], label).toBe('completed');
+      expect(ctx.payloads('turn.ended')[0]?.['reason'], label).toBe('completed');
     }
   }, 60_000);
 
@@ -326,7 +321,7 @@ describe('image blocks with invalid data', () => {
     expect(ctx.model.requests()).toHaveLength(1);
     const wireText = JSON.stringify(ctx.body(0));
     expect(wireText).toContain('is not a valid data URL');
-    expect(ctx.payloads('prompt.completed')[0]?.['reason']).toBe('completed');
+    expect(ctx.payloads('turn.ended')[0]?.['reason']).toBe('completed');
   }, 30_000);
 
   it('openai: corrupt base64 with an accepted mime passes conversion; a 400 triggers media-stripped resend (l3 + engine fallback)', async () => {
@@ -349,7 +344,7 @@ describe('image blocks with invalid data', () => {
       false,
     );
     expect(JSON.stringify(secondContent)).toContain('image omitted for provider compatibility');
-    expect(ctx.payloads('prompt.completed')[0]?.['reason']).toBe('completed');
+    expect(ctx.payloads('turn.ended')[0]?.['reason']).toBe('completed');
   }, 30_000);
 
   it('kimi (composed): same media-strip fallback as plain openai (l3 + engine fallback)', async () => {
@@ -371,7 +366,7 @@ describe('image blocks with invalid data', () => {
     expect(secondContent.some((part) => (part as { type?: string }).type === 'image_url')).toBe(
       false,
     );
-    expect(ctx.payloads('prompt.completed')[0]?.['reason']).toBe('completed');
+    expect(ctx.payloads('turn.ended')[0]?.['reason']).toBe('completed');
   }, 30_000);
 
   it('google-genai: corrupt base64 rides inlineData; a 400 triggers media-stripped resend (l3 + engine fallback)', async () => {
@@ -394,7 +389,7 @@ describe('image blocks with invalid data', () => {
       (ctx.body(1) as { contents?: { parts?: unknown[] }[] }).contents ?? []
     ).flatMap((content) => content.parts ?? []);
     expect(secondParts.some((part) => (part as { inlineData?: unknown }).inlineData)).toBe(false);
-    expect(ctx.payloads('prompt.completed')[0]?.['reason']).toBe('completed');
+    expect(ctx.payloads('turn.ended')[0]?.['reason']).toBe('completed');
   }, 30_000);
 
   it('anthropic: corrupt base64 with a legal mime passes conversion, then gets stripped after a 400', async () => {
@@ -423,7 +418,7 @@ describe('image blocks with invalid data', () => {
       (ctx.body(1) as { messages?: { content?: unknown[] }[] }).messages ?? []
     ).flatMap((message) => (Array.isArray(message.content) ? message.content : []));
     expect(secondBlocks.some((block) => (block as { type?: string }).type === 'image')).toBe(false);
-    expect(ctx.payloads('prompt.completed')[0]?.['reason']).toBe('completed');
+    expect(ctx.payloads('turn.ended')[0]?.['reason']).toBe('completed');
   }, 30_000);
 });
 
@@ -449,7 +444,7 @@ describe('daemon file references (kimi-file://)', () => {
     ) as { image_url?: { url?: string } } | undefined;
     expect(imagePart?.image_url?.url ?? '').toMatch(/^data:image\/png;base64,/);
     expect(ctx.model.uploads()).toEqual([]);
-    expect(ctx.payloads('prompt.completed')[0]?.['reason']).toBe('completed');
+    expect(ctx.payloads('turn.ended')[0]?.['reason']).toBe('completed');
   }, 60_000);
 
   it('a kimi-file image reference reaches kimi as an uploaded ms:// reference, never verbatim', async () => {
@@ -478,7 +473,7 @@ describe('daemon file references (kimi-file://)', () => {
       (part) => (part as { type?: string }).type === 'image_url',
     ) as { image_url?: { url?: string } } | undefined;
     expect(imagePart?.image_url?.url ?? '').toBe(`ms://${uploads[0]!.id}`);
-    expect(ctx.payloads('prompt.completed')[0]?.['reason']).toBe('completed');
+    expect(ctx.payloads('turn.ended')[0]?.['reason']).toBe('completed');
   }, 60_000);
 });
 
@@ -551,7 +546,7 @@ describe('video blocks', () => {
       ]);
       expect(ctx.model.requests(), label).toHaveLength(1);
       assertBody(ctx.body(0));
-      expect(ctx.payloads('prompt.completed')[0]?.['reason'], label).toBe('completed');
+      expect(ctx.payloads('turn.ended')[0]?.['reason'], label).toBe('completed');
     }
   }, 60_000);
 
@@ -571,7 +566,7 @@ describe('video blocks', () => {
     const secondBody = ctx.body(1) as { messages: Record<string, unknown>[] };
     const toolMessage = secondBody.messages.find((message) => message['role'] === 'tool');
     expect(JSON.stringify(toolMessage)).toContain(`ms://${uploads[0]!.id}`);
-    expect(ctx.payloads('prompt.completed')[0]?.['reason']).toBe('completed');
+    expect(ctx.payloads('turn.ended')[0]?.['reason']).toBe('completed');
   }, 30_000);
 
   it('kimi (composed): cancelling Read aborts the in-flight video upload', async () => {
@@ -583,12 +578,12 @@ describe('video blocks', () => {
     ctx.model.holdUploads();
     ctx.lane.script(call('Read', { path: 'clip.mp4' }));
 
-    const promptAborted = waitForPrompt(ctx.agent.events, ['prompt.aborted'], 10_000);
+    const turnEnded = waitForTurnEnded(ctx.agent, 10_000);
     await ctx.agent.prompt({ input: [{ type: 'text', text: 'watch clip.mp4' }] });
     await until('one file upload', () => ctx.model.uploads().length === 1, { timeoutMs: 10_000 });
 
     await ctx.agent.cancel();
-    await promptAborted;
+    await turnEnded;
 
     await until('the file upload to abort', () => ctx.model.uploads()[0]?.state === 'aborted', { timeoutMs: 2_000 });
     expect(ctx.payloads('turn.ended')[0]?.['reason']).toBe('cancelled');
@@ -607,7 +602,7 @@ describe('video blocks', () => {
     const toolMessage = secondBody.messages.find((message) => message['role'] === 'tool');
     expect(String(toolMessage?.['content'])).toContain('<video path=');
     expect(String(toolMessage?.['content'])).toContain('.mp4');
-    expect(ctx.payloads('prompt.completed')[0]?.['reason']).toBe('completed');
+    expect(ctx.payloads('turn.ended')[0]?.['reason']).toBe('completed');
   }, 30_000);
 
   it('anthropic: illegal base64 video mime throws in conversion; retryable, so stepRetry re-runs (l2)', async () => {
@@ -632,8 +627,7 @@ describe('video blocks', () => {
       const errorEvents = ctx.payloads('error');
       expect(errorEvents).toHaveLength(1);
       expect(errorEvents[0]?.['code']).toBe('provider.api_error');
-      expect(ctx.eventNames()).toEqual(['turn.started', 'turn.ended', 'error', 'prompt.completed']);
-      expect(ctx.payloads('prompt.completed')[0]?.['reason']).toBe('failed');
+      expect(ctx.eventNames()).toEqual(['turn.started', 'turn.ended', 'error']);
     } finally {
       await klient.global.config.set({ domain: 'loopControl', patch: { maxAttemptsPerStep: 10 } });
     }
@@ -662,7 +656,7 @@ describe('tool exchange structure', () => {
     );
     expect(toolMessage).toBeDefined();
     expect(String(toolMessage?.['content'])).toContain('definitely_not_a_real_tool');
-    expect(ctx.payloads('prompt.completed')[0]?.['reason']).toBe('completed');
+    expect(ctx.payloads('turn.ended')[0]?.['reason']).toBe('completed');
   }, 30_000);
 
   it('media tool result: plain openai extracts text + appends a media user message; kimi keeps parts in place', async () => {
@@ -674,7 +668,7 @@ describe('tool exchange structure', () => {
       await writeFile(join(ctx.workDir, 'pixel.png'), Buffer.from(PNG_1X1_BASE64, 'base64'));
       ctx.lane.script(call('Read', { path: 'pixel.png' }), say('OK'));
       await promptAndWait(ctx, [{ type: 'text', text: 'look at pixel.png' }]);
-      expect(ctx.payloads('prompt.completed')[0]?.['reason'], label).toBe('completed');
+      expect(ctx.payloads('turn.ended')[0]?.['reason'], label).toBe('completed');
       return openAiMessages(ctx, 1);
     };
 
@@ -708,7 +702,7 @@ describe('tool exchange structure', () => {
         say('OK'),
       );
       await promptAndWait(ctx, [{ type: 'text', text: 'use the tool' }]);
-      expect(ctx.payloads('prompt.completed')[0]?.['reason'], label).toBe('completed');
+      expect(ctx.payloads('turn.ended')[0]?.['reason'], label).toBe('completed');
       return openAiMessages(ctx, 1);
     };
 
@@ -731,7 +725,7 @@ describe('tool exchange structure', () => {
     const ctx = await newCase('openai', 'abort-merge');
     ctx.lane.unscripted('hang');
 
-    const firstSettled = waitForPrompt(ctx.agent.events, ['prompt.aborted'], 30_000);
+    const firstSettled = waitForTurnEnded(ctx.agent, 30_000);
     await ctx.agent.prompt({ input: [{ type: 'text', text: 'first message' }] });
     await until('one model request', () => ctx.model.requests().length === 1, { timeoutMs: 10_000 });
     await ctx.agent.cancel();
@@ -747,7 +741,7 @@ describe('tool exchange structure', () => {
     expect(String(userMessages[1]?.['content'])).toContain('<system-reminder>');
     expect(String(userMessages[1]?.['content'])).toContain('interrupted by the user');
     expect(String(userMessages[2]?.['content'])).toContain('second message');
-    expect(ctx.payloads('prompt.completed')[0]?.['reason']).toBe('completed');
+    expect(ctx.payloads('turn.ended').at(-1)?.['reason']).toBe('completed');
   }, 60_000);
 });
 
@@ -773,7 +767,7 @@ describe('provider HTTP errors', () => {
     const errorEvents = ctx.payloads('error');
     expect(errorEvents).toHaveLength(1);
     expect(errorEvents[0]?.['code']).toBe('provider.api_error');
-    expect(ctx.eventNames()).toEqual(['turn.started', 'turn.ended', 'error', 'prompt.completed']);
+    expect(ctx.eventNames()).toEqual(['turn.started', 'turn.ended', 'error']);
   }, 30_000);
 
   it('a 400 structure error is retried once with the strict projection, then succeeds (l3 + engine fallback)', async () => {
@@ -783,7 +777,7 @@ describe('provider HTTP errors', () => {
     await promptAndWait(ctx, [{ type: 'text', text: 'hello' }]);
 
     expect(ctx.model.requests()).toHaveLength(2);
-    expect(ctx.payloads('prompt.completed')[0]?.['reason']).toBe('completed');
+    expect(ctx.payloads('turn.ended')[0]?.['reason']).toBe('completed');
     expect(ctx.payloads('error')).toHaveLength(0);
   }, 30_000);
 });
