@@ -14,15 +14,21 @@ import {
 } from '#/features/reminder/entryDiffReminder';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 
+import { formatModelSkill } from './catalog/registry';
+import type { SkillCatalog, SkillSource } from './catalog/types';
 import { ISessionSkillCatalog } from './session/skillCatalog';
 
 export const SKILLS_CATALOG_REMINDER_VARIANT = 'skills_catalog';
+
+const MODEL_SKILL_SOURCES: readonly SkillSource[] = ['project', 'user', 'extra', 'builtin'];
+const WORKSPACE_LINE_PREFIX = '  Workspace: ';
+const SKILL_ENTRY_HEADER = /^- (\S.*?):(?:\s|$)/;
 
 const SKILLS_DIFF_LABELS: EntryDiffLabels = {
   addedHeader: 'Newly available skills:\n',
   modifiedHeader: 'Updated skills (unchanged skills remain as listed earlier):\n',
   removedHeader: 'No longer available skills:\n',
-  renderRemoved: (name) => `- ${name}`,
+  renderRemoved: (id) => `- ${id}`,
   joiner: '\n',
 };
 
@@ -33,16 +39,24 @@ export interface ISkillsCatalogReminderService {
 export const ISkillsCatalogReminderService: ServiceIdentifier<ISkillsCatalogReminderService> =
   createDecorator<ISkillsCatalogReminderService>('skillsCatalogReminderService');
 
+function skillEntryKey(name: string, workspace?: string): string {
+  return workspace === undefined ? name : `${name}\n${WORKSPACE_LINE_PREFIX}${workspace}`;
+}
+
 function parseSkillEntries(listing: string): Map<string, string> {
   const entries = new Map<string, string>();
   const lines = listing.split('\n');
   let currentName: string | undefined;
+  let currentWorkspace: string | undefined;
   let currentBlock: string[] = [];
   let skipSection = false;
 
   const flush = (): void => {
-    if (currentName !== undefined) entries.set(currentName, currentBlock.join('\n'));
+    if (currentName !== undefined) {
+      entries.set(skillEntryKey(currentName, currentWorkspace), currentBlock.join('\n'));
+    }
     currentName = undefined;
+    currentWorkspace = undefined;
     currentBlock = [];
   };
 
@@ -53,16 +67,37 @@ function parseSkillEntries(listing: string): Map<string, string> {
       continue;
     }
     if (skipSection) continue;
-    const skillMatch = /^- ([^:]+):/.exec(line);
+    const skillMatch = SKILL_ENTRY_HEADER.exec(line);
     if (skillMatch !== null) {
       flush();
       currentName = skillMatch[1]!.trim();
       currentBlock = [line];
       continue;
     }
-    if (currentName !== undefined) currentBlock.push(line);
+    if (currentName !== undefined) {
+      if (line.startsWith(WORKSPACE_LINE_PREFIX)) {
+        const workspace = line.slice(WORKSPACE_LINE_PREFIX.length).trim();
+        if (workspace.length > 0) currentWorkspace = workspace;
+      }
+      currentBlock.push(line);
+    }
   }
   flush();
+  return entries;
+}
+
+function collectSkillEntries(catalog: SkillCatalog, listing: string): Map<string, string> {
+  if (typeof (catalog as Partial<SkillCatalog>).listInvocableSkills !== 'function') {
+    return parseSkillEntries(listing);
+  }
+  const skills = catalog.listInvocableSkills().filter((skill) => skill.metadata.isSubSkill !== true);
+  const entries = new Map<string, string>();
+  for (const source of MODEL_SKILL_SOURCES) {
+    for (const skill of skills) {
+      if (skill.source !== source) continue;
+      entries.set(skillEntryKey(skill.name, skill.workspaceDir), formatModelSkill(skill).join('\n'));
+    }
+  }
   return entries;
 }
 
@@ -94,7 +129,7 @@ export class SkillsCatalogReminderService
         signal?.throwIfAborted();
 
         const listing = this.skillCatalog.catalog.getModelSkillListing();
-        const currEntries = parseSkillEntries(listing);
+        const currEntries = collectSkillEntries(this.skillCatalog.catalog, listing);
         const currHashes = hashEntryBlocks(currEntries);
         const hash = hashReminderText(JSON.stringify({ skillActive, listing }));
 
