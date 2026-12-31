@@ -999,7 +999,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
       this.fitCaptions.set(cacheKey, null);
       return Promise.resolve({ kind: 'unchanged', undecodable: true });
     }
-    if (bytes.length <= byteBudget && longestEdge > 0 && longestEdge <= fit.maxEdge) {
+    if (longestEdge > 0) {
       this.fitCaptions.set(cacheKey, null);
       return Promise.resolve({ kind: 'unchanged', undecodable: false });
     }
