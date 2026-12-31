@@ -45,13 +45,6 @@ import {
 } from './read-media-file';
 import readMediaDescriptionHead from './read-media.md?raw';
 
-function buildDescription(): string {
-  return [
-    renderPrompt(readMediaDescriptionHead, { MAX_MEDIA_MEGABYTES }),
-    '- This tool supports image and video files.',
-  ].join('\n');
-}
-
 interface ImageDelivery {
   readonly kind: 'crop' | 'full';
   readonly region?: ImageCropRegion;
@@ -128,7 +121,11 @@ export type ReadMediaFilePrepared = AgentToolPrepared & (
 export class ReadMediaFileTool implements NativeAgentTool<ReadMediaFileInput, ReadMediaFilePrepared> {
   declare readonly _serviceBrand: undefined;
   readonly name = READ_MEDIA_FILE_TOOL_NAME;
-  readonly description: string;
+  readonly descriptionVariables = { MAX_MEDIA_MEGABYTES };
+  readonly description = [
+    renderPrompt(readMediaDescriptionHead, this.descriptionVariables),
+    '- This tool supports image and video files.',
+  ].join('\n');
   readonly parameters: Record<string, unknown> = toInputJsonSchema(ReadMediaFileInputSchema);
   private readonly telemetry: ITelemetryService | undefined;
   constructor(
@@ -138,7 +135,6 @@ export class ReadMediaFileTool implements NativeAgentTool<ReadMediaFileInput, Re
     telemetry?: ITelemetryService,
     private readonly permissionRules?: Pick<IAgentPermissionRulesService, 'rules'>,
   ) {
-    this.description = buildDescription();
     this.telemetry = telemetry;
   }
 

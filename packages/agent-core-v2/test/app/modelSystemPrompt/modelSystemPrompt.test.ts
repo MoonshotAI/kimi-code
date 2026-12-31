@@ -44,6 +44,29 @@ function match(rules: Record<string, unknown>[], target: Partial<typeof CLI> & {
 }
 
 describe('model_system_prompt rules', () => {
+  it('matches each tool and the system prompt independently, skipping invalid text per field', () => {
+    const parsed = config(
+      rule({ platform: 'kimi_code_desktop', tool_descriptions: { Bash: 'desktop' } }),
+      rule({ models: ['other'], tool_descriptions: { Bash: 'other' } }),
+      rule({ max_version: CLI.version, tool_descriptions: { Bash: 'old' } }),
+      rule({
+        models: ['kimi*'],
+        system_prompt: undefined,
+        tool_descriptions: {
+          Bash: 'first', Read: '  ', Edit: 42, Write: 'x'.repeat(MODEL_SYSTEM_PROMPT_MAX_LENGTH + 1),
+        },
+      }),
+      rule({ system_prompt: ' ', tool_descriptions: { Edit: 'second' } }),
+      rule({ tool_descriptions: { Bash: 'later', Read: 'fallback' } }),
+    );
+    const matched = matchModelSystemPromptRule(parsed, { ...CLI, model: 'kimi-for-coding' });
+    expect(matched?.system_prompt).toBe('cloud');
+    expect(matched?.tool_descriptions).toEqual(new Map([
+      ['Bash', 'first'], ['Edit', 'second'], ['Read', 'fallback'],
+    ]));
+    expect(match([rule({ tool_descriptions: 'malformed' })])).toBe('cloud');
+  });
+
   it('matches the platform and exact or trailing-wildcard model names', () => {
     expect(match([rule()])).toBe('cloud');
     expect(match([rule()], { platform: 'kimi_code_desktop' })).toBeUndefined();
@@ -155,6 +178,21 @@ describe('ModelSystemPromptService', () => {
     });
     return disposables.add(ix.createInstance(ModelSystemPromptService));
   }
+
+  it('can serve only tool descriptions through the existing cloud instructions switch', async () => {
+    services.clientConfig(MODEL_SYSTEM_PROMPT_CONFIG_NAME, {
+      rules: [{ platform: CLI.platform, models: ['kimi*'], tool_descriptions: { Bash: 'Run commands.' } }],
+    });
+    await expect(create(CLI.platform, { [CLOUD_INSTRUCTIONS_SECTION]: false }).resolveForModel(managedModel))
+      .resolves.toBeUndefined();
+    expect(services.requests('client-configs')).toHaveLength(0);
+    const service = create();
+    await expect(service.resolveForModel({ ...managedModel, providerName: 'other' } as Model))
+      .resolves.toBeUndefined();
+    const result = await service.resolveForModel(managedModel);
+    expect(result?.systemPrompt).toBeUndefined();
+    expect(result?.toolDescriptions).toEqual(new Map([['Bash', 'Run commands.']]));
+  });
 
   it('waits for the startup fetch and serves the matching rule', async () => {
     services.clientConfig(MODEL_SYSTEM_PROMPT_CONFIG_NAME, { version: 3, rules: [rule()] });

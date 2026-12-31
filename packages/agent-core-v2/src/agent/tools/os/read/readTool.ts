@@ -63,10 +63,11 @@ import { resolveReadLimits } from './configSection';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { isWireJournalPath } from '#/wire/record';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { READ_MEDIA_FILE_TOOL_NAME } from '#/agent/tools/read-media-file/read-media-file';
+import { MAX_MEDIA_MEGABYTES, READ_MEDIA_FILE_TOOL_NAME } from '#/agent/tools/read-media-file/read-media-file';
 import { readMediaFileContent } from '#/agent/tools/read-media-file/readMediaFileTool';
 import { IAgentReadMediaModeService } from '#/agent/media/readMediaMode';
-import { mergedReadDescription, MERGED_READ_PARAMETERS } from './mergedDefinition';
+import { MERGED_READ_PARAMETERS } from './mergedDefinition';
+import readMergedDescriptionTemplate from './read-merged.md?raw';
 import readDescriptionTemplate from './read.md?raw';
 
 interface LineEndingFlags {
@@ -284,13 +285,17 @@ export class ReadTool implements IReadTool {
   declare readonly _serviceBrand: undefined;
   readonly name = READ_TOOL_NAME;
   readonly resultLimiter: ToolResultLimiter = unboundedResult;
-  get description(): string {
+  get descriptionVariables() {
     const limits = resolveReadLimits(this.config);
-    if (this.mediaMerged()) return mergedReadDescription(limits);
-    return renderPrompt(readDescriptionTemplate, {
+    return {
       DEFAULT_MAX_CHARS: limits.defaultMaxChars,
       MAX_CHARS: limits.maxChars,
-    });
+      MAX_MEDIA_MEGABYTES,
+    };
+  }
+  get description(): string {
+    const template = this.mediaMerged() ? readMergedDescriptionTemplate : readDescriptionTemplate;
+    return renderPrompt(template, this.descriptionVariables);
   }
   get parameters(): Record<string, unknown> {
     return this.mediaMerged() ? MERGED_READ_PARAMETERS : READ_PARAMETERS;
