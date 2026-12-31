@@ -779,6 +779,24 @@ describe('verifyKapRestart', () => {
     await expect(replay([completed], [{ ...completed, items }])).rejects.toThrow(reason);
   });
 
+  it('accepts a missing thought only on the same interrupted step and still checks the retained thoughts', async () => {
+    const first = { index: 1, started_at: at, outcome: 'completed' };
+    const next = { ...first, index: 2 };
+    const interrupted = { ...first, outcome: 'interrupted' };
+    const transient = span('partial', 12);
+    const retained = { ...span('kept', 0), step_index: 2 };
+    const live = { ...completed, steps: [first, next], items: [transient, retained] };
+    const restored = { ...live, steps: [interrupted, next], items: [retained] };
+    await replay([live], [restored]);
+    await expect(replay([live], [{ ...restored, items: [] }])).rejects.toThrow(/cannot match reasoning item kept/);
+    const different = { ...interrupted, started_at: '2026-12-30T12:34:57.000Z' };
+    for (const steps of [live.steps, [different, next], [interrupted, interrupted, next]]) {
+      await expect(replay([live], [{ ...restored, steps }])).rejects.toThrow(/cannot match reasoning item partial/);
+    }
+    const changed = { ...restored, items: [{ ...transient, duration_ms: 13 }, retained] };
+    await expect(replay([live], [changed])).rejects.toThrow(/partial duration_ms changed/);
+  });
+
   it('checks the classification of an empty hook rejection without comparing its wording or request ID', async () => {
     const same = { ...blocked, error: { code: 'prompt.blocked', message: 'Denied', request_id: 'two' } };
     await replay([blocked], [same]);
