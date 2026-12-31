@@ -76,7 +76,7 @@ selfTest('undo', {
           await product.send(`Ask the ${question} question.`);
           await product.waitIdle();
         }
-        await expect(product.undo('Missing question.')).rejects.toThrow('undo() found no message "Missing question."');
+        await expect(product.undo('Missing question.')).rejects.toThrow(/undo\(\) found no message "Missing question\."[^\n]*\n❯ Ask the first question\./);
         await product.expectComposer('');
         await product.send('Keep going.');
         await product.waitIdle();
