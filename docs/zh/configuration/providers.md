@@ -18,7 +18,7 @@ Kimi Code CLI 支持同时接入多家模型供应商服务，模型在供应商
 
 所有供应商默认以流式方式与模型交互。思考、视觉、工具调用等能力按模型名前缀自动匹配，通常不需要手动声明。
 
-**凭证优先级**：`api_key` 或 `api_key_env`（互斥替代项，只能设置其中一个）> `[providers.<name>.env]` 子表键（两者都不存在时才读）> 全部缺失时启动报错。除显式声明的 `api_key_env` 外，CLI 不会从 shell 环境变量自动取凭证，详见[配置覆盖：供应商凭证](./overrides.md#供应商凭证)。
+**凭证优先级**：`api_key`、`api_key_env` 或 `api_key_command`（互斥替代项，只能设置其中一个）> `[providers.<name>.env]` 子表键（三者都不存在时才读）> 全部缺失时启动报错。除显式声明的 `api_key_env` 和 `api_key_command` 外，CLI 不会从 shell 环境变量自动取凭证，详见[从命令读取 API 密钥](#从命令读取-api-密钥)和[配置覆盖：供应商凭证](./overrides.md#供应商凭证)。
 
 ## `/provider` — 交互式供应商管理
 
@@ -244,6 +244,50 @@ kimi
 ```
 
 如需让 Vertex 请求走自定义（如代理）端点，可设置 `base_url`（或 `GOOGLE_VERTEX_BASE_URL` 环境变量）；不填时使用 SDK 默认的区域化 `*-aiplatform.googleapis.com` 地址。结尾的 `/v1beta1` 会在请求前去掉。SDK 随后自行追加 `/v1beta1/publishers/google/models/…`。
+
+## 从命令读取 API 密钥
+
+设置 `api_key_command` 后，Kimi Code 会在本机运行该命令，并从标准输出读取 API 密钥。密钥只保存在钥匙串或密码管理器里，不写入 `config.toml`，轮换时通过同一条命令生效。写成字符串时经 shell 执行（支持管道与参数），写成字符串数组时直接执行程序，不经过 shell：
+
+```toml
+api_key_command = ["example-key-helper", "--profile", "dev"]
+```
+
+在供应商里使用命令提供的密钥：
+
+```toml
+[providers.example-api]
+type = "openai"
+base_url = "https://api.example.com/v1"
+api_key_command = "pass show example-api"
+
+[models."example-api/model-a"]
+provider = "example-api"
+model = "model-a"
+max_context_size = 131072
+```
+
+常见钥匙串写法：
+
+```toml
+# macOS 钥匙串
+api_key_command = "security find-generic-password -s example-api -w"
+
+# 1Password CLI
+api_key_command = "op read op://Private/example-api/credential"
+```
+
+输出格式与运行规则：
+
+- **输出**：单行 API 密钥，或 JSON 对象 `{"api_key": "...", "expires_at": "2026-12-31T12:00:00Z"}`（`expires_at` 可为 ISO 8601 时间戳或 Unix 时间戳，选填）。
+- **缓存**：首次使用（含 `/models` 模型发现与刷新）时按需运行。未设 `expires_at` 时在进程内缓存，设置后在临近过期时刷新。密钥不会写入磁盘或日志。
+- **401 重试**：收到 HTTP 401 时重新运行一次命令并重试一次请求，不会继续重试。
+- **超时与报错**：每次运行限 15 秒，超时即终止。非零退出、超时或空输出会使请求失败，报错给出供应商与退出码，不回显标准错误内容以防泄露凭证。
+- **互斥**：同一供应商最多设置 `api_key`、`api_key_env`、`api_key_command`、`oauth` 之一。从 api.json registry 导入的供应商不能设置 `api_key_command`，registry 下发的命令字段会被忽略。
+
+::: warning 注意
+Kimi Code 会在本机用你的权限运行该命令（字符串形式经 shell 执行），请只在 `config.toml` 中填写你自己信任的命令。远端 registry 无法把命令注入你的配置。
+:::
 
 ## OAuth 与凭证管理
 
