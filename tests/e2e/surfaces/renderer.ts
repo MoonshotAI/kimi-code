@@ -3354,12 +3354,17 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await target.waitFor({ timeout: TIMEOUTS.wait }).catch(async (cause: unknown) => {
       throw new Error(`${verb} opened the compaction summary, but it does not show ${JSON.stringify(paragraph)} once.\n${await this.describe()}`, { cause });
     });
-    const box = await (await reach(target)).boundingBox();
-    if (box === null) throw new Error(`${verb} found ${JSON.stringify(paragraph)} in the compaction summary, but not on the screen.\n${await this.describe()}`);
-    const middle = box.y + box.height / 2;
-    await this.page.mouse.move(box.x + 1, middle);
+    const [lines = []] = await (await reach(target)).evaluateAll((shown) => shown.map((element) => {
+      const range = element.ownerDocument.createRange();
+      range.selectNodeContents(element);
+      return [...range.getClientRects()].map(({ left, right, top, height }) => ({ left, right, middle: top + height / 2 }));
+    }));
+    const first = lines[0];
+    const last = lines.at(-1);
+    if (first === undefined || last === undefined) throw new Error(`${verb} found ${JSON.stringify(paragraph)} in the compaction summary, but not on the screen.\n${await this.describe()}`);
+    await this.page.mouse.move(first.left + 1, first.middle);
     await this.page.mouse.down();
-    await this.page.mouse.move(box.x + box.width + 1, middle, { steps: 8 });
+    await this.page.mouse.move(last.right + 1, last.middle, { steps: 8 });
     await this.page.mouse.up();
     const [selected = ''] = await target.evaluateAll((shown) => shown.map((element) => element.ownerDocument.getSelection()?.toString() ?? ''));
     if (squashed(selected) !== paragraph) throw new Error(`${verb} dragged over ${JSON.stringify(paragraph)} in the compaction summary, but the page selected ${JSON.stringify(selected)}.\n${await this.describe()}`);
