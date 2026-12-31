@@ -6,6 +6,30 @@ outline: 2
 
 This page documents the changes in each Kimi Code CLI release.
 
+## 2.12.0 (2026-12-30)
+
+### Features
+
+- Add a Chinese interface to the terminal UI, selectable under `Language` in `/settings`
+- Enable prompt prediction by default in the terminal UI
+
+### Polish
+
+- Show an input box while the fullscreen terminal UI is loading and keep what is typed into it
+- Read images and videos with `Read` in new sessions; update permission rules and hook matchers targeting `ReadMediaFile` to target `Read`
+- Switch session lock takeover to cooperative handoff requests, with confirmation before ending another instance's background tasks
+- Stop reloading `tui.toml` and plugins with `/reload`; use `/reload-tui` and `/plugins reload` instead
+- Stop processes started with `&` or `nohup` when a session closes or Kimi Code exits on macOS and Linux
+
+### Bug Fixes
+
+- Fix `/compact` finishing before compaction completes or ignoring cancellation in editors using `kimi acp`
+- Fix stuck tool cards, missing context usage, or outdated messages after reopening sessions in editors using `kimi acp`
+- Fix errors reporting only "Internal error" and missing permission configuration or MCP connection warnings in editors using `kimi acp`
+- Fix `/undo` in the terminal removing more conversation than the selected prompt
+- Fix multiple Windows compatibility issues across updates, shell command execution and stopping, paths, and concurrent sign-in
+- Fix several known issues and make various refinements. See the [changelog on GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md) for more technical entries
+
 ## 2.11.1 (2026-12-27)
 
 ### Polish
@@ -484,7 +508,7 @@ We recommend switching to fullscreen mode via `/settings -> TUI mode -> Fullscre
 - web: AI session titles are now always on — a title is generated after the first turn and can be regenerated from the rename field, with no experimental flag required.
 - Delete sessions from the session picker: press Ctrl+X on a session, then y to confirm.
 - Add `-y, --yes` to `kimi upgrade` (alias `kimi update`) to skip the confirmation prompt and install the update directly.
-- Add the `loop_control.compaction_max_attempts` config option to set the maximum total attempts for a failing compaction request (default 5). See [`loop_control`](../configuration/config-files.md#loop_control) for details.
+- Add the `loop_control.compaction_max_attempts` config option to set the maximum total attempts for a failing compaction request (default 5). See [`loop_control`](../configuration/config-files.md#loop-control) for details.
 
 ### Polish
 
@@ -501,7 +525,7 @@ We recommend switching to fullscreen mode via `/settings -> TUI mode -> Fullscre
 
 ### Features
 
-- Remote Control is now always on; the experimental `KIMI_CODE_EXPERIMENTAL_REMOTE_CONTROL` flag has been removed. See [Remote Control](https://moonshotai.github.io/kimi-code/guides/remote-control.html) for details.
+- Remote Control is now always on; the experimental `KIMI_CODE_EXPERIMENTAL_REMOTE_CONTROL` flag has been removed. See [Remote Control](../guides/remote-control.md) for details.
 - web: Support permanently deleting sessions from the session row context menu, with a confirmation prompt.
 - Add read-only tools to the `/btw` side agent.
 - web: Preview images and videos in a reorderable media rail in the composer, mention them in the text on demand, and keep the previews after queueing and sending.
@@ -512,8 +536,8 @@ We recommend switching to fullscreen mode via `/settings -> TUI mode -> Fullscre
 - Collapse finished tool calls in the transcript to a header plus one marked outcome row: short output is shown whole, hidden output is counted (`N more lines`, `+N more`) and revealed by `Ctrl-O`, which the footer advertises while it is available.
 - Upgrade the default thinking effort to the recommended level for eligible users.
 - The subagent model pool (`[secondary_model]`) is now always on; the experimental secondary-model flag and the `KIMI_CODE_EXPERIMENTAL_SECONDARY_MODEL` opt-out have been removed.
-- Add configurable character limits and resumable long-line file reads without repeated output truncation; see [`read`](https://moonshotai.github.io/kimi-code/configuration/config-files.html#read) for details.
-- The minidb session-index read model and global search worker are now always on; the experimental flags have been replaced by the `[database]` config section and the `KIMI_CODE_PERSISTENCE_MINIDB_READMODEL` / `KIMI_CODE_SEARCH_WORKER` env vars; see [`database`](https://moonshotai.github.io/kimi-code/configuration/config-files.html#database) for details.
+- Add configurable character limits and resumable long-line file reads without repeated output truncation; see [`read`](../configuration/config-files.md#read) for details.
+- The minidb session-index read model and global search worker are now always on; the experimental flags have been replaced by the `[database]` config section and the `KIMI_CODE_PERSISTENCE_MINIDB_READMODEL` / `KIMI_CODE_SEARCH_WORKER` env vars; see [`database`](../configuration/config-files.md#database) for details.
 
 ### Bug Fixes
 

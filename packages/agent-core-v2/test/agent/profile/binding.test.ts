@@ -444,10 +444,10 @@ describe('AgentProfileService.bind', () => {
     const svc = ctx.get(IAgentLoopService);
     svc.remind({ role: 'system', content: [{ type: 'text', text: 'before loop start' }] });
     svc.flushReminders();
-    expect(svc.history()).toHaveLength(0);
+    expect(svc.messages()).toHaveLength(0);
     await svc.ready();
     svc.flushReminders();
-    expect(svc.history()).toContainEqual(expect.objectContaining({
+    expect(svc.messages()).toContainEqual(expect.objectContaining({
       role: 'system',
       content: [{ type: 'text', text: 'before loop start' }],
     }));
@@ -472,14 +472,14 @@ describe('AgentProfileService.bind', () => {
     await ctx.get(IWireService).flush();
 
     const records = persistence.records.slice(start).filter(
-      (record) => record.type === 'profile.bind' && record['thinkingEffort'] === 'on',
+      (record) => record.type === 'profile.bind' && record['thinkingEffort'] === 'low',
     );
     expect(records).toHaveLength(1);
     expect(records[0]).toMatchObject({
       type: 'profile.bind',
       profileName: DEFAULT_AGENT_PROFILE_NAME,
       modelAlias: MOCK_MODEL,
-      thinkingEffort: 'on',
+      thinkingEffort: 'low',
       systemPrompt: expect.stringContaining('Kimi Code CLI'),
       activeToolNames: expect.arrayContaining(['Read', 'Write', 'Bash']),
       disallowedTools: [],
@@ -881,7 +881,7 @@ describe('AgentToolPolicyService tool denylist', () => {
 
     await initial.profile.setProfile(effective);
     await initial.profile.setModel(MOCK_MODEL);
-    initial.profile.setThinking('off');
+    initial.profile.setThinking('low');
     initial.profile.update({
       systemPrompt: 'persisted-effective-SP',
       environmentDisclosure: effective.environmentDisclosure,
@@ -920,7 +920,7 @@ describe('AgentToolPolicyService tool denylist', () => {
     expect(resumed.profile.data()).toMatchObject({
       modelAlias: MOCK_MODEL,
       profileName: 'deny-builtin',
-      thinkingLevel: 'off',
+      thinkingLevel: 'low',
       systemPrompt: 'persisted-effective-SP',
       activeToolNames: ['Grep'],
       disallowedTools: ['Bash'],
@@ -929,7 +929,7 @@ describe('AgentToolPolicyService tool denylist', () => {
     });
     expect(resumed.profile.resolveModelContext()).toMatchObject({
       modelAlias: MOCK_MODEL,
-      thinkingLevel: 'off',
+      thinkingLevel: 'low',
     });
     expect(resumed.defaultProfile.data()).toMatchObject(defaultSnapshot);
     expect(persistence.records.filter((record) => record.type === 'profile.bind')).toHaveLength(beforeOpen);
@@ -941,7 +941,7 @@ describe('AgentToolPolicyService tool denylist', () => {
     const forked = await lifecycle.fork(lifecycle.get('main')!);
     expect(lifecycle.handleOf(forked.agentId)!.accessor.get(IAgentLoopService).data()).toMatchObject({
       modelAlias: MOCK_MODEL,
-      thinkingLevel: 'off',
+      thinkingLevel: 'low',
       systemPrompt: 'persisted-effective-SP',
       activeToolNames: ['Grep'],
     });
@@ -953,7 +953,7 @@ describe('AgentToolPolicyService tool denylist', () => {
     await ctx.get(IAgentConversationUndoService).undo(1);
     expect(resumed.profile.data()).toMatchObject({
       modelAlias: MOCK_MODEL,
-      thinkingLevel: 'off',
+      thinkingLevel: 'low',
       systemPrompt: 'persisted-effective-SP',
       activeToolNames: ['Grep'],
     });

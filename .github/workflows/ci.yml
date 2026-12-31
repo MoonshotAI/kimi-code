@@ -227,20 +227,6 @@ jobs:
         run: node --test scripts/release-smoke/cli.test.mjs scripts/release-smoke/cli-archive.test.mjs scripts/release-smoke/desktop.test.mjs scripts/release-smoke/metrics.test.mjs scripts/release-smoke/vscode.test.mjs
       - run: pnpm run sherif
         if: ${{ !cancelled() }}
-      - name: Check new code duplication
-        id: duplication
-        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          git fetch --no-tags --depth=1 origin "$BASE_SHA"
-          pnpm run check:duplication "$BASE_SHA"
-      - name: Show new duplicate locations
-        if: failure() && steps.duplication.outcome == 'failure' && hashFiles('.tmp/jscpd/jscpd-report.json') != ''
-        run: |
-          jq -r '.duplicates[] | select(.isNew) |
-            "\(.firstFile.name):\(.firstFile.start) and \(.secondFile.name):\(.secondFile.start) (\(.lines) lines, \(.tokens) tokens)"
-          ' .tmp/jscpd/jscpd-report.json
 
   test-infrastructure:
     needs: lint

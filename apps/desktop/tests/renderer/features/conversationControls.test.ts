@@ -9,7 +9,7 @@ import { useWorkspaceNavigation } from '../../../src/renderer/client/composables
 import { OpenInServiceKey } from '../../../src/renderer/client/contracts';
 import { approvalsStore, sessionsStore } from '../../../src/renderer/client/stores';
 import { liveComposerEditorFor } from '../../../src/renderer/editor/runtime';
-import { setContextInspectorEnabled, useSidebarTabs } from '../../../src/renderer/core/composables';
+import { useSidebarTabs } from '../../../src/renderer/core/composables';
 import { composerSessionScope, parseSessionIdOrLink } from '../../../src/renderer/core/lib';
 import { openDialogCount } from '../../../src/renderer/ui';
 import type { AppApprovalRequest, AppGoal } from '../../../src/renderer/core/api';
@@ -41,7 +41,6 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   Reflect.deleteProperty(navigator, 'clipboard');
-  setContextInspectorEnabled(false);
   restoreLayout();
 });
 
@@ -521,7 +520,6 @@ describe('what is open around the message field', () => {
   });
 
   it('is closed when a request takes its place: how full the context is', async () => {
-    setContextInspectorEnabled(true);
     const rig = await start();
     const ring = button(msg('status.ctxTooltip', { used: '0', max: '0', pct: 0 }));
     ring.click();

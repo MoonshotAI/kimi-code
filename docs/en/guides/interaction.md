@@ -4,15 +4,15 @@ Kimi Code CLI runs as an interactive TUI (terminal user interface) built around 
 
 ## Input box basics
 
-The input box accepts free-form text. Press `Enter` to send, or `Shift-Enter` / `Ctrl-J` to insert a newline. When the input box is empty, press `↑` / `↓` to browse the input history for the current working directory, including previous shell commands.
+The input box accepts free-form text. Press `Enter` to send, or `Shift+Enter` / `Ctrl+J` to insert a newline. When the input box is empty, press `↑` / `↓` to browse the input history for the current working directory, including previous shell commands.
 
-**Exiting the CLI**: press `Ctrl-D` with the input box empty, press `Ctrl-C` twice while idle, or type `/exit`. Pressing `Ctrl-C` or `Esc` during streaming output interrupts the current turn — it does not exit the program.
+**Exiting the CLI**: press `Ctrl+D` with the input box empty, press `Ctrl+C` twice while idle, or type `/exit`. Pressing `Ctrl+C` or `Esc` during streaming output interrupts the current turn — it does not exit the program.
 
-## Prompt prediction (Beta)
+## Prompt prediction
 
 After a main agent turn completes normally, Kimi Code CLI can suggest the next prompt in an empty input box. The suggestion is generated in a side request and never submitted automatically.
 
-Set `KIMI_CODE_EXPERIMENTAL_PROMPT_PREDICTION=1` before launching to enable it, put `prompt_prediction = true` under `[experimental.cli]` (or `[experimental.desktop]`) in `config.toml`, or turn on **Prompt prediction** (or **Enable all Beta features**) in `/lab` (TUI) or Settings > Lab (desktop app and web UI). Press `Tab` or `→` to insert the full suggestion, edit it if needed, and press `Enter` to submit. The suggestion hides while you type and reappears once the input is cleared, ready to be inserted again; starting a new turn or switching sessions clears it. Cancelled, failed, or blocked turns do not produce suggestions.
+Prompt prediction is enabled by default in the TUI, desktop app, and web UI. Press `Tab` or `→` to insert the full suggestion, edit it if needed, and press `Enter` to submit. The suggestion hides while you type and reappears once the input is cleared, ready to be inserted again; starting a new turn or switching sessions clears it. Cancelled, failed, or blocked turns do not produce suggestions. To turn it off, set `enabled = false` under `[prompt_prediction]` in `config.toml` (see [`prompt_prediction`](../configuration/config-files.md#prompt-prediction)), or turn off **Prompt prediction** under **Settings > Agent & Sessions > Composer** in the desktop app or web UI. Over ACP (`kimi acp`) and in the VS Code extension, prompt prediction is disabled by default; set `enabled = true` under `[prompt_prediction]` to opt in.
 
 ## Pasting images and video
 
@@ -22,8 +22,8 @@ Kimi Code CLI supports pasting images and video directly into the input box, so 
 
 How to paste:
 
-- **macOS / Linux**: `Ctrl-V`
-- **Windows**: `Alt-V`
+- **macOS / Linux**: `Ctrl+V`
+- **Windows**: `Alt+V`
 
 After pasting, the input box shows a placeholder that you can edit like normal text; on submit, the placeholder is replaced with the actual content. With the new fullscreen renderer (**New fullscreen renderer**, Beta) turned on in `/lab`, the placeholder is a single unit: one `Backspace` deletes all of it, and one arrow key press moves past it. A plain-text clipboard falls back to ordinary paste. Media support depends on the current model's multimodal capabilities (`image_in` / `video_in`); it is enabled by default when you are logged in to a Kimi Code account.
 
@@ -65,18 +65,39 @@ Type `@` to trigger file-path completion; the selected path is inserted in relat
 
 ## Approval flow
 
-When the agent calls a tool that has side effects — modifying files, running commands — the TUI displays an approval panel for your confirmation.
+When the agent wants to run a command, change a file, or do something else with side effects, the TUI displays an approval panel for your confirmation. The [permission mode](#the-three-permission-modes) decides which operations ask.
 
 - **Approve**: select with the arrow keys and press `Enter`, or press `1` / `2` / `3` to choose directly
-- **Reject**: `Esc`, `Ctrl-C`, or `Ctrl-D`
+- **Reject**: `Esc`, `Ctrl+C`, or `Ctrl+D`
 - **Approve for this session**: auto-approves the same kind of call for the rest of the session
 - **Permanent rules**: add allow / deny entries in [Configuration files](../configuration/config-files.md#permission)
 
-Approvals are not triggered for regular tool calls in Ask When Needed mode, nor for writes to plan files in Plan mode.
+Approvals are not triggered for regular tool calls in Ask When Needed mode, for file edits inside a Git repository in Always Ask mode (except on Windows), or for writes to plan files in Plan mode.
 
 ### The three permission modes
 
-**Always Ask mode**, formerly Manual, is the default: read-only operations run automatically, while editing files or running other commands asks for your confirmation one by one. Use it when you want full control over every change.
+**Always Ask mode**, formerly Manual, is the default: read-only operations and file edits inside a Git repository run automatically, while running other commands, calling MCP tools, or editing files elsewhere asks for your confirmation one by one.
+
+::: warning File edits inside a Git repository are approved automatically
+When the working directory is inside a Git repository, the agent changes files in the working directory (and in directories added with `/add-dir`) through `Write` and `Edit` without asking. Use `git status` and `git diff` to review changes in the working directory, except in files that Git ignores. It still asks when:
+
+- you are on Windows, for any file
+- the working directory is not inside a Git repository
+- the file is outside the working directory
+- the file is inside `.git`, such as a Git hook
+
+To confirm every change, add `ask` rules in [Configuration files](../configuration/config-files.md#permission):
+
+```toml
+[[permission.rules]]
+decision = "ask"
+pattern = "Write"
+
+[[permission.rules]]
+decision = "ask"
+pattern = "Edit"
+```
+:::
 
 ::: warning Read-only shell commands are approved automatically
 Always Ask mode also runs shell commands such as `ls`, `cat`, `rg`, `find`, or `git status` without asking when they can be statically proven to be read-only. To keep confirming these commands, add an `ask` rule for them in [Configuration files](../configuration/config-files.md#permission).
@@ -93,7 +114,7 @@ Always Ask mode also runs shell commands such as `ls`, `cat`, `rg`, `find`, or `
 
 In Plan mode the agent first outputs an action plan and waits for your approval before carrying it out — useful for complex or high-risk tasks. Only you can turn Plan mode on; the agent never enters it on its own, even when you ask it to in chat.
 
-- Toggle: `Shift-Tab` or `/plan`
+- Toggle: `Shift+Tab` or `/plan`
 - Clear the current plan: `/plan clear` (only while idle)
 
 While planning, the main agent's `Write` and `Edit` can change only the plan file. This limit does not cover sub-agents, whose `Write` and `Edit` can change other files. The agent's shell commands and MCP tools can also change files: Plan mode does not block them or add an approval, and your permission mode decides whether they run.
@@ -116,7 +137,7 @@ Shell mode lets you run terminal commands without leaving the conversation. The 
 - Exit: press `Backspace` or `Esc` in an empty input box; submitting a command also returns you to normal mode automatically.
 - Run in background: while a command is running, press `Ctrl+B` to move it to a background task.
 - Recall previous commands: with the input box empty in shell mode, press `↑` to browse earlier shell commands; recalling one keeps you in shell mode so it runs as a command again.
-- Long output: when a finished command's output is too long, the output card collapses automatically; press `Ctrl-O` to expand or collapse it together with tool output.
+- Long output: when a finished command's output is too long, the output card collapses automatically; press `Ctrl+O` to expand or collapse it together with tool output.
 
 In shell mode the input box shows a `!` prompt on the left and the border turns violet. For example, you can run `!gh auth login` to sign in to the GitHub CLI without opening a new terminal, so Kimi can use `gh` afterward.
 
@@ -155,27 +176,17 @@ Use `/goal next <objective>` to line up follow-up work without interrupting the 
 The input box remains usable while the agent is thinking or calling tools, and supports the following extra actions:
 
 - **`Enter`**: queue the message; pick Steer under `/settings` → `Follow-up behavior` to inject it into the running turn instead
-- **`Ctrl-S`**: inject the content in the input box into the running turn immediately, without waiting for it to finish
-- **`Esc` / `Ctrl-C`**: interrupt the current turn
-- **`Ctrl-O`**: globally toggle the collapsed/expanded state of tool output and compaction summaries
+- **`Ctrl+S`**: inject the content in the input box into the running turn immediately, without waiting for it to finish
+- **`Esc` / `Ctrl+C`**: interrupt the current turn
+- **`Ctrl+O`**: globally toggle the collapsed/expanded state of tool output and compaction summaries
 
 Queued messages stay in the queue through follow-up turns triggered by background-task notifications, and are sent in order only after the engine has drained all pending turns.
 
-When the agent is waiting for background tasks through a positive-timeout `TaskOutput` call, sending a message with `Enter` steers it in and ends that wait early; messages already queued when the wait starts are steered in automatically as well. If the queue holds a shell command or a skill, automatic steering is skipped and the queue and new input stay queued until the turn ends. Press `Ctrl-S` to manually steer non-shell inputs from the editor and the queue. Background tasks keep running and existing tool results are preserved. If other foreground tools remain in the same batch, the agent processes your message after they return.
-
-## Click to copy (Beta)
-
-With the new fullscreen renderer (**New fullscreen renderer**, Beta) turned on in `/lab`, one click in fullscreen mode copies text you may want to paste elsewhere:
-
-- **Working directory**: click it in the status bar to copy its full path, even when the status bar shortens it
-- **Git branch**: click it in the status bar to copy the branch name
-- **Retry error**: while a request is being retried, click the error under `Retrying` to copy the whole error
-
-Each of them lights up under the pointer and darkens while you press it. After a copy, the top-right corner shows `Copied!`, or `Copied via terminal` when no system clipboard was available and your terminal copied the text instead. If the copy fails, it shows the error.
+When the agent is waiting for background tasks through a positive-timeout `TaskOutput` call, sending a message with `Enter` steers it in and ends that wait early; messages already queued when the wait starts are steered in automatically as well. If the queue holds a shell command or a skill, automatic steering is skipped and the queue and new input stay queued until the turn ends. Press `Ctrl+S` to manually steer non-shell inputs from the editor and the queue. Background tasks keep running and existing tool results are preserved. If other foreground tools remain in the same batch, the agent processes your message after they return.
 
 ## External editor
 
-Press `Ctrl-G` to send the current input content to an external editor. When you save and close, the text is written back into the input box; if you close without saving, the original content is preserved. This is handy when you need to enter large blocks of text or content with complex formatting.
+Press `Ctrl+G` to send the current input content to an external editor. When you save and close, the text is written back into the input box; if you close without saving, the original content is preserved. This is handy when you need to enter large blocks of text or content with complex formatting.
 
 Editor priority: `/editor` config → `$VISUAL` environment variable → `$EDITOR` environment variable. If none are set, run `/editor` first to choose a default.
 

@@ -36,7 +36,6 @@ export {
 } from '#/_base/di/fiber';
 export { Service } from '#/_base/di/service';
 export * from './errors';
-export * from './events';
 export * from '#/environment/environment';
 export * from '#/app/environment/environment';
 export * from '#/app/environment/environmentService';
@@ -336,6 +335,7 @@ export * from '#/agent/modeMutex/modeMutex';
 export * from '#/features/btw/btw';
 export * from '#/features/btw/btwService';
 export * from '#/features/promptPrediction/promptPrediction';
+export * from '#/features/promptPrediction/configSection';
 export * from '#/features/promptPrediction/promptPredictionService';
 import '#/features/plan/profile/plan';
 export * from '#/features/plan/tools/exit-plan-mode/exit-plan-mode';
@@ -638,7 +638,6 @@ export * from '#/features/dateChange/dateChangeService';
 export * from '#/features/tokenCounting/agent/tokenCounting';
 export * from '#/features/tokenCounting/session/sessionTokenCounting';
 export * from '#/features/tokenCounting/session/sessionTokenCountingService';
-export * from '#/features/tokenCounting/flag';
 export * from '#/features/plugin/agent/agentPlugin';
 export * from '#/features/plugin/agent/agentPluginOps';
 export * from '#/features/plugin/agent/agentPluginService';
@@ -664,8 +663,22 @@ export * from '#/_base/utils/promise';
 export * from '#/_base/utils/retry';
 export * from '#/_base/utils/timer';
 import '#/agent/loop/configSection';
-export * from '#/agent/loop/coreLoopEvent';
-export * from '#/agent/loop/legacyTurnEventProjector';
+export { progressToolFields } from '#/agent/toolExecutor/toolFields';
+export * from '#/agent/loop/agentLoopEvent';
+export {
+  turnPromptAttachments,
+  turnPromptText,
+  type TurnPromptAttachment,
+  type TurnPromptAttachmentFile,
+} from '#/agent/loop/turnPromptSummary';
+export {
+  isTurnStartingBlocked,
+  turnOutcomeReason,
+  turnStartingBlockedError,
+  type TurnEndReason,
+} from '#/agent/loop/outcome';
+export * from '#/session/requestAttribution/requestAttribution';
+export * from '#/session/requestAttribution/requestAttributionService';
 export * from '#/agent/loop/loop';
 export * from '#/agent/loop/loopService';
 export * from '#/features/interruptionReminder/interruptionReminder';
@@ -722,10 +735,9 @@ export * from '#/agent/environmentBinding/workspaceDirsReminder';
 export * from '#/agent/agentsMdReminder/agentsMdContextReminder';
 export * from '#/agent/prompt/messageContent';
 export * from '#/agent/prompt/promptEvents';
+export { onLoopTurnStarted, turnStartFromFacts, type TurnStart } from '#/agent/loop/agentLoopEvent';
 export * from '#/agent/prompt/mentionTag';
 export * from '#/agent/prompt/promptMetadataText';
-export * from '#/agent/replayBuilder/types';
-export * from '#/agent/replayBuilder/fold';
 export { type SessionSummary } from '#/app/sessionIndex/sessionIndex';
 export * from '#/agent/undo/undo';
 export * from '#/agent/undo/undoService';
@@ -761,3 +773,5 @@ export type { AgentToolContributionOptions } from '#/agent/toolRegistry/toolCont
 export * from '#/agent/userTool/userTool';
 export * from '#/agent/userTool/userToolOps';
 export * from '#/agent/userTool/userToolService';
+
+export { contextFromHistoryEntry, contextMessageFromLegacy, toLegacyContextMessage, type LegacyContextMessage } from './wire/v1x/index';

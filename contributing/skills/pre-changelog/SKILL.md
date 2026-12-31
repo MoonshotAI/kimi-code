@@ -48,15 +48,13 @@ If neither product changelog is in the diff (for example a library-only release)
 
 **Desktop preview.** Read the pre-generated desktop changelog with the same extractor. Pass the draft pair as JSON (`en` and `zh` Markdown strings) to `node scripts/check-desktop-release-notes.mjs --stdin`. Include any diagnostics for the release owner in the reviewer-only section.
 
-If an upstream entry is not in English, flag it and stop (changeset entries must be English).
-
 ### 4. Output
 
-Print the previews directly, one per product, using `<product> <version>（预览）` as the heading because the version is not released yet. Write `无` for empty sections. Do not write any file.
+Print the previews directly, one per product, using `<product> <version>（预览）` as the heading because the version is not released yet. Leave out empty sections, as the published page does. Do not write any file.
 
 For the CLI preview, rewrite every docs link to its absolute published URL: map `../<path>.md[#anchor]` to `https://moonshotai.github.io/kimi-code/zh/<path>.html[#anchor]` — for example `../configuration/config-files.md#loop-control` → `https://moonshotai.github.io/kimi-code/zh/configuration/config-files.html#loop-control`. Never emit raw relative paths, and never wrap a link in backticks; code-style the link text inside the brackets instead ([`loop_control`](...)).
 
-After the previews, append a reviewer-only section titled `### 审稿参考（不进入文档）`: list every entry folded into the catch-all (short English title, one line each), note any section that exceeds the density defaults, flag borderline calls, and list any desktop entries flagged by the desktop checker. This breakdown is how reviewers see what was folded and what needs curation — before merge, the catch-all pointer's target does not yet contain the version's block. Never write this section into the docs pages or the release-notes files.
+After the previews, append a reviewer-only section titled `### 审稿参考（不进入文档）`: list every entry folded into the catch-all (short English title, one line each), flag borderline calls, and list any desktop entries flagged by the desktop checker. This breakdown is how reviewers see what was folded and what needs curation — before merge, the catch-all pointer's target does not yet contain the version's block. Never write this section into the docs pages or the release-notes files.
 
 ```
 发版 PR: <url>
@@ -77,8 +75,3 @@ After the previews, append a reviewer-only section titled `### 审稿参考（�
 ### 修复
 - ...
 ```
-
-## Rules
-
-- Read-only. Never write `CHANGELOG.md`, docs files, release-notes files, or commit anything.
-- If the release PR has no CLI or desktop changelog diff, report it and stop.

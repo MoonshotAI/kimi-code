@@ -25,3 +25,4 @@
 | `finished-background-command-gets-its-turn` | 后台命令跑完之前 `kimi -p` 不退出，跑完后模型知道结果，第二段回答也写进文件 | 补 `kimi -p` 的用户场景，#7189 | 契约：两段回答都在文件里 |
 | `background-command-ends-with-the-run` | 后台命令一直不结束时，等到 `print_wait_ceiling_s` 就退出，并把它一起停掉 | 补 `kimi -p` 的用户场景，#7189 | 契约：不留下进程。停掉命令后会多发一次没人看到的模型请求，是现状，剧本允许它有或没有 |
 | `mcp-server-ends-with-the-run` | 用命令启动的 MCP 服务在 `kimi -p` 里用得上，结束后它的进程也不在了 | 补 `kimi -p` 的用户场景，#7189 | 契约：工具结果交给模型。进程不在了不能证明是 `kimi` 清理的：输入断开后 MCP 服务自己也会退 |
+| `predicts-no-next-prompt` | 「预测下一句」按产品默认打开时，`kimi -p` 也不为它多发请求，`-c -p` 接着原来的前缀 | #7504 默认打开后，其他场景都关着它 | 契约：没人会输入下一句，多发就是白花钱 |

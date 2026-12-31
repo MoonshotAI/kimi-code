@@ -116,7 +116,7 @@ export async function openCommandTerminal(
   files: Readonly<Record<string, string>> = {},
 ): Promise<CommandTerminal> {
   const home = await createTestHome('commands');
-  await writeKimiConfig(home.dataDir, config);
+  await writeKimiConfig(home.dataDir, { promptPrediction: { enabled: false }, ...config });
   await writeFiles(home.dataDir, files);
   vi.stubEnv('KIMI_CODE_HOME', home.dataDir);
   onTestFinished(() => home.remove());
@@ -203,7 +203,11 @@ async function openTerminal(home: TestHome, session?: string): Promise<CommandTe
       expect(answer).toContain(reply);
       expect(screen()).toContain(reply);
     },
-    savedConfig: async () => parse(await readFile(join(home.dataDir, 'config.toml'), 'utf8')),
+    savedConfig: async () => {
+      const { prompt_prediction: _fixtureDefault, ...rest } = parse(await readFile(join(home.dataDir, 'config.toml'), 'utf8'));
+      void _fixtureDefault;
+      return rest;
+    },
     reopen: async () => {
       const id = tui.session?.id;
       await close();

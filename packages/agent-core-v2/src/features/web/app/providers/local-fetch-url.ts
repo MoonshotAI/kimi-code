@@ -7,6 +7,7 @@ import { isProxyConfigured } from '#/_base/utils/proxy';
 import { Error2, ErrorCodes } from '#/errors';
 
 import { HttpFetchError, type UrlFetcher, type UrlFetchResult } from '../tools/fetch-url-types';
+import { readHttpErrorBody } from '../http-error-body';
 import { createFetchUrlDispatcher } from './fetch-url-dispatcher';
 
 type ReadabilityDocument = ConstructorParameters<typeof Readability>[0];
@@ -125,12 +126,10 @@ export class LocalFetchURLProvider implements UrlFetcher {
 
   private async readResponse(response: Response, finalUrl: string): Promise<UrlFetchResult> {
     if (response.status >= 400) {
-      await response.body?.cancel().catch(() => {
-      });
-      throw new HttpFetchError(
-        response.status,
-        `HTTP ${String(response.status)} ${response.statusText}`,
-      );
+      const { message, rawErrorBody } = await readHttpErrorBody(response);
+      const retryAfter = response.headers.get('retry-after');
+      const detail = retryAfter === null ? message : `${message}\nRetry-After: ${retryAfter.slice(0, 100)}`;
+      throw new HttpFetchError(response.status, detail, { rawErrorBody });
     }
 
     const contentLengthRaw = response.headers.get('content-length');
@@ -226,7 +225,16 @@ export class LocalFetchURLProvider implements UrlFetcher {
         );
       }
       redirects += 1;
-      currentUrl = new URL(location, currentUrl).toString();
+      try {
+        currentUrl = new URL(location, currentUrl).toString();
+      } catch (error) {
+        const printableLocation = location.slice(0, 200).replace(/(\/\/)[^/@\s]*@/g, '$1[redacted]@');
+        throw new Error2(
+          ErrorCodes.WEB_INVALID_URL,
+          `Invalid redirect Location URL: "${printableLocation}"`,
+          { details: { location: printableLocation }, cause: error },
+        );
+      }
     }
   }
 
@@ -530,7 +538,7 @@ function renderTable(el: DomElementLike, baseUrl: string, depth: number): string
     .join('\n');
 }
 
-function validateFetchUrl(url: string): void {
+export function validateFetchUrl(url: string): void {
   let parsed: URL;
   try {
     parsed = new URL(url);

@@ -64,7 +64,7 @@ async function expectAsksBeforeRunning(testHome: TestHome, id: string): Promise<
 test('a session still asks before running commands after a kimi -p turn in it failed', { timeout: TIMEOUTS.server * 4 }, async ({ model, testHome }) => {
   model.script(say('Ready.'), httpError(400), bash("printf 'reopened\\n' > reopened.txt"), say('Reopened.'));
   await model.listen();
-  await writeKimiConfig(testHome.dataDir, { ...fakeModelConfig(model), defaultPermissionMode: 'yolo' });
+  await writeKimiConfig(testHome.dataDir, { ...{ ...fakeModelConfig(model), defaultPermissionMode: 'yolo' }, promptPrediction: { enabled: false } });
   const id = await startSession(testHome, 'manual');
 
   expect(await exitCodeOf(startPrint(testHome, ['-S', id, '-p', 'This turn fails.']))).not.toBe(0);
@@ -75,7 +75,7 @@ test('a session still asks before running commands after a kimi -p turn in it fa
 test.skipIf(process.platform === 'win32')('a session still asks before running commands after Ctrl+C stopped a kimi -p turn in it', { timeout: TIMEOUTS.server * 4 }, async ({ model, testHome }) => {
   model.script(say('Ready.'), held('printing', say('Printed.')), bash("printf 'reopened\\n' > reopened.txt"), say('Reopened.'));
   await model.listen();
-  await writeKimiConfig(testHome.dataDir, { ...fakeModelConfig(model), defaultPermissionMode: 'yolo' });
+  await writeKimiConfig(testHome.dataDir, { ...{ ...fakeModelConfig(model), defaultPermissionMode: 'yolo' }, promptPrediction: { enabled: false } });
   const id = await startSession(testHome, 'manual');
 
   const cli = startPrint(testHome, ['-S', id, '-p', 'This turn takes long.']);
@@ -89,7 +89,7 @@ test.skipIf(process.platform === 'win32')('a session still asks before running c
 test('a session that never asks still runs commands without asking after a kimi -p turn in it', { timeout: TIMEOUTS.server * 4 }, async ({ model, testHome }) => {
   model.script(say('Ready.'), say('Printed.'), bash("printf 'reopened\\n' > reopened.txt"), say('Reopened.'));
   await model.listen();
-  await writeKimiConfig(testHome.dataDir, { ...fakeModelConfig(model), defaultPermissionMode: 'manual' });
+  await writeKimiConfig(testHome.dataDir, { ...{ ...fakeModelConfig(model), defaultPermissionMode: 'manual' }, promptPrediction: { enabled: false } });
   const id = await startSession(testHome, 'yolo');
 
   expect(await exitCodeOf(startPrint(testHome, ['-S', id, '-p', 'Say something.']))).toBe(0);

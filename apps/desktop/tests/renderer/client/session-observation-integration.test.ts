@@ -5,6 +5,7 @@ import type { AppAgentState, AppConfig, AppEvent, AppGoal, AppSession, AppSkill,
 import type { CompactionItem, ConversationFrame, ConversationTurn, ToolCallItem } from '../../../src/renderer/core/conversation';
 import clientSource from '../../../src/renderer/client/client/startKimiClient.ts?raw';
 import { agentState } from './agentFrames';
+import './clientModulesLoaded';
 
 const AT = '2026-01-01T00:00:00.000Z';
 
@@ -799,6 +800,39 @@ it('uses the server compaction start time across session switches and cold opens
   } finally {
     vi.useRealTimers();
   }
+});
+
+it.each([
+  { acceptedAs: 'queue', expected: { running: null, pending: { promptId: 'p_compact', instruction: 'keep decisions' } } },
+  { acceptedAs: 'compact', expected: { running: { status: 'running' }, pending: undefined } },
+] as const)('keeps a mid-turn request out of the running state until the server decides to $acceptedAs', async ({ acceptedAs, expected }) => {
+  const h = await setup();
+  const reply = deferred<{ acceptedAs: 'queue' | 'compact'; promptId: string }>();
+  const api = h.api as typeof h.api & { compactSession: ReturnType<typeof vi.fn> };
+  api.compactSession = vi.fn(() => reply.promise);
+  await h.hooks.useSessionSelection().selectSession('a');
+  await vi.waitFor(() => expect(h.stores.sessionShellStore().sessionLoading).toBe(false));
+
+  h.agent('a', agentState('running'));
+  const { compaction, pendingCompaction } = h.hooks.useCompactionStatus();
+  const actions = h.hooks.useSessionActions();
+  expect(actions.compact('keep decisions')).toBe('queued');
+  await nextTick();
+  expect(compaction.value).toBeNull();
+  expect(pendingCompaction.value).toBeUndefined();
+  expect(actions.compact()).toBe('duplicate');
+  expect(api.compactSession).toHaveBeenCalledTimes(1);
+
+  if (acceptedAs === 'compact') h.agent('a', agentState('idle'));
+  expect(compaction.value).toBeNull();
+  reply.resolve({ acceptedAs, promptId: 'p_compact' });
+  await vi.waitFor(() => expect({ running: compaction.value, pending: pendingCompaction.value }).toEqual(expected));
+
+  h.compaction('a', 'started');
+  expect(compaction.value?.status).toBe('running');
+  expect(pendingCompaction.value).toBeUndefined();
+  h.compaction('a', 'completed');
+  expect(compaction.value).toBeNull();
 });
 
 it('mirrors pending_compaction from agent frames separately from queued prompts and cancels only that reservation', async () => {

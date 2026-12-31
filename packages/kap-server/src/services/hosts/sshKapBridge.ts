@@ -8,7 +8,7 @@ import { rcompare, valid } from 'semver';
 import { HOST_API_LEVEL, HOST_PROTOCOL_VERSION } from './hostProtocol';
 import type { HostSession } from './hostSession';
 import { StdioHostSession } from './stdioHostSession';
-import { sshMultiplexArgs } from './sshOptions';
+import { sshMultiplexArgs, sshMultiplexExitArgs } from './sshOptions';
 
 export type HostStatus = 'pending' | 'connecting' | 'ready' | 'disconnected';
 
@@ -75,6 +75,7 @@ const BOOTSTRAP_TIMEOUT_MS = 60_000;
 const VERSION_TIMEOUT_MS = 20_000;
 const MAX_RECONNECT_DELAY_MS = 30_000;
 const RECOVER_PROBE_TIMEOUT_MS = 3_000;
+const CONTROL_EXIT_TIMEOUT_MS = 5_000;
 const MAX_STDOUT_DIAGNOSTIC_CHARS = 2_048;
 const MAX_BOOTSTRAP_MESSAGE_CHARS = 1_024;
 const DISCOVERY_TIMEOUT_MS = 30_000;
@@ -386,32 +387,49 @@ export class SshKapBridge {
     void this.connect().catch(() => {});
   }
 
+  probeHealth(): void {
+    if (this.disposed || this.connecting !== undefined) return;
+    const active = this.sessionValue;
+    if (active !== undefined) this.probeActive(active);
+  }
+
   recover(): void {
     if (this.disposed || this.connecting !== undefined) return;
     const active = this.sessionValue;
     if (active !== undefined) {
-      this.probing ??= active.session
-        .request({ method: 'GET', path: '/api/v1/healthz', headers: {}, timeoutMs: RECOVER_PROBE_TIMEOUT_MS })
-        .then(
-          () => {},
-          () => {
-            if (this.disposed || this.sessionValue !== active) return;
-            this.sessionValue = undefined;
-            active.session.close(new Error('host health check failed'));
-            active.child.kill();
-            this.update('connecting', this.failureValue, this.errorValue);
-            this.start();
-          },
-        )
-        .finally(() => {
-          this.probing = undefined;
-        });
+      this.probeActive(active);
       return;
     }
     if (this.statusValue === 'ready') return;
     if (this.failureValue !== undefined && FAILURE_RECOVERY[this.failureValue] === 'manual') return;
     this.cancelReconnect();
     this.start();
+  }
+
+  private probeActive(active: ActiveHostSession): void {
+    this.probing ??= active.session
+      .request({ method: 'GET', path: '/api/v1/healthz', headers: {}, timeoutMs: RECOVER_PROBE_TIMEOUT_MS })
+      .then(
+        () => {},
+        async () => {
+          if (this.disposed || this.sessionValue !== active) return;
+          this.sessionValue = undefined;
+          active.session.close(new Error('host health check failed'));
+          active.child.kill();
+          this.update('connecting', this.failureValue, this.errorValue);
+          await this.exitControlMaster();
+          if (!this.disposed) this.start();
+        },
+      )
+      .finally(() => {
+        this.probing = undefined;
+      });
+  }
+
+  private async exitControlMaster(): Promise<void> {
+    const exitArgs = sshMultiplexExitArgs({ platform: this.platform });
+    if (exitArgs.length === 0) return;
+    await this.collect([...exitArgs, this.entry.host], CONTROL_EXIT_TIMEOUT_MS);
   }
 
   private cancelReconnect(): void {

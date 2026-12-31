@@ -279,6 +279,7 @@ export function toAppWorktree(wire: WireWorktree): AppWorktree {
     branch: wire.branch,
     origin: wire.origin,
     sizeBytes: wire.size_bytes,
+    sizeStatus: wire.size_status,
     sessions: (wire.sessions ?? []).map(toAppWorktreeSessionRef),
   };
 }
@@ -733,6 +734,7 @@ export function toSessionTask(wire: WireTaskState): SessionTask {
     startedAt: wire.started_at,
     endedAt: wire.ended_at,
     resultSummary: wire.result_summary,
+    error: wire.error,
     stateReason: wire.state_reason,
     model: wire.model,
     thinkingEffort: wire.thinking,
@@ -952,6 +954,15 @@ export function toAppPluginUiManifest(
             ...(c.url !== undefined ? { url: c.url } : {}),
             ...(c.order !== undefined ? { order: c.order } : {}),
             ...(c.collapsed !== undefined ? { collapsed: c.collapsed } : {}),
+          })),
+        }
+      : {}),
+    ...(wire.selection_actions !== undefined
+      ? {
+          selectionActions: wire.selection_actions.map((a) => ({
+            id: a.id,
+            title: a.title,
+            ...(a.icon !== undefined ? { icon: a.icon } : {}),
           })),
         }
       : {}),
@@ -1497,6 +1508,7 @@ export function toAppConfig(wire: WireConfig): AppConfig {
     defaultModel: wire.default_model,
     secondaryModel: wire.secondary_model as AppConfig['secondaryModel'],
     autoReview: isPlainAutoReview(wire['auto_review']),
+    promptPrediction: isPlainPromptPrediction(wire['prompt_prediction']),
     models: wire.models,
     thinking: wire.thinking as { enabled?: boolean; effort?: string } | undefined,
     planMode: wire.plan_mode,
@@ -1533,6 +1545,12 @@ function isPlainAutoReview(raw: unknown): AppConfig['autoReview'] {
     ...(effort === undefined ? {} : { effort }),
     ...(timeoutMs === undefined ? {} : { timeoutMs }),
   };
+}
+
+function isPlainPromptPrediction(raw: unknown): AppConfig['promptPrediction'] {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined;
+  const enabled = (raw as Record<string, unknown>)['enabled'];
+  return typeof enabled === 'boolean' ? { enabled } : {};
 }
 
 export function wireEventSessionId(wire: WireEvent): string {

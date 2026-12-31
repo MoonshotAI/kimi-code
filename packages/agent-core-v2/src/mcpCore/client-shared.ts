@@ -111,13 +111,16 @@ interface SdkListedTool {
   readonly name: string;
   readonly description?: string;
   readonly inputSchema: Record<string, unknown>;
+  readonly annotations?: { readonly readOnlyHint?: boolean };
 }
 
 function toMcpToolDefinition(tool: SdkListedTool): MCPToolDefinition {
+  const readOnlyHint = tool.annotations?.readOnlyHint;
   return {
     name: tool.name,
     description: tool.description ?? '',
     inputSchema: tool.inputSchema,
+    ...(typeof readOnlyHint === 'boolean' ? { annotations: { readOnlyHint } } : {}),
   };
 }
 

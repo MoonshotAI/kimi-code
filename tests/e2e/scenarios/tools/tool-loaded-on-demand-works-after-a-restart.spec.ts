@@ -1,4 +1,4 @@
-import { call, say } from '@moonshot-ai/testkit/model';
+import { call, say, selectTools } from '@moonshot-ai/testkit/model';
 
 import { expect, scenario } from '../../support/scenario';
 
@@ -9,16 +9,15 @@ const OTHER = { name: 'archive', description: 'Archive one page of the docs.', i
 scenario(
   'loads one of the tools of a connected server when it needs it, uses it, and can still use it after a restart',
   {
-    provider: { capabilities: ['tool_use', 'dynamically_loaded_tools'] },
     config: { defaultPermissionMode: 'auto' },
     mcp: { docs: { tools: [LOOKUP, OTHER], deferred: true } },
   },
   async ({ product, model }) => {
     model.script(
-      call('select_tools', { names: [TOOL] }),
-      call(TOOL, { page: 'harbour' }, { invalid: true }),
+      selectTools(TOOL),
+      call(TOOL, { page: 'harbour' }),
       say('Go to the ninth pier.'),
-      call(TOOL, { page: 'tickets' }, { invalid: true }),
+      call(TOOL, { page: 'tickets' }),
       say('Tickets are sold there too.'),
     );
 

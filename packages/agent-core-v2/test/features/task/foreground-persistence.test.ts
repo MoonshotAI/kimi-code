@@ -99,7 +99,7 @@ describe('AgentTaskService — foreground persistence', () => {
     expect(existsSync(taskJsonPath(taskId))).toBe(false);
 
     await vi.waitFor(() => {
-      expect(ctx.context.history().some((message) => message.origin?.kind === 'task')).toBe(true);
+      expect(ctx.context.messages().some((message) => message.attributes?.origin?.kind === 'task')).toBe(true);
     });
     await ctx.get(IAgentLoopService).settled();
   });

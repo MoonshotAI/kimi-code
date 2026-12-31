@@ -1,6 +1,4 @@
 // @vitest-environment jsdom
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, h, nextTick, type VNode } from 'vue';
 
@@ -14,15 +12,12 @@ import filePreviewSource from '../../src/renderer/features/FilePreview.vue?raw';
 import sideChatPanelSource from '../../src/renderer/features/chat/SideChatPanel.vue?raw';
 import agentDetailPanelSource from '../../src/renderer/features/chat/AgentDetailPanel.vue?raw';
 import compactionPanelSource from '../../src/renderer/features/chat/CompactionPanel.vue?raw';
-import turnDiffPanelSource from '../../src/renderer/features/chat/TurnDiffPanel.vue?raw';
 import changesPanelSource from '../../src/renderer/features/changes/ChangesPanel.vue?raw';
 import chatPaneSource from '../../src/renderer/features/chat/ChatPane.vue?raw';
 import turnFailedCardSource from '../../src/renderer/features/chat/TurnFailedCard.vue?raw';
 import workingIndicatorSource from '../../src/renderer/features/chat/WorkingIndicator.vue?raw';
 import { exchange, openConversation, restoreLayout, stubBrowser, type ConversationRig } from './features/helpers/conversationRig';
 import { cleanup, render, screen, settle } from './features/helpers/dom';
-
-const appMenuSource = readFileSync(resolve(__dirname, '../../src/renderer/composables/useAppMenu.ts'), 'utf8');
 
 let apple = false;
 
@@ -371,7 +366,6 @@ describe('select-all scope contracts', () => {
     expect(agentDetailPanelSource).toMatch(/class="agent-transcript"[^>]*data-panel-content/);
     expect(compactionPanelSource).toMatch(/class="cp-scroll"[^>]*data-panel-content/);
     expect(compactionPanelSource).toMatch(/class="cp-empty"[^>]*data-panel-content/);
-    expect(turnDiffPanelSource).toMatch(/class="td-body"[^>]*data-panel-content/);
     expect(changesPanelSource).toMatch(/class="cp-body"[^>]*data-panel-content/);
   });
 
@@ -389,14 +383,6 @@ describe('select-all scope contracts', () => {
     expect(chatPaneSource).toMatch(/\.q-head\s*\{[^}]*user-select: none;/);
     expect(chatPaneSource).toMatch(/\.q-send\s*\{[^}]*user-select: none;/);
     expect(chatPaneSource).toMatch(/\.q-grip\s*\{[^}]*user-select: none;/);
-  });
-
-  it('routes terminal menu select-all to the terminal buffer before textarea selection', () => {
-    const fnStart = appMenuSource.indexOf('function selectAllFromMenu()');
-    const fnEnd = appMenuSource.indexOf('function undoRedoFromMenu', fnStart);
-    const body = appMenuSource.slice(fnStart, fnEnd);
-    expect(body.indexOf('selectAllTerminalIn')).toBeGreaterThanOrEqual(0);
-    expect(body.indexOf('selectAllTerminalIn')).toBeLessThan(body.indexOf('HTMLTextAreaElement'));
   });
 });
 

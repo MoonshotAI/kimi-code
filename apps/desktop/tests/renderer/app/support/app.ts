@@ -14,7 +14,7 @@ import {
   type TestHome,
 } from '@moonshot-ai/testkit/fixtures';
 import { KapProcess } from '@moonshot-ai/testkit/kap';
-import { createFakeModel, fakeModelConfig, type FakeModel } from '@moonshot-ai/testkit/model';
+import { createFakeModel, fakeModelConfig, kimiModelOptions, type FakeModel } from '@moonshot-ai/testkit/model';
 import { startKimiServices, type KimiServices } from '@moonshot-ai/testkit/services';
 import { afterAll, afterEach, beforeAll, beforeEach, onTestFailed, vi } from 'vitest';
 import type { App } from 'vue';
@@ -55,6 +55,8 @@ export interface RunningApp {
   close(): Promise<void>;
 }
 
+/** The E2E scenarios run the Desktop app on the other common model, `k3.1-pro`. */
+export const APP_MODEL = 'k3.2-flash';
 const SERVER_START_ATTEMPTS = 2;
 const APP_READY_TIMEOUT = 60_000;
 
@@ -191,8 +193,8 @@ export async function openApp(options: OpenAppOptions = {}): Promise<RunningApp>
     await writeKimiConfig(
       home.dataDir,
       [
-        BASE_CONFIG,
-        fakeModelConfig(model, { capabilities: ['image_in'] }),
+        { promptPrediction: { enabled: false }, ...BASE_CONFIG },
+        fakeModelConfig(model, kimiModelOptions(APP_MODEL)),
         options.config ?? {},
       ].reduce((merged, next) => mergeKimiConfig(merged, next)),
     );
@@ -433,6 +435,10 @@ export async function signIn(app: RunningApp): Promise<void> {
   const before = app.kimi.signIns().length;
   await press(() => sidebar().getByRole('button', { name: label.notSignedIn }));
   await press(() => screen.getByRole('menuitem', { name: label.signIn }));
+  await finishSignIn(app, before);
+}
+
+export async function finishSignIn(app: RunningApp, before: number): Promise<void> {
   const dialog = await eventually(() => screen.getByRole('dialog', { name: label.signInDialog }));
   await press(() => {
     const card = within(dialog).getByRole('button', {

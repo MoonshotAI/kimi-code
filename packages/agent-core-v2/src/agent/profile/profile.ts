@@ -8,21 +8,11 @@ import type { ModelCapability } from '#/features/providerCatalog/catalog/capabil
 import type { InitializedLlmRequestPart } from '@moonshot-ai/core/llm/requester';
 
 import { createDecorator } from "#/_base/di/instantiation";
-import type { ErrorCode } from '#/errors';
-import { Error2 } from '#/_base/errors/errors';
+import type { ProfileBindingSnapshot } from './profileReducer';
 
-import { ProfileErrors } from './errors';
-
-export { ProfileErrors } from './errors';
-
-export type ProfileErrorCode = (typeof ProfileErrors.codes)[keyof typeof ProfileErrors.codes];
-
-export class ProfileError extends Error2 {
-  constructor(code: ProfileErrorCode, message: string, details?: Record<string, unknown>) {
-    super(code as ErrorCode, message, { details });
-    this.name = 'ProfileError';
-  }
-}
+export { ProfileError, ProfileErrors } from './errors';
+export type { ProfileErrorCode } from './errors';
+export type { ProfileBindingSnapshot } from './profileReducer';
 
 export interface AgentConfigData {
   modelAlias?: string;
@@ -65,21 +55,6 @@ export type ProfileUpdateData = Partial<{
   disallowedTools: readonly string[];
   activeToolNames: readonly string[];
 }>;
-
-export interface ProfileBindingSnapshot {
-  readonly modelAlias?: string;
-  readonly profileName?: string;
-  readonly thinkingLevel: string;
-  readonly systemPrompt: string;
-  /** Bound before tool discovery completes. A settled tool list takes precedence on resume. */
-  readonly toolDescriptions?: ReadonlyMap<string, string>;
-  readonly environmentDisclosure?: EnvironmentDisclosureSnapshot;
-  readonly renderGeneration?: number;
-  readonly agentsMdPaths?: readonly string[];
-  readonly activeToolNames?: readonly string[];
-  readonly disallowedTools?: readonly string[];
-  readonly subagents?: readonly string[];
-}
 
 export interface ProfileServiceOptions {
   readonly emitStatusUpdated?: () => void;

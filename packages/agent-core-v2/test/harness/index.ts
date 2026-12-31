@@ -10,6 +10,7 @@ export {
   appServices,
   execEnvServices,
   externalHookServices,
+  FLASH_PROVIDER,
   homeDirServices,
   hostEnvironmentServices,
   InMemoryWireRecordPersistence,

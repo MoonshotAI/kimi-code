@@ -350,11 +350,6 @@ function mockUncrushedToolbar(): void {
   if (toolbar) mockRect(toolbar, { left: 0, right: 1000, width: 1000, top: 0, bottom: 44, height: 44 });
 }
 
-async function setContextInspectorEnabled(enabled: boolean): Promise<void> {
-  const { useContextInspector } = await import('../../../src/renderer/core/composables');
-  useContextInspector().setContextInspectorEnabled(enabled);
-}
-
 describe('Composer model pill retirement', () => {
   it('marks the current model with a muted indicator while its provider retires it and clears once the catalog drops the upgrade', async () => {
     isMobileViewport = false;
@@ -370,24 +365,8 @@ describe('Composer model pill retirement', () => {
 });
 
 describe('Composer context ring', () => {
-  it('stays a static usage indicator while the context inspector is off', async () => {
-    isMobileViewport = false;
-    await setContextInspectorEnabled(false);
-    await mountComposer(1200, 820);
-
-    const ring = host.querySelector<HTMLElement>('.ctx-group')!;
-    expect(ring.tagName).toBe('SPAN');
-    expect(ring.getAttribute('role')).toBe('img');
-    expect(ring.getAttribute('aria-label')).toMatch(/^使用 .+ tokens \(30%\)$/);
-
-    ring.click();
-    await nextTick();
-    expect(host.querySelector('.ctx-card')).toBeNull();
-  });
-
   it('opens the context card on mouse hover without a tooltip and keeps it open across the card gap', async () => {
     isMobileViewport = false;
-    await setContextInspectorEnabled(true);
     await mountComposer(1200, 820);
 
     vi.useFakeTimers();
@@ -423,9 +402,49 @@ describe('Composer context ring', () => {
     }
   });
 
+  it('stays closed when the ring appears under a resting mouse, and opens once the mouse comes back to it', async () => {
+    isMobileViewport = false;
+    await mountComposer(1200, 820);
+    const ring = host.querySelector<HTMLButtonElement>('.ctx-trigger')!;
+    const mouse = (target: EventTarget, type: string, clientX: number) => {
+      const event = new Event(type, { bubbles: type === 'pointermove' });
+      Object.defineProperties(event, { pointerType: { value: 'mouse' }, clientX: { value: clientX }, clientY: { value: 500 } });
+      target.dispatchEvent(event);
+    };
+
+    mouse(document.body, 'pointermove', 300);
+    mouse(ring, 'pointerenter', 300);
+    await nextTick();
+    expect(host.querySelector('.ctx-card')).toBeNull();
+    expect(ring.getAttribute('aria-expanded')).toBe('false');
+
+    mouse(ring, 'pointermove', 302);
+    mouse(ring, 'pointerleave', 330);
+    mouse(document.body, 'pointermove', 330);
+    mouse(ring, 'pointerenter', 302);
+    await nextTick();
+    expect(host.querySelector('.ctx-card')).not.toBeNull();
+  });
+
+  it('opens the card on a click while the mouse rests where the ring appeared', async () => {
+    isMobileViewport = false;
+    await mountComposer(1200, 820);
+    const ring = host.querySelector<HTMLButtonElement>('.ctx-trigger')!;
+    for (const [target, type] of [[document.body, 'pointermove'], [ring, 'pointerenter']] as const) {
+      const event = new Event(type, { bubbles: type === 'pointermove' });
+      Object.defineProperties(event, { pointerType: { value: 'mouse' }, clientX: { value: 300 }, clientY: { value: 500 } });
+      target.dispatchEvent(event);
+    }
+    ring.click();
+    await nextTick();
+    expect(ring.getAttribute('aria-expanded')).toBe('true');
+    ring.click();
+    await nextTick();
+    expect(ring.getAttribute('aria-expanded')).toBe('false');
+  });
+
   it('closes the card with Escape while focus stays on the ring', async () => {
     isMobileViewport = false;
-    await setContextInspectorEnabled(true);
     await mountComposer(1200, 820);
 
     const ring = host.querySelector<HTMLButtonElement>('.ctx-group')!;
@@ -1146,7 +1165,6 @@ describe('Composer toolbar popup viewport clamping', () => {
 
   it('centers the context ring card above the ring and clamps it within toolbar bounds', async () => {
     isMobileViewport = false;
-    await setContextInspectorEnabled(true);
     await mountComposer(1200, 820);
 
     const toolbar = host.querySelector<HTMLElement>('.toolbar')!;

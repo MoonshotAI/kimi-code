@@ -19,7 +19,10 @@ import {
   IProjectInstanceManager,
   ISessionManager,
   MAX_IMAGE_DECODE_BYTES,
-  CoreLoopEvent,
+  AgentLoopEvent,
+  onLoopEvent,
+  turnOutcomeReason,
+  toKimiErrorPayload,
   Error2,
   ErrorCodes,
   closeSessionById,
@@ -242,7 +245,7 @@ let configTomlSeq = 0;
 async function writeConfigToml(dir: string, content: string): Promise<void> {
   configTomlSeq += 1;
   const tmpPath = join(dir, `config.toml.${process.pid}.${configTomlSeq}.tmp`);
-  await writeFile(tmpPath, content, 'utf-8');
+  await writeFile(tmpPath, (content + '\n[prompt_prediction]\nenabled = false\n'), 'utf-8');
   await replaceFile(tmpPath, join(dir, 'config.toml'));
 }
 
@@ -330,7 +333,7 @@ describe('server-v2 /api/v1 prompts', () => {
     const model = await startFakeModel();
     await model.listen();
     model.script(held('first-turn', say('first answer')), say('second answer'));
-    await writeKimiConfig(home as string, { ...fakeModelConfig(model), defaultPermissionMode: 'yolo' });
+    await writeKimiConfig(home as string, { ...fakeModelConfig(model), defaultPermissionMode: 'yolo', promptPrediction: { enabled: false } });
     await writeMcpConfig(join(home as string, 'mcp.json'), { slow: { transport: 'http', url: mcp.url } });
     await (server as RunningServer).core.accessor.get(IConfigService).reload();
 
@@ -413,8 +416,7 @@ describe('server-v2 /api/v1 prompts', () => {
       expect(queueInputs).toContain('p_second');
       const requests = model.requests('main');
       expect(requests.map((request) => request.userTextsSinceReply.at(-1))).toEqual(['First prompt', 'Second prompt']);
-      const firstBody = requests[0]?.body as { tools?: { function?: { name?: string } }[] } | undefined;
-      expect((firstBody?.tools ?? []).some((tool) => tool.function?.name === 'mcp__slow__lookup')).toBe(true);
+      expect(requests[0]?.texts('user').join('\n'), 'the first request tells the model that it can load the tool').toContain('mcp__slow__lookup');
       model.verify();
     } finally {
       releaseMcp();
@@ -443,7 +445,7 @@ describe('server-v2 /api/v1 prompts', () => {
     const model = await startFakeModel();
     await model.listen();
     model.script(held('first-turn', say('first done')), say('second done'));
-    await writeKimiConfig(home as string, { ...fakeModelConfig(model), defaultPermissionMode: 'yolo' });
+    await writeKimiConfig(home as string, { ...fakeModelConfig(model), defaultPermissionMode: 'yolo', promptPrediction: { enabled: false } });
     await writeMcpConfig(join(home as string, 'mcp.json'), { slow: { transport: 'http', url: mcp.url } });
     await (server as RunningServer).core.accessor.get(IConfigService).reload();
 
@@ -680,8 +682,14 @@ describe('server-v2 /api/v1 prompts', () => {
     const main = session!.accessor.get(IAgentLifecycleService).handleOf('main')!;
     const ended: { reason?: string; error?: { code?: string; message?: string } }[] = [];
     const completed: { reason?: string }[] = [];
-    const subscription = main.accessor.get(IEventBus).subscribe((event) => {
-      if (event instanceof CoreLoopEvent && event.committed !== undefined) ended.push(event.committed);
+    const bus = main.accessor.get(IEventBus);
+    const subscription = onLoopEvent(bus, 'turn.ended', ({ outcome }) => {
+      ended.push({
+        reason: turnOutcomeReason(outcome),
+        ...(outcome.type === 'failed' ? { error: toKimiErrorPayload(outcome.error) } : {}),
+      });
+    });
+    const promptSub = bus.subscribe((event) => {
       if (event.type === 'prompt.completed') completed.push(event as (typeof completed)[number]);
     });
     const submitted = await call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
@@ -694,6 +702,7 @@ describe('server-v2 /api/v1 prompts', () => {
       expect(completed).toContainEqual(expect.objectContaining({ reason: 'failed' }));
     });
     subscription.dispose();
+    promptSub.dispose();
     expect(ended[0]).toMatchObject({
       reason: 'failed',
       error: { code: 'model.not_configured', message: 'Model not set' },
@@ -711,8 +720,14 @@ describe('server-v2 /api/v1 prompts', () => {
     const main = session!.accessor.get(IAgentLifecycleService).handleOf('main')!;
     const ended: { reason?: string; error?: { code?: string; message?: string } }[] = [];
     const completed: { reason?: string }[] = [];
-    const subscription = main.accessor.get(IEventBus).subscribe((event) => {
-      if (event instanceof CoreLoopEvent && event.committed !== undefined) ended.push(event.committed);
+    const bus = main.accessor.get(IEventBus);
+    const subscription = onLoopEvent(bus, 'turn.ended', ({ outcome }) => {
+      ended.push({
+        reason: turnOutcomeReason(outcome),
+        ...(outcome.type === 'failed' ? { error: toKimiErrorPayload(outcome.error) } : {}),
+      });
+    });
+    const promptSub = bus.subscribe((event) => {
       if (event.type === 'prompt.completed') completed.push(event as (typeof completed)[number]);
     });
     const submitted = await call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
@@ -728,6 +743,7 @@ describe('server-v2 /api/v1 prompts', () => {
       { timeout: 15000 },
     );
     subscription.dispose();
+    promptSub.dispose();
     expect(ended[0]?.reason).toBe('failed');
     expect(ended[0]?.error?.message).toContain('stub');
   });
@@ -747,9 +763,9 @@ describe('server-v2 /api/v1 prompts', () => {
 
     const session = getLiveSessionById(server!.core.accessor, id);
     const agent = session!.accessor.get(IAgentLifecycleService).handleOf('main');
-    const history = agent!.accessor.get(IAgentLoopService).history();
-    const bundled = history.find((message) => message.origin?.kind === 'user');
-    expect(bundled?.origin).toMatchObject({
+    const history = agent!.accessor.get(IAgentLoopService).messages();
+    const bundled = history.find((message) => message.attributes?.origin?.kind === 'user');
+    expect(bundled?.attributes?.origin).toMatchObject({
       kind: 'user',
       skillActivations: [{ skillName: 'update-config' }, { skillName: 'check-kimi-code-docs' }],
     });
@@ -774,9 +790,11 @@ describe('server-v2 /api/v1 prompts', () => {
           { type: 'text', text: 'rendered skill block' },
           { type: 'text', text: 'Review this change.' },
         ],
-        origin: {
-          kind: 'user',
-          skillActivations: [{ activationId: 'a1', skillName: 'update-config' }],
+        attributes: {
+          origin: {
+            kind: 'user',
+            skillActivations: [{ activationId: 'a1', skillName: 'update-config' }],
+          } as PromptOrigin,
         },
       },
     });
@@ -789,7 +807,7 @@ describe('server-v2 /api/v1 prompts', () => {
       message: {
         role: 'user',
         content: [{ type: 'text', text: 'plain question' }],
-        origin: { kind: 'user' },
+        attributes: { origin: { kind: 'user' } },
       },
     });
     expect(plain.content).toEqual([{ type: 'text', text: 'plain question' }]);
@@ -805,10 +823,51 @@ describe('server-v2 /api/v1 prompts', () => {
       message: {
         role: 'user',
         content: [{ type: 'text', text: 'User activated the skill' }],
-        origin: { kind: 'skill_activation', activationId: 'act-1', skillName: 'update-config', trigger: 'user-slash', clientMetadata: [metadata] },
+        attributes: { origin: { kind: 'skill_activation', activationId: 'act-1', skillName: 'update-config', trigger: 'user-slash', clientMetadata: [metadata] } as PromptOrigin },
       },
     });
     expect(projected.metadata).toEqual(metadata);
+  });
+
+  it('keeps active user metadata and strips bundled skill blocks while hiding active retry and system triggers', () => {
+    const metadata = { display_text: 'Composer draft' };
+    const active = projectPromptSnapshot({
+      id: 'msg_active',
+      userMessageId: 'msg_active',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      state: 'running',
+      message: {
+        role: 'user',
+        content: [{ type: 'text', text: 'bundled skill body' }, { type: 'text', text: 'visible request' }],
+        attributes: {
+          origin: {
+            kind: 'user',
+            clientMetadata: [metadata],
+            skillActivations: [{ activationId: 'a1', skillName: 'review' }],
+          } as PromptOrigin,
+        },
+      },
+    });
+    expect(active.metadata).toEqual(metadata);
+    expect(active.content).toEqual([{ type: 'text', text: 'visible request' }]);
+
+    for (const origin of [
+      { kind: 'retry', source: 'user' },
+      { kind: 'system_trigger', name: 'goal_continuation' },
+    ] as const) {
+      const hidden = projectPromptSnapshot({
+        id: 'msg_hidden',
+        userMessageId: 'msg_hidden',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        state: 'running',
+        message: {
+          role: 'user',
+          content: [{ type: 'text', text: 'internal continuation' }],
+          attributes: { origin: origin as unknown as PromptOrigin },
+        },
+      });
+      expect(hidden.content).toEqual([]);
+    }
   });
 
   it.each([
@@ -823,7 +882,7 @@ describe('server-v2 /api/v1 prompts', () => {
       userMessageId: 'msg_state',
       createdAt: '2026-01-01T00:00:00.000Z',
       state,
-      message: { role: 'user', content: [{ type: 'text', text: 'hello' }], origin: { kind: 'user' } },
+      message: { role: 'user', content: [{ type: 'text', text: 'hello' }], attributes: { origin: { kind: 'user' } } },
     });
     expect(projected.status).toBe(status);
   });
@@ -1003,7 +1062,7 @@ describe('server-v2 /api/v1 prompts', () => {
       expect(steered.body.data.user_message_id).toBe('submission-1');
       expect(steered.body.data.status).toBe('running');
       expect(submit).toHaveBeenCalledTimes(1);
-      await vi.waitFor(() => expect(JSON.stringify(loop.history())).toContain('direct steer message'));
+      await vi.waitFor(() => expect(JSON.stringify(loop.messages())).toContain('direct steer message'));
       loop.cancel();
     } finally {
       releaseGate();
@@ -1068,7 +1127,7 @@ describe('server-v2 /api/v1 prompts', () => {
       expect(settled.body.code).toBe(0);
       expect(settled.body.data).toMatchObject({ prompt_id: 'submission-early-stop', status: 'queued' });
       expect(loop.promptSnapshot('submission-early-stop')).toBeUndefined();
-      expect(JSON.stringify(loop.history())).not.toContain('stopped while it is prepared');
+      expect(JSON.stringify(loop.messages())).not.toContain('stopped while it is prepared');
     } finally {
       releasePrepare();
     }
@@ -1146,7 +1205,7 @@ describe('server-v2 /api/v1 prompts', () => {
       expect(reloaded).not.toBe(handle);
       const loop = reloaded.accessor.get(IAgentLifecycleService).handleOf('main')!.accessor.get(IAgentLoopService);
       expect(loop.promptSnapshot('submission-stale-stop')).toBeUndefined();
-      expect(JSON.stringify(loop.history())).not.toContain('stopped while the session reloads');
+      expect(JSON.stringify(loop.messages())).not.toContain('stopped while the session reloads');
     } finally {
       releaseReload();
       closeSpy.mockRestore();
@@ -1176,9 +1235,9 @@ describe('server-v2 /api/v1 prompts', () => {
     expect(resumed.body.code).toBe(0);
     const session = getLiveSessionById(server!.core.accessor, id);
     const agent = session!.accessor.get(IAgentLifecycleService).handleOf('main');
-    const history = agent!.accessor.get(IAgentLoopService).history();
-    const saved = history.find((message) => message.origin?.kind === 'user');
-    expect(saved?.origin).toMatchObject({ clientMetadata: [metadata] });
+    const history = agent!.accessor.get(IAgentLoopService).messages();
+    const saved = history.find((message) => message.attributes?.origin?.kind === 'user');
+    expect(saved?.attributes?.origin).toMatchObject({ clientMetadata: [metadata] });
     expect(await session!.accessor.get(ISessionMetadata).read()).toMatchObject({ title: metadata.display_text, lastPrompt: metadata.display_text });
     expect(JSON.stringify(saved?.content)).not.toContain('ref-example');
     const page = await call<{ turns: { items: { type: string; metadata?: unknown }[] }[] }>('GET', `/api/v1/sessions/${id}/agents/main/turns`);
@@ -1207,7 +1266,7 @@ describe('server-v2 /api/v1 prompts', () => {
     expect(submitted.body.code).toBe(0);
     const childLoop = lifecycle.handleOf(child.agentId)!.accessor.get(IAgentLoopService);
     await vi.waitFor(() => expect(['completed', 'failed']).toContain(childLoop.promptSnapshot('side-question')?.state));
-    expect(childLoop.history().some((message) => JSON.stringify(message.content).includes('bundled side question'))).toBe(true);
+    expect(childLoop.messages().some((message) => JSON.stringify(message.content).includes('bundled side question'))).toBe(true);
 
     const meta = await session.accessor.get(ISessionMetadata).read();
     expect(meta.lastPrompt).toBeUndefined();
@@ -1315,8 +1374,8 @@ describe('server-v2 /api/v1 prompts', () => {
 
     const session = getLiveSessionById(server!.core.accessor, id);
     const agent = session!.accessor.get(IAgentLifecycleService).handleOf('main');
-    const history = agent!.accessor.get(IAgentLoopService).history();
-    expect(history.filter((message) => message.origin?.kind === 'user')).toHaveLength(0);
+    const history = agent!.accessor.get(IAgentLoopService).messages();
+    expect(history.filter((message) => message.attributes?.origin?.kind === 'user')).toHaveLength(0);
   });
 
   it('rejects an unknown bundled skill before any control override binds', async () => {
@@ -1333,8 +1392,8 @@ describe('server-v2 /api/v1 prompts', () => {
     const session = getLiveSessionById(server!.core.accessor, id);
     const agent = session!.accessor.get(IAgentLifecycleService).handleOf('main');
     expect(agent!.accessor.get(IAgentPermissionModeService).mode).toBe('manual');
-    const history = agent!.accessor.get(IAgentLoopService).history();
-    expect(history.filter((message) => message.origin?.kind === 'user')).toHaveLength(0);
+    const history = agent!.accessor.get(IAgentLoopService).messages();
+    expect(history.filter((message) => message.attributes?.origin?.kind === 'user')).toHaveLength(0);
   });
 
   it('rejects an unknown bundled skill without materializing the main agent', async () => {
@@ -1380,11 +1439,10 @@ describe('server-v2 /api/v1 prompts', () => {
         return { dispose: vi.fn() };
       },
     };
-    const core = (event: LoopEmitted) => new CoreLoopEvent({ agentId: 'main', event });
-    const turnEnded = (turnId: number, promptIds: string[]): LoopEmitted => ({
+    const core = (event: LoopEmitted) => new AgentLoopEvent({ agentId: 'main', event });
+    const turnEnded = (turnId: number, _promptIds: string[]): LoopEmitted => ({
       type: 'turn.ended',
       turnId,
-      promptIds,
       outcome: { type: 'done' },
     });
 
@@ -1392,17 +1450,17 @@ describe('server-v2 /api/v1 prompts', () => {
     const tracker = watchPromptSettlements(events as never);
     tracker.settle('msg_1', discard);
     handlers[0]!(core(turnEnded(0, ['msg_other'])));
-    handlers[0]!(core({ type: 'turn.started', turnId: 1, trigger: 'normal', promptId: 'msg_1', promptIds: ['msg_1'] }));
+    handlers[0]!(core({ type: 'turn.started', turnId: 1, trigger: 'normal', promptIds: ['msg_1'] }));
     expect(discard).not.toHaveBeenCalled();
     handlers[0]!(core(turnEnded(1, ['msg_1'])));
     expect(discard).toHaveBeenCalledTimes(1);
 
     const blockedDiscard = vi.fn();
     const blockedTracker = watchPromptSettlements(events as never);
+    handlers[1]!(core({ type: 'turn.started', turnId: 2, trigger: 'normal', promptIds: ['msg_blocked'] }));
     handlers[1]!(core({
       type: 'turn.ended',
       turnId: 2,
-      promptIds: ['msg_blocked'],
       outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'prompt', reason: 'blocked' } },
     }));
     blockedTracker.settle('msg_blocked', blockedDiscard);
@@ -1416,6 +1474,8 @@ describe('server-v2 /api/v1 prompts', () => {
     handlers[2]!(core(turnEnded(3, ['msg_other'])));
     expect(steered).not.toHaveBeenCalled();
     handlers[2]!(core(turnEnded(4, ['msg_parent'])));
+    expect(steered).not.toHaveBeenCalled();
+    handlers[2]!({ type: 'prompt.completed', promptId: 'msg_3', reason: 'completed' });
     expect(steered).toHaveBeenCalledTimes(1);
 
     const injected = vi.fn();
@@ -1450,6 +1510,87 @@ describe('server-v2 /api/v1 prompts', () => {
     rejectedTracker.dispose();
     handlers[6]!(core(turnEnded(6, ['msg_5'])));
     expect(rejected).not.toHaveBeenCalled();
+  });
+
+  it('seeds boundTurnId from promptSnapshot when turn.started preceded subscription', async () => {
+    const handlers: Array<(event: unknown) => void> = [];
+    const events = {
+      subscribe: (handler: (event: unknown) => void) => {
+        handlers.push(handler);
+        return { dispose: vi.fn() };
+      },
+    };
+    const loop = {
+      promptSnapshot: (id: string) => (id === 'p_late' ? { state: 'pending', turnId: 1 } : undefined),
+    };
+    const statusPromise = waitForLegacyPromptStatus(loop as never, events as never, 'p_late', 'turn');
+    handlers[0]!(new AgentLoopEvent({
+      agentId: 'main',
+      event: {
+        type: 'turn.ended',
+        turnId: 1,
+        outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'prompt', reason: 'blocked' } },
+      },
+    }));
+    await expect(statusPromise).resolves.toBe('blocked');
+  });
+
+  it('resolves waitForLegacyPromptStatus as queued when a turn aborts before passing the gate', async () => {
+    const handlers: Array<(event: unknown) => void> = [];
+    const events = {
+      subscribe: (handler: (event: unknown) => void) => {
+        handlers.push(handler);
+        return { dispose: vi.fn() };
+      },
+    };
+    const loop = {
+      promptSnapshot: (id: string) => (id === 'p_abort' ? { state: 'pending', turnId: 3 } : undefined),
+    };
+    const statusPromise = waitForLegacyPromptStatus(loop as never, events as never, 'p_abort', 'turn');
+    handlers[0]!(new AgentLoopEvent({
+      agentId: 'main',
+      event: {
+        type: 'turn.ended',
+        turnId: 3,
+        outcome: { type: 'aborted', reason: 'user_cancelled' },
+        continuation: 'none',
+      },
+      turn: {
+        id: 3,
+        kind: 'prompt',
+        trigger: 'normal',
+        step: 0,
+        bypassMaxSteps: false,
+        promptOnly: false,
+        pending: [],
+        starting: false,
+        startBlocked: false,
+        gatePassed: false,
+        promptIds: ['p_abort'],
+      },
+    }));
+    await expect(statusPromise).resolves.toBe('queued');
+  });
+
+  it('resolves waitForLegacyPromptStatus from prompt.completed without seeing turn.started', async () => {
+    const cases: Array<{ reason: 'blocked' | 'failed' | 'completed'; expected: string }> = [
+      { reason: 'blocked', expected: 'blocked' },
+      { reason: 'failed', expected: 'failed' },
+      { reason: 'completed', expected: 'running' },
+    ];
+    for (const { reason, expected } of cases) {
+      const handlers: Array<(event: unknown) => void> = [];
+      const events = {
+        subscribe: (handler: (event: unknown) => void) => {
+          handlers.push(handler);
+          return { dispose: vi.fn() };
+        },
+      };
+      const loop = { promptSnapshot: () => undefined };
+      const statusPromise = waitForLegacyPromptStatus(loop as never, events as never, `p_${reason}`, 'turn');
+      handlers[0]!({ type: 'prompt.completed', promptId: `p_${reason}`, reason });
+      await expect(statusPromise).resolves.toBe(expected);
+    }
   });
 
   it('makes the first three REST prompts available to title generation', async () => {
@@ -1676,7 +1817,7 @@ describe('server-v2 /api/v1 prompts', () => {
     await vi.waitFor(() => {
       const replayedMessage = main.accessor
         .get(IAgentLoopService)
-        .history()
+        .messages()
         .find(
           (message) =>
             message.role === 'user' &&
@@ -1713,7 +1854,7 @@ describe('server-v2 /api/v1 prompts', () => {
       await vi.waitFor(() => {
         const message = main.accessor
           .get(IAgentLoopService)
-          .history()
+          .messages()
           .find((m) => m.role === 'user' && m.content.some((part) => part.type === 'image_url'));
         expect(message).toBeDefined();
         expect(message!.content).toContainEqual({
@@ -2134,9 +2275,9 @@ describe('server-v2 /api/v1 prompts', () => {
 
       const main = session!.accessor.get(IAgentLifecycleService).handleOf('main')!;
       await vi.waitFor(() => {
-        const memory = main.accessor.get(IAgentLoopService).history();
-        const promptMessage = memory.find((entry) => entry.origin?.kind === 'user');
-        expect(promptMessage?.origin).toEqual({
+        const memory = main.accessor.get(IAgentLoopService).messages();
+        const promptMessage = memory.find((entry) => entry.attributes?.origin?.kind === 'user');
+        expect(promptMessage?.attributes?.origin).toEqual({
           kind: 'user',
           attachments: [
             {
@@ -2620,7 +2761,7 @@ describe('server-v2 /api/v1 prompts', () => {
     ): boolean =>
       handle.accessor
         .get(IAgentLoopService)
-        .history()
+        .messages()
         .some(
           (m) =>
             m.role === 'user' &&
@@ -2669,7 +2810,7 @@ describe('server-v2 /api/v1 prompts', () => {
     expect(rebuilt).toBeDefined();
     const hasText = rebuilt!.accessor
       .get(IAgentLoopService)
-      .history()
+      .messages()
       .some(
         (m) =>
           m.role === 'user' &&

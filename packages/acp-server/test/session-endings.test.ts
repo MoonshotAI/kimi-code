@@ -235,6 +235,33 @@ test('finishes the card of a call that a turn of the agent still runs when the s
   await vi.waitFor(() => { expect(model.requests()).toHaveLength(4); }, T);
 });
 
+test('keeps a running card in progress when a compacted session is loaded while the next turn still runs', T, async ({ openEditor, model, testHome }) => {
+  const { client, openSession } = await openEditor(YOLO);
+  const session = await openSession();
+  const [prepared, release] = [join(testHome.workspace, 'prepared'), join(testHome.workspace, 'release')];
+  const waitFor = (path: string) => `until [ -e '${path}' ]; do sleep 0.05; done`;
+  model.lane('compaction').script(say('Summary.'));
+  model.script(
+    bash({ command: waitFor(prepared), run_in_background: true, description: 'Prepare' }),
+    say('Started.'),
+    bash(waitFor(release)),
+    say('All done.'),
+  );
+  await session.prompt('Prepare.');
+  await session.prompt('/compact');
+  await writeFile(prepared, '');
+  await vi.waitFor(() => { expect([...lastStatuses(session.updates()).values()]).toEqual(['completed', 'in_progress']); }, T);
+  const before = session.updates().length;
+
+  await client.send('session/load', { sessionId: session.id, cwd: testHome.workspace, mcpServers: [] });
+  const reloaded = () => [...lastStatuses(session.updates().slice(before)).values()];
+  expect(reloaded()).toEqual(['in_progress']);
+  await writeFile(release, '');
+
+  await vi.waitFor(() => { expect(reloaded()).toEqual(['completed']); }, T);
+  await vi.waitFor(() => { expect(session.shownTexts().at(-1)).toBe('All done.'); }, T);
+});
+
 test('keeps the cards of finished calls finished when the session is loaded while another call of the same step still runs', T, async ({ openEditor, model, testHome }) => {
   const { client, openSession } = await openEditor(YOLO);
   const session = await openSession();
@@ -312,8 +339,7 @@ test('keeps one card for a call the model is still writing when the editor resum
 });
 
 const COMPACTS = {
-  modelOptions: { maxContextSize: 40_000 },
-  config: { defaultPermissionMode: 'yolo', loopControl: { compaction_trigger_ratio: 0.7, compaction_max_attempts: 1 } },
+  config: { defaultPermissionMode: 'yolo', loopControl: { compaction_max_attempts: 1 } },
 } as const;
 
 async function startAgentTurn({ openEditor, model, testHome }: HomeFixtures & ModelFixtures & EditorFixtures, options: Parameters<EditorFixtures['openEditor']>[0], ...steps: readonly ReplyStep[]) {
@@ -450,7 +476,7 @@ test('gives a later call its own card when it reuses the id of a repeated call',
   model.lane('compaction').script(say('Summary.'));
   const { session, reopen, finished } = await startAgentTurn({ openEditor, model, testHome }, COMPACTS,
     disconnect(paced(5, bash('echo first', { id: 'reused' }))),
-    held('retry', withUsage({ input: 30_000, output: 10 }, bash('echo first', { id: 'reused' }))),
+    held('retry', withUsage({ input: 900_000, output: 10 }, bash('echo first', { id: 'reused' }))),
     bash('echo second', { id: 'reused' }),
     say('All done.'));
   await model.hold('retry').reached();
@@ -576,6 +602,10 @@ test('does not fork a working session into an empty one when its history file is
   model.script(held('answer', say('Red it is.')));
   const prompt = session.prompt('Make it red.');
   await model.hold('answer').reached();
+  const fork = () => client.send('session/fork', { sessionId: session.id, cwd: testHome.workspace });
+  // The request can reach the model before its records reach the disk, and a write after the deletion would bring the
+  // file back. A fork first writes out everything recorded so far.
+  await fork();
   const sessions = join(testHome.dataDir, 'sessions');
   const projects = (await readdir(sessions)).filter((name) => !name.startsWith('.'));
   const histories = await Promise.all(projects.map(async (project) => {
@@ -584,7 +614,7 @@ test('does not fork a working session into an empty one when its history file is
   }));
   await rm(histories.find((history) => history !== undefined)!);
 
-  await expect(client.send('session/fork', { sessionId: session.id, cwd: testHome.workspace })).rejects.toThrow('history file is missing or empty');
+  await expect(fork()).rejects.toThrow('history file is missing or empty');
   model.hold('answer').release();
   expect(await prompt).toEqual({ stopReason: 'end_turn' });
 });

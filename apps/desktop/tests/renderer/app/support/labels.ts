@@ -1,6 +1,8 @@
-import { msg } from '../../features/helpers/dom';
+import { msg, translator } from '../../features/helpers/dom';
 
 const escaped = (text: string): string => text.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+export const inChinese = translator('zh');
 
 export const starts = (text: string): RegExp => new RegExp(`^${escaped(text)}`);
 
@@ -61,6 +63,9 @@ export const label = {
   settings: msg('settings.title'),
   showMore: msg('sidebar.showMore'),
   signIn: msg('sidebar.signIn'),
+  signInAgain: msg('login.relogin'),
+  signInExpired: msg('login.rejectedTitle'),
+  signInExpiredHint: msg('login.rejectedMessage'),
   signInDialog: msg('login.title'),
   signInWithAccount: (domain: string) => msg('login.regionCnHint', { domain }),
   skip: msg('onboarding.skip'),
@@ -73,6 +78,8 @@ export const label = {
   undo: msg('conversation.undo'),
   undoMessage: msg('conversation.undoTooltip'),
   agentTab: msg('settings.tabs.agent'),
+  toolCallSummary: msg('settings.activityRunFolding'),
+  autoFold: msg('settings.turnFolding'),
   autoTitle: msg('settings.autoSessionTitle'),
   filesTab: msg('panel.tabs.files'),
   notifySound: msg('settings.notifySound'),

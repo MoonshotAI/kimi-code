@@ -84,7 +84,7 @@ describe('toAppEvent session', () => {
         cwd: '/work/app',
         title: 'Renamed',
         created_at: '2026-01-01T00:00:00.000Z',
-        updated_at: '2026-01-01T00:00:00.000Z',
+        updated_at: '2026-01-02T00:00:00.000Z',
         activity: 'background' as const,
         archived: false,
         last_prompt: 'hello',
@@ -111,7 +111,13 @@ describe('toAppEvent session', () => {
       sessionId: 'sess_1',
       busy: true,
       mainTurnActive: false,
-      session: { title: 'Renamed', lastPrompt: 'hello', cwd: '/work/app' },
+      session: {
+        title: 'Renamed',
+        lastPrompt: 'hello',
+        cwd: '/work/app',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-02T00:00:00.000Z',
+      },
     });
   });
 
@@ -358,5 +364,11 @@ describe('agent feed frames', () => {
       timeoutMs: 25000,
     });
     expect(toAppConfig({ providers: {} } as never).autoReview).toBeUndefined();
+  });
+
+  it('maps prompt_prediction enabled state and defaults to undefined when absent', () => {
+    expect(toAppConfig({ providers: {} } as never).promptPrediction).toBeUndefined();
+    expect(toAppConfig({ providers: {}, prompt_prediction: { enabled: false } } as never).promptPrediction).toEqual({ enabled: false });
+    expect(toAppConfig({ providers: {}, prompt_prediction: { enabled: true } } as never).promptPrediction).toEqual({ enabled: true });
   });
 });

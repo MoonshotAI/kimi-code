@@ -34,7 +34,7 @@ export const NO_VITEST = [
   /^tests\/[^/]+\.(?:md|yaml)$/,
   /^[^/]+\.md$/,
   /^(?:LICENSE|Makefile|flake\.nix|flake\.lock)$/,
-  /^\.(?:commentignore|editorconfig|env\.example|gitattributes|gitignore|jscpd\.json|oxfmtrc\.json|oxlintrc\.json|oxlintrc\.ratchet\.json)$/,
+  /^\.(?:editorconfig|env\.example|gitattributes|gitignore|oxfmtrc\.json|oxlintrc\.json|oxlintrc\.ratchet\.json)$/,
 ];
 
 export const UNDECLARED_READS = [
@@ -54,8 +54,13 @@ export const UNDECLARED_READS = [
   { from: /^packages\/kap-server\/src\/services\/plugins\/pluginBridgeRuntime\.ts$/, tests: 'apps/desktop/tests/renderer/client/uiPluginLifecycle.test.ts' },
   { from: /^packages\/kap-server\/src\/services\/plugins\/pluginBridgeRuntime\.ts$/, tests: 'apps/desktop/tests/renderer/client/uiPluginRequests.test.ts' },
   { from: /^packages\/kap-server\/src\/services\/plugins\/pluginBridgeRuntime\.ts$/, tests: 'apps/desktop/tests/renderer/client/uiPluginSessions.test.ts' },
+  { from: /^packages\/kap-server\/src\/services\/plugins\/pluginBridgeRuntime\.ts$/, tests: 'apps/desktop/tests/renderer/client/uiPluginSelectionAndToast.test.ts' },
   { from: /^packages\/kap-server\/src\/services\/plugins\/pluginBridgeRuntime\.ts$/, tests: 'apps/desktop/tests/renderer/features/pluginDynamicProviderSelector.test.ts' },
+  { from: /^scripts\/checks\/check-wire-v1x-boundary\.mjs$/, tests: 'packages/agent-core-v2/test/lint/wire-v1x-boundary.test.ts' },
   { from: /^packages\/kap-server\/schema\/asyncapi\.json$/, tests: 'apps/desktop/tests/renderer/core/api.test.ts' },
+  { from: /^skills\/create-kimi-plugin\//, tests: 'packages/agent-core-v2/test/features/skill/catalog/builtinSkillSource.test.ts' },
+  { from: /^skills\/create-kimi-plugin\//, tests: 'packages/agent-core-v2/test/features/plugin/agent/pluginValidateKcClassesAndScaffold.test.ts' },
+  { from: /^skills\/create-kimi-plugin\//, tests: 'packages/agent-core-v2/test/features/plugin/app/uiPlugins.test.ts' },
 ];
 
 const SCENARIO_TOOLS = /^(?:packages\/testkit\/src\/|tests\/scenarios\/(?!.*\.(?:test\.ts|md)$))/;

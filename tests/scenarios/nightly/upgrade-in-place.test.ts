@@ -6,7 +6,7 @@ import { expect, onTestFinished, test as base } from 'vitest';
 
 import { expectContinuedContext } from '../support/released-checks';
 import { writerEnv } from '../support/released-writer';
-import { prepareUpgradeSession, sessionsForWorkspace, untilUpgradeTurnEndedOnDisk, UPGRADE_ENV, upgradeWriter, type SessionList } from '../support/upgrade-in-place';
+import { prepareUpgradeSession, sessionsForWorkspace, untilUpgradeTurnEndedOnDisk, UPGRADE_ENV, upgradeWriter, withoutCompactionTime, type SessionList } from '../support/upgrade-in-place';
 
 const test = base.extend<HomeFixtures & ModelFixtures>({ ...homeFixtures(), ...modelFixtures({ checkPromptCache: false }) });
 const writer = upgradeWriter();
@@ -15,18 +15,21 @@ const RENAMED = '升级前改过名的会话';
 test(`the current build continues, through KAP, the session ${writer.spec} wrote in the same home, and recovers it after a crash`, async ({ testHome, model }) => {
   const { session, context } = await prepareUpgradeSession(writer, testHome, model);
   const previous = await KapProcess.start({ home: testHome, command: { entry: writer.entry }, env: { ...writerEnv(testHome), ...UPGRADE_ENV } });
-  let recorded: readonly KapTurn[];
+  let recorded: readonly Record<string, unknown>[];
   let listed: SessionList;
   try {
     await previous.rest.post(`/api/v1/sessions/${session.id}/profile`, { title: RENAMED });
-    recorded = await previous.turns(session.id);
+    recorded = withoutCompactionTime(await previous.turns(session.id));
     listed = await sessionsForWorkspace(previous, session.workspaceKey);
     expect(listed.items.map(({ id, title }) => ({ id, title }))).toEqual([{ id: session.id, title: RENAMED }]);
   } finally {
     await previous.close();
   }
 
+  // The home of the release does not turn it off, so after the upgrade the current build predicts the next prompt, as it does for users.
+  const predictions = model.route('prediction', ({ body }) => JSON.stringify(body).includes('"next_prompt_prediction"'));
   model.script(say(RICH_CONTINUE_ANSWER));
+  predictions.script(say(JSON.stringify({ show: 'no', message: '' })));
   const server = await KapProcess.start({ home: testHome, env: UPGRADE_ENV });
   let turns: readonly KapTurn[];
   try {
@@ -40,6 +43,7 @@ test(`the current build continues, through KAP, the session ${writer.spec} wrote
       { type: 'assistant_message', text: RICH_CONTINUE_ANSWER },
     ] }]);
     await untilUpgradeTurnEndedOnDisk(testHome, session, writer.spec, turns.at(-1)?.['turn_number']);
+    await predictions.waitForRequest(0);
   } finally {
     await server.crash();
   }

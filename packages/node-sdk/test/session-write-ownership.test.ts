@@ -50,14 +50,14 @@ async function clients() {
       onClose: () => rpc.close(),
     });
     onTestFinished(() => harness.close());
-    await harness.setConfig({
+    await harness.setConfig({ ...{
       providers: { local: { type: 'kimi', baseUrl: 'https://model.example.test/v1', apiKey: 'sk-test' } },
       models: {
         original: { provider: 'local', model: 'original', maxContextSize: 262144 },
         selected: { provider: 'local', model: 'selected', maxContextSize: 262144 },
       },
       defaultModel: 'original',
-    });
+    }, promptPrediction: { enabled: false } });
     return { rpc, harness };
   }
   const { rpc, harness: owner } = await connect();

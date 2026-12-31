@@ -193,6 +193,26 @@ describe('KimiOAuthToolkit', () => {
     await expect(toolkit.tokenProvider().getAccessToken()).resolves.toBe('access-1');
   });
 
+  it('reports a rejected login apart from a missing one', async () => {
+    const storage = new MemoryTokenStorage();
+    const toolkit = new KimiOAuthToolkit({
+      homeDir: join('/tmp', 'kimi-oauth-toolkit-test'),
+      identity: TEST_IDENTITY,
+      storage,
+      now: () => 100,
+    });
+
+    await expect(toolkit.status()).resolves.toEqual({
+      providers: [{ providerName: KIMI_CODE_PROVIDER_NAME, hasToken: false }],
+    });
+
+    storage.tokens.set('kimi-code', { ...token(''), refreshToken: '' });
+
+    await expect(toolkit.status()).resolves.toEqual({
+      providers: [{ providerName: KIMI_CODE_PROVIDER_NAME, hasToken: false, revoked: true }],
+    });
+  });
+
   it('resolves bearer token providers using the configured oauth key', async () => {
     const storage = new MemoryTokenStorage();
     storage.tokens.set('custom-kimi-code', token('custom-access'));

@@ -1,12 +1,15 @@
-import { httpError, say } from '@moonshot-ai/testkit/model';
+import { held, httpError, say } from '@moonshot-ai/testkit/model';
 
 import { expect, scenario } from '../../support/scenario';
 
-scenario('retries a request the model service could not serve for now, and completes the turn', {}, async ({ product, model }) => {
+scenario('retries a request the model service could not serve for now, says so until the answer comes, and completes the turn', {}, async ({ product, model }) => {
   const prompt = 'Summarise the project status.';
-  model.script(httpError(503, { message: 'The example service is not ready yet.', retryAfterSeconds: 1 }), say('The project is on track.'));
+  model.script(httpError(503, { message: 'The example service is not ready yet.', retryAfterSeconds: 1 }), held('second request', say('The project is on track.')));
 
   await product.send(prompt);
+  await model.hold('second request').reached();
+  await product.expectRetrying(2, { still: true });
+  model.hold('second request').release();
   await product.waitIdle();
 
   const requests = model.requests('main');

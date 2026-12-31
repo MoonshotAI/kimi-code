@@ -16,7 +16,8 @@ const MOST_CASES = 15;
 const MOST_COMMITS = 20;
 const MOST_PUSHES = 10;
 const MOST_ACTIONS = 5;
-const LONGEST_NOTE = 120;
+const LONGEST_NOTE = 240;
+const LONGEST_SUBJECT = 120;
 const BEIJING_OFFSET = 8 * 60 * 60 * 1000;
 const TRIAGE_NAME = /^[\p{L}\p{N}_.-]+$/u;
 
@@ -101,9 +102,9 @@ function placeOf(result, label) {
   return `${node === undefined ? `${platform} ` : `${platform}（${node}）`}· ${label}${shard}`;
 }
 
-export function shortened(text) {
+export function shortened(text, longest = LONGEST_NOTE) {
   const line = text.replaceAll(/\s+/g, ' ').trim();
-  return line.length > LONGEST_NOTE ? `${line.slice(0, LONGEST_NOTE)}…` : line;
+  return line.length > longest ? `${line.slice(0, longest)}…` : line;
 }
 
 function rerunTag(rerun, policy) {
@@ -203,7 +204,7 @@ export function button(text, url, type = 'default') {
 
 function commitLine({ sha, subject, by }) {
   const pull = PULL_REQUEST.exec(subject);
-  const line = pull === null ? `· ${sha.slice(0, 9)} ${shortened(subject)}` : `· #${pull[2]} ${shortened(pull[1])}`;
+  const line = pull === null ? `· ${sha.slice(0, 9)} ${shortened(subject, LONGEST_SUBJECT)}` : `· #${pull[2]} ${shortened(pull[1], LONGEST_SUBJECT)}`;
   return by === undefined ? line : `${line}（${by}）`;
 }
 
@@ -409,6 +410,7 @@ export function githubClient({ token, repo, apiUrl = 'https://api.github.com', f
     run: runId => get(`repos/${repo}/actions/runs/${runId}`),
     jobs: async (runId, attempt) => (await get(`repos/${repo}/actions/runs/${runId}/attempts/${attempt}/jobs?per_page=100`)).jobs,
     recentRuns: options => recentRuns({ get, repo, ...options }),
+    mainHead: async () => (await get(`repos/${repo}/git/ref/heads/main`)).object.sha,
     commitsBetween: (base, head) => commitsBetween({ get, repo, base, head }),
     newestMainArtifactRun: name => newestMainArtifactRun({ get, repo, name }),
     rerunFailedJobs: async runId => {

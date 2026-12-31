@@ -92,9 +92,6 @@ export default {
     more: '{number} more files',
     moreOne: '1 more file',
     showLess: 'Show less',
-    diffUnavailable: 'This file’s changes can’t be shown line by line',
-    rebuilding: 'Loading this turn’s changes…',
-    openFile: 'Open file',
   },
   goal: {
     continuation: 'Goal continuation',

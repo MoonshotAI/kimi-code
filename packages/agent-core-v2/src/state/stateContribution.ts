@@ -1,8 +1,7 @@
 import { collection } from '#/_base/di/collection';
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
-import { UNDO_PROTOCOL_EVENTS } from '#/agent/undo/turnUndo';
 import { EventError, EventErrors } from '#/app/event/errors';
-import { EVENT2_REGISTRY, registerEvent2Class, type Event2Class } from '#/app/event/event2';
+import { EVENT2_REGISTRY, type Event2Class } from '#/app/event/event2';
 
 export interface EventStateContributionRecord {
   readonly events?: readonly Event2Class<any, any>[];
@@ -13,9 +12,6 @@ export const EventStateContribution = collection<EventStateContributionRecord>('
 export function collectEventClasses(
   records: readonly EventStateContributionRecord[],
 ): ReadonlyMap<string, Event2Class<any, any>> {
-  for (const cls of UNDO_PROTOCOL_EVENTS) {
-    registerEvent2Class(cls);
-  }
   const events = new Map<string, Event2Class<any, any>>();
   for (const cls of EVENT2_REGISTRY.values()) {
     events.set(cls.type, cls);

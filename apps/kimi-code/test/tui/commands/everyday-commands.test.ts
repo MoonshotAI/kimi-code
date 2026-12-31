@@ -2,7 +2,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 
-import { fakeModelConfig, held, say, startFakeModel } from '@moonshot-ai/testkit/model';
+import { FAKE_PROVIDER_DEFAULTS, fakeModelConfig, held, say, startFakeModel } from '@moonshot-ai/testkit/model';
 import { useKimiServices } from '@moonshot-ai/testkit/vitest';
 import { parse, stringify } from 'smol-toml';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -205,16 +205,22 @@ describe('commands that change how the terminal looks and edits', () => {
     });
   });
 
-  it('tells what is wrong with tui.toml on /reload, and applies the rest', async () => {
+  it('leaves tui.toml to /reload-tui instead of reloading it on /reload', async () => {
     const terminal = await openCommandTerminal();
     await writeFiles(terminal.home.dataDir, { 'tui.toml': 'theme = "light"\n\n[status_line]\nitems = ["model", "weather"]\n' });
     terminal.enter('/reload');
-    await terminal.shows('[tui.toml] ignoring unknown status_line item: weather', 'Environment and TUI config reloaded');
+    await terminal.shows('config.toml reloaded; no active session.');
+    expect(terminal.state.appState.theme).toBe('dark');
+    expect(terminal.state.appState.statusLine?.items).not.toEqual(['model']);
+    expect(terminal.screen()).not.toContain('ignoring unknown status_line item');
+
+    terminal.enter('/reload-tui');
+    await terminal.shows('[tui.toml] ignoring unknown status_line item: weather', 'TUI config reloaded.');
     expect(terminal.state.appState).toMatchObject({ theme: 'light', statusLine: { items: ['model'] } });
     expect(currentTheme.palette).toEqual(lightColors);
 
     await writeFiles(terminal.home.dataDir, { 'tui.toml': 'theme = ' });
-    terminal.enter('/reload');
+    terminal.enter('/reload-tui');
     await terminal.shows('Error: Invalid TUI config in ~/.kimi-code/tui.toml');
   });
 });
@@ -244,7 +250,7 @@ describe('commands that change how Kimi works', () => {
     await terminal.ask('Third', 'Three.');
 
     expect(model.requests('main').map((request) => request.body)).toMatchObject([
-      { model: 'testkit-model' },
+      { model: FAKE_PROVIDER_DEFAULTS.modelName },
       { model: 'second-model' },
       { model: 'third-model' },
     ]);
@@ -291,7 +297,8 @@ describe('commands that change how Kimi works', () => {
 
     terminal.enter('/lab');
     await terminal.answer('Enable all Beta features', ' ', KEY.enter);
-    await terminal.shows('Experimental features updated. Session reloaded.', 'Hello.');
+    await terminal.shows('Experimental features updated.', 'Hello.');
+    expect(terminal.screen()).not.toContain('Session reloaded.');
     expect(terminal.dialog()).toBe('');
     expect(await terminal.savedConfig()).toMatchObject({ experimental: { cli: { beta: true } } });
 

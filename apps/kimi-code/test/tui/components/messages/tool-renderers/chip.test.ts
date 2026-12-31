@@ -499,12 +499,16 @@ describe('chips and the per-line spill pointer', () => {
 
 describe('chips of a search that left files out', () => {
   const ignored = '2 matching files are excluded by ignore files such as .gitignore; set include_ignored to include them.';
+  const denied = (tools: string) => `Files covered by a ${tools} deny rule are never included in the results.`;
   const skipped = 'rg: ./locked: Permission denied (os error 13)\n(+2 more)';
 
   it.each([
     ['Grep', `a.ts\nb.ts\n${ignored}`, '2 files'],
     ['Glob', `a.ts\nb.ts\n${ignored}`, '2 files'],
     ['Glob', `No matches found\n${ignored}`, 'no files'],
+    ['Grep', `a.ts\nb.ts\n${denied('Read')}`, '2 files'],
+    ['Glob', `${denied('Read or Glob')}\na.ts\nb.ts\nFound 2 matches`, '2 files'],
+    ['Glob', `${denied('Read or Glob')}\nNo matches found`, 'no files'],
   ])('counts only the files that %s lists', (name, output, expected) => {
     expect(chipFor(name, { pattern: '*.ts' }, result(output))).toBe(expected);
   });

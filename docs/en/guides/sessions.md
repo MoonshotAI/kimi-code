@@ -69,7 +69,7 @@ You can manage sessions without leaving the terminal. The following slash comman
 
 As a conversation grows, Kimi Code CLI automatically compresses the message history when the context approaches the window limit, freeing up token space. You can also trigger compression manually at any time:
 
-```
+```text
 /compact
 ```
 
@@ -77,7 +77,7 @@ When space allows, Kimi Code CLI summarizes the earlier conversation and keeps t
 
 You can pass a hint to tell the model what to prioritize when compressing:
 
-```
+```text
 /compact Keep the discussion about database migrations
 ```
 
@@ -87,7 +87,7 @@ Typing `/compact` while the agent is busy schedules it to run right after the cu
 
 To explore a new direction without disrupting the current conversation, use `/fork`:
 
-```
+```text
 /fork
 ```
 

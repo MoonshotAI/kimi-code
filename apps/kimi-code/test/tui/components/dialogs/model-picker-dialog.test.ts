@@ -1349,6 +1349,36 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
 
 
 describe('ModelPickerDialog folded models', () => {
+  it.each(['dialog', 'list'])('changes effort on the current folded model without switching models (%s)', async (view) => {
+    const onSelect = vi.fn();
+    const options = {
+      models: {
+        main: makeEffortModel('K3 Flash', 'managed:kimi-code', ['low', 'high'], 'low'),
+        old: { ...makeEffortModel('K3 Legacy', 'managed:kimi-code', ['low', 'high'], 'low'), fold: true },
+        lite: { ...makeEffortModel('K3 Lite', 'managed:kimi-code', ['low', 'high'], 'low'), fold: true },
+      },
+      providers: { 'managed:kimi-code': { displayName: 'Kimi Code' } },
+      currentValue: 'lite',
+      currentThinkingEffort: 'low' as const,
+      onSelect,
+      onCancel: vi.fn(),
+    };
+    if (view === 'dialog') {
+      const { dom, state, vt } = await startDomHost();
+      new ModelPickerDialog(dom, state, options).open();
+      await settle(vt, (s) => s.some((r) => r.includes('Select a model')));
+      vt.sendInput(RIGHT);
+      await vt.waitForRender();
+      vt.sendInput('\r');
+      await settle(vt, () => onSelect.mock.calls.length > 0);
+    } else {
+      const picker = new TabbedModelSelectorComponent(options);
+      picker.handleInput(RIGHT);
+      picker.handleInput('\r');
+    }
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith({ alias: 'lite', thinking: 'high' });
+  });
+
   it('opens More models from the list, expands folded models and selects one', async () => {
     const { state, dom, vt } = await startDomHost({ width: 120, height: 36 });
     const models: Record<string, ModelAlias> = {
@@ -1388,6 +1418,29 @@ describe('ModelPickerDialog folded models', () => {
     vt.sendInput('\r');
     await settle(vt, () => onSelect.mock.calls.length > 0);
     expect(onSelect).toHaveBeenCalledOnce();
+    expect(onSelect.mock.calls[0]![0].alias).toBe('hidden');
+  });
+
+  it('finds a folded model by searching and selects it', async () => {
+    const { state, dom, vt } = await startDomHost({ width: 120, height: 36 });
+    const onSelect = vi.fn();
+    new ModelPickerDialog(dom, state, {
+      models: {
+        main: makeModel('K3 Flash', 'managed:kimi-code'),
+        hidden: makeModel('K3 Legacy', 'managed:kimi-code', { fold: true }),
+      },
+      providers: { 'managed:kimi-code': { displayName: 'Kimi Code' } },
+      currentValue: 'main',
+      currentThinkingEffort: 'on',
+      onSelect,
+      onCancel: vi.fn(),
+    }).open();
+    await settle(vt, (s) => s.some((r) => r.includes('More models (1)')));
+
+    vt.sendInput('legacy');
+    await settle(vt, (s) => s.some((r) => r.includes('▪ K3 Legacy')));
+    vt.sendInput('\r');
+    await settle(vt, () => onSelect.mock.calls.length > 0);
     expect(onSelect.mock.calls[0]![0].alias).toBe('hidden');
   });
 });

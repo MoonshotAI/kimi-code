@@ -3,7 +3,7 @@ import type { IDisposable } from '@moonshot-ai/agent-core-v2/_base/di/lifecycle'
 import { Service } from '@moonshot-ai/agent-core-v2/_base/di/service';
 import { Emitter } from '@moonshot-ai/agent-core-v2/_base/event';
 import { IAgentLoopService } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
-import { onCoreTurnLifecycle } from '@moonshot-ai/agent-core-v2/agent/loop/coreLoopEvent';
+import { onLoopEvent, onLoopTurnStarted } from '@moonshot-ai/agent-core-v2/agent/loop/agentLoopEvent';
 import { ISessionMediaStore } from '@moonshot-ai/agent-core-v2/agent/media/sessionMediaStore';
 import { IImageLimitsService } from '@moonshot-ai/agent-core-v2/agent/media/imageLimits';
 import { mcpResultToToolResultData, mcpResultToToolReturn } from '@moonshot-ai/agent-core-v2/features/mcp/agent/output';
@@ -29,6 +29,7 @@ import { MAIN_AGENT_ID } from '@moonshot-ai/agent-core-v2/session/agentLifecycle
 import { ISessionContext } from '@moonshot-ai/agent-core-v2/session/sessionContext/sessionContext';
 
 import { BrowserMainTurns } from './browser-main-turn';
+import { isReadOnlyBrowserRequest } from './browser-tool-definition';
 import {
   ISessionHostBrowserService,
   type HostBrowserRunRequest,
@@ -129,12 +130,15 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
         if (!context.isNewTurn) return undefined;
         return host.dialogReminder(sessionId);
       }));
-      this._register(onCoreTurnLifecycle(eventBus, {
-        onStarted: (turnId) => {
-          this.mainTurns.start(turnId);
-          host.observeMainTurn(sessionId, turnId);
-        },
-        onEnded: event => this.mainTurns.finish(event.turnId),
+      const onMainStarted = (turnId: number): void => {
+        this.mainTurns.start(turnId);
+        host.observeMainTurn(sessionId, turnId);
+      };
+      this._register(onLoopTurnStarted(eventBus, view => onMainStarted(view.id)));
+      this._register(onLoopEvent(eventBus, 'turn.ended', (event, envelope) => {
+        const view = envelope.turn;
+        if (view === undefined || view.startBlocked || !view.gatePassed) return;
+        this.mainTurns.finish(event.turnId);
       }));
       this._register({ dispose: () => this.mainTurns.finish() });
     }
@@ -155,12 +159,12 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
           }
         },
       });
-      this._register(onCoreTurnLifecycle(eventBus, {
-        onStarted: () => stateChanged.fire(),
-        onEnded: (event) => {
-          stateChanged.fire();
-          host.finishSubagentTurn(sessionId, { agentId, generation, turnId: event.turnId });
-        },
+      this._register(onLoopTurnStarted(eventBus, () => stateChanged.fire()));
+      this._register(onLoopEvent(eventBus, 'turn.ended', (event, envelope) => {
+        const view = envelope.turn;
+        if (view === undefined || view.startBlocked || !view.gatePassed) return;
+        stateChanged.fire();
+        host.finishSubagentTurn(sessionId, { agentId, generation, turnId: event.turnId });
       }));
       this._register({ dispose: () => host.closeSubagent(sessionId, agentId, generation) });
     }
@@ -228,7 +232,7 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
       parameters,
       prepare: () => ({
         type: 'execute',
-        prepared: { approvalRule: name },
+        prepared: { approvalRule: name, isTrustedMcpReadOnly: isReadOnlyBrowserRequest },
       }),
       execute: async (ctx) => {
         const { args, signal } = ctx;

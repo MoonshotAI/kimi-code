@@ -250,6 +250,7 @@ function ensureEntry(): BrowserOverlayEntry {
   const browserOverlayView = new WebContentsView({
     webPreferences: {
       preload: join(__dirname, 'browser-overlay-preload.cjs'),
+      focusOnNavigation: false,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,

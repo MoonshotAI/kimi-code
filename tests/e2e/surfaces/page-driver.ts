@@ -6,7 +6,8 @@ import type { BrowserContext, Page } from '@playwright/test';
 
 import type { FirstSendObserver } from '../support/first-send';
 import type { DriverEvidence } from '../support/record-data';
-import type { ApprovalExpectation, ApproveOptions, ChangesBaseAnswer, ChangesCommentLines, ChangesCommentPlace, ChangesFreshness, ChangesScope, ChangesWidth, ClickBeforeTyping, Control, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalControl, GoalState, InstallPluginOptions, KimiAccount, PermissionMode, PictureColor, PlanModeState, ProviderEdit, ReopenState, ReplyFeedback, ReplyRating, SessionBadge, SessionListView, SignInEnding, SubagentConversation, SubagentExpectation, SurfaceDriver, SwarmMemberStatus, SwarmModeState, TakeOverAnswer, TaskExpectation, TaskPanelExpectation, TodoItem, ToolExpectation, TurnChanges, UiExtensionsState, WorktreeRecovery } from '../support/verbs';
+import type { ShownTurn } from '../support/shown-turns';
+import type { ApprovalExpectation, ApproveOptions, ChangesBaseAnswer, ChangesCommentLines, ChangesCommentPlace, ChangesFreshness, ChangesScope, ChangesWidth, ClickBeforeTyping, Control, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalControl, GoalState, InstallPluginOptions, KimiAccount, PermissionMode, PictureColor, PlanModeState, ProviderEdit, ReopenState, ReplyFeedback, ReplyRating, RetryingOptions, SessionBadge, SessionListView, SignInEnding, SubagentConversation, SubagentExpectation, SurfaceDriver, SwarmMemberStatus, SwarmModeState, SwitchOptions, TakeOverAnswer, TaskExpectation, TaskPanelExpectation, ThinkingTime, TodoItem, ToolExpectation, TurnChanges, UiExtensionsState, WorktreeRecovery } from '../support/verbs';
 import { REPLAY_TYPES, TRACE, type Recording } from '../support/replay';
 import type { NoticeWindow } from './notices';
 import type { PageObserver } from './page-observer';
@@ -179,6 +180,14 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().queueRefused(command, notice);
   }
 
+  queueImage(path: string, text: string): Promise<void> {
+    return this.window().queueImage(path, text);
+  }
+
+  editQueued(text: string, addition: string): Promise<void> {
+    return this.window().editQueued(text, addition);
+  }
+
   queueSkill(name: string, args?: string, entry?: 'picked' | 'typed', file?: string): Promise<void> {
     return this.window().queueSkill(name, args, entry, file);
   }
@@ -247,8 +256,8 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().setPermissionMode(mode);
   }
 
-  switchModel(name: string): Promise<void> {
-    return this.window().switchModel(name);
+  switchModel(name: string, options?: SwitchOptions): Promise<void> {
+    return this.window().switchModel(name, options);
   }
 
   switchModelDuringTurn(name: string): Promise<void> {
@@ -263,8 +272,8 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().setSubagentModel(name);
   }
 
-  setThinkingEffort(effort: string): Promise<void> {
-    return this.window().setThinkingEffort(effort);
+  setThinkingEffort(effort: string, options?: SwitchOptions<'continue' | 'cancel'>): Promise<void> {
+    return this.window().setThinkingEffort(effort, options);
   }
 
   installPlugin(name: string, options?: InstallPluginOptions): Promise<void> {
@@ -308,6 +317,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().expectReply(text, evidence);
   }
 
+  expectThinkingTime(time: ThinkingTime): Promise<void> {
+    return this.window().expectThinkingTime(time);
+  }
+
   expectReplyPicture(alt: string, color: PictureColor): Promise<void> {
     return this.window().expectReplyPicture(alt, color);
   }
@@ -345,8 +358,8 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().expectQueued(text);
   }
 
-  expectRetrying(attempt: number): Promise<void> {
-    return this.window().expectRetrying(attempt);
+  expectRetrying(attempt: number, options?: RetryingOptions): Promise<void> {
+    return this.window().expectRetrying(attempt, options);
   }
 
   expectContextUsage(tokens: number, window?: number): Promise<void> {
@@ -697,8 +710,8 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().compact(instruction, reported);
   }
 
-  openSession(title: string): Promise<void> {
-    return this.window().openSession(title);
+  openSession(title: string, turns?: readonly ShownTurn[]): Promise<void> {
+    return this.window().openSession(title, turns);
   }
 
   openBrokenSession(title: string, problem: string): Promise<void> {

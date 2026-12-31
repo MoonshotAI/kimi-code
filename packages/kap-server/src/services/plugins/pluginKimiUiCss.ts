@@ -1,3 +1,5 @@
+import { extractPluginKimiUiClassNames } from '@moonshot-ai/agent-core-v2';
+
 export const PLUGIN_KIMI_UI_CSS = `:root,
 html[data-color-scheme="light"] {
   color-scheme: light;
@@ -15,6 +17,7 @@ html[data-color-scheme="light"] {
   --color-text-on-accent: #ffffff;
   --color-line: rgba(0, 0, 0, 0.2);
   --color-line-strong: rgba(0, 0, 0, 0.24);
+  --color-border: var(--color-line);
   --color-subtle: rgba(0, 0, 0, 0.05);
   --color-hover: rgba(0, 0, 0, 0.03);
   --color-selected: rgba(0, 0, 0, 0.05);
@@ -193,6 +196,10 @@ html, body {
   -webkit-font-smoothing: antialiased;
 }
 
+html[data-kimi-view-mode="sessionCard"] body { padding: 0 8px; display: flow-root; }
+html[data-kimi-view-mode="sessionCard"] #kimi-plugin-root,
+html[data-kimi-view-mode="sessionCard"] #kimi-plugin-root > [data-kimi-slot] { display: flow-root; }
+
 .kc-page {
   display: flex;
   flex-direction: column;
@@ -226,8 +233,92 @@ html, body {
   padding: 0;
 }
 
-.kc-header {
+.kc-workbench {
   display: flex;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  overflow: hidden;
+  background: var(--color-bg);
+  color: var(--color-text);
+}
+
+.kc-workbench-rail {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--space-1);
+  width: var(--kc-rail-width, 240px);
+  min-width: 0;
+  height: 100%;
+  padding: 12px;
+  border-right: var(--p-hairline) solid var(--color-border);
+  overflow-y: auto;
+  background: var(--color-bg);
+}
+
+.kc-workbench-item {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 32px;
+  padding: 6px 10px;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text-muted);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  line-height: 20px;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+}
+
+.kc-workbench-item:hover:not(.is-active):not([aria-selected="true"]):not([data-active="true"]) {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+
+.kc-workbench-item.is-active,
+.kc-workbench-item[aria-selected="true"],
+.kc-workbench-item[data-active="true"] {
+  background: var(--color-selected);
+  color: var(--color-text);
+  font-weight: var(--weight-medium);
+}
+
+.kc-workbench-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.kc-workbench-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+  padding: 16px 24px 40px;
+}
+
+.kc-header,
+.kc-workbench-header,
+.kc-page-header {
+  display: flex;
+  flex: none;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
@@ -236,14 +327,50 @@ html, body {
   border: none;
 }
 
+.kc-workbench-main > .kc-workbench-header,
+.kc-workbench-main > .kc-page-header {
+  min-height: 44px;
+  padding: 10px 24px;
+  border-bottom: var(--p-hairline) solid var(--color-border);
+}
+
+.kc-page-header-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
 .kc-header h1,
 .kc-header h2,
-.kc-header h3 {
+.kc-header h3,
+.kc-workbench-header h1,
+.kc-workbench-header h2,
+.kc-workbench-header h3,
+.kc-page-header h1,
+.kc-page-header h2,
+.kc-page-header h3,
+.kc-page-title {
   margin: 0;
   font-size: var(--text-lg);
   font-weight: var(--weight-medium);
   line-height: 24px;
   color: var(--color-text);
+}
+
+.kc-page-subtitle {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  line-height: 18px;
+}
+
+.kc-page-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
 }
 
 .kc-page-tabs {
@@ -561,6 +688,50 @@ html, body {
     pointer-events: auto;
   }
 }
+
+.kc-list-item {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: calc(100% + 16px);
+  min-width: 0;
+  min-height: 28px;
+  margin: 0 -8px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  line-height: 18px;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+}
+.kc-list-item:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--color-hover); color: var(--color-text); }
+.kc-list-item:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
+.kc-list-item:disabled,
+.kc-list-item[aria-disabled="true"] { color: var(--color-text-faint); opacity: 0.55; cursor: not-allowed; }
+.kc-list-item > svg,
+.kc-list-item-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  color: var(--color-text-faint);
+  transition: color var(--duration-fast) var(--ease-out);
+}
+.kc-list-item-icon > svg { width: 16px; height: 16px; }
+.kc-list-item:hover:not(:disabled):not([aria-disabled="true"]) > svg,
+.kc-list-item:hover:not(:disabled):not([aria-disabled="true"]) .kc-list-item-icon { color: currentColor; }
+.kc-list-item-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kc-list-item-meta { flex: none; color: var(--color-text-faint); font-size: var(--text-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.kc-list-item-action { flex: none; display: inline-flex; align-items: center; gap: var(--space-1); color: var(--color-text-muted); }
 
 .kc-item-icon {
   display: inline-flex;
@@ -906,8 +1077,100 @@ html, body {
 }
 
 .kc-input:focus,
-.kc-select:focus {
+.kc-select:focus,
+.kc-textarea:focus {
   border-color: var(--color-accent);
+}
+
+.kc-textarea {
+  width: 100%;
+  min-height: 80px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  background: var(--color-fill-1);
+  color: var(--color-text);
+  font-family: var(--font-ui);
+  font-size: var(--text-base);
+  line-height: 1.5;
+  resize: vertical;
+  outline: none;
+  transition: border-color var(--duration-fast) var(--ease-out);
+}
+
+.kc-textarea::placeholder {
+  color: var(--color-text-faint);
+}
+
+.kc-prose {
+  color: var(--color-text);
+  font-size: var(--text-base);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.kc-prose > :first-child {
+  margin-top: 0;
+}
+
+.kc-prose > :last-child {
+  margin-bottom: 0;
+}
+
+.kc-prose p,
+.kc-prose ul,
+.kc-prose ol,
+.kc-prose pre {
+  margin: 0 0 12px;
+}
+
+.kc-prose code {
+  padding: 1px 5px;
+  border-radius: var(--radius-xs);
+  background: var(--color-fill-1);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.kc-prose pre {
+  padding: 12px;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  overflow-x: auto;
+}
+
+.kc-prose pre code {
+  padding: 0;
+  background: transparent;
+}
+
+.kc-kv {
+  display: grid;
+  grid-template-columns: minmax(120px, max-content) minmax(0, 1fr);
+  gap: 8px 20px;
+  align-items: baseline;
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: 20px;
+}
+
+.kc-kv-row {
+  display: contents;
+}
+
+.kc-kv dt,
+.kc-kv-key {
+  margin: 0;
+  color: var(--color-text-muted);
+}
+
+.kc-kv dd,
+.kc-kv-value {
+  margin: 0;
+  min-width: 0;
+  color: var(--color-text);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
 .kc-tag,
@@ -928,24 +1191,28 @@ html, body {
 }
 
 .kc-badge-info,
+.kc-badge--info,
 .kc-badge.is-info,
 .kc-badge[data-tone="info"] {
   color: var(--color-accent);
 }
 
 .kc-badge-success,
+.kc-badge--success,
 .kc-badge.is-success,
 .kc-badge[data-tone="success"] {
   color: var(--color-success);
 }
 
 .kc-badge-warning,
+.kc-badge--warning,
 .kc-badge.is-warning,
 .kc-badge[data-tone="warning"] {
   color: var(--color-warning);
 }
 
 .kc-badge-danger,
+.kc-badge--danger,
 .kc-badge.is-danger,
 .kc-badge[data-tone="danger"] {
   color: var(--color-danger);
@@ -1093,3 +1360,10 @@ html, body {
   text-align: center;
 }
 `;
+
+export const PLUGIN_KIMI_UI_CLASS_NAMES: readonly string[] =
+  extractPluginKimiUiClassNames(PLUGIN_KIMI_UI_CSS);
+
+export const PLUGIN_KIMI_UI_CLASS_SET: ReadonlySet<string> = new Set(
+  PLUGIN_KIMI_UI_CLASS_NAMES,
+);

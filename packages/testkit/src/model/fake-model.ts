@@ -10,6 +10,8 @@ import { resolveUsage } from '#/model/emission';
 import { createFetchTransport } from '#/model/fetch-transport';
 import { HoldRegistry, type Hold, type HoldTimeout } from '#/model/holds';
 import { serveHttp, type HttpEndpoint } from '#/model/http-transport';
+import { KIMI_MODELS } from '#/model/kimi-models';
+import { kimiAnswerStyle, thinkingFirst, type KimiAnswerStyle } from '#/model/kimi-answers';
 import { builtInLaneOf, LaneState, promptCacheRoleOf, subagentStepOf, type BuiltInLaneName, type Lane, type LaneMatcher, type RoleOf } from '#/model/lanes';
 import { play, type Playback, type PlaybackSink } from '#/model/playback';
 import { PromptCacheLedger, type CacheBreakOptions, type PromptCacheEntry, type PromptDifferenceOptions } from '#/model/prompt-cache';
@@ -66,7 +68,7 @@ export interface FakeModel {
   script(...steps: readonly Step[]): Lane;
   scriptFor(firstUserTextIncludes: string, ...steps: readonly Step[]): Lane;
   lane(name: string): Lane;
-  route(name: string, match: LaneMatcher): Lane;
+  route(name: string, match: LaneMatcher, cacheRole?: BuiltInLaneName): Lane;
   refuseWhile(reason: string, matches: LaneMatcher, error: RefusalOptions): void;
   hold(name: string): Hold;
   holdTimeout(error: unknown): HoldTimeout | undefined;
@@ -79,6 +81,8 @@ export interface FakeModel {
   callId(requestIndex: number, callIndex: number): string;
   uploads(): readonly FileUpload[];
   holdUploads(): void;
+  goOffline(): Promise<void>;
+  goOnline(): Promise<void>;
   promptCache(): readonly PromptCacheEntry[];
   expectCacheBreak(reason: string, options?: CacheBreakOptions): void;
   allowCacheBreak(request: number, reason: string): void;
@@ -112,8 +116,6 @@ export function modelFactories(checks: () => ModelChecks | undefined = () => und
 }
 
 export const { createFakeModel, startFakeModel } = modelFactories();
-
-const DEFAULT_MODELS = ['testkit-model'];
 
 export class FakeModelImpl implements FakeModel {
   readonly fetch: typeof fetch;
@@ -149,10 +151,14 @@ export class FakeModelImpl implements FakeModel {
   }
 
   get origin(): string {
+    return this.listening().origin;
+  }
+
+  private listening(): HttpEndpoint {
     if (this.endpoint === undefined) {
       throw new TestkitError('The fake model is not listening; call listen() or create it with startFakeModel()');
     }
-    return this.endpoint.origin;
+    return this.endpoint;
   }
 
   get baseUrl(): string {
@@ -190,11 +196,11 @@ export class FakeModelImpl implements FakeModel {
     return lane;
   }
 
-  route(name: string, match: LaneMatcher): Lane {
+  route(name: string, match: LaneMatcher, cacheRole?: BuiltInLaneName): Lane {
     if (this.builtIn.has(name) || this.routes.some((route) => route.name === name)) {
       throw new TestkitError(`A lane named ${JSON.stringify(name)} already exists`);
     }
-    const lane = new LaneState(name, 'fail', (step) => this.onScripted(step), this.closing.signal, match);
+    const lane = new LaneState(name, 'fail', (step) => this.onScripted(step), this.closing.signal, match, cacheRole);
     this.routes.push(lane);
     return lane;
   }
@@ -251,7 +257,9 @@ export class FakeModelImpl implements FakeModel {
   }
 
   callId(requestIndex: number, callIndex: number): string {
-    return `call_${requestIndex}_${callIndex}`;
+    const id = `call_${requestIndex}_${callIndex}`;
+    // A session another fake model wrote can already hold this id, which no service gives out twice.
+    return this.records[requestIndex]?.rawBody.includes(`"${id}"`) === true ? `${id}_new` : id;
   }
 
   uploads(): readonly FileUpload[] {
@@ -260,6 +268,14 @@ export class FakeModelImpl implements FakeModel {
 
   holdUploads(): void {
     this.uploadsHeld = true;
+  }
+
+  async goOffline(): Promise<void> {
+    await this.listening().offline();
+  }
+
+  async goOnline(): Promise<void> {
+    await this.listening().online();
   }
 
   promptCache(): readonly PromptCacheEntry[] {
@@ -391,7 +407,7 @@ export class FakeModelImpl implements FakeModel {
     let role: BuiltInLaneName;
     try {
       lane = this.classify(facts);
-      role = promptCacheRoleOf(facts, this.options.roleOf);
+      role = lane.cacheRole ?? promptCacheRoleOf(facts, this.options.roleOf);
     } catch (error) {
       this.problem(`could not route ${incoming.method} ${incoming.path} (first user text ${JSON.stringify(facts.firstUserText)}): ${messageOf(error)}`);
       respondEncoded(sink, codec, { status: 400, message: 'testkit could not route this request', type: 'testkit_error' });
@@ -408,14 +424,14 @@ export class FakeModelImpl implements FakeModel {
     this.notify(this.arrivalListeners);
     const refused = this.refusalOf(record, facts, codec, view);
     const resolved = refused ?? (await this.resolveStep(lane, record, codec, sink));
-    const step = resolved?.kind === 'reply' && this.options.spacedArguments === true ? withSpacedArguments(resolved, codec.name) : resolved;
+    const step = resolved?.kind === 'reply' ? this.asAnswered(resolved, record, codec) : resolved;
     if (step === undefined) {
       if (record.state === 'failed') this.cache.reject(record.index);
       return;
     }
     if (step.kind === 'error' || step.kind === 'network-error' || (step.kind === 'raw' && step.status >= 400)) this.cache.reject(record.index);
     if (step.kind === 'reply' && this.options.checkCalls !== false) {
-      for (const problem of callProblems(step, record.view.tools)) this.problem(`request #${record.index} (${lane.name}): ${problem}`);
+      for (const problem of callProblems(step, [...record.view.tools, ...(record.view.loadedTools ?? [])])) this.problem(`request #${record.index} (${lane.name}): ${problem}`);
     }
     if (step.kind === 'reply') this.sent.record(codec.name, record.view.model, step, (callIndex, call) => call.id ?? this.callId(record.index, callIndex), codec.name === 'anthropic' ? conversationOf(body) : undefined);
     record.playing(step);
@@ -509,15 +525,21 @@ export class FakeModelImpl implements FakeModel {
     }
   }
 
+  private asAnswered(step: ReplyStep, record: RecordedRequest, codec: ProtocolCodec): ReplyStep {
+    const spaced = this.options.spacedArguments === true ? withSpacedArguments(step, codec.name) : step;
+    return kimiStyleOf(record, codec) === undefined ? spaced : thinkingFirst(spaced, record.laneIndex);
+  }
+
   private playbackOf(step: ScriptedStep, record: RecordedRequest, codec: ProtocolCodec, sink: PlaybackSink): Playback {
-    const usage = step.kind === 'reply' ? resolveUsage(step, record.rawBody, this.cachedTokensOf(step, record)) : null;
+    const usage = step.kind === 'reply' ? resolveUsage(step, record.rawBody, this.cachedTokensOf(step, record, codec)) : null;
     record.reported(usage);
     const context: EncodeContext = {
       responseId: (step.kind === 'reply' ? step.responseId : undefined) ?? `testkit-${record.index}`,
-      model: record.view.model ?? DEFAULT_MODELS[0] ?? 'testkit-model',
+      model: record.view.model ?? 'testkit-model',
       usage,
       callId: (callIndex, call) => call.id ?? this.callId(record.index, callIndex),
       asServed: this.options.serviceStreams === true,
+      kimi: kimiStyleOf(record, codec),
     };
     return {
       codec,
@@ -532,8 +554,9 @@ export class FakeModelImpl implements FakeModel {
     };
   }
 
-  private cachedTokensOf(step: ReplyStep, record: RecordedRequest): number {
-    if (this.options.reportCachedTokens !== true || step.usage !== undefined) return 0;
+  private cachedTokensOf(step: ReplyStep, record: RecordedRequest, codec: ProtocolCodec): number {
+    const reported = this.options.reportCachedTokens ?? kimiStyleOf(record, codec) !== undefined;
+    if (!reported || step.usage !== undefined) return 0;
     return this.cache.reusedTokens(record.index);
   }
 
@@ -563,8 +586,8 @@ export class FakeModelImpl implements FakeModel {
       respondPlain(sink, 401, { error: { message: 'Invalid API key', type: 'invalid_request_error', code: 'invalid_api_key' } });
       return;
     }
-    const models = this.options.models ?? DEFAULT_MODELS;
-    respondPlain(sink, 200, { object: 'list', data: models.map((id) => ({ id, object: 'model', created: 0, owned_by: 'testkit' })) });
+    const data = this.options.models?.map((id) => ({ id, object: 'model', created: 0, owned_by: 'testkit' })) ?? KIMI_MODELS;
+    respondPlain(sink, 200, { object: 'list', data });
   }
 
   private async respondUpload(incoming: IncomingRequest, sink: PlaybackSink): Promise<void> {
@@ -697,6 +720,10 @@ function describeStep(step: Step): string {
 function describeError(error: unknown): string {
   if (error instanceof Error) return error.stack ?? `${error.name}: ${error.message}`;
   return String(error);
+}
+
+function kimiStyleOf(record: RecordedRequest, codec: ProtocolCodec): KimiAnswerStyle | undefined {
+  return codec.name === 'openai' ? kimiAnswerStyle(record.view.model) : undefined;
 }
 
 function messageOf(error: unknown): string {

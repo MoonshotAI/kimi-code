@@ -1,3 +1,6 @@
+import type { IDisposable } from '#/_base/di/lifecycle';
+import { onLoopEvent } from '#/agent/loop/agentLoopEvent';
+import type { IEventBus } from '#/app/event/eventBus';
 import {
   INTERACTION_TAG_AGENT_ID,
   INTERACTION_TAG_SESSION_ID,
@@ -11,17 +14,36 @@ import type { IEventDispatcher } from '#/state/eventDispatcher';
 
 import { InteractionRequestEvent, InteractionResolvedEvent } from './interactionOps';
 
+const turnEndSubscriptions = new Map<string, { readonly sessionId: string; readonly subscription: IDisposable }>();
+
+function interactionAgentKey(agentId: string, sessionId: string): string {
+  return `${sessionId}:${agentId}`;
+}
+
 export function attachInteractionAgent(
   agentId: string,
   sessionId: string,
+  bus: IEventBus,
   dispatcher: IEventDispatcher,
 ): void {
+  const key = interactionAgentKey(agentId, sessionId);
+  turnEndSubscriptions.get(key)?.subscription.dispose();
   interactions.attachAgent(agentId, sessionId, (emitted) => {
     dispatchInteractionEvent(agentId, emitted, dispatcher);
+  });
+  turnEndSubscriptions.set(key, {
+    sessionId,
+    subscription: onLoopEvent(bus, 'turn.ended', (event, envelope) => {
+      if (envelope.agentId !== agentId) return;
+      cancelInteractionsForTurn(agentId, sessionId, event.turnId);
+    }),
   });
 }
 
 export function detachInteractionAgent(agentId: string, sessionId: string): void {
+  const key = interactionAgentKey(agentId, sessionId);
+  turnEndSubscriptions.get(key)?.subscription.dispose();
+  turnEndSubscriptions.delete(key);
   interactions.detachAgent(agentId, sessionId);
   for (const interaction of interactions.findAll({
     resolved: false,
@@ -30,6 +52,15 @@ export function detachInteractionAgent(agentId: string, sessionId: string): void
     const response: InteractionCancellation = { cancelled: true, reason: 'agent_closed' };
     interactions.respond(interaction.id, response);
   }
+}
+
+export function purgeInteractionSession(sessionId: string): void {
+  for (const [key, entry] of turnEndSubscriptions) {
+    if (entry.sessionId !== sessionId) continue;
+    entry.subscription.dispose();
+    turnEndSubscriptions.delete(key);
+  }
+  interactions.purgeSession(sessionId);
 }
 
 export function cancelInteractionsForTurn(agentId: string, sessionId: string, turnId: number): void {

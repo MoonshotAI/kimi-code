@@ -16,6 +16,8 @@ import type { ToolAccesses, ToolResultSpill } from '#/tool/toolContract';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 import type { AgentToolResultData } from './toolResult';
 
+export const MCP_READ_ONLY_APPROVAL = Symbol('mcp-read-only');
+
 export interface AgentToolPrepared {
   interruptionResult?: (abort: ToolAbort) => AgentToolResultData | undefined;
   readonly accesses?: ToolAccesses | undefined;
@@ -23,6 +25,7 @@ export interface AgentToolPrepared {
   readonly display?: ToolInputDisplay | undefined;
   readonly description?: string | undefined;
   readonly approvalRule?: string | undefined;
+  readonly isTrustedMcpReadOnly?: (args: unknown) => boolean;
   readonly matchesRule?: ((ruleArgs: string, decision?: PermissionRuleDecision) => boolean) | undefined;
   readonly pathUnresolved?: boolean | undefined;
 }
@@ -43,6 +46,7 @@ export interface AgentToolExecutionMetadata {
   readonly display?: ToolInputDisplay | undefined;
   readonly description?: string | undefined;
   readonly approvalRule: string;
+  readonly isTrustedMcpReadOnly?: (args: unknown) => boolean;
   readonly matchesRule?: ((ruleArgs: string, decision?: PermissionRuleDecision) => boolean) | undefined;
   readonly pathUnresolved?: boolean | undefined;
 }
@@ -214,22 +218,6 @@ export function settledToolOpenFields(
     ...(typeof spill === 'object' && spill !== null ? { spill: spill as ToolResultSpill } : {}),
     ...(typeof truncated === 'boolean' ? { truncated } : {}),
   };
-}
-
-const RESULT_TOOL_FIELD_KEYS: ReadonlySet<string> = new Set([
-  'note',
-  'brief',
-  'isError',
-  'spill',
-  'truncated',
-]);
-
-export function progressToolFields(
-  fields: Readonly<Record<string, unknown>>,
-): Readonly<Record<string, unknown>> {
-  return Object.fromEntries(
-    Object.entries(fields).filter(([key, value]) => value !== undefined && !RESULT_TOOL_FIELD_KEYS.has(key)),
-  );
 }
 
 export function writeSettledOpenFields(
