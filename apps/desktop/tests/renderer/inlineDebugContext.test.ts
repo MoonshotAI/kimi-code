@@ -254,19 +254,26 @@ describe('ChatPane in debug mode', () => {
     expect(isTraceEnabled()).toBe(false);
   });
 
-  it('shows the provider, protocol, model and request id of each step below its metrics', async () => {
+  it('renders each step as a collapsed tool-style debug row that expands to full details', async () => {
     const pane = mountStream();
 
-    await vi.waitFor(() => expect(pane.querySelectorAll('.request-debug-line')).toHaveLength(2));
-    const [metrics, identity] = [...pane.querySelectorAll('.request-debug-line')].map((line) => line.textContent);
-    expect(metrics).toBe('TTFT 420ms · 100.0 tok/s · in 2k (cache 40%) · out 300 · tool_calls');
-    expect(identity).toBe('my-gateway/kimi-k3 · openai · req_example_1');
-    expect(pane.querySelector('.request-debug')?.getAttribute('title')).toMatch(
-      /^provider my-gateway\nprotocol openai\nmodel kimi-k3\nrequest_id req_example_1\n/,
-    );
+    await vi.waitFor(() => expect(pane.querySelectorAll('.request-debug')).toHaveLength(1));
+    const row = pane.querySelector<HTMLElement>('.request-debug')!;
+    expect(row.classList.contains('tool-line')).toBe(true);
+    expect(row.classList.contains('open')).toBe(false);
+    expect(row.querySelector('.tl-name')?.textContent).toBe('kimi-k3');
+    expect(row.querySelector('.tl-dim')?.textContent).toBe('my-gateway · TTFT 420ms · 100.0 tok/s · in 2k (cache 40%) · out 300 · tool_calls');
+    expect(row.querySelector('.tl-ic svg')).not.toBeNull();
+    expect(row.querySelector('.tl-body')?.classList.contains('open')).toBe(false);
+
+    row.querySelector<HTMLElement>('.tl-head')!.click();
+    await vi.waitFor(() => expect(row.querySelector('.tl-body')?.classList.contains('open')).toBe(true));
+    const pre = row.querySelector('.tp-pre')?.textContent ?? '';
+    expect(pre).toContain('provider my-gateway\nprotocol openai\nmodel kimi-k3\nrequest_id req_example_1');
+    expect(pre).toContain('first_token_ms 420');
   });
 
-  it('shows thinking effort before protocol and omits it cleanly when absent', async () => {
+  it('omits thinking_effort from the expanded detail cleanly when absent', async () => {
     const stream: ConversationTurn[] = STREAM.map((turn) => ({
       ...turn,
       items: turn.items.map((item) => {
@@ -281,11 +288,18 @@ describe('ChatPane in debug mode', () => {
     }));
     const pane = mountStream(stream);
 
-    await vi.waitFor(() => expect(pane.querySelectorAll('.request-debug-line')).toHaveLength(4));
-    const lines = [...pane.querySelectorAll('.request-debug-line')].map((line) => line.textContent);
-    expect(lines[1]).toBe('my-gateway/example-model · high · openai · req_example_1');
-    expect(lines[3]).toBe('my-gateway/example-model · openai · req_no_effort');
-    expect(pane.querySelector('.request-debug')?.getAttribute('title')).toContain('thinking_effort high');
+    await vi.waitFor(() => expect(pane.querySelectorAll('.request-debug')).toHaveLength(2));
+    for (const row of pane.querySelectorAll<HTMLElement>('.request-debug')) {
+      row.querySelector<HTMLElement>('.tl-head')!.click();
+    }
+    await vi.waitFor(() => {
+      expect(pane.querySelectorAll('.tl-body.open')).toHaveLength(2);
+    });
+    const pres = [...pane.querySelectorAll('.request-debug .tp-pre')].map((el) => el.textContent ?? '');
+    expect(pres[0]).toContain('model example-model');
+    expect(pres[0]).toContain('thinking_effort high');
+    expect(pres[1]).toContain('request_id req_no_effort');
+    expect(pres[1]).not.toContain('thinking_effort');
   });
 
   it('does not read the context inspector endpoints, which belong to the Beta context usage feature', async () => {
@@ -347,6 +361,7 @@ describe('ChatPane in debug mode', () => {
     expect(pane.querySelector('.context-cues--before [data-cue-kind="reminder"]')?.textContent).toContain('session_start');
     expect(pane.querySelector('.context-cues--after [data-cue-kind="skill"]')?.textContent).toContain('Review instructions in full.');
     expect(pane.querySelector('.a-msg [data-cue-kind="tool_schema"]')?.textContent).toContain('Lookup');
+    expect(pane.querySelector('.a-msg [data-cue-kind="tool_schema"] .tl-name')?.textContent).toBe('加载了 1 个工具');
 
     (prelude.querySelector('.tl-head') as HTMLElement).click();
     await vi.waitFor(() => expect(prelude.textContent).toContain('# Tool use'));

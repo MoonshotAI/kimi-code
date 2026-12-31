@@ -65,19 +65,22 @@ const details = computed(() => {
 const parsed = computed(() => list.value !== null || fields.value !== null);
 const { t, te } = useI18n();
 const { status, kind, args, hasOutput, toolNameLabel } = useToolCard(props, t);
-const canExpand = computed(() => (list.value?.tasks.length ?? 0) > 0 || details.value.length > 0 || hasOutput.value);
+const canExpand = computed(
+  () => list.value !== null || details.value.length > 0 || read.value !== null || (!parsed.value && hasOutput.value),
+);
 const { open } = useToolCardExpansion(props, canExpand);
 </script>
 
 <template>
-  <ToolDisclosure :status="status" :open="open" :expandable="canExpand" @toggle="open = !open">
+  <ToolDisclosure :status="status" :open="open && canExpand" :expandable="canExpand" @toggle="open = !open">
     <template #leading><Icon :name="glyph" size="sm" /></template>
     <span class="tl-name">{{ toolNameLabel }}</span>
     <span v-if="subject" class="tl-dim">{{ subject }}</span>
     <span v-if="chip" class="tl-faint">{{ chip }}</span>
     <template #body>
       <ToolPanel scroll>
-        <div v-if="list && list.tasks.length > 0" class="bt-list">
+        <div v-if="list && list.tasks.length === 0" class="bt-note">{{ t('tools.bgTask.none') }}</div>
+        <div v-else-if="list" class="bt-list">
           <div v-for="task in list.tasks" :key="task.task_id" class="bt-task">
             <span class="bt-desc">{{ task.description || task.task_id }}</span>
             <span class="bt-meta">{{ [kindText(task.kind), statusText(task.status)].filter((part) => part).join(' · ') }}</span>

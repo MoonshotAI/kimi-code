@@ -22,8 +22,10 @@ function copyButton(host: HTMLElement): HTMLButtonElement | null {
   return host.querySelector<HTMLButtonElement>('.ui-log-block__copy');
 }
 
-function iconName(host: HTMLElement): string | null | undefined {
-  return copyButton(host)?.querySelector('svg')?.getAttribute('data-icon');
+function iconName(host: HTMLElement): string | undefined {
+  const icon = copyButton(host)?.querySelector('.ui-copy-check');
+  if (!icon) return undefined;
+  return icon.classList.contains('is-copied') ? 'check' : 'copy';
 }
 
 describe('LogBlock', () => {

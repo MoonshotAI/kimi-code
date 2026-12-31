@@ -28,6 +28,10 @@ function assistantTurn(blocks: TurnBlock[], over: Partial<ChatTurn> = {}): ChatT
   return { id: 't1', role: 'assistant', no: 1, text: '', blocks, ...over };
 }
 
+function runItems(block: ReturnType<typeof assistantRenderBlocks>[number] | undefined) {
+  return block?.kind === 'activity-run' ? block.items : [];
+}
+
 function ntfBlock(id: string, type = 'task.completed'): Extract<TurnBlock, { kind: 'notification' }> {
   return {
     kind: 'notification',
@@ -97,9 +101,11 @@ describe('assistantRenderBlocks', () => {
     }
   });
 
-  it('renders a lone tool as a standalone tool, not a run', () => {
+  it('folds a lone tool into a single-item activity run', () => {
     const rendered = assistantRenderBlocks(assistantTurn([toolBlock('a')]));
-    expect(rendered).toEqual([{ kind: 'tool', tool: tool('a'), sourceIndex: 0 }]);
+    expect(rendered).toHaveLength(1);
+    expect(rendered[0]?.kind).toBe('activity-run');
+    expect(rendered[0]).toMatchObject({ kind: 'activity-run', items: [{ kind: 'tool', tool: tool('a'), sourceIndex: 0 }] });
   });
 
   it('folds mixed kinds into one run — runs need not be homogeneous', () => {
@@ -184,10 +190,9 @@ describe('assistantRenderBlocks', () => {
     }
   });
 
-  it('folds interaction and progress card kinds too (todo, question, goals, swarm)', () => {
+  it('folds interaction and progress card kinds too (todo, question, goals)', () => {
     for (const name of [
       'todo',
-      'agentswarm',
       'askuserquestion',
       'creategoal',
       'getgoal',
@@ -205,7 +210,7 @@ describe('assistantRenderBlocks', () => {
     const rendered = assistantRenderBlocks(
       assistantTurn([toolBlock('a'), { kind: 'text', text: 'x' }, toolBlock('b')]),
     );
-    expect(rendered.map((b) => b.kind)).toEqual(['tool', 'text', 'tool']);
+    expect(rendered.map((b) => b.kind)).toEqual(['activity-run', 'text', 'activity-run']);
   });
 
   it.each(['ReadMediaFile', 'mcp__images__generate_image'])('keeps a %s image inside the run as an ordinary tool', (name) => {
@@ -225,38 +230,37 @@ describe('assistantRenderBlocks', () => {
     expect(rendered.map((b) => b.kind)).toEqual(['activity-run']);
   });
 
-  it('keeps a mid-run notification before later tools', () => {
+  it('keeps a mid-run notification inside the run, in order with the tools around it', () => {
     const rendered = assistantRenderBlocks(
       assistantTurn([toolBlock('a'), toolBlock('b'), ntfBlock('n1'), toolBlock('c')]),
     );
-    expect(rendered.map((b) => b.kind)).toEqual(['activity-run', 'notification', 'tool']);
-    if (rendered[0]?.kind === 'activity-run') {
-      expect(rendered[0].items.map((it) => it.sourceIndex)).toEqual([0, 1]);
-    }
-    expect(rendered[1]).toMatchObject({ sourceIndex: 2 });
-    expect(rendered[2]).toMatchObject({ sourceIndex: 3, tool: { id: 'c' } });
+    expect(rendered.map((b) => b.kind)).toEqual(['activity-run']);
+    expect(runItems(rendered[0]).map((it) => it.kind)).toEqual(['tool', 'tool', 'notification', 'tool']);
+    expect(runItems(rendered[0]).map((it) => it.sourceIndex)).toEqual([0, 1, 2, 3]);
   });
 
-  it('renders a notification in place when no run is open', () => {
+  it('starts the run with a notification that precedes the tools', () => {
     const rendered = assistantRenderBlocks(
       assistantTurn([ntfBlock('n1'), toolBlock('a'), toolBlock('b')]),
     );
-    expect(rendered.map((b) => b.kind)).toEqual(['notification', 'activity-run']);
+    expect(rendered.map((b) => b.kind)).toEqual(['activity-run']);
+    expect(runItems(rendered[0]).map((it) => it.kind)).toEqual(['notification', 'tool', 'tool']);
   });
 
-  it('still merges consecutive notifications into one render block', () => {
+  it('merges consecutive notifications into one run item', () => {
     const rendered = assistantRenderBlocks(
       assistantTurn([toolBlock('a'), ntfBlock('n1'), ntfBlock('n2'), toolBlock('b')]),
     );
-    expect(rendered.map((b) => b.kind)).toEqual(['tool', 'notification', 'tool']);
-    expect(rendered[1]).toMatchObject({ items: [{ id: 'n1' }, { id: 'n2' }] });
+    expect(rendered.map((b) => b.kind)).toEqual(['activity-run']);
+    expect(runItems(rendered[0]).map((it) => it.kind)).toEqual(['tool', 'notification', 'tool']);
+    expect(runItems(rendered[0])[1]).toMatchObject({ sourceIndex: 1, items: [{ id: 'n1' }, { id: 'n2' }] });
   });
 
-  it('preserves notification and tool order before the final text', () => {
+  it('ends the run holding a notification at the final text', () => {
     const rendered = assistantRenderBlocks(
       assistantTurn([toolBlock('a'), ntfBlock('n1'), toolBlock('b'), { kind: 'text', text: 'done' }]),
     );
-    expect(rendered.map((b) => b.kind)).toEqual(['tool', 'notification', 'tool', 'text']);
+    expect(rendered.map((b) => b.kind)).toEqual(['activity-run', 'text']);
   });
 });
 
@@ -399,7 +403,7 @@ describe('splitAssistantFold', () => {
       ]),
     );
     expect(folded.map((b) => b.kind)).toEqual(['activity-run']);
-    expect(visible.map((b) => b.kind)).toEqual(['text', 'tool']);
+    expect(visible.map((b) => b.kind)).toEqual(['text', 'activity-run']);
   });
 
   it('folds the whole turn when it has no text block (e.g. interrupted)', () => {
@@ -425,7 +429,7 @@ describe('splitAssistantFold', () => {
     const { folded, visible } = splitAssistantFold(
       assistantTurn([toolBlock('e', { status: 'error', media: { kind: 'image', url: 'x' } })]),
     );
-    expect(folded.map((b) => b.kind)).toEqual(['tool']);
+    expect(folded.map((b) => b.kind)).toEqual(['activity-run']);
     expect(visible).toEqual([]);
   });
 
@@ -467,20 +471,15 @@ describe('notification render blocks', () => {
     }
   });
 
-  it('splits activity runs at a notification', () => {
+  it('does not split an activity run at a notification', () => {
     const rendered = assistantRenderBlocks(
       assistantTurn([toolBlock('a'), toolBlock('b'), ntfBlock('n'), toolBlock('c'), toolBlock('d')]),
     );
-    expect(rendered.map((b) => b.kind)).toEqual(['activity-run', 'notification', 'activity-run']);
-    if (rendered[0]?.kind === 'activity-run') {
-      expect(rendered[0].items.map((it) => it.sourceIndex)).toEqual([0, 1]);
-    }
-    if (rendered[2]?.kind === 'activity-run') {
-      expect(rendered[2].items.map((it) => it.sourceIndex)).toEqual([3, 4]);
-    }
+    expect(rendered.map((b) => b.kind)).toEqual(['activity-run']);
+    expect(runItems(rendered[0]).map((it) => it.sourceIndex)).toEqual([0, 1, 2, 3, 4]);
   });
 
-  it('keeps notifications separated by thinking or tools in distinct groups', () => {
+  it('keeps notifications separated by thinking or tools as distinct items of one run', () => {
     const rendered = assistantRenderBlocks(assistantTurn([
       toolBlock('a'),
       ntfBlock('n1'),
@@ -488,25 +487,33 @@ describe('notification render blocks', () => {
       toolBlock('b'),
       ntfBlock('n2'),
     ]));
-    expect(rendered.map((b) => b.kind)).toEqual(['tool', 'notification', 'activity-run', 'notification']);
-    expect(rendered[1]).toMatchObject({ items: [{ id: 'n1' }] });
-    expect(rendered[3]).toMatchObject({ items: [{ id: 'n2' }] });
+    expect(rendered.map((b) => b.kind)).toEqual(['activity-run']);
+    expect(runItems(rendered[0]).map((it) => it.kind)).toEqual(['tool', 'notification', 'thinking', 'tool', 'notification']);
+    expect(runItems(rendered[0])[1]).toMatchObject({ items: [{ id: 'n1' }] });
+    expect(runItems(rendered[0])[4]).toMatchObject({ items: [{ id: 'n2' }] });
   });
 
-  it('folds a notification into the fold with the surrounding work', () => {
+  it('leaves a notification with no thinking or tool next to it as its own card', () => {
+    const rendered = assistantRenderBlocks(
+      assistantTurn([toolBlock('a'), { kind: 'text', text: 'x' }, ntfBlock('n'), { kind: 'text', text: 'y' }]),
+    );
+    expect(rendered.map((b) => b.kind)).toEqual(['activity-run', 'text', 'notification', 'text']);
+  });
+
+  it('folds the run holding a notification with the surrounding work', () => {
     const { folded, visible } = splitAssistantFold(
       assistantTurn([toolBlock('a'), toolBlock('b'), ntfBlock('n'), { kind: 'text', text: 'final' }]),
     );
-    expect(folded.map((b) => b.kind)).toEqual(['activity-run', 'notification']);
+    expect(folded.map((b) => b.kind)).toEqual(['activity-run']);
     expect(visible.map((b) => b.kind)).toEqual(['text']);
   });
 
-  it('keeps a notification visible in a no-text turn (the card is the turn output)', () => {
+  it('keeps the run holding a notification visible in a no-text turn', () => {
     const { folded, visible } = splitAssistantFold(
-      assistantTurn([toolBlock('a'), ntfBlock('n')]),
+      assistantTurn([toolBlock('a'), { kind: 'context', cue: { id: 'cue-1', kind: 'note', name: 'x', text: 'y' } }, toolBlock('b'), ntfBlock('n')]),
     );
-    expect(folded.map((b) => b.kind)).toEqual(['tool']);
-    expect(visible.map((b) => b.kind)).toEqual(['notification']);
+    expect(folded.map((b) => b.kind)).toEqual(['activity-run', 'context']);
+    expect(visible.map((b) => b.kind)).toEqual(['activity-run']);
   });
 
   it('renders a notification-only turn without a fold row', () => {
@@ -643,13 +650,13 @@ describe('flattenAssistantFold', () => {
       toolBlock('b'),
       { kind: 'text', text: 'done' },
     ]));
-    expect(fold.folded.map((b) => b.kind)).toEqual(['tool', 'notification', 'tool']);
+    expect(fold.folded.map((b) => b.kind)).toEqual(['activity-run']);
     expect(fold.visible.map((b) => b.kind)).toEqual(['text']);
     const flat = flattenAssistantFold(fold);
-    expect(flat.map((b) => b.kind)).toEqual(['tool', 'notification', 'tool', 'text']);
+    expect(flat.map((b) => b.kind)).toEqual(['activity-run', 'text']);
     expect(
       flat.map((b) => (b.kind === 'activity-run' ? (b.items[0]?.sourceIndex ?? -1) : b.sourceIndex)),
-    ).toEqual([0, 1, 2, 3]);
+    ).toEqual([0, 3]);
   });
 });
 

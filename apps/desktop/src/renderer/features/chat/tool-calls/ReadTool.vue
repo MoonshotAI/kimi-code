@@ -28,7 +28,6 @@ const lineRange = computed(() => readLineRange(args.value, lineNumbers.value));
 
 const lineCount = computed(() => parsed.value?.contents.length ?? props.tool.output?.length ?? 0);
 
-const panelTitle = computed(() => fileName.value || path.value);
 const copyText = computed(() => (parsed.value ? contentRows.value.join('\n') : (props.tool.output ?? []).join('\n')));
 
 const hasMedia = computed(() => props.tool.status === 'ok' && props.tool.media !== undefined);
@@ -52,15 +51,17 @@ function openFile(): void {
     <span class="tl-name">{{ t('tools.label.read') }}</span>
     <Tooltip v-if="fileName" :text="path">
       <button class="tl-file" type="button" :data-file-path="path" @click.stop="openFile">{{ fileName }}</button>
+      <span v-if="lineRange.range" class="tl-faint">{{ lineRange.range }}</span>
     </Tooltip>
-    <span v-if="lineRange.range" class="tl-faint">{{ lineRange.range }}</span>
     <span v-if="!fileName && (path || argText)" class="tl-dim">{{ path || argText }}</span>
-    <span v-if="!hasMedia && lineCount > 0" class="tl-faint">{{ t('tools.chip.lines', { count: lineCount }) }}</span>
+    <template #trailing>
+      <span v-if="!hasMedia && lineCount > 0" class="tl-faint">{{ t('tools.chip.lines', { count: lineCount }) }}</span>
+    </template>
     <template #body>
       <ToolPanel v-if="hasMedia" scroll>
         <MediaTool v-if="open" :tool="tool" :mobile="mobile" @open-media="emit('openMedia', $event)" />
       </ToolPanel>
-      <ToolPanel v-else :title="panelTitle" :copy-text="copyText" scroll>
+      <ToolPanel v-else class="read-panel" scroll :copy-text="copyText">
         <HighlightedCode v-if="parsed && everOpened" :code="contentRows" :path="path" :line-numbers="lineNumbers" :framed="false" />
         <OutputPanel v-else :lines="tool.output" :empty-text="t('tools.output.waiting')" />
       </ToolPanel>
@@ -68,3 +69,11 @@ function openFile(): void {
   </ToolDisclosure>
 </template>
 
+<style scoped>
+.read-panel {
+  gap: 0;
+}
+.read-panel :deep(.hl-body) {
+  padding: 0;
+}
+</style>

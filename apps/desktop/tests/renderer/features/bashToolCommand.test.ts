@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import { IconResolverKey } from '../../../src/renderer/ui';
 import { HistoryStateKey } from '../../../src/renderer/core/contracts';
+import { ResolveDetachableTaskKey } from '../../../src/renderer/client/contracts';
 import type { ToolCall } from '../../../src/renderer/core/client/types';
 import BashTool from '../../../src/renderer/features/chat/tool-calls/BashTool.vue';
 
@@ -40,9 +41,16 @@ function tool(command: string, over: Partial<ToolCall> = {}): ToolCall {
   } as ToolCall;
 }
 
-function mount(target: ToolCall, locale: 'en' | 'zh' = 'en', history?: Map<string, unknown>): HTMLElement {
-  app = createApp({ render: () => h(BashTool, { tool: target }) });
-  app.use(createKimiI18n({ locale }));
+function mount(
+  target: ToolCall,
+  locale: 'en' | 'zh' = 'en',
+  history?: Map<string, unknown>,
+  options: { detachable?: boolean; onDetach?: (id: string) => void } = {},
+): HTMLElement {
+  app = createApp({ render: () => h(BashTool, { tool: target, onDetach: options.onDetach }) });
+  const i18n = createKimiI18n({ locale });
+  app.use(i18n);
+  if (options.detachable) app.provide(ResolveDetachableTaskKey, () => true);
   if (history) app.provide(HistoryStateKey, history);
   app.provide(IconResolverKey, (name: string) => ({ render: () => h('svg', { 'data-icon': name }) }));
   app.mount(host);
@@ -62,7 +70,7 @@ async function copyFrom(panel: Element): Promise<string[]> {
   Object.defineProperty(navigator, 'clipboard', { value: clipboard, configurable: true });
   vi.useFakeTimers();
   try {
-    panel.querySelector<HTMLButtonElement>('.tp-head button[aria-label="Copy"]')!.click();
+    panel.querySelector<HTMLButtonElement>('.tp-hover-actions button[aria-label="Copy"]')!.click();
     await vi.runAllTimersAsync();
     return writes;
   } finally {
@@ -101,8 +109,8 @@ describe('bash tool command', () => {
     await nextTick();
     expect(commandRows(root)).toEqual([command]);
     const viewport = root.querySelector<HTMLElement>('.bash-cmd')!;
-    await vi.waitFor(() => expect(viewport.classList.contains('md-code-scroll-viewport')).toBe(true));
-    expect(viewport.parentElement!.querySelector(':scope > .md-code-scrollbar--vertical')).not.toBeNull();
+    expect(viewport.classList.contains('md-code-scroll-viewport')).toBe(false);
+    expect(root.querySelector('.md-code-scrollbar')).toBeNull();
   }
 
   it('renders the command when the tool call mounts already expanded', async () => {
@@ -173,57 +181,44 @@ describe('bash tool command', () => {
     expect(commandRows(root)).toEqual(['echo "hello" | grep -n hello > out.txt']);
   });
 
-  it('puts the command in its own box above a separate output box', async () => {
+  it('combines command and output inside one hairline panel with a divider and cwd footer', async () => {
     const root = mount(tool(LONG_COMMAND));
     await expand(root);
-    const boxes = Array.from(root.querySelectorAll<HTMLElement>('.tl-body .tp'));
-    expect(boxes).toHaveLength(2);
-    const [commandBox, outputBox] = boxes;
-    expect(commandBox.querySelector('.bash-cmd')!.textContent).toBe(LONG_COMMAND);
-    expect(commandBox.querySelector('.op')).toBeNull();
-    expect(outputBox.querySelector('.bash-cmd')).toBeNull();
-    expect(outputBox.querySelector('.op')!.textContent).toBe('ok');
-    expect(commandBox.compareDocumentPosition(outputBox) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const panel = root.querySelector<HTMLElement>('.tl-body .bash-boxes')!;
+    expect(panel.querySelector('.tp > .tp')).toBeNull();
+    const sections = Array.from(panel.querySelectorAll<HTMLElement>(':scope > .tp'));
+    expect(sections).toHaveLength(2);
+    const [commandSection, outputSection] = sections;
+    expect(commandSection.querySelector('.bash-cmd')!.textContent).toBe(LONG_COMMAND);
+    expect(commandSection.querySelector('.op')).toBeNull();
+    expect(outputSection.querySelector('.bash-cmd')).toBeNull();
+    expect(outputSection.querySelector('.op')!.textContent).toBe('ok');
+    expect(outputSection.classList.contains('has-divider')).toBe(true);
+    expect(panel.querySelector('.bash-cwd')?.textContent).toBe('cwd/repo');
+    expect(Array.from(panel.querySelectorAll('.tp-title'))).toHaveLength(0);
   });
 
-  it('titles the command box Bash next to the working directory and copy button', async () => {
-    const root = mount(tool(LONG_COMMAND));
+  it('omits the divider when there is no command', async () => {
+    const root = mount(tool('', { arg: JSON.stringify({ cwd: '/repo' }) }));
     await expand(root);
-    const [commandBox] = Array.from(root.querySelectorAll<HTMLElement>('.tl-body .tp'));
-    const head = commandBox.querySelector<HTMLElement>('.tp-head')!;
-    expect(head.querySelector('.tp-title')!.textContent).toBe('Bash');
-    expect(head.querySelector('.tp-meta')!.textContent).toBe('/repo');
-    expect(head.querySelector('button')).not.toBeNull();
-    expect(Array.from(root.querySelectorAll('.tl-body .tp-title'), (el) => el.textContent)).toEqual(['Bash', 'Output']);
+    const panel = root.querySelector<HTMLElement>('.bash-boxes')!;
+    const sections = panel.querySelectorAll<HTMLElement>(':scope > .tp');
+    expect(sections).toHaveLength(1);
+    expect(sections[0].classList.contains('has-divider')).toBe(false);
+    expect(sections[0].querySelector('.op')).not.toBeNull();
+    expect(root.querySelector('.bash-cmd')).toBeNull();
+    expect(panel.querySelector('.bash-cwd')?.textContent).toBe('cwd/repo');
   });
 
-  it('titles the output box Output in a compact head like the command box', async () => {
-    for (const [locale, title] of [['en', 'Output'], ['zh', '输出']] as const) {
-      const root = mount(tool(LONG_COMMAND), locale);
-      await expand(root);
-      const [commandBox, outputBox] = Array.from(root.querySelectorAll<HTMLElement>('.tl-body .tp'));
-      const head = outputBox.querySelector<HTMLElement>('.tp-head')!;
-      expect(head.querySelector('.tp-title')!.textContent).toBe(title);
-      expect(head.querySelector('.tp-meta')).toBeNull();
-      expect(outputBox.className).toBe(commandBox.className);
-      expect(outputBox.classList.contains('flush')).toBe(true);
-      expect(outputBox.classList.contains('compact')).toBe(true);
-      app!.unmount();
-      app = null;
-      host.replaceChildren();
-    }
-  });
-
-  it('renders the output as plain text with no Bash label or highlighting', async () => {
+  it('renders the output as plain text with no highlighting', async () => {
     const output = ['#!/bin/bash', 'echo "$HOME" && ls -la', 'done'];
     const root = mount(tool(LONG_COMMAND, { output }));
     await expand(root);
     const body = root.querySelector<HTMLElement>('.tl-body')!;
-    const outputBox = body.querySelectorAll<HTMLElement>('.tp')[1];
-    expect(outputBox.querySelector('.tp-title')!.textContent).toBe('Output');
-    expect(outputBox.querySelector('.hl-code')).toBeNull();
-    expect(outputBox.textContent).not.toMatch(/\bBash\b/);
-    const rows = Array.from(outputBox.querySelectorAll<HTMLElement>('.op > div'));
+    const sections = body.querySelectorAll<HTMLElement>('.bash-boxes > .tp');
+    const outputSection = sections[1]!;
+    expect(outputSection.querySelector('.hl-code')).toBeNull();
+    const rows = Array.from(outputSection.querySelectorAll<HTMLElement>('.op > div'));
     expect(rows.map((row) => row.textContent)).toEqual(output);
     for (const row of rows) {
       expect(row.childNodes).toHaveLength(1);
@@ -231,13 +226,9 @@ describe('bash tool command', () => {
     }
   });
 
-  it('shows only the output box when there is no command', async () => {
-    const root = mount(tool('', { arg: JSON.stringify({ cwd: '/repo' }) }));
-    await expand(root);
-    const boxes = root.querySelectorAll('.tl-body .tp');
-    expect(boxes).toHaveLength(1);
-    expect(boxes[0].querySelector('.op')).not.toBeNull();
-    expect(root.querySelector('.bash-cmd')).toBeNull();
+  it('shows the program name instead of the full raw command while running', async () => {
+    const root = mount(tool('bash -lc "pnpm --filter app test --runInBand"', { status: 'running' }));
+    expect(root.querySelector('.tl-lead .tl-name')!.textContent).toBe('Running pnpm');
   });
 
   it('leaves the collapsed strip a single truncated line', async () => {
@@ -246,22 +237,45 @@ describe('bash tool command', () => {
     expect(strip.textContent).toBe(LONG_COMMAND);
   });
 
-  it('hides the truncated strip command while expanded and restores it when collapsed', async () => {
-    const root = mount(tool(LONG_COMMAND));
-    expect(root.querySelector('.tl-lead .tl-mono')).not.toBeNull();
+  it('keeps the command preview visible in both collapsed and expanded states', async () => {
+    const root = mount(tool(LONG_COMMAND, { timing: '0.4s' }));
+    expect(root.querySelector('.tl-lead .tl-mono')?.textContent).toBe(LONG_COMMAND);
+    expect(root.querySelector('.tl-tail')?.textContent ?? '').toBe('');
     await expand(root);
-    expect(root.querySelector('.tl-lead .tl-mono')).toBeNull();
-    expect(root.querySelector('.tl-lead')!.textContent).not.toContain(LONG_COMMAND);
+    expect(root.querySelector('.tl-lead .tl-mono')?.textContent).toBe(LONG_COMMAND);
     await expand(root);
-    expect(root.querySelector<HTMLElement>('.tl-lead .tl-mono')!.textContent).toBe(LONG_COMMAND);
+    expect(root.querySelector('.tl-lead .tl-mono')?.textContent).toBe(LONG_COMMAND);
   });
 
-  it('leaves the command unwrapped by default and toggles wrapping from the head', async () => {
+  it('renders program label and args preview only for long running commands and falls back to running status', async () => {
+    const root = mount(tool('pnpm test --runInBand --reporter=verbose --filter @moonshot-ai/kimi-code-desktop', { status: 'running' }));
+    expect(root.querySelector('.tl-lead .tl-name')?.textContent).toBe('Running pnpm');
+    expect(root.querySelector('.tl-lead')?.textContent?.trim()).toBe('Running pnpm');
+  });
+
+  it('falls back to the running status label when program is not parsed yet', () => {
+    const root = mount(tool('', { status: 'running', arg: '{"command":"' }), 'zh');
+    expect(root.querySelector('.tl-lead .tl-name')?.textContent).toBe('运行中');
+  });
+
+  it('renders to-background as a trailing text button that emits detach', () => {
+    const onDetach = vi.fn();
+    const root = mount(tool('pnpm dev', { status: 'running' }), 'zh', undefined, { detachable: true, onDetach });
+    const btn = root.querySelector<HTMLButtonElement>('.tl-tail button.tl-detach')!;
+    expect(btn.textContent?.trim()).toBe('转后台');
+    expect(btn.querySelector('svg')).toBeNull();
+    btn.click();
+    expect(onDetach).toHaveBeenCalledExactlyOnceWith('bash-1');
+  });
+
+  it('leaves the command unwrapped by default and toggles wrapping from the panel hover actions', async () => {
     const root = mount(tool(LONG_TOKEN_COMMAND));
     await expand(root);
     const code = () => root.querySelector<HTMLElement>('.bash-cmd .hl-code')!;
-    const head = root.querySelector<HTMLElement>('.bash-cmd')!.closest('.tp')!.querySelector<HTMLElement>('.tp-head')!;
-    const buttons = Array.from(head.querySelectorAll<HTMLButtonElement>('button'));
+    const commandSection = root.querySelector<HTMLElement>('.bash-cmd')!.closest('.tp')!;
+    expect(commandSection.querySelector('.tp-head')).toBeNull();
+    const actions = commandSection.querySelector<HTMLElement>('.tp-hover-actions')!;
+    const buttons = Array.from(actions.querySelectorAll<HTMLButtonElement>('button'));
     expect(buttons).toHaveLength(2);
     const [toggle, copy] = buttons;
     expect(copy.getAttribute('aria-label')).toBe('Copy');
@@ -291,14 +305,15 @@ describe('bash tool command', () => {
     const [commandBox, outputBox] = Array.from(root.querySelectorAll<HTMLElement>('.tl-body .tp'));
     const output = outputBox.querySelector<HTMLElement>('.op')!;
     const commandCode = () => commandBox.querySelector<HTMLElement>('.hl-code')!;
-    const commandToggle = commandBox.querySelector<HTMLButtonElement>('.tp-head button')!;
-    const outputToggle = outputBox.querySelector<HTMLButtonElement>('.tp-head button')!;
+    const commandToggle = commandBox.querySelector<HTMLButtonElement>('.tp-hover-actions button')!;
+    const outputToggle = outputBox.querySelector<HTMLButtonElement>('.tp-hover-actions button')!;
     const boxes = root.querySelector<HTMLElement>('.bash-boxes')!;
-    await vi.waitFor(() => expect(output.classList.contains('md-code-scroll-viewport')).toBe(true));
+    expect(output.classList.contains('md-code-scroll-viewport')).toBe(false);
 
     expect(outputBox.querySelectorAll('button')).toHaveLength(2);
-    expect(outputBox.querySelector('.tp-head')!.contains(outputToggle)).toBe(true);
-    expect(outputBox.querySelector('.tp-body button')).toBeNull();
+    expect(outputBox.querySelector('.tp-hover-actions')!.contains(outputToggle)).toBe(true);
+    expect(outputBox.querySelector('.tp-body .tp-hover-actions')).toBeNull();
+    expect(outputBox.querySelector(':scope > .tp-hover-actions')).not.toBeNull();
     expect(root.querySelector('.bash-out, .bash-out-wrap')).toBeNull();
     expect(boxes.classList.contains('bash-out-nowrap')).toBe(true);
     expect(outputToggle.getAttribute('aria-label')).toBe('Enable word wrap');
@@ -324,26 +339,26 @@ describe('bash tool command', () => {
     expect(boxes.classList.contains('bash-out-nowrap')).toBe(true);
     expect(commandCode().classList.contains('wrap')).toBe(true);
     expect(root.querySelector('.tl-body')!.classList.contains('open')).toBe(true);
-    expect(output.classList.contains('md-code-scroll-viewport')).toBe(true);
-    expect(output.parentElement!.classList.contains('md-code-scroll-host')).toBe(true);
+    expect(output.classList.contains('md-code-scroll-viewport')).toBe(false);
+    expect(output.parentElement!.classList.contains('md-code-scroll-host')).toBe(false);
   });
 
-  it('copies the full output from an Output head copy button placed after the wrap toggle', async () => {
+  it('copies the full output from the panel hover copy button placed after the wrap toggle', async () => {
     const output = Array.from({ length: 40 }, (_, i) => `line ${i + 1}  ${'x'.repeat(i)}`);
     const root = mount(tool(LONG_COMMAND, { output }));
     await expand(root);
     const [commandBox, outputBox] = Array.from(root.querySelectorAll<HTMLElement>('.tl-body .tp'));
-    const labels = (box: HTMLElement) => Array.from(box.querySelectorAll('.tp-head button'), (b) => b.getAttribute('aria-label'));
+    const labels = (box: HTMLElement) => Array.from(box.querySelectorAll('.tp-hover-actions button'), (b) => b.getAttribute('aria-label'));
     expect(labels(commandBox)).toEqual(['Enable word wrap', 'Copy']);
     expect(labels(outputBox)).toEqual(['Enable word wrap', 'Copy']);
     expect(await copyFrom(outputBox)).toEqual([output.join('\n')]);
   });
 
-  it('keeps the Output head above the waiting text while a command has no output yet', async () => {
+  it('shows the waiting text without buttons while a command has no output yet', async () => {
     const root = mount(tool(LONG_COMMAND, { status: 'running', output: [] }));
     await expand(root);
-    const outputBox = root.querySelectorAll<HTMLElement>('.tl-body .tp')[1];
-    expect(outputBox.querySelector('.tp-head .tp-title')!.textContent).toBe('Output');
+    const outputBox = root.querySelectorAll<HTMLElement>('.tl-body .bash-boxes > .tp')[1]!;
+    expect(outputBox.querySelector('.tp-head')).toBeNull();
     expect(outputBox.querySelector('.tp-body .op-empty')!.textContent).toBe('Waiting for output…');
     expect(outputBox.querySelector('button')).toBeNull();
   });
@@ -356,23 +371,22 @@ describe('bash tool command', () => {
     expect(rows.every((row) => row.parentElement!.classList.contains('op'))).toBe(true);
   });
 
-  it('gives both boxes the Markdown code block overlay scrollbars once opened', async () => {
+  it('keeps bash command and output on native scroll containers without Markdown overlay bars', async () => {
     const root = mount(tool(LONG_COMMAND, { output: ['ok'] }));
-    expect(root.querySelector('.md-code-scrollbar')).toBeNull();
     await expand(root);
     await nextTick();
     const command = root.querySelector<HTMLElement>('.bash-cmd')!;
     const output = root.querySelector<HTMLElement>('.tp-body > .op')!;
+    expect(root.querySelector('.md-code-scrollbar')).toBeNull();
     for (const viewport of [command, output]) {
-      await vi.waitFor(() => expect(viewport.classList.contains('md-code-scroll-viewport')).toBe(true));
-      const host = viewport.parentElement!;
-      expect(host.classList.contains('md-code-scroll-host')).toBe(true);
-      expect(host.querySelector(':scope > .md-code-scrollbar--horizontal')).not.toBeNull();
-      expect(host.querySelector(':scope > .md-code-scrollbar--vertical')).not.toBeNull();
+      expect(viewport.classList.contains('md-code-scroll-viewport')).toBe(false);
+      expect(viewport.parentElement!.classList.contains('md-code-scroll-host')).toBe(false);
+      expect(viewport.closest('.tp')!.querySelector(':scope > .tp-hover-actions')).not.toBeNull();
+      expect(viewport.querySelector('.tp-hover-actions')).toBeNull();
     }
-    app!.unmount();
-    app = null;
-    expect(command.classList.contains('md-code-scroll-viewport')).toBe(false);
+    const commandActions = command.closest('.tp')!.querySelector(':scope > .tp-hover-actions');
+    const outputActions = output.closest('.tp')!.querySelector(':scope > .tp-hover-actions');
+    expect(commandActions).not.toBe(outputActions);
   });
 
   it('pads the compact head equally above and below and spaces the icon glyphs evenly', () => {
@@ -422,5 +436,23 @@ describe('mobile default wrap for bash commands and output', () => {
     btns[0]!.click();
     await nextTick();
     expect(root.querySelector('.bash-cmd .hl-code')?.classList.contains('wrap')).toBe(false);
+  });
+});
+
+describe('bash failure severity', () => {
+  it('shows a neutral exit 1 status in place of an error icon for benign git diff exit 1', async () => {
+    const root = mount(tool('git diff', { status: 'error', output: ['', 'Command failed with exit code: 1.'] }));
+    const statusEl = root.querySelector<HTMLElement>('.tl-lead [role="status"]')!;
+    expect(statusEl.textContent).toBe('· exit 1');
+    expect(statusEl.getAttribute('aria-label')).toBe('exit 1');
+    expect(statusEl.classList.contains('tl-status-dim')).toBe(true);
+    expect(root.querySelectorAll('.tl-lead [role="status"]')).toHaveLength(1);
+  });
+
+  it('shows a localized error status with tooltip for real failures', async () => {
+    const root = mount(tool('pnpm test', { status: 'error', output: ['Command failed with exit code: 1.'] }), 'zh');
+    const statusEl = root.querySelector('.tl-lead .tl-status.error')!;
+    expect(statusEl.getAttribute('aria-label')).toBe('失败');
+    expect(statusEl.querySelector('svg')).not.toBeNull();
   });
 });

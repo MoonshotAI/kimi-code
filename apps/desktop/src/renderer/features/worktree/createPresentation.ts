@@ -22,7 +22,6 @@ export interface CreateStepView {
 
 export interface CreateBlockView {
   title: string;
-  meta: string | null;
   note: string | null;
   steps: CreateStepView[];
   expandable: boolean;
@@ -112,7 +111,6 @@ export function createStepLabel(step: AppWorktreeSetupStep, t: CreateTranslate):
 function staticBlockView(setup: AppWorktreeSetup, t: CreateTranslate): CreateBlockView {
   return {
     title: t(setup.status === 'local' ? 'worktreeCreate.block.local' : 'worktreeCreate.block.created'),
-    meta: null,
     note: null,
     steps: [],
     expandable: false,
@@ -145,10 +143,8 @@ export function createBlockView(
       connected: next !== undefined && next.state !== 'pending',
     };
   });
-  const commands = setup.commandsRan + (setup.steps.some((step) => step.state === 'running') ? 1 : 0);
   return {
     title: t(`worktreeCreate.block.${blockTitleKey(setup)}`),
-    meta: commands === 0 ? null : t('worktreeCreate.block.commandsRan', { n: commands }, commands),
     note: worktree.includedLocalChanges === true ? t('worktreeCreate.block.includedLocalChanges') : null,
     steps,
     expandable: steps.length > 0,

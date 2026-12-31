@@ -560,6 +560,19 @@ html[data-color-scheme="dark"] {
   --md-b2: calc(13px + var(--md-shift));
   --md-b3: calc(13px + var(--md-shift));
 
+  --tool-row-font-size: var(--base-font, 14px);
+  --tool-row-line-height: calc(20px + var(--ui-shift));
+  --tool-row-icon-size: calc(14px + var(--ui-shift) * 0.5);
+  --tool-row-item-gap: max(4px, calc(4px + var(--ui-shift) * 0.5));
+  --tool-panel-font-size: var(--user-code-size, 12px);
+  --tool-panel-line-height: round(calc(var(--tool-panel-font-size) * 1.5), 1px);
+  --tool-panel-padding-y: 8px;
+  --tool-panel-padding-x: 12px;
+  --tool-panel-radius: 8px;
+  --tool-panel-gap-block: 8px;
+  --tool-panel-gap-item: 4px;
+  --tool-panel-top-gap: 6px;
+
   /* -- focus ring ----------------------------------------------------------- */
   /* The ring's spread width as its own token: anything that must reserve
      room for the ring (e.g. clip protection) derives from here, so a ring
@@ -1342,6 +1355,22 @@ a.mention-folder {
   font-family: var(--font-ui);
   font-size: var(--text-sm);
   line-height: var(--leading-normal);
+}
+
+html[data-theme-switching],
+html[data-theme-switching] *,
+html[data-theme-switching] *::before,
+html[data-theme-switching] *::after {
+  transition: none !important;
+}
+
+.ui-frosted-menu {
+  background: var(--color-menu-bg-frost);
+  -webkit-backdrop-filter: var(--p-menu-backdrop);
+  backdrop-filter: var(--p-menu-backdrop);
+  border: var(--p-hairline) solid var(--color-line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-menu);
 }
 
 .mention-tip {

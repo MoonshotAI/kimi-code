@@ -3,7 +3,7 @@ import { computed, onUnmounted, ref, watch } from 'vue';
 import { useKimiI18n } from '../../../i18n';
 import { copyTextToClipboard } from '../../../core/lib';
 import IconButton from './IconButton.vue';
-import Icon from './Icon.vue';
+import CopyCheckIcon from './CopyCheckIcon.vue';
 
 const props = withDefaults(defineProps<{
   text: string;
@@ -73,7 +73,7 @@ onUnmounted(clearCopiedTimer);
       :tooltip="actionLabel"
       @click="void copy()"
     >
-      <Icon :name="copied ? 'check' : 'copy'" size="md" />
+      <CopyCheckIcon :copied="copied" size="md" />
     </IconButton>
     <span v-if="copyable" class="ui-log-block__status" aria-live="polite">{{ copied ? copiedText : '' }}</span>
   </div>

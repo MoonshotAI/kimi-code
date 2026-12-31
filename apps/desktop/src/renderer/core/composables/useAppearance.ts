@@ -21,9 +21,41 @@ function loadColorScheme(): ColorScheme {
 }
 
 const SCHEME_BG = { light: '#ffffff', dark: '#121212' } as const;
+const SYSTEM_DARK_QUERY = '(prefers-color-scheme: dark)';
+
+function systemPrefersDark(): boolean {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(SYSTEM_DARK_QUERY).matches;
+}
+
+function effectiveTheme(c: string | undefined): 'light' | 'dark' | undefined {
+  if (c === 'light' || c === 'dark') return c;
+  if (c === 'system') return systemPrefersDark() ? 'dark' : 'light';
+  return undefined;
+}
+
+let themeSwitchRun = 0;
+
+function nextFrame(callback: () => void): void {
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(callback);
+  else setTimeout(callback, 16);
+}
+
+function suspendTransitions(): void {
+  const root = document.documentElement;
+  const run = ++themeSwitchRun;
+  root.dataset['themeSwitching'] = '';
+  void root.getBoundingClientRect();
+  nextFrame(() =>
+    nextFrame(() => {
+      if (run === themeSwitchRun) delete root.dataset['themeSwitching'];
+    }),
+  );
+}
 
 function applyColorScheme(c: ColorScheme): void {
   if (typeof document === 'undefined' || !document.documentElement) return;
+  const before = effectiveTheme(document.documentElement.dataset['colorScheme']);
+  if (before !== undefined && before !== effectiveTheme(c)) suspendTransitions();
   document.documentElement.dataset['colorScheme'] = c;
 
   const metas = document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]');
@@ -74,6 +106,11 @@ function startDomSync(): void {
   started = true;
   watch(colorScheme, applyColorScheme, { immediate: true });
   watch(fontScale, applyFontScale, { immediate: true });
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    window.matchMedia(SYSTEM_DARK_QUERY).addEventListener?.('change', () => {
+      if (colorScheme.value === 'system' && typeof document !== 'undefined' && document.documentElement) suspendTransitions();
+    });
+  }
 }
 
 function setColorScheme(c: ColorScheme): void {

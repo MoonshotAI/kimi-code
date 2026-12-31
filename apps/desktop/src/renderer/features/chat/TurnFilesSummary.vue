@@ -2,10 +2,10 @@
 import { useHistoryState } from './historyState';
 import { computed, inject } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Card, Icon, Skeleton } from '../../ui';
+import { Card, Icon, Skeleton, Tooltip } from '../../ui';
 import { panelApiKey } from '../../client/panel';
 import type { TurnFileChange } from '../../core/client/types';
-import { basename } from '../../core/lib';
+import { basename, fileTypeIcon } from '../../core/lib';
 import { pathRelativeTo } from '../../core/lib';
 
 const props = withDefaults(
@@ -26,6 +26,7 @@ const interactive = computed(() => props.interactive !== false);
 
 const PREVIEW_COUNT = 3;
 const SKELETON_WIDTHS = ['9rem', '12rem', '7rem'];
+const STATUS_BADGES: Record<string, string | undefined> = { added: 'A', deleted: 'D' };
 
 const loading = computed(() => props.expected !== undefined && props.changes.length === 0);
 const fileCount = computed(() => (loading.value ? props.expected! : props.changes.length));
@@ -72,20 +73,14 @@ const visibleRows = computed(() => {
   return changes.map((change) => ({
     change,
     stats: rowStats(change),
-    dir: dirOf(change.path),
+    fullPath: hasDir(change.path) ? displayPath(change.path) : null,
+    badge: STATUS_BADGES[change.status ?? ''],
     base: baseOf(change.path),
   }));
 });
 const skeletonRows = computed(() => (loading.value ? (expanded.value ? fileCount.value : Math.min(fileCount.value, PREVIEW_COUNT)) : 0));
-const hiddenCount = computed(() => Math.max(0, props.changes.length - PREVIEW_COUNT));
 const showMoreRow = computed(() => fileCount.value > PREVIEW_COUNT);
-const moreLabel = computed(() =>
-  expanded.value
-    ? t('conversation.turnFiles.showLess')
-    : hiddenCount.value === 1
-      ? t('conversation.turnFiles.moreOne')
-      : t('conversation.turnFiles.more', { number: hiddenCount.value }),
-);
+const moreLabel = computed(() => t(expanded.value ? 'conversation.turnFiles.showLess' : 'conversation.turnFiles.more'));
 
 function displayPath(path: string): string {
   const relative = props.cwd ? pathRelativeTo(path, props.cwd) : null;
@@ -93,10 +88,9 @@ function displayPath(path: string): string {
   return path.replace(/\\/g, '/');
 }
 
-function dirOf(path: string): string {
+function hasDir(path: string): boolean {
   const disp = displayPath(path);
-  const idx = Math.max(disp.lastIndexOf('/'), disp.lastIndexOf('\\'));
-  return idx > 0 ? disp.slice(0, idx) : '';
+  return Math.max(disp.lastIndexOf('/'), disp.lastIndexOf('\\')) > 0;
 }
 
 function baseOf(path: string): string {
@@ -115,19 +109,16 @@ function rowStats(change: TurnFileChange): { added: number; removed: number } | 
   <div class="turn-files" :aria-busy="loading || undefined">
     <Card>
       <template #head>
-        <span class="tf-ic" aria-hidden="true"><Icon name="pencil" size="sm" /></span>
         <span v-if="loading" class="tf-title tf-skel-line"><Skeleton width="8rem" height="0.75em" /></span>
         <span v-else class="tf-title">{{ title }}</span>
-        <template v-if="!loading && hasTotals">
-          <span class="tf-stats">
-            <span v-if="totals.added > 0" class="tf-add">+{{ totals.added }}</span>
-            <span v-if="totals.removed > 0" class="tf-del">−{{ totals.removed }}</span>
-            <span class="diffbar" aria-hidden="true">
-              <span class="seg-add" :style="{ flexGrow: totals.added }" />
-              <span class="seg-del" :style="{ flexGrow: totals.removed }" />
-            </span>
+        <span v-if="!loading && hasTotals" class="tf-stats tf-total">
+          <span v-if="totals.added > 0" class="tf-add">+{{ totals.added }}</span>
+          <span v-if="totals.removed > 0" class="tf-del">−{{ totals.removed }}</span>
+          <span class="diffbar" aria-hidden="true">
+            <span class="seg-add" :style="{ flexGrow: totals.added }" />
+            <span class="seg-del" :style="{ flexGrow: totals.removed }" />
           </span>
-        </template>
+        </span>
         <button
           v-if="canReviewInPanel"
           type="button"
@@ -142,7 +133,8 @@ function rowStats(change: TurnFileChange): { added: number; removed: number } | 
             <span class="tf-base tf-skel-line"><Skeleton :width="SKELETON_WIDTHS[(n - 1) % SKELETON_WIDTHS.length]" height="0.75em" /></span>
           </component>
         </li>
-        <li v-for="row in loading ? [] : visibleRows" :key="row.change.path" class="tf-row">
+        <li v-for="row in loading ? [] : visibleRows" :key="row.change.path" class="tf-row" :class="{ 'is-interactive': interactive }">
+          <Icon class="tf-row-ic" :name="fileTypeIcon(row.base)" size="sm" aria-hidden="true" />
           <component
             :is="interactive ? 'button' : 'span'"
             class="tf-file"
@@ -151,23 +143,17 @@ function rowStats(change: TurnFileChange): { added: number; removed: number } | 
             :data-file-path="row.change.path"
             :data-file-deleted="row.change.status === 'deleted' ? '' : undefined"
             @click="interactive && openTurnChanges(row.change.path)"
-          ><span class="tf-base">{{ row.base }}</span><span v-if="row.dir" class="tf-dir">{{ row.dir }}</span></component>
+          ><Tooltip :text="row.fullPath"><span class="tf-label"><span class="tf-base">{{ row.base }}</span><span v-if="row.badge" class="tf-badge" :class="`is-${row.change.status}`">{{ row.badge }}</span></span></Tooltip></component>
           <span v-if="row.stats" class="tf-stats">
             <span v-if="row.stats.added > 0" class="tf-add">+{{ row.stats.added }}</span>
             <span v-if="row.stats.removed > 0" class="tf-del">−{{ row.stats.removed }}</span>
           </span>
         </li>
       </ul>
-
-      <template v-if="showMoreRow" #foot>
-        <button v-if="loading" type="button" class="tf-more" aria-hidden="true" tabindex="-1" disabled>
-          <Skeleton width="6rem" height="0.75em" />
-        </button>
-        <button v-else type="button" class="tf-more" :aria-expanded="expanded" @click="expanded = !expanded">
-          {{ moreLabel }}
-          <Icon class="tf-more-car" :class="{ open: expanded }" name="chevron-down" size="sm" aria-hidden="true" />
-        </button>
-      </template>
+      <button v-if="showMoreRow && loading" type="button" class="tf-more" aria-hidden="true" tabindex="-1" disabled>
+        <Skeleton width="6rem" height="0.75em" />
+      </button>
+      <button v-else-if="showMoreRow" type="button" class="tf-more" :aria-expanded="expanded" @click="expanded = !expanded">{{ moreLabel }}</button>
     </Card>
   </div>
 </template>
@@ -177,30 +163,24 @@ function rowStats(change: TurnFileChange): { added: number; removed: number } | 
   margin-top: var(--chat-block-gap);
 }
 
+.turn-files :deep(.ui-card) {
+  background: transparent;
+}
 .turn-files :deep(.ui-card__head) {
+  background: transparent;
   font-family: var(--font-ui);
   font-weight: var(--weight-regular);
   padding: var(--space-2) var(--space-3);
 }
 .turn-files :deep(.ui-card__body) {
-  padding: var(--space-1) var(--space-3);
-}
-.turn-files :deep(.ui-card__foot) {
-  padding: 0;
-  justify-content: stretch;
+  padding: var(--space-1);
 }
 
-.tf-ic {
-  display: inline-flex;
-  align-items: center;
-  color: var(--color-text-faint);
-  flex: none;
-}
 .tf-title {
+  flex: 0 1 auto;
   font-size: var(--text-sm);
   color: var(--color-text);
   min-width: 0;
-  margin-right: auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -209,13 +189,14 @@ function rowStats(change: TurnFileChange): { added: number; removed: number } | 
 .tf-stats {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: var(--space-1-5);
   flex: none;
 }
 .tf-add,
 .tf-del {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
   flex: none;
 }
 .tf-add {
@@ -226,18 +207,18 @@ function rowStats(change: TurnFileChange): { added: number; removed: number } | 
 }
 .tf-review {
   flex: none;
-  height: 24px;
-  padding: 0 8px;
-  border: var(--p-hairline) solid var(--color-line);
-  border-radius: var(--radius-sm);
+  margin-left: auto;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-xs);
   background: transparent;
   color: var(--color-text-muted);
   font: inherit;
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
   cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-out);
 }
 .tf-review:hover {
-  background: var(--color-hover);
   color: var(--color-text);
 }
 .tf-review:focus-visible {
@@ -254,21 +235,32 @@ function rowStats(change: TurnFileChange): { added: number; removed: number } | 
 }
 
 .tf-row {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-2);
   min-width: 0;
-  padding: var(--space-1) 0;
+  min-height: 28px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
   font-size: var(--text-sm);
   line-height: var(--leading-tight);
+}
+.tf-row.is-interactive:hover {
+  background: var(--color-fill-2);
+}
+.tf-row:has(.tf-file:focus-visible) {
+  box-shadow: var(--p-focus-ring);
+}
+.tf-row-ic {
+  flex: none;
+  color: var(--color-text-muted);
 }
 
 .tf-file {
   display: flex;
   align-items: baseline;
-  gap: var(--space-3);
   border: none;
-  border-radius: var(--radius-xs);
   background: transparent;
   padding: 0;
   font-family: inherit;
@@ -283,33 +275,36 @@ function rowStats(change: TurnFileChange): { added: number; removed: number } | 
 button.tf-file {
   cursor: pointer;
 }
-button.tf-file:hover .tf-base,
-button.tf-file:hover .tf-dir {
-  text-decoration: underline;
-  text-decoration-color: var(--color-text-faint);
-  text-underline-offset: 3px;
-}
 .tf-file:focus-visible {
   outline: none;
-  box-shadow: var(--p-focus-ring);
 }
-.tf-dir {
-  flex: 0 1 auto;
+.tf-label {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+  max-width: 100%;
+}
+button.tf-file .tf-label::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-sm);
+}
+.tf-base {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  direction: rtl;
-  text-align: left;
-  color: var(--color-text-faint);
-}
-.tf-dir::before,
-.tf-dir::after {
-  content: '\200E';
-}
-.tf-base {
-  flex: none;
-  font-weight: var(--weight-medium);
   color: var(--color-text);
+}
+.tf-badge {
+  flex: none;
+}
+.tf-badge.is-added {
+  color: var(--color-diff-add-fg);
+}
+.tf-badge.is-deleted {
+  color: var(--color-diff-del-fg);
 }
 
 .tf-skel-line {
@@ -321,29 +316,25 @@ button.tf-file:hover .tf-dir {
 .tf-more {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
   width: 100%;
-  height: 30px;
-  padding: 0 var(--space-3);
+  min-height: 28px;
+  padding: 0 var(--space-2) 0 calc(var(--space-2) * 2 + var(--p-ic-sm));
   border: none;
+  border-radius: var(--radius-sm);
   background: none;
-  color: inherit;
+  color: var(--color-text-muted);
   font-family: var(--font-ui);
   font-size: var(--text-sm);
+  line-height: var(--leading-tight);
   text-align: left;
   cursor: pointer;
-  justify-content: flex-start;
 }
-.tf-more:hover:not(:disabled) { background: var(--color-hover); }
+.tf-more:hover:not(:disabled) {
+  background: var(--color-fill-2);
+  color: var(--color-text);
+}
 .tf-more:disabled { cursor: default; }
 .tf-more:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
-.tf-more-car {
-  color: var(--color-text-faint);
-  transition: transform var(--duration-base) var(--ease-out);
-}
-.tf-more-car.open {
-  transform: rotate(180deg);
-}
 
 .diffbar {
   display: inline-flex;

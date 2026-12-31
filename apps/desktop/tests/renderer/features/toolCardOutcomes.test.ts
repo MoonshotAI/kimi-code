@@ -70,6 +70,10 @@ function statusName(): string | undefined {
   return within(head()).queryByRole('status')?.getAttribute('aria-label') ?? undefined;
 }
 
+function isRunningRow(): boolean {
+  return document.querySelector('.tool-line')?.classList.contains('is-running') === true;
+}
+
 beforeEach(() => {
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
 });
@@ -110,7 +114,7 @@ describe('sub agent card', () => {
     screen.getByText('0 / 1');
     screen.getByText('Audit the dependencies');
     screen.getByText('explore · Kimi K3 · high');
-    expect(statusName()).toBe('running');
+    expect(isRunningRow()).toBe(true);
 
     screen.getByRole('button', { name: msg('tasks.toBackground') }).click();
     expect(onDetach).toHaveBeenCalledExactlyOnceWith('call-1');
@@ -123,14 +127,15 @@ describe('sub agent card', () => {
     await settle();
     screen.getByText('1 / 1');
     expect(statusName()).toBeUndefined();
+    expect(isRunningRow()).toBe(false);
     expect(screen.queryByRole('button', { name: msg('tasks.toBackground') })).toBeNull();
   });
 
   it.each<[TaskItem['state'] | undefined, string | undefined, string]>([
-    ['run', 'running', '0 / 1'],
+    ['run', msg('tools.agent.status.running'), '0 / 1'],
     ['done', undefined, '1 / 1'],
-    ['fail', 'error', '0 / 1'],
-    ['cancelled', 'cancelled', '0 / 1'],
+    ['fail', msg('tools.agent.status.error'), '0 / 1'],
+    ['cancelled', msg('tools.agent.status.cancelled'), '0 / 1'],
     [undefined, undefined, '1 / 1'],
   ])('shows a launched background agent whose task is %s by the state of the task', async (state, status, progress) => {
     renderCard(
@@ -142,6 +147,7 @@ describe('sub agent card', () => {
     screen.getByText(msg('tools.agent.backgroundAgent'));
     screen.getByText(progress);
     expect(statusName()).toBe(status);
+    expect(isRunningRow()).toBe(state === 'run');
   });
 
   it('does not read a background task state into a foreground agent or offer to detach one that cannot be moved', async () => {
@@ -151,7 +157,8 @@ describe('sub agent card', () => {
     );
     await settle();
 
-    expect(statusName()).toBe('running');
+    expect(isRunningRow()).toBe(true);
+    expect(statusName()).toBe(msg('tools.agent.status.running'));
     screen.getByText('0 / 1');
     screen.getByText('Kimi K3 · high');
     expect(screen.queryByRole('button', { name: msg('tasks.toBackground') })).toBeNull();
@@ -213,7 +220,7 @@ describe('to-do list card', () => {
     expect(textOf(head())).toContain(`${msg('tools.label.todo')} Cover the edge cases 1 / 3`);
 
     await expand();
-    expect(textOf(head())).toBe(`${msg('tools.label.todo')} ${msg('tools.disclosure.collapse')}`);
+    expect(textOf(head())).toBe(`${msg('tools.disclosure.collapse')} ${msg('tools.label.todo')} 1 / 3`);
     screen.getByText('1 / 3');
     expect(steps('Update the docs')).toEqual([
       'circle-check-filled Write the parser',
@@ -252,12 +259,14 @@ describe('to-do list card', () => {
     renderCard(tool);
     await settle();
     expect(expandable()).toBe(false);
-    expect(statusName()).toBe('running');
+    expect(isRunningRow()).toBe(true);
+    expect(statusName()).toBe(msg('tools.agent.status.running'));
 
     tool.arg = JSON.stringify({ todos });
     tool.status = 'ok';
     await settle();
     expect(statusName()).toBeUndefined();
+    expect(isRunningRow()).toBe(false);
     screen.getByRole('button', { name: msg('tools.disclosure.collapse') });
     screen.getByText('Update the docs');
   });
@@ -366,7 +375,7 @@ describe('scheduled prompt cards', () => {
     const arg = JSON.stringify({ cron: '61 * * * *', prompt: 'Check the deploy' });
     renderCard(call({ name: 'CronCreate', status: 'error', arg, output: ['Invalid cron expression: minute 61', 'Use 0-59.'] }));
     await settle();
-    expect(statusName()).toBe('error');
+    expect(statusName()).toBe(msg('tools.agent.status.error'));
     await expand();
     expect(fields()).toEqual([]);
     screen.getByText(arg);
@@ -482,7 +491,7 @@ describe('question card', () => {
   it('shows the reason when asking failed', async () => {
     renderCard(call({ name: 'AskUserQuestion', status: 'error', arg: JSON.stringify({ questions }), output: ['Questions are disabled here.'] }));
     await settle();
-    expect(statusName()).toBe('error');
+    expect(statusName()).toBe(msg('tools.agent.status.error'));
     screen.getByRole('button', { name: msg('tools.disclosure.collapse') });
     expect([...document.querySelectorAll('div')].filter((el) => el.childElementCount === 0 && el.textContent === 'Questions are disabled here.')).toHaveLength(1);
   });
@@ -586,8 +595,9 @@ describe('file cards', () => {
     await settle();
     expect(textOf(head())).toContain('main.ts +2 −1');
     await expand();
-    expect(textOf(head())).not.toContain('main.ts');
-    screen.getByText('/work/src');
+    expect(textOf(head())).toContain('main.ts');
+    expect(document.querySelector('.ed-path')).toBeNull();
+    expect(screen.getByRole('button', { name: 'main.ts' }).getAttribute('data-file-path')).toBe('/work/src/main.ts');
     screen.getByRole('button', { name: 'main.ts' }).click();
     expect(openFile).toHaveBeenCalledExactlyOnceWith({ path: '/work/src/main.ts' });
     screen.getByRole('button', { name: msg('common.copy') }).click();
@@ -659,16 +669,27 @@ describe('wait card', () => {
     `wait_status: completed\nwaited_ms: 4200\ntimeout_ms: 60000\n\n[finished]\ntask_id: bash-1\ndescription: Build the bundle\nstatus: ${status}`,
   ];
 
+  it('keeps normal completed waits on plain row text and lists task status in expanded fields', async () => {
+    renderCard(call({ name: 'WaitFor', arg: '{"task_id":"bash-1"}', output: finished('completed') }));
+    await settle();
+    expect(textOf(head())).toContain('Build the bundle');
+    expect(document.querySelector('.tl-lead [role="status"]')).toBeNull();
+    await expand();
+    const fields = [...document.querySelectorAll('.wf-fields dt')];
+    const idx = fields.findIndex((el) => el.textContent === msg('tools.waitfor.field.taskStatus'));
+    expect(textOf(fields[idx]!.nextElementSibling!)).toBe(msg('conversation.notification.status.completed'));
+  });
+
   it.each([
-    ['completed', 'completed'],
-    ['failed', 'failed'],
-    ['timed_out', 'timed_out'],
-    ['killed', 'killed'],
-    ['lost', 'lost'],
-  ])('says how the awaited task ended when it is %s', async (status, key) => {
+    ['failed', '.tl-status-err'],
+    ['lost', '.tl-status-err'],
+    ['killed', '.tl-status-dim'],
+    ['timed_out', '.tl-status-dim'],
+  ])('says how the awaited task ended with inline status text when it is %s', async (status, selector) => {
     renderCard(call({ name: 'WaitFor', arg: '{"task_id":"bash-1"}', output: finished(status) }));
     await settle();
     expect(textOf(head())).toContain('Build the bundle');
-    within(head()).getByText(msg(`conversation.notification.status.${key}`));
+    const label = msg(`conversation.notification.status.${status}`);
+    expect(textOf(document.querySelector(`.tl-lead ${selector}`)!)).toBe(`· ${label}`);
   });
 });

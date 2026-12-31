@@ -421,8 +421,13 @@ describe('mounted component DOM vs offscreen search model parity', () => {
       status: 'ok',
     };
     const editBlockState = new Map<string, unknown>([['tool:edit-parity:open', true]]);
+    const openKey = 'activity:edit-parity';
+    const runState = new Map<string, unknown>([
+      [openKey, true],
+      [`blocks:${openKey}`, new Map([['edit-parity', editBlockState]])],
+    ]);
     const editRowState = new Map<string, unknown>([
-      ['blocks:visible-blocks', new Map([['edit-parity', editBlockState]])],
+      ['blocks:visible-blocks', new Map([['activity-run-0', runState]])],
     ]);
     mountComponent(EditTool, { tool: editTool }, [[HistoryStateKey, editBlockState]]);
     await vi.waitFor(async () => {
@@ -460,8 +465,14 @@ describe('mounted component DOM vs offscreen search model parity', () => {
       status: 'ok',
       output: ['firstOutputLine', 'secondOutputLine'],
     };
+    const bashCard = new Map<string, unknown>([['tool:bash-parity:open', true]]);
+    const bashOpenKey = 'activity:bash-parity';
+    const bashRunState = new Map<string, unknown>([
+      [bashOpenKey, true],
+      [`blocks:${bashOpenKey}`, new Map([['bash-parity', bashCard]])],
+    ]);
     const bashOpen = new Map<string, unknown>([
-      ['blocks:visible-blocks', new Map([['bash-parity', new Map<string, unknown>([['tool:bash-parity:open', true]])]])],
+      ['blocks:visible-blocks', new Map([['activity-run-0', bashRunState]])],
     ]);
     const bashTurn: ChatTurn = {
       id: 'a-bash-parity',

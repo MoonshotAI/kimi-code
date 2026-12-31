@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { useHistoryState } from '../historyState';
 import { computed, inject } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Markdown } from '../../../markdown';
@@ -10,6 +9,7 @@ import { toolGlyph, toolLabel } from '../../lib/toolMeta';
 import OutputPanel from './OutputPanel.vue';
 import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';
+import { useToolOpenState } from './useToolCard';
 
 const props = withDefaults(
   defineProps<{ tool: ToolCall; mobile?: boolean; resolveFilePath?: (path: string) => { path: string; assumed: boolean } | null; resolveImage?: (src: string) => Promise<string> }>(),
@@ -19,7 +19,7 @@ const { t } = useI18n();
 
 const panelApi = inject(panelApiKey, undefined);
 
-const open = useHistoryState(`tool:${props.tool.id}:open`, props.tool.defaultExpanded === true);
+const open = useToolOpenState(`tool:${props.tool.id}:open`, props.tool.defaultExpanded === true);
 const plan = computed(() => props.tool.plan);
 const path = computed(() => plan.value?.path ?? props.tool.planPath);
 const canExpand = computed(

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, inject, onBeforeUnmount, ref, useId, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Badge, Button, Favicon, Icon, IconButton, Tooltip } from '../../../../ui';
+import { CopyCheckIcon, Favicon, Icon, IconButton, Tooltip } from '../../../../ui';
 import { OpenSidebarBrowserUrlKey } from '../../../../core/contracts';
 import { copyTextToClipboard } from '../../../../core/lib';
 import type { ChatTurn, ToolCall } from '../../../../core/client/types';
@@ -128,7 +128,7 @@ async function copy(url: string): Promise<void> {
 
 <template>
   <div v-if="visible" class="bsrc" :class="{ open }">
-    <Button variant="secondary" class="bsrc-pill" :aria-expanded="open" @click="open = !open">
+    <button type="button" class="bsrc-pill" :aria-expanded="open" @click="open = !open">
       <span class="bsrc-sites" aria-hidden="true">
         <span v-for="site in sites" :key="site.host" class="bsrc-fav">
           <Favicon v-if="favicon(site.url)" :src="favicon(site.url)!" draggable="false" @error="markBroken(site.url)" />
@@ -138,7 +138,7 @@ async function copy(url: string): Promise<void> {
       <span v-if="sites.length === 0" class="bsrc-sites" aria-hidden="true"><span class="bsrc-fav"><span class="bsrc-fallback"><Icon class="bsrc-globe" name="bell" size="sm" /></span></span></span>
       <span>{{ summary }}</span>
       <Icon class="bsrc-car" name="chevron-right" size="sm" aria-hidden="true" />
-    </Button>
+    </button>
     <div v-if="open" class="bsrc-list" role="region" :aria-label="t('tools.browser.sources.label')" :style="{ '--bsrc-action-count': sidebar ? 3 : 2 }">
       <section v-for="group in groups" :key="group.key" class="bsrc-group">
         <div :id="`${listId}-${group.key}`" class="bsrc-group-title">{{ group.title }}</div>
@@ -155,7 +155,7 @@ async function copy(url: string): Promise<void> {
                   <span class="bsrc-address">{{ address(page) }}</span>
                 </span>
                 <span class="bsrc-trail">
-                  <Badge class="bsrc-tag" :tone="page.read ? 'success' : 'neutral'" size="sm">{{ tag(page) }}</Badge>
+                  <span class="bsrc-tag" :class="{ 'is-read': page.read }">{{ tag(page) }}</span>
                 </span>
               </button>
             </Tooltip>
@@ -183,7 +183,7 @@ async function copy(url: string): Promise<void> {
                 :tooltip="t(copied === page.url ? 'tools.browser.sources.copied' : 'tools.browser.sources.copy')"
                 @click="copy(page.url)"
               >
-                <Icon :name="copied === page.url ? 'check' : 'link'" size="sm" />
+                <CopyCheckIcon :copied="copied === page.url" icon="link" />
               </IconButton>
             </span>
           </li>
@@ -213,9 +213,36 @@ async function copy(url: string): Promise<void> {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: var(--space-2);
+  gap: var(--tool-panel-top-gap);
   margin-top: var(--chat-block-gap);
   min-width: 0;
+}
+.bsrc-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 100%;
+  min-height: var(--tool-row-line-height);
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-faint);
+  font-family: var(--font-ui);
+  font-size: var(--tool-row-font-size);
+  font-weight: var(--weight-regular);
+  line-height: var(--tool-row-line-height);
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
+  transition: color var(--duration-base) var(--ease-out);
+}
+.bsrc-pill:hover {
+  color: var(--color-text-muted);
+}
+.bsrc-pill:focus-visible {
+  outline: none;
+  box-shadow: var(--p-focus-ring);
 }
 .bsrc-sites {
   display: inline-flex;
@@ -251,8 +278,13 @@ async function copy(url: string): Promise<void> {
   flex: none;
   width: 12px;
   height: 12px;
-  color: var(--color-text-faint);
-  transition: transform var(--duration-base) var(--ease-out);
+  opacity: 0;
+  transition: transform var(--duration-base) var(--ease-out), opacity var(--duration-fast) var(--ease-out);
+}
+.bsrc-pill:hover .bsrc-car,
+.bsrc-pill:focus-visible .bsrc-car,
+.bsrc.open .bsrc-car {
+  opacity: 1;
 }
 .bsrc.open .bsrc-car {
   transform: rotate(90deg);
@@ -262,10 +294,11 @@ async function copy(url: string): Promise<void> {
   width: 100%;
   max-height: var(--browser-sources-list-max-height);
   overflow: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior-y: auto;
+  overscroll-behavior-x: contain;
   padding: var(--space-1);
   border: var(--p-hairline) solid var(--color-line);
-  border-radius: var(--radius-lg);
+  border-radius: var(--tool-panel-radius);
   animation: kimi-card-in var(--duration-base) var(--ease-out) backwards;
 }
 .bsrc-group + .bsrc-group {
@@ -273,11 +306,11 @@ async function copy(url: string): Promise<void> {
 }
 .bsrc-group-title {
   margin: 0;
-  padding: var(--space-1-5) var(--space-2) var(--space-1);
+  padding: var(--space-1) var(--space-2);
   color: var(--color-text-faint);
-  font-size: var(--text-xs);
+  font-size: var(--tool-panel-font-size);
   font-weight: var(--weight-regular);
-  line-height: var(--leading-normal);
+  line-height: var(--tool-panel-line-height);
 }
 .bsrc-rows {
   margin: 0;
@@ -286,10 +319,10 @@ async function copy(url: string): Promise<void> {
 }
 .bsrc-row {
   position: relative;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
 }
 .bsrc-row:hover {
-  background: var(--color-hover);
+  background: var(--color-fill-2);
 }
 .bsrc-main {
   display: flex;
@@ -297,9 +330,9 @@ async function copy(url: string): Promise<void> {
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
-  padding: var(--space-1-5) var(--space-2);
+  padding: var(--space-1) var(--space-2);
   border: none;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   background: transparent;
   color: inherit;
   font-family: var(--font-ui);
@@ -329,8 +362,8 @@ async function copy(url: string): Promise<void> {
 }
 .bsrc-address {
   color: var(--color-text-faint);
-  font-size: var(--text-xs);
-  line-height: var(--leading-normal);
+  font-size: var(--tool-panel-font-size);
+  line-height: var(--tool-panel-line-height);
 }
 .bsrc-trail {
   display: inline-flex;
@@ -342,7 +375,7 @@ async function copy(url: string): Promise<void> {
   display: flex;
   align-items: flex-start;
   gap: var(--space-2);
-  padding: var(--space-1-5) var(--space-2);
+  padding: var(--space-1) var(--space-2);
 }
 .bsrc-dialog:hover {
   background: transparent;
@@ -356,13 +389,20 @@ async function copy(url: string): Promise<void> {
 .bsrc-path {
   color: var(--color-text-muted);
   font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  line-height: var(--leading-normal);
+  font-size: var(--tool-panel-font-size);
+  line-height: var(--tool-panel-line-height);
   overflow-wrap: anywhere;
   word-break: break-all;
 }
 .bsrc-tag {
+  color: var(--color-text-quaternary);
+  font-size: var(--tool-panel-font-size);
+  line-height: var(--tool-panel-line-height);
+  white-space: nowrap;
   transition: opacity var(--duration-fast) var(--ease-out);
+}
+.bsrc-tag.is-read {
+  color: var(--color-text-faint);
 }
 .bsrc-actions {
   position: absolute;
@@ -382,6 +422,11 @@ async function copy(url: string): Promise<void> {
 .bsrc-row:hover .bsrc-tag,
 .bsrc-row:focus-within .bsrc-tag {
   opacity: 0;
+}
+@media (hover: none), (pointer: coarse) {
+  .bsrc-car {
+    opacity: 1;
+  }
 }
 @media (hover: none) {
   .bsrc-actions {

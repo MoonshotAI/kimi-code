@@ -10,7 +10,7 @@ import {
   readDeviceIdFromLocation,
 } from '../../core/lib';
 import { useConfirmDialog } from '../../client/composables';
-import { Button, Icon, Input, isImeKeyEvent, Spinner } from '../../ui';
+import { Button, CopyCheckIcon, Icon, Input, isImeKeyEvent, Spinner } from '../../ui';
 import { remoteControlErrorText, type RemoteControlController } from '../../composables/useRemoteControl';
 import { createRemoteControlQrDataUrl } from '../../lib/remoteControlQr';
 import { formatDevicePlatform } from './devicePlatform';
@@ -197,7 +197,7 @@ function formatTime(iso: string): string {
               <div class="mdd-share-title">{{ t('mobile.scanQrTitle') }}</div>
               <div class="mdd-share-sub">{{ t('mobile.scanQrHint') }}</div>
               <Button variant="secondary" size="md" class="mdd-copy-btn" @click="onCopyLink">
-                <Icon :name="copied ? 'check' : 'copy'" size="sm" />
+                <CopyCheckIcon :copied="copied" />
                 <span>{{ copied ? t('remoteControl.copied') : t('remoteControl.copyLink') }}</span>
               </Button>
             </div>

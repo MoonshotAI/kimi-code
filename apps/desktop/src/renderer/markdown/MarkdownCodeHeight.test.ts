@@ -44,7 +44,7 @@ it('caps every code block form at the shared code max height', () => {
 it('gives the pending fallback pre the highlighted code metrics', () => {
   const root = render(`<div class="code-block-container"><div class="code-block-shell-content"><pre class="code-pre-fallback"></pre></div></div>`);
   const pre = getComputedStyle(root.querySelector('pre')!);
-  expect(pre.paddingTop).toBe('0px');
+  expect(pre.paddingTop).toBe('var(--markdown-code-padding-top)');
   expect(pre.paddingBottom).toBe('var(--markdown-code-padding-bottom)');
   expect(pre.fontSize).toBe('var(--markdown-code-font-size)');
   expect(pre.lineHeight).toBe('var(--markdown-code-line-height)');

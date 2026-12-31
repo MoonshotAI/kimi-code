@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { copyTextToClipboard } from '../../core/lib';
-import { IconButton, Icon, Input, Pill, Select, StatusDot, Tooltip } from '../../ui';
+import { CopyCheckIcon, IconButton, Icon, Input, Pill, Select, StatusDot, Tooltip } from '../../ui';
 import {
   clearTrace,
   downloadTraceLog,
@@ -306,7 +306,7 @@ onMounted(() => {
         <span class="insp-ts">{{ formatTraceTime(selected.entry.ts) }}</span>
         <div class="insp-actions">
           <IconButton size="sm" :label="copied ? t('panel.inspector.copied') : t('panel.inspector.copy')" :tooltip="copied ? t('panel.inspector.copied') : t('panel.inspector.copy')" @click="copySelected">
-            <Icon :name="copied ? 'check' : 'copy'" size="sm" />
+            <CopyCheckIcon :copied="copied" />
           </IconButton>
           <IconButton size="sm" :label="t('panel.inspector.closeDetail')" :tooltip="t('panel.inspector.closeDetail')" @click="selected = null">
             <Icon name="close" size="sm" />

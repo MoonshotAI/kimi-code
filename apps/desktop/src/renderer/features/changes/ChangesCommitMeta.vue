@@ -2,7 +2,7 @@
 import { computed, useId, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { GitCommitSummary } from '../../core/api';
-import { Badge, Icon, IconButton } from '../../ui';
+import { Badge, CopyCheckIcon, Icon, IconButton } from '../../ui';
 import { useCopyFeedback } from '../composables/useCopyFeedback';
 import { useSlide } from './changesMotion';
 
@@ -80,7 +80,7 @@ function openCommit(): void {
       <span class="ccm-sha">
         <span class="ccm-hx cp-text">{{ expanded ? commit.sha : commit.shortSha }}</span>
         <IconButton v-if="expanded" class="ccm-copy" size="xs" :label="copyShaLabel" :tooltip="copyShaLabel" @click="copyText(commit.sha)">
-          <Icon :name="shaCopy === 'copied' ? 'check' : 'copy'" size="sm" />
+          <CopyCheckIcon :copied="shaCopy === 'copied'" />
         </IconButton>
         <span v-if="expanded && shaCopy !== 'idle'" class="ccm-copied" role="status">{{ copyShaLabel }}</span>
         <IconButton v-if="expanded && commitUrl" size="xs" :label="t('diff.openCommit')" :tooltip="t('diff.openCommit')" @click="openCommit">

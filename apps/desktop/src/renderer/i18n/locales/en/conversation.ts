@@ -89,8 +89,7 @@ export default {
   turnFiles: {
     titleOne: '{number} file changed',
     titleOther: '{number} files changed',
-    more: '{number} more files',
-    moreOne: '1 more file',
+    more: 'Show more',
     showLess: 'Show less',
   },
   goal: {

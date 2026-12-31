@@ -1,0 +1,30 @@
+.ar-car,
+.tf-car {
+  color: inherit;
+  flex: none;
+  width: 12px;
+  height: 12px;
+  opacity: 0;
+  transition: transform var(--duration-base) var(--ease-out), opacity var(--duration-fast) var(--ease-out);
+}
+
+.ar-head:hover .ar-car,
+.ar-head:focus-visible .ar-car,
+.activity-run.open .ar-car,
+.tf-head:hover .tf-car,
+.tf-head:focus-visible .tf-car,
+.turn-fold.open .tf-car {
+  opacity: 1;
+}
+
+.activity-run.open .ar-car,
+.turn-fold.open .tf-car {
+  transform: rotate(90deg);
+}
+
+@media (hover: none), (pointer: coarse) {
+  .ar-car,
+  .tf-car {
+    opacity: 1;
+  }
+}

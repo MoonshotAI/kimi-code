@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatTurn } from '../../../src/renderer/core/client/types';
-import { BROWSER_TOOL_NAME, compileSearchQuery, compileSearchSegments, countCompiledMatches } from '../../../src/renderer/core/lib';
+import { BROWSER_TOOL_NAME, compileSearchQuery, compileSearchSegments, countCompiledMatches, formatDuration } from '../../../src/renderer/core/lib';
 import { createTurnSearchIndexCache, extractTurnSearchSegments, turnSearchCacheKey, type TurnSearchContext } from '../../../src/renderer/features/chat/turnSearchText';
 import { msg } from './helpers/dom';
 
@@ -50,6 +50,17 @@ function countInTurn(turn: ChatTurn, query: string, overrides: Partial<TurnSearc
 function makeBlockState(toolId: string, entries: [string, unknown][]): Map<string, unknown> {
   const card = new Map<string, unknown>(entries);
   const visible = new Map<string, Map<string, unknown>>([[toolId, card]]);
+  return new Map<string, unknown>([['blocks:visible-blocks', visible]]);
+}
+
+function makeSoleRunBlockState(toolId: string, entries: [string, unknown][], sourceIndex = 0): Map<string, unknown> {
+  const card = new Map<string, unknown>(entries);
+  const openKey = `activity:${toolId}`;
+  const runState = new Map<string, unknown>([
+    [openKey, true],
+    [`blocks:${openKey}`, new Map<string, Map<string, unknown>>([[toolId, card]])],
+  ]);
+  const visible = new Map<string, Map<string, unknown>>([[`activity-run-${sourceIndex}`, runState]]);
   return new Map<string, unknown>([['blocks:visible-blocks', visible]]);
 }
 
@@ -105,6 +116,22 @@ describe('extractTurnSearchSegments', () => {
     expect(countInTurn(turn, 'TypeScript')).toBe(1);
     expect(countInTurn(turn, 'step1_0')).toBe(1);
     expect(countInTurn(turn, 'newName')).toBe(1);
+  });
+
+  it('leaves the thinking time out, as the thinking row does not show it', () => {
+    const turn: ChatTurn = {
+      id: 'a-think-time',
+      role: 'assistant',
+      no: 2,
+      text: 'Answer ready.',
+      blocks: [
+        { kind: 'thinking', thinking: 'Lantern reasoning', durationMs: 3000 },
+        { kind: 'text', text: 'Answer ready.', final: true },
+      ],
+    };
+    const shown: Partial<TurnSearchContext> = { turnFolding: false };
+    expect(countInTurn(turn, msg('thinking.panelTitle'), shown)).toBe(1);
+    expect(countInTurn(turn, formatDuration(3000, 'en'), shown)).toBe(0);
   });
 
   it('excludes folded TurnFold and ThinkingBlock bodies until expanded in rowState', () => {
@@ -208,7 +235,7 @@ describe('extractTurnSearchSegments', () => {
     expect(countCompiledMatches(third, compileSearchQuery('sentinel')).count).toBe(1);
   });
 
-  it('invalidates cached index when a default-open card is explicitly collapsed with false in rowState', () => {
+  it('invalidates cached index when an agent card open state in rowState changes', () => {
     const getIndex = createTurnSearchIndexCache();
     const turn: ChatTurn = {
       id: 'a-task',
@@ -232,13 +259,18 @@ describe('extractTurnSearchSegments', () => {
     const rowState = new Map<string, unknown>([['blocks:visible-blocks', visibleStates]]);
     const ctx = makeContext({ turnFolding: false, activityRunFolding: false, rowState: () => rowState });
 
-    const opened = getIndex(turn, 0, ctx);
-    expect(countCompiledMatches(opened, compileSearchQuery('Audit virtualized search')).count).toBe(1);
+    const defaultOpen = getIndex(turn, 0, ctx);
+    expect(countCompiledMatches(defaultOpen, compileSearchQuery('Audit virtualized search')).count).toBe(1);
 
     blockState.set('tool:task-1:expanded', false);
     const collapsed = getIndex(turn, 0, ctx);
-    expect(collapsed).not.toBe(opened);
+    expect(collapsed).not.toBe(defaultOpen);
     expect(countCompiledMatches(collapsed, compileSearchQuery('Audit virtualized search')).count).toBe(0);
+
+    blockState.set('tool:task-1:expanded', true);
+    const reopened = getIndex(turn, 0, ctx);
+    expect(reopened).not.toBe(collapsed);
+    expect(countCompiledMatches(reopened, compileSearchQuery('Audit virtualized search')).count).toBe(1);
   });
 
   it('extracts TodoTool, SwarmTool, EditTool, BashTool, ReadTool, GrepTool, and GlobTool parity across collapsed and expanded states', () => {
@@ -269,7 +301,7 @@ describe('extractTurnSearchSegments', () => {
     expect(countInTurn(todoTurn, 'Run paired bench', baseOpts)).toBe(1);
     expect(countInTurn(todoTurn, 'Verify Windows CI', baseOpts)).toBe(0);
     expect(countInTurn(todoTurn, '1 / 3', baseOpts)).toBe(1);
-    const todoOpen = makeBlockState('todo-1', [['tool:todo-1:open', true]]);
+    const todoOpen = makeSoleRunBlockState('todo-1', [['tool:todo-1:open', true]]);
     expect(countInTurn(todoTurn, 'Verify Windows CI', { ...baseOpts, rowState: () => todoOpen })).toBe(1);
     expect(countInTurn(todoTurn, 'Prepare fixture', { ...baseOpts, rowState: () => todoOpen })).toBe(1);
 
@@ -296,8 +328,18 @@ describe('extractTurnSearchSegments', () => {
         },
       ],
     };
-    expect(countInTurn(swarmTurn, 'Parallel review pass', baseOpts)).toBe(2);
+    expect(countInTurn(swarmTurn, 'Parallel review pass', baseOpts)).toBe(1);
     expect(countInTurn(swarmTurn, 'Track Reviewer', baseOpts)).toBe(1);
+    const swarmNamed: Partial<TurnSearchContext> = {
+      ...baseOpts,
+      resolveSwarmMembers: () => [
+        { id: 'm1', name: 'Track Reviewer', phase: 'completed', swarmIndex: 0, subagentType: 'explore', model: 'k3', thinkingEffort: 'high' },
+      ],
+      modelDisplay: (alias) => (alias === undefined ? undefined : `Model ${alias}`),
+      subagentEffort: (effort) => effort,
+    };
+    expect(countInTurn(swarmTurn, 'explore · Model k3 · high', swarmNamed)).toBe(1);
+    expect(countInTurn(swarmTurn, 'explore · Model k3 · high', { ...swarmNamed, rowState: () => makeBlockState('sw-1', [['tool:sw-1:open', false]]) })).toBe(0);
     expect(countInTurn(swarmTurn, '01', baseOpts)).toBe(1);
     expect(countInTurn(swarmTurn, 'Found shadow host bug', baseOpts)).toBe(0);
     const swarmRowExpanded = makeBlockState('sw-1', [['tool:sw-1:openRows', ['Track Reviewer']]]);
@@ -329,8 +371,8 @@ describe('extractTurnSearchSegments', () => {
     };
     expect(countInTurn(editTurn, 'search.ts', baseOpts)).toBe(1);
     expect(countInTurn(editTurn, 'newLimit', baseOpts)).toBe(0);
-    const editOpen = makeBlockState('ed-1', [['tool:ed-1:open', true]]);
-    expect(countInTurn(editTurn, 'src/app/search.ts', { ...baseOpts, rowState: () => editOpen })).toBe(1);
+    const editOpen = makeSoleRunBlockState('ed-1', [['tool:ed-1:open', true]]);
+    expect(countInTurn(editTurn, 'search.ts', { ...baseOpts, rowState: () => editOpen })).toBe(1);
     expect(countInTurn(editTurn, 'newLimit', { ...baseOpts, rowState: () => editOpen })).toBe(1);
 
     const writeTurn: ChatTurn = {
@@ -352,7 +394,7 @@ describe('extractTurnSearchSegments', () => {
     };
     expect(countInTurn(writeTurn, msg('tools.chip.created'), baseOpts)).toBe(1);
     expect(countInTurn(writeTurn, 'createdToken', baseOpts)).toBe(0);
-    const writeOpen = makeBlockState('wr-1', [['tool:wr-1:open', true]]);
+    const writeOpen = makeSoleRunBlockState('wr-1', [['tool:wr-1:open', true]]);
     expect(countInTurn(writeTurn, 'createdToken', { ...baseOpts, rowState: () => writeOpen })).toBe(1);
 
     const longCommand = `echo ${'x'.repeat(140)} tailSentinelCommand`;
@@ -376,9 +418,9 @@ describe('extractTurnSearchSegments', () => {
     };
     expect(countInTurn(bashTurn, 'tailSentinelCommand', baseOpts)).toBe(1);
     expect(countInTurn(bashTurn, '/workspace/pkg', baseOpts)).toBe(0);
-    const bashOpen = makeBlockState('bash-1', [['tool:bash-1:open', true]]);
+    const bashOpen = makeSoleRunBlockState('bash-1', [['tool:bash-1:open', true]]);
     expect(countInTurn(bashTurn, '/workspace/pkg', { ...baseOpts, rowState: () => bashOpen })).toBe(1);
-    expect(countInTurn(bashTurn, msg('tasks.fieldOutput'), { ...baseOpts, rowState: () => bashOpen })).toBe(1);
+    expect(countInTurn(bashTurn, 'cwd', { ...baseOpts, rowState: () => bashOpen })).toBe(1);
     expect(countInTurn(bashTurn, 'command stdout line', { ...baseOpts, rowState: () => bashOpen })).toBe(1);
 
     const commandLineTurn: ChatTurn = {
@@ -414,7 +456,7 @@ describe('extractTurnSearchSegments', () => {
     expect(countInTurn(readTurn, 'const alpha = 1;', baseOpts)).toBe(0);
     const lastLines = { id: 'rd-2', name: 'Read', arg: '{"path":"/workspace/file.ts","line_offset":-2}', status: 'ok' as const, output: ['8\tconst alpha = 1;', '9\tconst beta = 2;'] };
     expect(countInTurn({ ...readTurn, blocks: [{ kind: 'tool', tool: lastLines }] }, ':8-9', baseOpts)).toBe(1);
-    const readOpen = makeBlockState('rd-1', [['tool:rd-1:open', true]]);
+    const readOpen = makeSoleRunBlockState('rd-1', [['tool:rd-1:open', true]]);
     expect(countInTurn(readTurn, 'const alpha = 1;', { ...baseOpts, rowState: () => readOpen })).toBe(1);
 
     const grepTurn: ChatTurn = {
@@ -438,7 +480,7 @@ describe('extractTurnSearchSegments', () => {
     expect(countInTurn(grepTurn, 'needlePattern', baseOpts)).toBe(1);
     expect(countInTurn(grepTurn, 'apps/desktop', baseOpts)).toBe(1);
     expect(countInTurn(grepTurn, msg('tools.chip.results', { count: 1 }), baseOpts)).toBe(1);
-    const grepOpen = makeBlockState('gr-1', [['tool:gr-1:open', true]]);
+    const grepOpen = makeSoleRunBlockState('gr-1', [['tool:gr-1:open', true]]);
     expect(countInTurn(grepTurn, 'src/a.ts:12', { ...baseOpts, rowState: () => grepOpen })).toBe(1);
 
     const globTurn: ChatTurn = {
@@ -462,7 +504,7 @@ describe('extractTurnSearchSegments', () => {
     expect(countInTurn(globTurn, '**/*.vue', baseOpts)).toBe(1);
     expect(countInTurn(globTurn, 'src/features', baseOpts)).toBe(1);
     expect(countInTurn(globTurn, msg('tools.chip.files', { count: 2 }), baseOpts)).toBe(1);
-    const globOpen = makeBlockState('gl-1', [['tool:gl-1:open', true]]);
+    const globOpen = makeSoleRunBlockState('gl-1', [['tool:gl-1:open', true]]);
     expect(countInTurn(globTurn, 'src/features/B.vue', { ...baseOpts, rowState: () => globOpen })).toBe(1);
   });
 
@@ -531,7 +573,7 @@ describe('extractTurnSearchSegments', () => {
     expect(countInTurn(bgAskTurn, msg('tools.ask.waiting'), baseOpts)).toBe(1);
     expect(countInTurn(bgAskTurn, 'TAIL_TOKEN_Q1', baseOpts)).toBe(0);
     expect(countInTurn(bgAskTurn, q2, baseOpts)).toBe(0);
-    const expanded = makeBlockState('ask-bg', [['tool:ask-bg:open', true]]);
+    const expanded = makeSoleRunBlockState('ask-bg', [['tool:ask-bg:open', true]]);
     expect(countInTurn(bgAskTurn, 'TAIL_TOKEN_Q1', { ...baseOpts, rowState: () => expanded })).toBe(1);
     expect(countInTurn(bgAskTurn, q2, { ...baseOpts, rowState: () => expanded })).toBe(1);
   });
@@ -557,7 +599,7 @@ describe('extractTurnSearchSegments', () => {
     expect(countInTurn(browserTurn, 'Confirm purchase', { ...baseOpts, browserContexts })).toBe(1);
     expect(countInTurn(browserTurn, 'https://shop.example.com/cart', { ...baseOpts, browserContexts })).toBe(0);
     expect(countInTurn(browserTurn, '8000 ms', { ...baseOpts, browserContexts })).toBe(0);
-    const browserOpen = makeBlockState('br-click-1', [['tool:br-click-1:open', true]]);
+    const browserOpen = makeSoleRunBlockState('br-click-1', [['tool:br-click-1:open', true]]);
     expect(countInTurn(browserTurn, 'https://shop.example.com/cart', { ...baseOpts, browserContexts, rowState: () => browserOpen })).toBe(1);
     expect(countInTurn(browserTurn, '8000 ms', { ...baseOpts, browserContexts, rowState: () => browserOpen })).toBe(1);
 
@@ -731,7 +773,7 @@ describe('extractTurnSearchSegments', () => {
       ],
     };
     const cronContexts = new Map([['cd-1', { id: 'job-9', cron: '0 9 * * *', prompt: 'RECALLED_CRON_PROMPT', recurring: 'true' }]]);
-    const cronOpen = makeBlockState('cd-1', [['tool:cd-1:open', true]]);
+    const cronOpen = makeSoleRunBlockState('cd-1', [['tool:cd-1:open', true]]);
     expect(
       countInTurn(cronDelTurn, 'RECALLED_CRON_PROMPT', { ...baseOpts, cronContexts, rowState: () => cronOpen }),
     ).toBe(1);
@@ -768,7 +810,7 @@ describe('extractTurnSearchSegments', () => {
       t: (key) => (key === 'tools.bgTask.status.completed' ? '已完成' : key === 'tools.bgTask.kind.process' ? '命令' : msg(key)),
     };
     expect(countInTurn(bgTaskTurn, '已完成', zhBgOpts)).toBe(1);
-    const bgOpen = makeBlockState('bg-1', [['tool:bg-1:open', true]]);
+    const bgOpen = makeSoleRunBlockState('bg-1', [['tool:bg-1:open', true]]);
     expect(countInTurn(bgTaskTurn, '已完成', { ...zhBgOpts, rowState: () => bgOpen })).toBe(2);
     expect(countInTurn(bgTaskTurn, '命令', { ...zhBgOpts, rowState: () => bgOpen })).toBe(1);
 
@@ -791,6 +833,7 @@ describe('extractTurnSearchSegments', () => {
     };
     const agentOpts: Partial<TurnSearchContext> = {
       ...baseOpts,
+      rowState: () => makeBlockState('ag-1', [['tool:ag-1:expanded', true]]),
       resolveAgentTaskId: (id) => (id === 'ag-1' ? 'agent-99' : undefined),
       resolveAgentModel: (id, agentId) => (id === 'ag-1' && agentId === 'agent-99' ? { display: 'Kimi K2.5', effort: 'high' } : undefined),
     };
@@ -816,7 +859,7 @@ describe('extractTurnSearchSegments', () => {
         },
       ],
     };
-    expect(countInTurn(streamingAgentTurn, 'Audit renderer layering', baseOpts)).toBe(1);
+    expect(countInTurn(streamingAgentTurn, 'Audit renderer layering', { ...baseOpts, rowState: () => makeBlockState('ag-stream', [['tool:ag-stream:expanded', true]]) })).toBe(1);
     expect(countInTurn(streamingAgentTurn, msg('tools.agent.backgroundAgent'), baseOpts)).toBe(1);
 
     const restBrowserTool = {
@@ -833,9 +876,9 @@ describe('extractTurnSearchSegments', () => {
       text: '',
       blocks: [{ kind: 'tool', tool: restBrowserTool }],
     };
-    const brCardOpen = makeBlockState('br-rest-1', [['tool:br-rest-1:open', true]]);
+    const brCardOpen = makeSoleRunBlockState('br-rest-1', [['tool:br-rest-1:open', true]]);
     expect(countInTurn(restBrowserTurn, 'REST_SECRET_VAL', { ...baseOpts, rowState: () => brCardOpen })).toBe(0);
-    const brRestOpen = makeBlockState('br-rest-1', [
+    const brRestOpen = makeSoleRunBlockState('br-rest-1', [
       ['tool:br-rest-1:open', true],
       ['tool:br-rest-1:browser-rest', true],
     ]);
@@ -855,7 +898,7 @@ describe('extractTurnSearchSegments', () => {
       text: '',
       blocks: [{ kind: 'tool', tool: urlBrowserTool }],
     };
-    const urlOpen = makeBlockState('br-url-1', [['tool:br-url-1:open', true]]);
+    const urlOpen = makeSoleRunBlockState('br-url-1', [['tool:br-url-1:open', true]]);
     expect(countInTurn(urlBrowserTurn, '搜索词', { ...baseOpts, rowState: () => urlOpen })).toBeGreaterThanOrEqual(1);
     expect(countInTurn(urlBrowserTurn, 'HIDDEN_URL_SUFFIX_9999999', { ...baseOpts, rowState: () => urlOpen })).toBe(0);
 
@@ -894,7 +937,7 @@ describe('extractTurnSearchSegments', () => {
       ],
     };
     expect(countInTurn(skillTurn, 'SKILL_TAIL_TOKEN', baseOpts)).toBe(0);
-    const skillOpen = makeBlockState('sk-1', [['tool:sk-1:open', true]]);
+    const skillOpen = makeSoleRunBlockState('sk-1', [['tool:sk-1:open', true]]);
     expect(countInTurn(skillTurn, 'SKILL_TAIL_TOKEN', { ...baseOpts, rowState: () => skillOpen })).toBe(1);
 
     const longGenericArg = `${'generic-tool-payload-segment '.repeat(8)}GENERIC_TAIL_TOKEN`;
@@ -916,7 +959,7 @@ describe('extractTurnSearchSegments', () => {
       ],
     };
     expect(countInTurn(genericTurn, 'GENERIC_TAIL_TOKEN', baseOpts)).toBe(0);
-    const genericOpen = makeBlockState('gen-1', [['tool:gen-1:open', true]]);
+    const genericOpen = makeSoleRunBlockState('gen-1', [['tool:gen-1:open', true]]);
     expect(countInTurn(genericTurn, 'GENERIC_TAIL_TOKEN', { ...baseOpts, rowState: () => genericOpen })).toBe(1);
   });
 
@@ -1076,7 +1119,7 @@ describe('extractTurnSearchSegments', () => {
         },
       ],
     };
-    const bashOpen = makeBlockState('bash-lines', [['tool:bash-lines:open', true]]);
+    const bashOpen = makeSoleRunBlockState('bash-lines', [['tool:bash-lines:open', true]]);
     expect(countInTurn(bashTurn, 'alphaLine', { ...baseOpts, rowState: () => bashOpen })).toBe(1);
     expect(countInTurn(bashTurn, 'betaLine', { ...baseOpts, rowState: () => bashOpen })).toBe(1);
     expect(countInTurn(bashTurn, 'alphaLine betaLine', { ...baseOpts, rowState: () => bashOpen })).toBe(0);
@@ -1102,7 +1145,7 @@ describe('extractTurnSearchSegments', () => {
         },
       ],
     };
-    const editOpen = makeBlockState('ed-boundary', [['tool:ed-boundary:open', true]]);
+    const editOpen = makeSoleRunBlockState('ed-boundary', [['tool:ed-boundary:open', true]]);
     expect(countInTurn(editTurn, 'const newToken = 2;', { ...baseOpts, rowState: () => editOpen })).toBe(1);
     expect(countInTurn(editTurn, '+const newToken', { ...baseOpts, rowState: () => editOpen })).toBe(0);
     expect(countInTurn(editTurn, '-const oldToken', { ...baseOpts, rowState: () => editOpen })).toBe(0);
@@ -1133,7 +1176,7 @@ describe('extractTurnSearchSegments', () => {
         },
       ],
     };
-    const cronOpen = makeBlockState('cl-1', [['tool:cl-1:open', true]]);
+    const cronOpen = makeSoleRunBlockState('cl-1', [['tool:cl-1:open', true]]);
     expect(countInTurn(cronListTurn, 'Nightly audit', { ...baseOpts, rowState: () => cronOpen })).toBe(1);
     expect(countInTurn(cronListTurn, 'job_77', { ...baseOpts, rowState: () => cronOpen })).toBe(1);
     expect(countInTurn(cronListTurn, msg('tools.cron.recurring.yes'), { ...baseOpts, rowState: () => cronOpen })).toBe(1);
@@ -1184,7 +1227,7 @@ describe('extractTurnSearchSegments', () => {
         },
       ],
     };
-    const waitOpen = makeBlockState('wf-1', [['tool:wf-1:open', true]]);
+    const waitOpen = makeSoleRunBlockState('wf-1', [['tool:wf-1:open', true]]);
     expect(countInTurn(waitTurn, msg('tools.waitfor.field.timeout'), { ...baseOpts, rowState: () => waitOpen })).toBe(1);
     expect(countInTurn(waitTurn, '1m', { ...baseOpts, rowState: () => waitOpen })).toBe(1);
     expect(countInTurn(waitTurn, msg('tools.waitfor.field.finishedDuringWait'), { ...baseOpts, rowState: () => waitOpen })).toBe(1);
@@ -1193,3 +1236,58 @@ describe('extractTurnSearchSegments', () => {
     expect(countInTurn(waitTurn, msg('tools.waitfor.moreRunning', { count: 1 }), { ...baseOpts, rowState: () => waitOpen })).toBe(1);
   });
 });
+
+describe('turn search text for a notification inside an activity run', () => {
+  const turn: ChatTurn = {
+    id: 'a-run-notif',
+    role: 'assistant',
+    no: 1,
+    text: '',
+    blocks: [
+      { kind: 'tool', tool: { id: 'run-bash', name: 'Bash', arg: JSON.stringify({ command: 'sleep 60' }), status: 'ok', output: ['done'] } },
+      {
+        kind: 'notification',
+        notification: {
+          id: 'tn-run',
+          type: 'task',
+          sourceKind: 'task',
+          sourceId: 'task-run',
+          title: 'RUN_NOTIF_SUBJECT',
+          severity: 'info',
+          body: 'Wall time: 1.25 seconds',
+          raw: '',
+          outputFile: { path: '/tmp/run-notif.log', bytes: 1536 },
+        },
+      },
+      { kind: 'text', text: 'Done' },
+    ],
+  };
+  const summary = msg('tools.group.notifications', { count: 1 });
+  const runState = (entries: [string, unknown][], open: boolean): Map<string, unknown> => {
+    const openKey = 'activity:run-bash';
+    const run = new Map<string, unknown>([
+      [openKey, open],
+      [`blocks:${openKey}`, new Map<string, Map<string, unknown>>([['notification-1', new Map<string, unknown>(entries)]])],
+    ]);
+    return new Map<string, unknown>([['blocks:visible-blocks', new Map<string, Map<string, unknown>>([['activity-run-0', run]])]]);
+  };
+
+  it('finds only the header count while the run is folded', () => {
+    const opts: Partial<TurnSearchContext> = { turnFolding: false, activityRunFolding: true, rowState: () => runState([], false) };
+    expect(countInTurn(turn, summary, opts)).toBe(1);
+    expect(countInTurn(turn, 'RUN_NOTIF_SUBJECT', opts)).toBe(0);
+  });
+
+  it('finds the notification row once the run is open and its details once the row is open', () => {
+    const open: Partial<TurnSearchContext> = { turnFolding: false, activityRunFolding: true, rowState: () => runState([], true) };
+    expect(countInTurn(turn, 'RUN_NOTIF_SUBJECT', open)).toBe(1);
+    expect(countInTurn(turn, '/tmp/run-notif.log (1.5 KB)', open)).toBe(0);
+    const rowOpen: Partial<TurnSearchContext> = {
+      turnFolding: false,
+      activityRunFolding: true,
+      rowState: () => runState([['notification:open', new Set(['tn-run#0'])]], true),
+    };
+    expect(countInTurn(turn, '/tmp/run-notif.log (1.5 KB)', rowOpen)).toBe(1);
+  });
+});
+

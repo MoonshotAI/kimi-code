@@ -6,7 +6,7 @@ import { copyTextToClipboard, fileTypeIcon, isWindowsPath } from '../core/lib';
 import { RevealInFolderKey, InsertPathMentionKey } from '../client/contracts';
 import { useWorkspaceViews } from '../client/composables';
 import { useWarningsStore } from '../client/stores';
-import { Button, Icon, IconButton, Menu, MenuItem, Spinner } from '../ui';
+import { Button, CopyCheckIcon, Icon, IconButton, Menu, MenuItem, Spinner } from '../ui';
 import { useAnchoredMenu } from './composables/useAnchoredMenu';
 import { openFileContextMenu } from './chat/fileContextMenu';
 import { absoluteFilePath } from './lib/displayPath';
@@ -230,7 +230,7 @@ onBeforeUnmount(() => {
           {{ t('selection.addToChat') }}
         </MenuItem>
         <MenuItem @click="copyRowPath">
-          <Icon :name="copied ? 'check' : 'copy'" size="sm" />
+          <CopyCheckIcon :copied="copied" />
           {{ copied ? t('fileTree.copied') : t('fileTree.copyPath') }}
         </MenuItem>
         <MenuItem v-if="revealInFolder !== undefined && isLocalWorkspace" @click="revealRow">

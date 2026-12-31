@@ -191,7 +191,7 @@ describe('GenericTool computer use row', () => {
     app.provide(IconResolverKey, name => ({ render: () => h('svg', { 'data-icon': name }) }));
     app.mount(host);
     await nextTick();
-    expect(host.querySelector('.ar-sum')?.textContent).toBe('3 tool calls');
+    expect(host.querySelector('.ar-sum')?.textContent).toBe('Took 3 actions');
     expect([...host.querySelectorAll('.tl-name')].map((n) => n.textContent)).toEqual(realCalls.map((c) => c.label));
     expect([...host.querySelectorAll('.tl-dim')].map((n) => n.textContent)).toEqual(['com.anysphere.sand']);
     expect(host.textContent).not.toMatch(/[{}"]/);
@@ -350,12 +350,13 @@ describe('a row whose arguments are still arriving', () => {
     const tool = reactive({ id: 'call_1', name, arg: '{', status: 'running' } as ToolCall);
     mount(tool, 'en', { render: () => h(resolveToolRenderer(tool), { tool }) });
     const row = host.querySelector('.tl-lead')!;
-    expect(row.textContent).not.toContain(shown);
+    const parts = shown.split(' ');
+    for (const part of parts) expect(row.textContent).not.toContain(part);
 
     tool.arg = arg;
     await nextTick();
 
-    expect(row.textContent).toContain(shown);
+    for (const part of parts) expect(row.textContent).toContain(part);
     expect(row.textContent).not.toContain('{"');
   });
 });
@@ -423,6 +424,6 @@ describe('GrepTool result count', () => {
       arg: JSON.stringify({ pattern: 'tools\\.label\\.(read|write|edit)', path: 'apps/desktop/src/renderer/i18n/locales/zh/tools.ts' }),
       output: Array.from({ length: 51 }, (_, index) => `apps/desktop/src/renderer/i18n/locales/zh/tools.ts:${index + 1}:match`),
     }, 'zh', GrepTool);
-    expect(host.querySelector('.tl-lead > .tl-chip')?.textContent).toBe('51 结果');
+    expect(host.querySelector('.tl-tail > .tl-chip')?.textContent).toBe('51 结果');
   });
 });

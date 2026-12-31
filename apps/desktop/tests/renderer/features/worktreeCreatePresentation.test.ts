@@ -80,7 +80,7 @@ describe('worktree creation block', () => {
     expect(createBlockView(worktree(overrides), t).title).toBe(`worktreeCreate.block.${title}`);
   });
 
-  it('counts the running command and connects each step to a reached successor', () => {
+  it('connects each step to a reached successor', () => {
     const view = createBlockView(
       worktree({
         status: 'running',
@@ -94,7 +94,6 @@ describe('worktree creation block', () => {
       t,
     );
 
-    expect(view.meta).toBe('worktreeCreate.block.commandsRan(n=2)');
     expect(view.steps.map((item) => [item.tone, item.connected])).toEqual([
       ['done', true],
       ['running', false],
@@ -117,7 +116,7 @@ describe('worktree creation block', () => {
   it('omits the command count before any command and notes included local changes', () => {
     const view = createBlockView(worktree({ status: 'ready', commandsRan: 0 }, { includedLocalChanges: true }), t);
 
-    expect(view).toMatchObject({ meta: null, note: 'worktreeCreate.block.includedLocalChanges', expandable: false });
+    expect(view).toMatchObject({ note: 'worktreeCreate.block.includedLocalChanges', expandable: false });
   });
 
   it('keeps the trimmed output of a failed step', () => {
@@ -143,7 +142,6 @@ describe('worktree creation block', () => {
   ])('falls back to a static block for a recreate run %s', (_label, overrides, original, title) => {
     expect(createBlockView(worktree({ purpose: 'recreate', ...overrides }), t, original)).toEqual({
       title: `worktreeCreate.block.${title}`,
-      meta: null,
       note: null,
       steps: [],
       expandable: false,

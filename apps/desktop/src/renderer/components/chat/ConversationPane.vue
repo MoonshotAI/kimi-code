@@ -12,6 +12,7 @@ import { authStore, hostsStore, configStore, sessionShellStore, promptStore } fr
 import { ErrorBoundary } from '../../features';
 import { firstPromptsFor, settleFirstPrompt } from '../../client/lib/firstPromptDrafts';
 import { useMainConversation } from '../../client/composables/useMainConversation';
+import '../../features/chat/chatInnerScrollbars.css';
 import { findPromptTurn } from '../../core/conversation';
 import ChatHeader from './ChatHeader.vue';
 import ViewToggles from './ViewToggles.vue';

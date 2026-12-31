@@ -146,6 +146,7 @@ function canExpand(n: TaskNotification): boolean {
           :status="toolStatusOf(n)"
           :open="isOpen(n, i)"
           :expandable="canExpand(n)"
+          :hide-status="toolStatusOf(n) === 'cancelled'"
           @toggle="toggleOpen(n, i)"
         >
           <template #leading>

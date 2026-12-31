@@ -12,6 +12,7 @@ export { default as Dialog } from './components/ui/Dialog.vue';
 export { default as EmptyState } from './components/ui/EmptyState.vue';
 export { default as Favicon } from './components/ui/Favicon.vue';
 export { default as FormField } from './components/ui/FormField.vue';
+export { default as CopyCheckIcon } from './components/ui/CopyCheckIcon.vue';
 export { default as Icon } from './components/ui/Icon.vue';
 export { default as IconButton } from './components/ui/IconButton.vue';
 export { default as Input } from './components/ui/Input.vue';

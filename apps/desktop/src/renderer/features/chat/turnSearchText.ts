@@ -20,7 +20,9 @@ import {
   formatTokens,
   formatZonedDateTime,
   humanizeCronSchedule,
+  isBenignExitOne,
   normalizeToolName,
+  parseShellCommandLabel,
   parseCronCreateResult,
   parseCronDeleteResult,
   parseCronListResult,
@@ -72,6 +74,7 @@ import {
 } from '../chatTurnRendering';
 import { summarizeActivity } from '../lib/activitySummary';
 import { computerUseArgFields, toolLabel, toolSummary } from '../lib/toolMeta';
+import { contextCueLabel, contextCuePreview } from './contextCuePresentation';
 import { formatCronHeadLabel } from './cronNoticeFormat';
 import { promptSystemPreview, promptToolsPreview, splitPromptSections } from './sessionContextPreludeFormat';
 import {
@@ -102,7 +105,7 @@ import {
 } from './tool-calls/browserToolView';
 import { answerFor, clipAskSummary, formatAskQuestionSummary, parseAskBackground, parseAskInput, parseAskOutput, resolveAnswer } from './tool-calls/askUserToolParse';
 import { GOAL_TOOL_KIND, goalHeadline, goalVisibleOutput } from './tool-calls/goalToolOutput';
-import { parseSelectToolsNames, parseSelectToolsResult } from './tool-calls/selectToolsTool';
+import { isSelectToolsCatalogFailure, parseSelectToolsNames, parseSelectToolsResult } from './tool-calls/selectToolsTool';
 import {
   argFallbackText,
   argFilePath,
@@ -703,12 +706,12 @@ function pushContextCue(
   state: Map<string, unknown> | undefined,
 ): void {
   const { t } = ctx;
-  const label = t(`inspector.debug.cue.${cue.kind}`);
+  const label = contextCueLabel(cue, t);
   const body =
     cue.tools === undefined
       ? cue.text
       : [cue.text, JSON.stringify(cue.tools, null, 2)].filter(Boolean).join('\n\n');
-  const preview = cue.text.replaceAll(/<[^>]+>/g, ' ').replaceAll(/\s+/g, ' ').trim();
+  const preview = contextCuePreview(cue);
   const size = t('inspector.debug.chars', { n: formatTokens(body.length) });
   builder.pushBlock(label);
   if (cue.name) builder.pushBlock(cue.name);
@@ -721,16 +724,12 @@ function pushContextCue(
 
 function pushThinking(
   builder: SegmentBuilder,
-  block: { thinking: string; durationMs?: number },
+  block: { thinking: string },
   ctx: TurnSearchContext,
   state: Map<string, unknown> | undefined,
 ): void {
-  const { t, locale } = ctx;
+  const { t } = ctx;
   builder.pushBlock(t('thinking.panelTitle'));
-  if (block.durationMs !== undefined) {
-    const span = formatDuration(block.durationMs, locale);
-    if (span) builder.pushBlock(`· ${span}`);
-  }
   if (state?.get('thinking:open') === true && block.thinking) {
     builder.pushBlock(block.thinking, 'preserve');
   }
@@ -1027,7 +1026,6 @@ function pushToolCall(
     const presentation = browserToolPresentation(tool, bctx, t);
     builder.pushBlock(presentation.label);
     if (presentation.detail) builder.pushBlock(presentation.detail);
-    if (tool.timing) builder.pushBlock(tool.timing);
     if (isToolCardOpen(state, tool.id, tool.defaultExpanded === true)) {
       const view = browserToolView(tool, bctx);
       if (view) {
@@ -1091,8 +1089,7 @@ function pushToolCall(
       return;
     }
     if (total > 0) {
-      if (current?.title) builder.pushBlock(current.title);
-      builder.pushBlock(`${doneCount} / ${total}`);
+      builder.pushBlock(`· ${doneCount} / ${total}`);
       for (const td of todos) builder.pushBlock(td.title);
     } else if (hasOutput) {
       pushToolOutput(builder, tool.output);
@@ -1113,10 +1110,8 @@ function pushToolCall(
     if (description) builder.pushBlock(description);
     if (total > 0) builder.pushBlock(`${done} / ${total}`);
     if (!isToolCardOpen(state, tool.id, true)) return;
-    builder.pushBlock(description || label);
     const meta = swarmHeaderMeta(members, ctx.modelDisplay, ctx.subagentEffort);
     if (meta) builder.pushBlock(meta);
-    if (total > 0) builder.pushBlock(`${done} / ${total}`);
     if (rows.length > 0) {
       const rawOpenRows = state?.get(`tool:${tool.id}:openRows`);
       const openRows = Array.isArray(rawOpenRows) ? (rawOpenRows as unknown[]) : [];
@@ -1235,24 +1230,17 @@ function pushToolCall(
       if (view.stats.removed > 0) builder.pushBlock(`−${view.stats.removed}`);
     };
     builder.pushBlock(isWrite ? t('tools.label.write') : t('tools.label.edit'));
-    if (!isOpen) {
-      if (view.fileName) builder.pushBlock(view.fileName);
-      else if (view.pathText) builder.pushBlock(view.pathText);
-      pushStats();
-    }
+    if (view.fileName) builder.pushBlock(view.fileName);
+    else if (view.pathText) builder.pushBlock(view.pathText);
+    pushStats();
     if (!view.hasStats && isWrite && tool.status === 'ok') {
       builder.pushBlock(t('tools.chip.created'));
     }
     if (!isOpen) return;
     builder.breakBlock();
-    if (view.dirName) {
-      builder.push(view.dirName);
-      builder.push('/');
+    if (!view.fileName && view.pathText) {
+      builder.pushBlock(view.pathText);
     }
-    if (view.fileName) builder.push(view.fileName);
-    else if (view.pathText) builder.push(view.pathText);
-    builder.breakBlock();
-    pushStats();
     if (view.showDiff && view.editDiff) {
       for (const line of view.editDiff) {
         builder.pushBlock(diffLineSign(line), 'preserve');
@@ -1272,22 +1260,37 @@ function pushToolCall(
 
   if (kind === 'bash') {
     const { command, cwd } = parseBashToolArgs(tool.arg);
+    const label = parseShellCommandLabel(command);
     const hasOutput = !!(tool.output && tool.output.length > 0);
     const isRunning = tool.status === 'running';
     const canExpand = hasOutput || isRunning || command.length > 0;
     const isOpen = isToolCardOpen(state, tool.id, tool.defaultExpanded === true && canExpand);
-    builder.pushBlock(t('tools.label.bash'));
-    if (command && !isOpen) builder.pushBlock(command);
-    if (tool.timing) builder.pushBlock(tool.timing);
+    if (isRunning) {
+      const program = label.program;
+      builder.pushBlock(command && program ? t('tools.agent.status.runningProgram', { program }) : t('tools.agent.status.running'));
+    } else {
+      builder.pushBlock(t('tools.label.bash'));
+    }
+    const commandPreview = isRunning ? label.argsPreview : label.display;
+    if (commandPreview) {
+      builder.pushBlock(commandPreview);
+    }
+    if (tool.status === 'error' && isBenignExitOne(command, tool.output ?? [])) {
+      builder.pushBlock('· exit 1');
+    }
     if (!isOpen) return;
     if (command) {
-      builder.pushBlock(tool.name?.trim() || 'Bash');
-      if (cwd) builder.pushBlock(cwd);
       for (const line of splitLines(command)) builder.pushBlock(line, 'preserve');
     }
-    builder.pushBlock(t('tasks.fieldOutput'));
     if (hasOutput) pushToolOutput(builder, tool.output);
     else builder.pushBlock(isRunning ? t('tools.output.waiting') : t('tools.output.empty'));
+    const displayCwd = label.cwd || cwd;
+    if (displayCwd) {
+      builder.breakBlock();
+      builder.push('cwd');
+      builder.push(displayCwd, 'preserve');
+      builder.breakBlock();
+    }
     return;
   }
 
@@ -1305,10 +1308,8 @@ function pushToolCall(
     if (fileName) builder.pushBlock(fileName);
     if (range) builder.pushBlock(range);
     if (!fileName && (path || argText)) builder.pushBlock(path || argText);
-    if (!hasMedia && lineCount > 0) builder.pushBlock(t('tools.chip.lines', { count: lineCount }));
+    if (lineCount > 0) builder.pushBlock(t('tools.chip.lines', { count: lineCount }));
     if (isToolCardOpen(state, tool.id, tool.defaultExpanded === true && canExpand) && !hasMedia) {
-      const panelTitle = fileName || path;
-      if (panelTitle) builder.pushBlock(panelTitle);
       if (parsed) {
         parsed.contents.forEach((row, index) => {
           const lineNo = parsed.lineNumbers?.[index];
@@ -1452,15 +1453,20 @@ function pushToolCall(
       if (parsed.alreadyAvailable.length > 0) summaryParts.push(t('tools.selectTools.alreadyAvailable', { count: parsed.alreadyAvailable.length }));
       if (parsed.unknown.length > 0) summaryParts.push(t('tools.selectTools.unknown', { count: parsed.unknown.length }));
     }
+    const rawResultText = tool.resultText ?? tool.output?.join('\n') ?? '';
+    const selectSoft = tool.status === 'error' && isSelectToolsCatalogFailure(rawResultText);
     const headerSummary = summaryParts.length > 0
       ? summaryParts.join(' · ')
-      : tool.status === 'error'
-        ? t('tools.selectTools.failure')
-        : tool.resultText?.trim().length === 0
-          ? t('tools.selectTools.empty')
-          : t('tools.selectTools.fallback');
+      : selectSoft
+        ? t('tools.selectTools.fallback')
+        : tool.status === 'error'
+          ? t('tools.selectTools.failure')
+          : tool.resultText?.trim().length === 0
+            ? t('tools.selectTools.empty')
+            : t('tools.selectTools.fallback');
     builder.pushBlock(headerSummary);
     if (tool.status === 'running' && requested.length > 0) builder.pushBlock(requested.join(', '));
+    if (selectSoft) builder.pushBlock(`· ${t('tools.selectTools.skipped')}`);
     const loadedSet = new Set(parsed?.loaded ?? []);
     const reqMatches = requested.length === loadedSet.size && requested.every((n) => loadedSet.has(n));
     const rows: Array<{ label: string; names: readonly string[] }> = [
@@ -1514,8 +1520,11 @@ function pushToolCall(
     builder.pushBlock(toolLabel(t, tool.name));
     if (headline) builder.pushBlock(headline);
     if (chip) builder.pushBlock(chip);
-    if (parsed?.status === 'timed_out') builder.pushBlock(t('tools.waitfor.timedOut'));
-    else if (parsed?.status === 'completed' && finStatus) builder.pushBlock(finStatus);
+    if (tool.status !== 'error' && parsed?.status === 'timed_out') builder.pushBlock(`· ${t('tools.waitfor.timedOut')}`);
+    else if (tool.status !== 'error' && parsed?.status === 'completed') {
+      if (parsed.finishedStatus === 'failed' || parsed.finishedStatus === 'lost') builder.pushBlock(`· ${finStatus || t('tools.agent.status.error')}`);
+      else if (parsed.finishedStatus === 'killed' || parsed.finishedStatus === 'timed_out') builder.pushBlock(`· ${finStatus}`);
+    }
     const hasOutput = !!(tool.output && tool.output.length > 0);
     const canExpand = parsed !== null || hasOutput;
     if (canExpand && isToolCardOpen(state, tool.id, tool.defaultExpanded === true && canExpand)) {
@@ -1711,7 +1720,6 @@ function pushToolCall(
 
   builder.pushBlock(label);
   if (summary) builder.pushBlock(summary);
-  if (tool.timing) builder.pushBlock(tool.timing);
 
   if (canExpand && isToolCardOpen(state, tool.id, tool.defaultExpanded === true && canExpand)) {
     for (const field of argFields) {
@@ -1758,7 +1766,7 @@ function pushBrowserRetryRun(
 
 function activityRunItemKey(item: ActivityRunItem): string {
   if (item.kind === 'browser-retry') return `retry-${toolStackKey(item)}`;
-  return item.kind === 'tool' ? toolStackKey(item) : `thinking-${item.sourceIndex}`;
+  return item.kind === 'tool' ? toolStackKey(item) : `${item.kind}-${item.sourceIndex}`;
 }
 
 function pushActivityRun(
@@ -1767,7 +1775,7 @@ function pushActivityRun(
   ctx: TurnSearchContext,
   state: Map<string, unknown> | undefined,
 ): void {
-  const { t, locale } = ctx;
+  const { t } = ctx;
   const contextOf = (tool: ToolCall) => ctx.browserContexts.get(tool);
   const folded = foldBrowserRetries(items, contextOf);
   const firstKey = items[0] ? activityRunItemKey(items[0]) : '';
@@ -1775,12 +1783,7 @@ function pushActivityRun(
   const isOpen = ctx.inspector || !ctx.activityRunFolding || state?.get(openKey) === true;
 
   if (ctx.inspector || ctx.activityRunFolding) {
-    const durationMs = state?.get(`${openKey}:duration`) as number | undefined;
-    const summary = summarizeActivity(t, items, {
-      durationMs,
-      locale,
-      browser: { contextOf, recovered: folded.recovered },
-    });
+    const pureThinking = items.length > 0 && items.every((item) => item.kind === 'thinking');
     const runStatus = items.some((item) => item.kind === 'tool' && item.tool.status === 'running')
       ? 'running'
       : items.some((item) => item.kind === 'tool' && browserToolFailed(item.tool) && !folded.recovered.has(item.tool))
@@ -1788,10 +1791,17 @@ function pushActivityRun(
         : 'done';
     builder.pushBlock(runStatus);
     builder.breakBlock();
-    summary.clauses.forEach((clause, ci) => {
-      if (ci > 0) builder.push(' · ');
-      for (const frag of clause.fragments) builder.push(frag.text);
-    });
+    if (pureThinking) {
+      builder.pushBlock(t(runStatus === 'running' ? 'thinking.streaming' : 'thinking.panelTitle'));
+    } else {
+      const summary = summarizeActivity(t, items, {
+        browser: { contextOf, recovered: folded.recovered },
+      });
+      summary.headline.forEach((clause, ci) => {
+        if (ci > 0) builder.push(t('tools.group.separator'));
+        for (const frag of clause.fragments) builder.push(frag.text);
+      });
+    }
     builder.breakBlock();
   }
 
@@ -1801,6 +1811,8 @@ function pushActivityRun(
       const itemState = itemStates?.get(activityRunItemKey(item));
       if (item.kind === 'thinking') {
         pushThinking(builder, item, ctx, itemState);
+      } else if (item.kind === 'notification') {
+        pushNotification(builder, item.items, ctx, itemState);
       } else if (item.kind === 'browser-retry') {
         pushBrowserRetryRun(builder, item, ctx, itemState);
       } else {
@@ -1947,22 +1959,15 @@ function pushTurnFilesSummary(
     const relative = cwd ? pathRelativeTo(change.path, cwd) : null;
     const disp = relative !== null ? (relative || basename(change.path)) : change.path.replace(/\\/g, '/');
     const idx = Math.max(disp.lastIndexOf('/'), disp.lastIndexOf('\\'));
-    const dir = idx > 0 ? disp.slice(0, idx) : '';
     const base = idx >= 0 ? disp.slice(idx + 1) : disp;
     builder.pushBlock(base);
-    if (dir) builder.pushBlock(dir);
+    if (change.status === 'added') builder.pushBlock('A');
+    else if (change.status === 'deleted') builder.pushBlock('D');
     if (change.added > 0) builder.pushBlock(`+${change.added}`);
     if (change.removed > 0) builder.pushBlock(`−${change.removed}`);
   }
   if (n > 3) {
-    const hidden = n - 3;
-    builder.pushBlock(
-      expanded
-        ? t('conversation.turnFiles.showLess')
-        : hidden === 1
-          ? t('conversation.turnFiles.moreOne')
-          : t('conversation.turnFiles.more', { number: hidden }),
-    );
+    builder.pushBlock(t(expanded ? 'conversation.turnFiles.showLess' : 'conversation.turnFiles.more'));
   }
 }
 

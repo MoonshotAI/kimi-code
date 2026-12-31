@@ -195,7 +195,6 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   listEditorTasks: (tasks) => `在编辑器输入 /tasks，检查当前后台任务${tasks.length === 0 ? '为空' : tasks.map((task) => quote(task.description)).join('、')}`,
   expectTool: toolCheck,
   expectReply: (text) => `检查回复里有${quote(text)}`,
-  expectThinkingTime: ({ running, atLeast, atMost }) => `检查最近一段思考${running === true ? '还在进行，已经' : '显示用了'} ${atLeast}${atMost === undefined ? ' 秒以上' : ` 到 ${atMost} 秒`}`,
   expectReplyPicture: (alt) => `检查回复里的图片${quote(alt)}已经显示出来`,
   expectError: (text) => `检查回合失败了，错误里有${quote(text)}`,
   expectAbsent: (text) => `检查回复里没有${quote(text)}`,

@@ -224,15 +224,15 @@ describe('browser activity clauses', () => {
   it('summarizes a finished run by pages and the most frequent actions', () => {
     const { list, contextOf } = research();
     const summary = summarizeActivity(t, summaryItems(list), { durationMs: 175_000, locale: 'zh', providers: [browserClauseProvider(t, { contextOf })] });
-    expect(render(summary.clauses)).toBe('浏览了 3 个页面，读了 2 个 · 点击 3 次（1 失败） · 截图 1 次 · 2 分钟 55 秒(faint)');
-    expect(summary.detail).toBe('共 10 次浏览器操作：新建标签页 1、查看页面元素 2、点击页面元素 3（1 失败）、读取页面文字 2、返回上一页 1、截取页面截图 1');
+    expect(render(summary.clauses)).toBe('浏览了 3 个页面（读了 2 个） · 点击 3 次（1 次失败） · 截图 1 次 · 2 分钟 55 秒(faint)');
+    expect(summary.detail).toBe('共 10 次浏览器操作：新建标签页 ×1、查看页面元素 ×2、点击页面元素 ×3（1 次失败）、读取页面文字 ×2、返回上一页 ×1、截取页面截图 ×1');
   });
 
   it('reports recovered failures as retries and keeps unrelated failures visible', () => {
     const { tools, list, contextOf } = research();
     const navigate = call('tab.navigate', { tabId: 'tab-1', url: POST_A }, failure('NAVIGATION_FAILED'), 'error');
     const summary = summarizeActivity(t, summaryItems([...list, navigate]), { providers: [browserClauseProvider(t, { contextOf, recovered: new Set([tools.staleB]) })] });
-    expect(render(summary.clauses)).toBe('浏览了 3 个页面，读了 2 个 · 点击 2 次 · 截图 1 次 · 另有 1 次失败 · 重试 1 次(faint)');
+    expect(render(summary.clauses)).toBe('浏览了 3 个页面（读了 2 个） · 点击 2 次 · 截图 1 次 · 另有 1 次失败 · 重试 1 次(faint)');
   });
 
   it('describes a run on the page already open by what it read and did', () => {
@@ -268,17 +268,17 @@ describe('browser activity clauses', () => {
     const read = call('page.text.snapshot', { tabId: 'tab-9', scope: { kind: 'document' } }, ok({ text: { blocks: [] } }));
     const provider = browserClauseProvider(t, { recovered: new Set([invalid]) });
     expect(render(summarizeActivity(t, summaryItems([invalid, read]), { providers: [provider] }).clauses)).toBe('执行了 2 次浏览器操作 · 重试 1 次(faint)');
-    expect(render(summarizeLive(t, summaryItems([invalid, read]), null, [provider]).done)).toBe('已执行了 2 次浏览器操作(faint) · 重试 1 次(faint)');
+    expect(render(summarizeLive(t, summaryItems([invalid, read]), null, [provider]).done)).toBe('执行了 2 次浏览器操作(faint) · 重试 1 次(faint)');
     const unrecovered = browserClauseProvider(t);
-    expect(render(summarizeActivity(t, summaryItems([invalid, read]), { providers: [unrecovered] }).clauses)).toBe('执行了 2 次浏览器操作（1 失败）');
-    expect(render(summarizeLive(t, summaryItems([invalid, read]), null, [unrecovered]).done)).toBe('已执行了 2 次浏览器操作(faint)（1 失败）(faint)');
+    expect(render(summarizeActivity(t, summaryItems([invalid, read]), { providers: [unrecovered] }).clauses)).toBe('执行了 2 次浏览器操作（1 次失败）');
+    expect(render(summarizeLive(t, summaryItems([invalid, read]), null, [unrecovered]).done)).toBe('执行了 2 次浏览器操作(faint)（1 次失败）(faint)');
   });
 
   it('keeps the generic clause when no page was reached', () => {
     const state = call('browser.get_state', {}, ok({ browser: { tabs: [] } }));
     const summary = summarizeActivity(t, summaryItems([state]), { providers: [browserClauseProvider(t)] });
     expect(render(summary.clauses)).toBe('执行了 1 次浏览器操作');
-    expect(summary.detail).toBe('共 1 次浏览器操作：查看浏览器状态 1');
+    expect(summary.detail).toBe('共 1 次浏览器操作：查看浏览器状态 ×1');
   });
 
   it('counts the call in flight in the hover breakdown', () => {
@@ -287,8 +287,8 @@ describe('browser activity clauses', () => {
     const running: ToolCall = { ...call('page.text.snapshot', { tabId: 'tab-1' }), status: 'running', output: undefined };
     const items = summaryItems([opened, running]);
     const live = summarizeLive(t, items, items[1]!, [provider]);
-    expect(live.detail).toBe('共 2 次浏览器操作：新建标签页 1、读取页面文字 1');
-    expect(summarizeLive(t, summaryItems([running]), summaryItems([running])[0]!, [provider]).detail).toBe('共 1 次浏览器操作：读取页面文字 1');
+    expect(live.detail).toBe('共 2 次浏览器操作：新建标签页 ×1、读取页面文字 ×1');
+    expect(summarizeLive(t, summaryItems([running]), summaryItems([running])[0]!, [provider]).detail).toBe('共 1 次浏览器操作：读取页面文字 ×1');
   });
 
   it('narrates the running call with its target while live', () => {
@@ -329,7 +329,7 @@ describe('browser activity clauses', () => {
     i18n.global.locale.value = 'en';
     const { list, contextOf } = research();
     const summary = summarizeActivity(t, summaryItems(list), { providers: [browserClauseProvider(t, { contextOf })] });
-    expect(render(summary.clauses)).toBe('Visited 3 pages, read 2 · 3 clicks (1 failed) · 1 screenshot');
+    expect(render(summary.clauses)).toBe('Visited 3 pages (read 2) · 3 clicks (1 failed) · 1 screenshot');
     const single = call('tab.navigate', { tabId: 'tab-1', url: POST_A }, ok({ tab: tab(POST_A, 'A') }));
     expect(render(summarizeActivity(t, summaryItems([single]), { providers: [browserClauseProvider(t)] }).clauses)).toBe('Visited 1 page');
   });

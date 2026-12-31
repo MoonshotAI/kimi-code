@@ -3,17 +3,19 @@ import { computed, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon } from '../../../ui';
 import type { ToolCall } from '../../../core/client/types';
-import { useHistoryState } from '../historyState';
-import { parseSelectToolsNames, parseSelectToolsResult } from './selectToolsTool';
+import { isSelectToolsCatalogFailure, parseSelectToolsNames, parseSelectToolsResult } from './selectToolsTool';
 import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';
 import OutputPanel from './OutputPanel.vue';
+import { useToolOpenState } from './useToolCard';
 
 const props = withDefaults(defineProps<{ tool: ToolCall; mobile?: boolean }>(), { mobile: false });
 
 const { t } = useI18n();
 
 const status = computed(() => props.tool.status);
+const resultText = computed(() => props.tool.resultText ?? props.tool.output?.join('\n') ?? '');
+const soft = computed(() => status.value === 'error' && isSelectToolsCatalogFailure(resultText.value));
 const requested = computed(() => parseSelectToolsNames(props.tool.arg));
 const result = computed(() =>
   status.value !== 'running' && props.tool.resultText !== undefined
@@ -51,6 +53,7 @@ const summary = computed(() => {
     }
   }
   if (parts.length > 0) return parts.join(' · ');
+  if (soft.value) return t('tools.selectTools.fallback');
   if (status.value === 'error') return t('tools.selectTools.failure');
   if (props.tool.resultText?.trim().length === 0) return t('tools.selectTools.empty');
   return t('tools.selectTools.fallback');
@@ -73,11 +76,10 @@ const details = computed(() => {
 const rawLines = computed(() => {
   if (status.value === 'running') return [];
   if (status.value !== 'error' && hasParsedResult.value) return result.value?.notes ?? [];
-  const text = props.tool.resultText ?? props.tool.output?.join('\n') ?? '';
-  return text.length > 0 ? text.split('\n') : [];
+  return resultText.value.length > 0 ? resultText.value.split('\n') : [];
 });
 const canExpand = computed(() => details.value.length > 0 || rawLines.value.length > 0);
-const open = useHistoryState(`tool:${props.tool.id}:open`, props.tool.defaultExpanded === true && canExpand.value);
+const open = useToolOpenState(`tool:${props.tool.id}:open`, props.tool.defaultExpanded === true && canExpand.value);
 
 watch(
   () => [
@@ -94,15 +96,18 @@ watch(
 </script>
 
 <template>
-  <ToolDisclosure :status="status" :open="open" :expandable="canExpand" @toggle="open = !open">
+  <ToolDisclosure :status="status" :soft="soft" :open="open" :expandable="canExpand" @toggle="open = !open">
     <template #leading><Icon name="tool" size="sm" /></template>
     <span class="tl-name">{{ summary }}</span>
     <span v-if="status === 'running' && requested.length > 0" class="tl-faint sts-requested">
       {{ requested.join(', ') }}
     </span>
+    <template v-if="soft" #status>
+      <span class="tl-status-soft">· {{ t('tools.selectTools.skipped') }}</span>
+    </template>
     <template #body>
       <ToolPanel scroll>
-        <dl v-if="details.length > 0" class="sts-fields">
+        <dl v-if="details.length > 0" class="sts-fields tp-kv-grid">
           <template v-for="row in details" :key="row.key">
             <dt>{{ row.label }}</dt>
             <dd class="mono">{{ row.names.join('\n') }}</dd>
@@ -121,24 +126,6 @@ watch(
   font-family: var(--font-mono);
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.sts-fields {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  gap: var(--space-1) var(--space-3);
-  margin: 0;
-  font-size: var(--text-base);
-  line-height: 20px;
-}
-.sts-fields dt {
-  color: var(--color-text-faint);
-}
-.sts-fields dd {
-  min-width: 0;
-  margin: 0;
-  color: var(--color-text);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 .sts-fields dd.mono {
   font-family: var(--font-mono);

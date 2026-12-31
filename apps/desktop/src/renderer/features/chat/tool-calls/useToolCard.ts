@@ -1,4 +1,5 @@
 import { computed, inject, watch, type ComputedRef } from 'vue';
+import { SoleItemOpenKey } from './toolStatusContext';
 import type { ToolCall, ToolStatus } from '../../../core/client/types';
 import type { Translator } from '../../../core/contracts';
 import { panelApiKey } from '../../../client/panel';
@@ -35,8 +36,21 @@ export function useToolCard(props: ToolCardProps, t: Translator) {
   return { panelApi, status, kind, args, argText, toolNameLabel, label, summary, summaryFull, hasOutput };
 }
 
+export function useToolOpenState(historyKey: string, initialOpen: boolean) {
+  const open = useHistoryState(historyKey, initialOpen);
+  const soleOpen = inject(SoleItemOpenKey, undefined);
+  watch(
+    () => soleOpen?.value,
+    (value) => {
+      if (value !== undefined) open.value = value;
+    },
+    { immediate: true },
+  );
+  return open;
+}
+
 export function useToolCardExpansion(props: ToolCardProps, canExpand: ComputedRef<boolean>) {
-  const open = useHistoryState(`tool:${props.tool.id}:open`, props.tool.defaultExpanded === true && canExpand.value);
+  const open = useToolOpenState(`tool:${props.tool.id}:open`, props.tool.defaultExpanded === true && canExpand.value);
 
   watch(
     () => [props.tool.defaultExpanded, props.tool.output?.length, props.tool.status, props.tool.name] as const,

@@ -122,10 +122,10 @@ describe('browser activity runs', () => {
     const root = mount(() => h(ActivityRun, { items }), [turnOf(list)]);
     await settle();
     const summary = root.querySelector('.ar-sum')!;
-    expect(summary.textContent).toBe('浏览了 3 个页面，读了 2 个 · 点击 2 次 · 截图 1 次 · 重试 1 次');
+    expect(summary.textContent).toBe('浏览了 3 个页面（读了 2 个），点击 2 次，截图 1 次');
     expect(summary.hasAttribute('title')).toBe(false);
     await hover(root.querySelector('.ar-head')!);
-    expect(document.querySelector('.ui-tip__bubble')?.textContent).toContain('共 10 次浏览器操作：新建标签页 1、查看页面元素 2、点击页面元素 3（1 失败）');
+    expect(document.querySelector('.ui-tip__bubble')?.textContent).toContain('共 10 次浏览器操作：新建标签页 ×1、查看页面元素 ×2、点击页面元素 ×3（1 次失败）');
     expect(root.querySelector('.ar-sr-only')?.textContent).toBe('done');
     const rows = [...root.querySelectorAll('.ar-body-inner > .tool-line, .ar-body-inner > .think')];
     expect(rows).toHaveLength(8);
@@ -140,14 +140,16 @@ describe('browser activity runs', () => {
     const attempts = [...retry.querySelectorAll('.brr-attempt')];
     expect(attempts).toHaveLength(4);
     expect(attempts[0]!.querySelector('.tl-name')?.textContent).toBe('点击失败');
-    expect(attempts[0]!.querySelector('.tl-status.error')).not.toBeNull();
+    const recoveredRow = attempts[0]!.querySelector('.tool-line')!;
+    expect(recoveredRow.classList.contains('soft')).toBe(true);
+    expect(recoveredRow.classList.contains('err')).toBe(false);
     expect(attempts[1]!.querySelector('.think')).not.toBeNull();
     expect(attempts[2]!.querySelector('.tl-name')?.textContent).toBe('已查看页面元素');
     expect(attempts[3]!.querySelector('.tl-name')?.textContent).toBe('已点击');
     expect(tools.staleB.status).toBe('error');
   });
 
-  it('puts the receipt thumbnail ahead of the timing or retry chip and opens it from plain and retried rows', async () => {
+  it('puts only the receipt thumbnail in plain row tails and receipt plus retry chip on retried rows', async () => {
     const { tools, list } = research();
     const timed: ToolCall = { ...tools.openA, timing: '1.2s' };
     const calls = list.map((tool) => (tool === tools.openA ? timed : tool));
@@ -158,8 +160,8 @@ describe('browser activity runs', () => {
     });
     await settle();
     const tailClasses = (row: Element) => [...row.querySelector(':scope > .tl-head .tl-tail')!.children].map((child) => child.className);
-    const row = [...root.querySelectorAll('.ar-body-inner > .tool-line')].find((line) => line.querySelector('.tl-tail .tl-chip')?.textContent === '1.2s')!;
-    expect(tailClasses(row)).toEqual(['ui-tip', 'tl-chip']);
+    const row = [...root.querySelectorAll<HTMLElement>('.ar-body-inner > .tool-line')].find((line) => line.querySelector('.tl-tail button.brt') && !line.classList.contains('browser-retry'))!;
+    expect(tailClasses(row)).toEqual(['ui-tip']);
     row.querySelector<HTMLButtonElement>('.tl-tail button.brt')!.click();
     const retry = root.querySelector('.browser-retry')!;
     expect(tailClasses(retry)).toEqual(['ui-tip', 'tl-pill brr-chip']);
@@ -175,7 +177,7 @@ describe('browser activity runs', () => {
     const opened = call('tab.navigate', { tabId: 'tab-1', url: SEARCH }, ok({ tab: tab(SEARCH, 'jeju - 搜索') }));
     const root = mount(() => h(ActivityRun, { items: itemsOf([opened, failed]) }), [turnOf([opened, failed])]);
     await settle();
-    expect(root.querySelector('.ar-sum')?.textContent).toBe('浏览了 1 个页面 · 另有 1 次失败');
+    expect(root.querySelector('.ar-sum')?.textContent).toBe('浏览了 1 个页面，另有 1 次失败');
     expect(root.querySelector('.ar-sr-only')?.textContent).toBe('error');
     expect(root.querySelector('.browser-retry')).toBeNull();
     expect(root.querySelectorAll('.tool-line.err')).toHaveLength(1);
@@ -186,7 +188,7 @@ describe('browser activity runs', () => {
     const refused = call('page.element.click', { tabId: 'tab-1', snapshotId: 'el-1', ref: 'e1' }, { ok: false, error: { code: 'ELEMENT_NOT_FOUND', message: 'gone' } });
     const root = mount(() => h(ActivityRun, { items: itemsOf([opened, refused]) }), [turnOf([opened, refused])]);
     await settle();
-    expect(root.querySelector('.ar-sum')?.textContent).toBe('浏览了 1 个页面 · 点击 1 次（1 失败）');
+    expect(root.querySelector('.ar-sum')?.textContent).toBe('浏览了 1 个页面，点击 1 次（1 次失败）');
     expect(root.querySelector('.ar-sr-only')?.textContent).toBe('error');
   });
 
@@ -207,7 +209,7 @@ describe('browser activity runs', () => {
       target.provide(BrowserReceiptReaderKey, reader);
     });
     await settle();
-    expect(root.querySelector('.ar-sum')?.textContent).toBe('正在读取页面文字「城山日出峰这样走」 · 已浏览 3 个页面');
+    expect(root.querySelector('.ar-sum')?.textContent).toBe('正在读取页面文字「城山日出峰这样走」，已浏览 3 个页面');
     const entry = root.querySelector<HTMLElement>('.ar-top .ble')!;
     expect(entry).not.toBeNull();
     expect(entry.textContent).toContain('查看');
@@ -265,7 +267,7 @@ describe('browser sources', () => {
     const pill = root.querySelector<HTMLButtonElement>('.bsrc-pill')!;
     expect(pill.textContent?.trim()).toBe('来源 · 读了 2 个页面 · 经过 1 个页面');
     expect(pill.getAttribute('aria-expanded')).toBe('false');
-    expect([...pill.classList]).toEqual(expect.arrayContaining(['ui-button', 'ui-button--secondary', 'ui-button--md']));
+    expect([...pill.classList]).toEqual(['bsrc-pill']);
     expect(root.querySelectorAll('.bsrc-sites .bsrc-fav')).toHaveLength(1);
     expect(root.querySelector('.bsrc-sites img')?.getAttribute('src')).toBe('data:image/png;base64,AA');
     expect(root.querySelector('.bsrc-fallback')).toBeNull();
@@ -278,11 +280,7 @@ describe('browser sources', () => {
     expect(titles).toEqual(['城山日出峰这样走', '东线保姆级攻略 - 笔记', 'jeju - 搜索']);
     const tags = [...root.querySelectorAll('.bsrc-tag')];
     expect(tags.map((node) => node.textContent?.trim())).toEqual(['已读', '已读', '打开 2 次']);
-    expect(tags.map((node) => [...node.classList].filter((name) => name.startsWith('ui-badge')))).toEqual([
-      ['ui-badge', 'ui-badge--soft', 'ui-badge--success', 'ui-badge--sm'],
-      ['ui-badge', 'ui-badge--soft', 'ui-badge--success', 'ui-badge--sm'],
-      ['ui-badge', 'ui-badge--soft', 'ui-badge--neutral', 'ui-badge--sm'],
-    ]);
+    expect(tags.map((node) => node.classList.contains('is-read'))).toEqual([true, true, false]);
     expect(root.querySelector<HTMLElement>('.bsrc-list')?.style.getPropertyValue('--bsrc-action-count')).toBe('3');
     expect(root.querySelector('.bsrc-address')?.textContent).toBe('notes.example/explore/a');
     root.querySelector<HTMLButtonElement>('.bsrc-main')!.click();

@@ -209,7 +209,7 @@ describe('assistantRenderBlocks progress updates', () => {
     const rendered = assistantRenderBlocks(
       assistant([tool('read-1', 'Read'), tool('notify-1', 'NotifyUser', 'running')]),
     );
-    expect(rendered.map((block) => block.kind)).toEqual(['tool', 'tool']);
+    expect(rendered.map((block) => block.kind)).toEqual(['activity-run', 'tool']);
   });
 
   it('leaves a failed update call inside the activity run', () => {
@@ -235,9 +235,9 @@ describe('assistantRenderBlocks progress updates', () => {
       'activity-run',
     ]);
     expect(splitAssistantFold(t, { notifyUserEnabled: true }).folded.map((block) => block.kind)).toEqual([
+      'activity-run',
       'tool',
-      'tool',
-      'tool',
+      'activity-run',
     ]);
   });
 
@@ -258,7 +258,7 @@ describe('assistantRenderBlocks progress updates', () => {
         { kind: 'text', text: 'Fixed it.' },
       ]),
     );
-    expect(fold.folded.map((block) => block.kind)).toEqual(['tool', 'tool', 'tool']);
+    expect(fold.folded.map((block) => block.kind)).toEqual(['activity-run', 'tool', 'activity-run']);
     expect(fold.visible.map((block) => block.kind)).toEqual(['text']);
   });
 
@@ -292,6 +292,20 @@ describe('assistantRenderBlocks progress updates', () => {
     expect(foldedToolIds).toEqual(['read-1', 'bash-1', 'read-2', 'read-3', 'bash-2', 'read-4']);
     const standaloneToolIds = rendered.flatMap((block) => block.kind === 'tool' ? [block.tool.id] : []);
     expect(standaloneToolIds).toEqual(['agent-1', 'agent-2']);
+  });
+
+  it('keeps swarm cards standalone, even next to other tool calls', () => {
+    const rendered = assistantRenderBlocks(
+      assistant([
+        tool('read-1', 'Read'),
+        tool('swarm-1', 'AgentSwarm'),
+        tool('read-2', 'Read'),
+        tool('swarm-2', 'AgentSwarm'),
+      ]),
+    );
+    expect(rendered.map((block) => block.kind)).toEqual(['activity-run', 'tool', 'activity-run', 'tool']);
+    const standaloneToolIds = rendered.flatMap((block) => block.kind === 'tool' ? [block.tool.id] : []);
+    expect(standaloneToolIds).toEqual(['swarm-1', 'swarm-2']);
   });
 });
 
@@ -387,5 +401,17 @@ describe('activityRunTailIndex', () => {
     expect(activityRunTailIndex(tool, 'a1')).toBe(0);
     expect(activityRunTailIndex(tool, 'a1', [{ toolCallId: 'call-1' }])).toBeNull();
     expect(activityRunTailIndex(tool, 'a1', [], [{ toolCallId: 'call-1' }])).toBeNull();
+  });
+
+  it('keeps the activity tail live on a notification so its run does not fold before the model continues', () => {
+    const notified = assistant([
+      { kind: 'tool', tool: { id: 'call-1', name: 'Bash', arg: '{}', status: 'ok' } },
+      {
+        kind: 'notification',
+        notification: { id: 'n1', type: 'task.completed', sourceKind: 'background_task', sourceId: 'n1', title: 'task', severity: 'info', body: 'done', raw: '{}' },
+      },
+    ]);
+    expect(activityRunTailIndex(notified, 'a1')).toBe(1);
+    expect(activityRunTailIndex(notified, 'other-turn')).toBeNull();
   });
 });

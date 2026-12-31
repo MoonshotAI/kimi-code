@@ -1,22 +1,26 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon } from '../../ui';
+import { Icon, Tooltip } from '../../ui';
 import { HistoryStateKey, PinScrollKey } from '../../core/contracts';
 import BlockList from './BlockList.vue';
 import { Markdown } from '../../markdown';
 import ThinkingBlock from './ThinkingBlock.vue';
 import RequestDebugRow from './RequestDebugRow.vue';
 import ActivityRun from './ActivityRun.vue';
+import { provideToolRowHoverIntentGroup } from './tool-calls/useToolRowHoverIntent';
 import ToolCall from './ToolCall.vue';
 import ContextCueRow from './ContextCueRow.vue';
 import NotificationCard from './NotificationCard.vue';
 import { useAnimatedFoldBody } from './useAnimatedFoldBody';
+import { useTextTruncation } from './useTextTruncation';
+import './foldChevron.css';
 import { useDebugContextOverlay } from '../../client/composables';
 import { formatDuration } from '../../core/lib';
 import { renderBlockKey, toolNoteCue, turnWorkMs, type AssistantRenderBlock } from '../chatTurnRendering';
 import { panelApiKey } from '../../client/panel';
 import type { OpenMediaRequest } from '../../core/client/types';
+import './streamSpacing.css';
 
 const props = withDefaults(
   defineProps<{
@@ -47,6 +51,8 @@ const props = withDefaults(
     resolveImage: undefined,
   },
 );
+
+provideToolRowHoverIntentGroup();
 
 const emit = defineEmits<{
   openMedia: [payload: OpenMediaRequest];
@@ -128,6 +134,10 @@ const spanMs = computed(() =>
   }),
 );
 
+const tfSumEl = ref<HTMLElement | null>(null);
+const { isTruncated: tfTruncated, refreshTruncation } = useTextTruncation(tfSumEl);
+const tfTooltipText = computed(() => (tfTruncated.value ? label.value : null));
+
 function toggle(): void {
   open.value = !open.value;
   void nextTick(() => {
@@ -158,17 +168,20 @@ function isRunLive(block: { items: { sourceIndex: number }[] }): boolean {
 
 <template>
   <div v-if="items.length > 0" class="turn-fold" :class="{ open: effectiveOpen, streaming }">
-    <button
-      v-if="!streaming"
-      ref="headEl"
-      class="tf-head"
-      type="button"
-      :aria-expanded="open"
-      @click="toggle"
-    >
-      <span class="tf-sum" :title="label">{{ label }}</span>
-      <Icon class="tf-car" name="chevron-right" size="sm" aria-hidden="true" />
-    </button>
+    <Tooltip v-if="!streaming" :text="tfTooltipText">
+      <button
+        ref="headEl"
+        class="tf-head"
+        type="button"
+        :aria-expanded="open"
+        @click="toggle"
+        @pointerenter="refreshTruncation"
+        @focusin="refreshTruncation"
+      >
+        <span ref="tfSumEl" class="tf-sum">{{ label }}</span>
+        <Icon class="tf-car" name="chevron-right" size="sm" aria-hidden="true" />
+      </button>
+    </Tooltip>
     <div v-if="bodyMounted" class="tf-body" :class="{ open: bodyOpen }" :style="bodyStyle" :inert="!effectiveOpen">
       <div class="tf-body-inner">
         <BlockList :items="visibleItems" :item-key="renderBlockKey" :enabled="!!historyState" scope="turn-fold"><template #default="{ item: blk, index: bi }">
@@ -177,8 +190,6 @@ function isRunLive(block: { items: { sourceIndex: number }[] }): boolean {
             :text="blk.thinking"
             :mobile="mobile"
             :streaming="isBlockStreaming(blk)"
-            :started-at="blk.startedAt"
-            :duration-ms="blk.durationMs"
           />
           <div v-else-if="blk.kind === 'text' && blk.text" class="msg">
             <Markdown
@@ -230,14 +241,14 @@ function isRunLive(block: { items: { sourceIndex: number }[] }): boolean {
 .tf-head {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-1);
   width: 100%;
   min-height: 20px;
   padding: 0;
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--color-text-muted);
+  color: var(--color-text-faint);
   font-family: var(--font-ui);
   font-size: var(--text-base);
   line-height: 20px;
@@ -247,7 +258,7 @@ function isRunLive(block: { items: { sourceIndex: number }[] }): boolean {
   transition: color var(--duration-base) var(--ease-out);
 }
 .tf-head:hover {
-  color: var(--color-text);
+  color: var(--color-text-muted);
 }
 .tf-head:focus-visible {
   outline: none;
@@ -261,17 +272,6 @@ function isRunLive(block: { items: { sourceIndex: number }[] }): boolean {
   white-space: nowrap;
   font-weight: var(--weight-regular);
 }
-.tf-car {
-  color: var(--color-text-faint);
-  flex: none;
-  width: 12px;
-  height: 12px;
-  transition: transform var(--duration-base) var(--ease-out);
-}
-.turn-fold.open .tf-car {
-  transform: rotate(90deg);
-}
-
 .tf-body {
   display: grid;
   grid-template-rows: minmax(0, 0fr);
@@ -290,78 +290,6 @@ function isRunLive(block: { items: { sourceIndex: number }[] }): boolean {
   display: flex;
   flex-direction: column;
   padding-right: var(--space-1-5);
-}
-.tf-body-inner > :deep(.think),
-.tf-body-inner > :deep(.block-list > .history-row > .think),
-.tf-body-inner > :deep(.tool-group),
-.tf-body-inner > :deep(.block-list > .history-row > .tool-group),
-.tf-body-inner > :deep(.activity-run),
-.tf-body-inner > :deep(.block-list > .history-row > .activity-run),
-.tf-body-inner > :deep(.agent-group),
-.tf-body-inner > :deep(.block-list > .history-row > .agent-group),
-.tf-body-inner > :deep(.tool-line),
-.tf-body-inner > :deep(.block-list > .history-row > .tool-line),
-.tf-body-inner > :deep(.media-tool),
-.tf-body-inner > :deep(.block-list > .history-row > .media-tool),
-.tf-body-inner > :deep(.ask-receipt),
-.tf-body-inner > :deep(.block-list > .history-row > .ask-receipt) {
-  margin-top: var(--chat-block-gap);
-}
-.tf-body-inner > :deep(.think),
-.tf-body-inner > :deep(.block-list > .history-row > .think),
-.tf-body-inner > :deep(.turn-fold),
-.tf-body-inner > :deep(.block-list > .history-row > .turn-fold),
-.tf-body-inner > :deep(.activity-run),
-.tf-body-inner > :deep(.block-list > .history-row > .activity-run) {
-  margin-top: var(--chat-strip-gap);
-}
-.tf-body-inner > :deep(.tool-line),
-.tf-body-inner > :deep(.block-list > .history-row > .tool-line),
-.tf-body-inner > :deep(.ntf-list),
-.tf-body-inner > :deep(.block-list > .history-row > .ntf-list) {
-  margin-top: var(--chat-group-gap);
-}
-.tf-body-inner > .msg + :deep(.tool-line),
-.tf-body-inner > :deep(.block-list > .history-row:has(> .msg) + .history-row > .tool-line),
-.tf-body-inner > .msg + :deep(.ntf-list),
-.tf-body-inner > :deep(.block-list > .history-row:has(> .msg) + .history-row > .ntf-list) {
-  margin-top: var(--chat-strip-gap);
-}
-.tf-body-inner > :deep(.tool-line + .tool-line),
-.tf-body-inner > :deep(.block-list > .history-row:has(> .tool-line) + .history-row > .tool-line),
-.tf-body-inner > :deep(.ntf-list + .tool-line),
-.tf-body-inner > :deep(.block-list > .history-row:has(> .ntf-list) + .history-row > .tool-line),
-.tf-body-inner > :deep(.tool-line + .ntf-list),
-.tf-body-inner > :deep(.block-list > .history-row:has(> .tool-line) + .history-row > .ntf-list) {
-  margin-top: var(--chat-strip-tight);
-}
-.tf-body-inner > :deep(.tool-line.open + .tool-line),
-.tf-body-inner > :deep(.block-list > .history-row:has(> .tool-line.open) + .history-row > .tool-line),
-.tf-body-inner > :deep(.ntf-list:has(.tool-line.open) + .tool-line),
-.tf-body-inner > :deep(.block-list > .history-row:has(> .ntf-list .tool-line.open) + .history-row > .tool-line),
-.tf-body-inner > :deep(.tool-line.open + .ntf-list),
-.tf-body-inner > :deep(.block-list > .history-row:has(> .tool-line.open) + .history-row > .ntf-list) {
-  margin-top: var(--chat-group-gap);
-}
-.tf-body-inner > :deep(.tool-line + .think),
-.tf-body-inner > :deep(.tool-line + .activity-run),
-.tf-body-inner > :deep(.ntf-list + .think),
-.tf-body-inner > :deep(.ntf-list + .activity-run),
-.tf-body-inner > :deep(.block-list > .history-row:has(> .tool-line) + .history-row > .think),
-.tf-body-inner > :deep(.block-list > .history-row:has(> .tool-line) + .history-row > .activity-run),
-.tf-body-inner > :deep(.block-list > .history-row:has(> .ntf-list) + .history-row > .think),
-.tf-body-inner > :deep(.block-list > .history-row:has(> .ntf-list) + .history-row > .activity-run) {
-  margin-top: var(--chat-strip-tight);
-}
-.tf-body-inner > :deep(.tool-line.open + .think),
-.tf-body-inner > :deep(.tool-line.open + .activity-run),
-.tf-body-inner > :deep(.ntf-list:has(.tool-line.open) + .think),
-.tf-body-inner > :deep(.ntf-list:has(.tool-line.open) + .activity-run),
-.tf-body-inner > :deep(.block-list > .history-row:has(> .tool-line.open) + .history-row > .think),
-.tf-body-inner > :deep(.block-list > .history-row:has(> .tool-line.open) + .history-row > .activity-run),
-.tf-body-inner > :deep(.block-list > .history-row:has(> .ntf-list .tool-line.open) + .history-row > .think),
-.tf-body-inner > :deep(.block-list > .history-row:has(> .ntf-list .tool-line.open) + .history-row > .activity-run) {
-  margin-top: var(--chat-group-gap);
 }
 
 .turn-fold.streaming .tf-body-inner > .msg:first-child,

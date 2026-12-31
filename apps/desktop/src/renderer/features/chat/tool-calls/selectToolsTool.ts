@@ -5,6 +5,10 @@ export interface SelectToolsResult {
   notes: string[];
 }
 
+export function isSelectToolsCatalogFailure(text: string): boolean {
+  return /select_tools failed:|tool catalog is unavailable/i.test(text);
+}
+
 export function parseSelectToolsNames(arg: string): string[] {
   try {
     const value: unknown = JSON.parse(arg);

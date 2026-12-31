@@ -48,8 +48,9 @@ const WRAP_SPEC: ToggleSpec = {
 export const CODE_BLOCK_UNSAFE_CSS = `
 :host { color-scheme: inherit; }
 pre, code { font-family: var(--markdown-code-font-family); font-size: var(--markdown-code-font-size); line-height: var(--markdown-code-line-height); }
+pre, [data-code], [data-line] { background: transparent !important; }
 pre { padding-bottom: 0; }
-pre[data-overflow] [data-code] { padding-bottom: var(--markdown-code-padding-bottom); max-height: var(--markdown-code-max-height); overflow-y: auto; }
+pre[data-overflow] [data-code] { padding-top: var(--markdown-code-padding-top); padding-bottom: var(--markdown-code-padding-bottom); max-height: var(--markdown-code-max-height); overflow-y: auto; }
 pre[data-overflow="scroll"] [data-code] { overflow-x: auto; }
 pre[data-overflow="wrap"] [data-code] { overflow-x: hidden; }
 pre[data-overflow="wrap"] [data-line] { white-space: pre-wrap !important; overflow-wrap: anywhere !important; min-height: 1lh; }

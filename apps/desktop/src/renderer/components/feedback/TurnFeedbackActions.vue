@@ -85,13 +85,13 @@ onBeforeUnmount(() => {
   border: 0;
 }
 .feedback-actions .ui-icon-button:hover:not(:disabled) {
-  background: var(--color-hover);
-  color: var(--color-accent);
+  background: var(--color-fill-2);
+  color: var(--color-text);
 }
 .feedback-actions .ui-icon-button[aria-pressed='true'],
 .feedback-actions .ui-icon-button[aria-pressed='true']:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--color-accent) 10%, transparent);
-  color: var(--color-accent);
+  background: var(--color-fill-2);
+  color: var(--color-text);
 }
 .rating-icon {
   width: 14px;

@@ -11,7 +11,7 @@ import { useIsMobile, useWorkspaceViews } from '../client/composables';
 import { hostsStore, useWarningsStore } from '../client/stores';
 import { listRemoteOpenInApps, openInAppIcon, openRemoteInNativeApp } from '../lib/nativeOpenIn';
 import { isOfficeDocumentPath } from '../core/lib/purePreview';
-import { Button, Icon, IconButton, Menu, MenuItem, PanelHeader, placeAnchoredMenu, SegmentedControl, Spinner } from '../ui';
+import { Button, CopyCheckIcon, Icon, IconButton, Menu, MenuItem, PanelHeader, placeAnchoredMenu, SegmentedControl, Spinner } from '../ui';
 import { stripLeadingSlash } from './lib/displayPath';
 import HighlightedCode from './HighlightedCode.vue';
 import HtmlOpenActions from './HtmlOpenActions.vue';
@@ -549,8 +549,7 @@ function menuDownload(): void {
           />
           <template v-else>
             <IconButton size="sm" :class="{ copied: copiedPath }" :label="copiedPath ? t('filePreview.copied') : t('filePreview.copyPath')" :tooltip="copiedPath ? t('filePreview.copied') : t('filePreview.copyPath')" @click="copyPath">
-              <Icon v-if="!copiedPath" name="link" size="md" />
-              <Icon v-else class="fp-check" name="check" size="md" />
+              <CopyCheckIcon class="fp-check" :copied="copiedPath" icon="link" size="md" />
             </IconButton>
             <IconButton v-if="hostActions" size="sm" :label="t('filePreview.reveal')" :tooltip="t('filePreview.reveal')" @click="emit('reveal')">
               <Icon name="folder" size="md" />
@@ -816,7 +815,7 @@ function menuDownload(): void {
   text-overflow: ellipsis;
 }
 
-.fp-check {
+.fp-check :deep(.ui-copy-check__check) {
   color: var(--color-success);
 }
 

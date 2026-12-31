@@ -87,7 +87,7 @@ export function activityRunTailIndex(
   if (turn.id !== liveTurnId || turnInteractionParked(turn, liveTurnId, approvals, questions)) return null;
   const blocks = turnBlocks(turn);
   const last = blocks.at(-1);
-  if (last?.kind !== 'thinking' && last?.kind !== 'tool') return null;
+  if (last?.kind !== 'thinking' && last?.kind !== 'tool' && last?.kind !== 'notification') return null;
   return blocks.length - 1;
 }
 
@@ -161,10 +161,18 @@ export type ToolStackItem = {
 
 type RequestDebugs = { debug?: readonly ConversationRequestDebug[] };
 
-export type ActivityItem = (
+export type ActivityWorkItem = (
   | { kind: 'thinking'; thinking: string; startedAt?: string; durationMs?: number; sourceIndex: number }
   | { kind: 'tool'; tool: ToolStackItem['tool']; sourceIndex: number }
 ) & RequestDebugs;
+
+export type ActivityNotificationItem = { kind: 'notification'; items: TaskNotification[]; sourceIndex: number } & RequestDebugs;
+
+export type ActivityItem = ActivityWorkItem | ActivityNotificationItem;
+
+export function isActivityWorkItem(item: ActivityItem): item is ActivityWorkItem {
+  return item.kind !== 'notification';
+}
 
 export type AssistantRenderBlock =
   | ({ kind: 'thinking'; thinking: string; startedAt?: string; durationMs?: number; sourceIndex: number } & RequestDebugs)
@@ -193,34 +201,30 @@ export function latestNotifyToolCallId(turns: readonly ChatTurn[]): string | und
   return undefined;
 }
 
+const STANDALONE_TOOL_KINDS = new Set(['task', 'agentswarm']);
+
 export function assistantRenderBlocks(turn: ChatTurn, options?: { notifyUserEnabled?: boolean }): AssistantRenderBlock[] {
   const blocks = turnBlocks(turn);
   const rendered: AssistantRenderBlock[] = [];
   let run: ActivityItem[] = [];
-  let pending: { items: TaskNotification[]; sourceIndex: number } | null = null;
 
   const flushRun = () => {
     const [only] = run;
-    if (run.length === 1 && only) {
-      rendered.push(only);
-    } else if (run.length > 1) {
+    if (run.length > 1 || (run.length === 1 && only?.kind === 'tool')) {
       rendered.push({ kind: 'activity-run', items: run });
+    } else if (run.length === 1 && only) {
+      rendered.push(only);
     }
     run = [];
-  };
-  const flushNotifications = () => {
-    if (pending) rendered.push({ kind: 'notification', items: pending.items, sourceIndex: pending.sourceIndex });
-    pending = null;
   };
 
   blocks.forEach((block, sourceIndex) => {
     if (block.kind === 'notification') {
-      flushRun();
-      if (pending) pending.items.push(block.notification);
-      else pending = { items: [block.notification], sourceIndex };
+      const last = run.at(-1);
+      if (last?.kind === 'notification') last.items.push(block.notification);
+      else run.push({ kind: 'notification', items: [block.notification], sourceIndex });
       return;
     }
-    if (run.length === 0) flushNotifications();
     if (block.kind === 'thinking') {
       run.push({
         kind: 'thinking',
@@ -236,14 +240,13 @@ export function assistantRenderBlocks(turn: ChatTurn, options?: { notifyUserEnab
       block.kind === 'tool' &&
       !block.tool.mcpAuth &&
       !rendersProgressRow(block, options?.notifyUserEnabled) &&
-      normalizeToolName(block.tool.name) !== 'task'
+      !STANDALONE_TOOL_KINDS.has(normalizeToolName(block.tool.name))
     ) {
       run.push({ kind: 'tool', tool: block.tool, sourceIndex, debug: block.debug });
       return;
     }
 
     flushRun();
-    flushNotifications();
     if (block.kind === 'text') {
       rendered.push({
         kind: 'text',
@@ -260,7 +263,6 @@ export function assistantRenderBlocks(turn: ChatTurn, options?: { notifyUserEnab
   });
 
   flushRun();
-  flushNotifications();
   return rendered;
 }
 
@@ -298,7 +300,7 @@ function computeAssistantFold(turn: ChatTurn, notifyUserEnabled: boolean): Assis
   if (splitAt === -1) {
     for (let i = 0; i < rendered.length; i++) {
       const block = rendered[i];
-      if (block?.kind === 'notification') {
+      if (block?.kind === 'notification' || (block?.kind === 'activity-run' && block.items.some((item) => item.kind === 'notification'))) {
         splitAt = i;
         break;
       }

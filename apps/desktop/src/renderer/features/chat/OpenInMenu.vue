@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { OpenInServiceKey, type OpenInAppEntry } from '../../client/contracts';
 import { resolvePreferredOpenInTarget, useDefaultOpenInTarget } from '../lib/openInTarget';
 import { copyTextToClipboard, nativePath } from '../../core/lib';
-import { Icon, Menu, MenuItem, placeAnchoredMenu, Tooltip } from '../../ui';
+import { CopyCheckIcon, Icon, Menu, MenuItem, placeAnchoredMenu, Tooltip } from '../../ui';
 
 const { t } = useI18n();
 
@@ -148,7 +148,7 @@ async function copyPath(): Promise<void> {
           <img v-if="quickTargetIcon !== ''" class="open-in-icon" :src="quickTargetIcon" alt="" />
           <Icon v-else name="external-link" size="sm" />
         </template>
-        <Icon v-else :name="copiedPath ? 'check' : 'link'" size="sm" />
+        <CopyCheckIcon v-else :copied="copiedPath" icon="link" />
       </button>
     </Tooltip>
     <span v-if="hasApps" class="open-in-sep" aria-hidden="true" />
@@ -188,7 +188,7 @@ async function copyPath(): Promise<void> {
           </MenuItem>
           <MenuItem separator />
           <MenuItem @click="copyPath">
-            <Icon :name="copiedPath ? 'check' : 'copy'" size="sm" />
+            <CopyCheckIcon :copied="copiedPath" />
             {{ copiedPath ? t('header.copied') : t('header.copyPath') }}
           </MenuItem>
         </Menu>

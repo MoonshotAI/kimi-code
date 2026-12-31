@@ -44,6 +44,7 @@ function answerText(value: string | true): string {
     :status="state === 'cancelled' ? 'cancelled' : 'ok'"
     :open="false"
     :expandable="false"
+    :hide-status="state === 'cancelled'"
   >
     <template #leading><Icon name="help-circle" size="sm" /></template>
     <span class="tl-name">{{ t(`conversation.notification.question.${state}`) }}</span>

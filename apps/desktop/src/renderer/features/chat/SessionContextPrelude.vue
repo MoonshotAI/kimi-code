@@ -73,7 +73,7 @@ function toggleTool(name: string): void {
   <div class="context-prelude" data-context-prelude>
     <ToolDisclosure v-if="systemPrompt" status="ok" :open="systemOpen" expandable @toggle="systemOpen = !systemOpen">
       <template #leading>
-        <Icon name="sliders" size="sm" />
+        <Icon name="bug" size="sm" />
       </template>
       <span class="tl-name">{{ t('inspector.debug.systemPrompt') }}</span>
       <Badge size="sm">{{ sectionsLabel }}</Badge>
@@ -104,7 +104,7 @@ function toggleTool(name: string): void {
 
     <ToolDisclosure v-if="tools.length > 0" status="ok" :open="toolsOpen" expandable @toggle="toolsOpen = !toolsOpen">
       <template #leading>
-        <Icon name="tool" size="sm" />
+        <Icon name="bug" size="sm" />
       </template>
       <span class="tl-name">{{ t('inspector.debug.toolDefinitions') }}</span>
       <Badge size="sm">{{ tools.length }}</Badge>
@@ -180,7 +180,8 @@ function toggleTool(name: string): void {
   gap: 4px;
   max-height: 420px;
   overflow-y: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior-y: auto;
+  overscroll-behavior-x: contain;
 }
 
 .cp-row {

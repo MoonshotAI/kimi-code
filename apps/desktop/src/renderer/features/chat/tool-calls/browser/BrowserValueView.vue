@@ -28,7 +28,7 @@ const plain = computed(() => formatBrowserPlainValue(props.value, t));
 <style scoped>
 .bv {
   min-width: 0;
-  color: var(--color-text);
+  color: inherit;
   overflow-wrap: anywhere;
 }
 .bv-empty {
@@ -40,7 +40,7 @@ const plain = computed(() => formatBrowserPlainValue(props.value, t));
 .bv-code,
 .bv-ref {
   font-family: var(--font-mono);
-  font-size: var(--text-xs);
+  font-size: var(--tool-panel-font-size);
   text-autospace: no-autospace;
 }
 .bv-num {

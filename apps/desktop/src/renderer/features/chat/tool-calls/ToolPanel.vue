@@ -1,10 +1,9 @@
 <script setup lang="ts">
-import { ref } from 'vue';
-import { useI18n } from 'vue-i18n';
-import { copyTextToClipboard } from '../../../core/lib';
-import { Icon, IconButton } from '../../../ui';
+import '../innerScrollbar.css';
+import './toolPanel.css';
+import ToolPanelHoverActions from './ToolPanelHoverActions.vue';
 
-const props = withDefaults(
+withDefaults(
   defineProps<{
     title?: string;
     meta?: string;
@@ -15,23 +14,14 @@ const props = withDefaults(
   }>(),
   { title: '', meta: '', copyText: '', flush: false, scroll: false, compact: false },
 );
-
-const { t } = useI18n();
-
-const copied = ref(false);
-let resetTimer: ReturnType<typeof setTimeout> | undefined;
-
-async function copy(): Promise<void> {
-  if (!props.copyText || !(await copyTextToClipboard(props.copyText))) return;
-  copied.value = true;
-  clearTimeout(resetTimer);
-  resetTimer = setTimeout(() => (copied.value = false), 1500);
-}
 </script>
 
 <template>
   <div class="tp" :class="{ flush, compact }">
-    <div v-if="title || meta || copyText || $slots.head || $slots.actions" class="tp-head">
+    <slot name="hover-actions">
+      <ToolPanelHoverActions v-if="copyText && !$slots.actions" :copy-text="copyText" />
+    </slot>
+    <div v-if="title || meta || $slots.head || $slots.actions" class="tp-head">
       <span class="tp-titles">
         <slot name="head">
           <span v-if="title" class="tp-title">{{ title }}</span>
@@ -39,15 +29,6 @@ async function copy(): Promise<void> {
         </slot>
       </span>
       <slot name="actions" />
-      <IconButton
-        v-if="copyText"
-        size="sm"
-        :label="t('common.copy')"
-        :tooltip="t('common.copy')"
-        @click.stop="copy"
-      >
-        <Icon :name="copied ? 'check' : 'copy'" size="md" />
-      </IconButton>
     </div>
     <div class="tp-body" :class="{ scroll }">
       <slot />
@@ -57,19 +38,21 @@ async function copy(): Promise<void> {
 
 <style scoped>
 .tp {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--tool-panel-gap-block);
   width: 100%;
   min-width: 0;
-  padding: var(--space-3);
-  border-radius: var(--radius-md);
-  background: var(--color-fill-1);
+  padding: var(--tool-panel-padding-y) var(--tool-panel-padding-x);
+  border: var(--p-hairline) solid var(--color-line);
+  border-radius: var(--tool-panel-radius);
+  background: transparent;
   overflow: clip;
 }
 .tp.flush {
-  gap: 0;
-  padding: 0;
+  gap: 6px;
+  padding: var(--tool-panel-padding-y) var(--tool-panel-padding-x);
 }
 
 .tp-head {
@@ -102,14 +85,17 @@ async function copy(): Promise<void> {
   font-size: var(--text-sm);
 }
 .tp-title {
-  color: var(--color-text);
+  color: var(--color-text-faint);
+  font-family: var(--font-mono);
+  font-weight: var(--weight-regular);
   flex: none;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .tp-meta {
-  color: var(--color-text-muted);
+  color: var(--color-text-faint);
+  font-family: var(--font-mono);
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -121,14 +107,15 @@ async function copy(): Promise<void> {
   min-height: 0;
 }
 .tp-body.scroll {
-  max-height: calc(13 * 1lh);
+  max-height: var(--tp-scroll-max, calc(13 * 1lh));
   overflow: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior-y: auto;
+  overscroll-behavior-x: contain;
 }
 
 .tp-body :deep(.hl-code) {
-  font-size: var(--content-font-size);
-  line-height: 1.571;
+  font-size: var(--tool-panel-font-size);
+  line-height: var(--tool-panel-line-height);
 }
 
 .tp-body :deep(.tp-pre) {

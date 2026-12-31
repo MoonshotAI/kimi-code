@@ -8,6 +8,7 @@ import { IconResolverKey } from '../../../src/renderer/ui';
 import { HistoryStateKey } from '../../../src/renderer/core/contracts';
 import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client';
 import { panelApiKey } from '../../../src/renderer/client/panel';
+import { RecoveredToolKey } from '../../../src/renderer/features/chat/tool-calls/toolStatusContext';
 import { ModelDisplayKey, SubagentEffortKey } from '../../../src/renderer/client/contracts';
 import type { TaskItem, ToolCall } from '../../../src/renderer/core/client/types';
 import BackgroundTaskTool from '../../../src/renderer/features/chat/tool-calls/BackgroundTaskTool.vue';
@@ -141,12 +142,42 @@ describe('tool card disclosure state', () => {
     expect(host.textContent).toContain('fetched body');
   });
 
-  it('passes cancelled status through to the disclosure indicator', async () => {
-    mountTool(GenericTool, tool('c1', 'mcp__other__click', '{}', 'cancelled', { output: ['stopped'] }));
+  it('renders cancelled status inline in the lead with muted text', async () => {
+    const i18n = mountTool(GenericTool, tool('c1', 'mcp__other__click', '{}', 'cancelled', { output: ['stopped'] }));
     await settle();
-    const indicator = host.querySelector('.tl-status.cancelled');
-    expect(indicator).not.toBeNull();
-    expect(indicator?.querySelector('[data-icon="close"]')).not.toBeNull();
+    const indicator = host.querySelector('.tl-lead .tl-status.cancelled');
+    expect(indicator?.textContent?.replace(/\s+/g, ' ').trim()).toBe(`· ${i18n.global.t('tools.agent.status.cancelled')}`);
+    expect(indicator?.getAttribute('role')).toBe('status');
+  });
+
+  it('renders real failures as an inline danger close icon in the lead', async () => {
+    const i18n = mountTool(GenericTool, tool('e1', 'mcp__other__click', '{}', 'error', { output: ['boom'] }));
+    await settle();
+    const indicator = host.querySelector('.tool-line') as HTMLElement;
+    expect(indicator.classList.contains('err')).toBe(true);
+    const status = host.querySelector('.tl-lead .tl-status.error[role="status"]');
+    expect(status?.getAttribute('aria-label')).toBe(i18n.global.t('tools.agent.status.error'));
+    expect(status?.querySelector('[data-icon="close"]')).not.toBeNull();
+  });
+
+  it('softens recovered tool errors into muted non-error rows', async () => {
+    const i18n = createI18n({ legacy: false, locale: 'en', messages: JSON.parse(JSON.stringify(messages)) });
+    app = createApp({
+      setup: () => {
+        return () => h(GenericTool, { tool: tool('r1', 'mcp__browser__click', '{}', 'error', { output: ['timeout'] }) });
+      },
+    });
+    app.use(i18n);
+    app.provide(IconResolverKey, (name: string) => ({ render: () => h('svg', { 'data-icon': name }) }));
+    app.provide(HistoryStateKey, history);
+    app.provide(panelApiKey, { openFile, openAgent });
+    app.provide(RecoveredToolKey, () => true);
+    app.mount(host);
+    await settle();
+    const row = host.querySelector('.tool-line') as HTMLElement;
+    expect(row.classList.contains('soft')).toBe(true);
+    expect(row.classList.contains('err')).toBe(false);
+    expect(host.querySelector('.tl-lead [role="status"]')).toBeNull();
   });
 });
 
@@ -270,7 +301,7 @@ describe('refactored tool cards render and interact', () => {
     const args = { path: '/repo/src/app.ts', ...lines } satisfies ReadInput;
     mountTool(ReadTool, tool('rd1', 'Read', JSON.stringify(args), 'ok', { output: ['10\tconst a = 1;', '11\tconst b = 2;'] }));
     await settle();
-    expect(host.querySelector('.tl-lead')?.textContent).toBe(`Readapp.ts${range}2 lines`);
+    expect(host.querySelector('.tl-main')?.textContent).toBe(`Readapp.ts${range}2 lines`);
     host.querySelector<HTMLButtonElement>('.tl-file')!.click();
     expect(openFile).toHaveBeenCalledExactlyOnceWith({ path: '/repo/src/app.ts', line });
   });
@@ -321,6 +352,29 @@ describe('refactored tool cards render and interact', () => {
     expect(host.textContent).toContain('等待超时');
     expect(host.textContent).toContain('Build app');
     expect(host.textContent).toContain('Run tests');
+  });
+
+  it('BackgroundTaskTool with an empty task list opens a card that says there are no tasks', async () => {
+    mountTool(BackgroundTaskTool, tool('bg0', 'TaskList', '{"active_only":true}', 'ok', {
+      output: ['active_background_tasks: 0'],
+      defaultExpanded: true,
+    }), 'zh');
+    await settle();
+    const row = host.querySelector('.tool-line')!;
+    expect(row.classList.contains('expandable')).toBe(true);
+    expect(row.classList.contains('open')).toBe(true);
+    expect(host.querySelector('.tp .tp-body')?.textContent?.trim()).toBe('没有后台任务');
+    expect(host.querySelector('.bt-list')).toBeNull();
+  });
+
+  it('BackgroundTaskTool still opens the raw text of a failed task call', async () => {
+    mountTool(BackgroundTaskTool, tool('bg-err', 'TaskOutput', '{"task_id":"bash-1"}', 'error', {
+      output: ['Task not found: bash-1'],
+      defaultExpanded: true,
+    }), 'zh');
+    await settle();
+    expect(host.querySelector('.tool-line')!.classList.contains('expandable')).toBe(true);
+    expect(host.querySelector('.tp .op')?.textContent).toContain('Task not found: bash-1');
   });
 
   it('BackgroundTaskTool renders TaskOutput raw result text with section markers intact', async () => {

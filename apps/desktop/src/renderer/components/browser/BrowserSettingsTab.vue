@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { copyTextToClipboard } from '../../core/lib';
-import { Button, Favicon, Icon, IconButton, ProgressBar, SearchField, SegmentedControl, Select, Switch } from '../../ui';
+import { Button, CopyCheckIcon, Favicon, Icon, IconButton, ProgressBar, SearchField, SegmentedControl, Select, Switch } from '../../ui';
 import { BROWSER_AGENT_DOWNLOAD_LIMITS, BROWSER_AGENT_DOWNLOAD_LIMIT_DEFAULT } from '../../../shared/browser-data';
 import { formatDownloadBytes as formatBytes } from '../../../shared/browser-download-status';
 import type {
@@ -567,7 +567,7 @@ onUnmounted(() => {
                     :tooltip="t(copiedDownload === entry.id ? 'browser.downloads.linkCopied' : 'browser.downloads.copyLink')"
                     @click="copyDownloadLink(entry)"
                   >
-                    <Icon :name="copiedDownload === entry.id ? 'check' : 'link'" />
+                    <CopyCheckIcon :copied="copiedDownload === entry.id" icon="link" size="md" />
                   </IconButton>
                   <IconButton
                     v-if="canOpenDownload(entry)"

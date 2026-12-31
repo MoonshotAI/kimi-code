@@ -45,6 +45,7 @@ const props = withDefaults(
     boldWords?: readonly string[];
     targetLine?: number;
     virtualize?: boolean;
+    expectedMaxLine?: number;
   }>(),
   {
     code: undefined,
@@ -58,6 +59,7 @@ const props = withDefaults(
     boldWords: undefined,
     targetLine: undefined,
     virtualize: false,
+    expectedMaxLine: undefined,
   },
 );
 
@@ -242,7 +244,8 @@ const gutterCh = computed(() => {
       if (l.newNo !== undefined && l.newNo > maxNo) maxNo = l.newNo;
     }
   }
-  return Math.max(4, String(maxNo).length);
+  if (props.expectedMaxLine !== undefined && props.expectedMaxLine > maxNo) maxNo = props.expectedMaxLine;
+  return Math.max(1, String(maxNo).length);
 });
 
 const oldTokenRow = computed(() => {
@@ -531,7 +534,7 @@ const maxLineChars = computed(() => {
 
 const hwidthStyle = computed(() =>
   maxLineChars.value > 0
-    ? { width: `calc(${maxLineChars.value}ch + var(--gutter-ch, 4ch) + 40px)` }
+    ? { width: `calc(${maxLineChars.value}ch + var(--gutter-ch, 1ch) + 40px)` }
     : undefined,
 );
 
@@ -873,7 +876,8 @@ function sign(line: DiffViewLine): string {
   background: var(--color-well);
   overflow: auto;
   max-height: calc(24 * 1.5 * var(--text-base));
-  overscroll-behavior: contain;
+  overscroll-behavior-y: auto;
+  overscroll-behavior-x: contain;
   font-family: var(--font-mono);
   font-size: var(--code-font-size);
   line-height: var(--leading-normal);
@@ -914,7 +918,7 @@ function sign(line: DiffViewLine): string {
 .hl-gutter {
   flex: none;
   box-sizing: content-box;
-  min-width: var(--gutter-ch, 4ch);
+  min-width: var(--gutter-ch, 1ch);
   padding: 0 var(--space-2);
   text-align: right;
   color: var(--color-text-faint);

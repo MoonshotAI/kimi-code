@@ -37,7 +37,7 @@ describe('CreateProgressBlock', () => {
     view.getByRole('button', { name: msg('worktreeCreate.block.collapse') });
   const stepTexts = (view: ReturnType<typeof within>) => view.queryAllByRole('listitem').map((item) => textOf(item));
 
-  it('opens while creating, counts the running command and shows every step with its command', async () => {
+  it('opens while creating and shows every step with its command', async () => {
     const worktree = sessionWorktree('running', {}, {
       commandsRan: 1,
       steps: [
@@ -52,7 +52,6 @@ describe('CreateProgressBlock', () => {
     expect(textOf(view.getByRole('status', { name: msg('worktreeCreate.block.creating') }))).toBe(
       msg('worktreeCreate.block.creating'),
     );
-    expect(view.getByText(msg('worktreeCreate.block.commandsRan', { n: 2 }, 2))).toBeTruthy();
     const steps = stepTexts(view);
     expect(steps).toHaveLength(3);
     expect(steps[0]).toContain(msg('worktreeCreate.step.fetch.done', { ref: 'origin/main' }));
@@ -82,7 +81,6 @@ describe('CreateProgressBlock', () => {
     const view = await mount(CreateProgressBlock, { worktree, sessionId: 's1' });
 
     expect(view.getByRole('status', { name: msg('worktreeCreate.block.created') })).toBeTruthy();
-    expect(view.getByText(msg('worktreeCreate.block.commandsRan', { n: 2 }, 2))).toBeTruthy();
     expect(view.getByText(msg('worktreeCreate.block.includedLocalChanges'))).toBeTruthy();
     expect(expandButton(view).getAttribute('aria-expanded')).toBe('false');
     expect(stepTexts(view)).toEqual([]);
@@ -114,7 +112,6 @@ describe('CreateProgressBlock', () => {
     await nextTick();
 
     expect(view.getByRole('status', { name: msg('worktreeCreate.block.fetchFailed') })).toBeTruthy();
-    expect(view.getByText(msg('worktreeCreate.block.commandsRan', { n: 1 }, 1))).toBeTruthy();
     expect(collapseButton(view).getAttribute('aria-expanded')).toBe('true');
     const [failed] = stepTexts(view);
     expect(failed).toContain(msg('worktreeCreate.step.fetch.failed', { ref: 'origin/main' }));
@@ -135,7 +132,6 @@ describe('CreateProgressBlock', () => {
     await nextTick();
 
     expect(view.getByRole('status', { name: msg('worktreeCreate.block.created') })).toBeTruthy();
-    expect(view.getByText(msg('worktreeCreate.block.commandsRan', { n: 1 }, 1))).toBeTruthy();
     expect(expandButton(view).getAttribute('aria-expanded')).toBe('false');
     expect(stepTexts(view)).toEqual([]);
   });

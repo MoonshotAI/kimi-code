@@ -28,7 +28,7 @@ function openPath(path: string): void {
 
 <template>
   <ToolDisclosure :status="status" :open="open" :expandable="canExpand" @toggle="open = !open">
-    <template #leading><Icon :name="isGlob ? 'tree-view' : 'list'" size="sm" /></template>
+    <template #leading><Icon :name="isGlob ? 'folder' : 'list'" size="sm" /></template>
     <span class="tl-name">{{ t(isGlob ? 'tools.label.glob' : 'tools.label.ls') }}</span>
     <span v-if="isGlob && pattern" class="tl-mono">{{ pattern }}</span>
     <span v-else-if="!isGlob && dir" class="tl-mono">{{ dir }}</span>
@@ -41,7 +41,7 @@ function openPath(path: string): void {
           <button
             v-for="(file, i) in files"
             :key="i"
-            class="file-row"
+            class="file-row tp-mono-row"
             type="button"
             :data-file-path="file.trim()"
             @click="openPath(file)"
@@ -56,30 +56,24 @@ function openPath(path: string): void {
 </template>
 
 <style scoped>
+.tp:has(.file-list) {
+  --tool-panel-padding-x: var(--space-2);
+}
 .file-list {
   display: flex;
   flex-direction: column;
+  gap: 2px;
 }
 .file-row {
   width: 100%;
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  padding: 0;
-  font-family: var(--font-mono);
-  font-size: var(--content-font-size);
-  line-height: 1.571;
-  font-feature-settings: "liga" 0, "calt" 0;
-  font-variant-ligatures: none;
-  color: var(--color-text);
-  text-align: left;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   cursor: pointer;
 }
 .file-row:hover {
-  color: var(--color-accent);
+  background: var(--color-fill-2);
+  color: var(--color-text);
 }
 .file-row:focus-visible {
   outline: none;

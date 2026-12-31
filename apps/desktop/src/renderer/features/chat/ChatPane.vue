@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import './streamSpacing.css';
 import { docToText, composerSnapshotDocument, parseComposerSnapshot, type ComposerDocumentSnapshot } from '../../editor/model';
 import { browserReferenceAnchor, useComposerBrowserReferenceHost } from '../composer/browserReferences';
 import BrowserReferenceDetails from '../composer/BrowserReferenceDetails.vue';
@@ -52,10 +53,10 @@ import TurnFailedCard from './TurnFailedCard.vue';
 import { retryDelayLabel, retryRawReason, retryTooltipText, type ChatTurnRetry } from './retryPresentation';
 import SelectionActionBubble from './SelectionActionBubble.vue';
 import TableSelectionContextMenu from './TableSelectionContextMenu.vue';
-import { Icon, IconButton, Spinner, Button, Tooltip } from '../../ui';
+import { CopyCheckIcon, Icon, IconButton, Spinner, Button, Tooltip } from '../../ui';
 import { invalidateImageBlobsForSession, useActivityRunFolding, useConfirmDialog, useDebugContextOverlay, useIsMobile, useTaskActions, useTurnFolding, useWorkspaceFiles, useActiveSkills, usePromptPipeline, useActiveSession } from '../../client/composables';
 import { panelApiKey } from '../../client/panel';
-import { copyTextToClipboard, formatMessageTime, formatTokens, normalizeToolName, sessionWorktreeHoldsPrompts } from '../../core/lib';
+import { copyTextToClipboard, formatMessageTime, formatTokens, normalizeToolName, sessionWorktreeHoldsPrompts, formatDuration } from '../../core/lib';
 import { editRefillAttachments } from '../../client/lib';
 import { SELECTION_QUOTE_ENABLED, isContextClick, selectionHitByPointer, selectionOwnedByRoot, selectionQuoteAnchor, type SelectionActionPayload, type SelectionQuoteAnchor } from '../../client/lib';
 import { configStore, warningsStore } from '../../client/stores';
@@ -573,6 +574,34 @@ const workingLabelDetail = computed(() => {
   const retry = displayRetry.value;
   return retry === null ? null : retryDelayLabel(retry, t, locale.value);
 });
+
+const workingNowMs = ref(Date.now());
+watch(showWorking, (on, _prev, onCleanup) => {
+  if (!on) return;
+  workingNowMs.value = Date.now();
+  const timer = setInterval(() => {
+    workingNowMs.value = Date.now();
+  }, 1000);
+  onCleanup(() => clearInterval(timer));
+}, { immediate: true });
+
+const workingStartMs = computed(() => {
+  const last = props.turns.at(-1);
+  if (last?.role !== 'assistant') return undefined;
+  return turnActivitySeedMs(turnBlocks(last)) ?? isoMs(last.createdAt);
+});
+
+const workingElapsedLabel = computed(() => {
+  const start = workingStartMs.value;
+  if (!showWorking.value || start === undefined) return null;
+  const elapsedMs = workingNowMs.value - start;
+  if (elapsedMs < 1000) return null;
+  return formatDuration(elapsedMs, locale.value, { secondsDisplay: 'always' }) || null;
+});
+
+const workingDetailLabel = computed(
+  () => [workingLabelDetail.value, workingElapsedLabel.value].filter(Boolean).join(' · ') || null,
+);
 
 const workingLabel = computed(() => {
   const retry = activeRetry.value;
@@ -1826,8 +1855,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
               :label="t('filePreview.copy')"
               @click.stop="copyUserMessage(turn)"
             >
-              <Icon v-if="copiedTurn !== turn.id" name="copy" size="sm" />
-              <Icon v-else name="check" size="sm" />
+              <CopyCheckIcon :copied="copiedTurn === turn.id" />
             </IconButton>
             </Tooltip>
             <div v-if="canEditTurn(turn)" class="u-edit-wrap" :class="{ undoing: undoingTurnId === turn.id }">
@@ -1929,7 +1957,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
           @detach="onDetach"
         />
         <BlockList :items="assistantVisibleBlocks(turn)" :item-key="renderBlockKey" :enabled="windowHistory" scope="visible-blocks"><template #default="{ item: blk, index: bi }">
-          <ThinkingBlock v-if="blk.kind === 'thinking'" :data-block-key="renderBlockKey(blk, bi)" :text="blk.thinking" mobile :streaming="isStreamingRenderBlock(turn, blk)" :started-at="blk.startedAt" :duration-ms="blk.durationMs" :instant-reveal="inspector" />
+          <ThinkingBlock v-if="blk.kind === 'thinking'" :data-block-key="renderBlockKey(blk, bi)" :text="blk.thinking" mobile :streaming="isStreamingRenderBlock(turn, blk)" :instant-reveal="inspector" />
           <div v-else-if="blk.kind === 'text' && blk.text" class="msg" :data-block-key="renderBlockKey(blk, bi)"><Markdown :text="blk.text" :streaming="isStreamingRenderBlock(turn, blk)" :state-key="renderBlockKey(blk, bi)" :open-file="panelApi?.openFile" :resolve-file-path="turnFilePathResolver(turn)" :resolve-image="turnImageResolver(turn)" /></div>
           <ActivityRun
             v-else-if="blk.kind === 'activity-run'"
@@ -1976,8 +2004,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
               :aria-label="t('filePreview.copy')"
               @click="copyAssistantRun(ti)"
             >
-              <Icon v-if="copiedTurn !== turn.id" name="copy" size="sm" />
-              <Icon v-else name="check" size="sm" />
+              <CopyCheckIcon :copied="copiedTurn === turn.id" />
             </button>
             </Tooltip>
             <Tooltip v-if="forkEntryAvailable(turn)" :text="t('conversation.forkFromHere')">
@@ -2064,7 +2091,8 @@ function streamingTailIndex(turn: ChatTurn): number | null {
       <Tooltip :text="retryTooltip" :max-lines="8">
         <WorkingIndicator
           :label="showWorking ? workingLabel : ''"
-          :label-detail="showWorking ? workingLabelDetail : null"
+          :label-detail="showWorking ? workingDetailLabel : null"
+          :aria-label="showWorking ? workingLabel : undefined"
           :idle="!showWorking"
         >
           <span v-if="showWorking && isRetrying" class="sending-retry-reason">{{ retryReason }}</span>
@@ -2268,12 +2296,13 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 .chat {
   text-autospace: normal;
   --markdown-image-max-height: 22.5rem;
-  --chat-turn-gap: 16px;
-  --chat-assistant-gap: 10px;
-  --chat-block-gap: 10px;
-  --chat-strip-gap: 12px;
-  --chat-group-gap: 6px;
-  --chat-strip-tight: 4px;
+  --chat-turn-gap: calc(24px + var(--ui-shift));
+  --chat-assistant-gap: calc(12px + var(--ui-shift));
+  --chat-block-gap: var(--markdown-block-space-before);
+  --chat-strip-gap: var(--markdown-block-space-before);
+  --chat-group-gap: calc(6px + var(--ui-shift) * 0.5);
+  --chat-strip-tight: var(--tool-row-item-gap);
+  --chat-group-space-after: var(--markdown-group-space-after);
   display: flex;
   flex-direction: column;
   gap: 0;
@@ -2427,25 +2456,48 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 }
 
 .u-meta .u-edit:hover:not(:disabled),
-.u-meta .u-copy:hover:not(:disabled) { color: var(--color-accent); }
+.u-meta .u-copy:hover:not(:disabled) { color: var(--color-text); background: var(--color-fill-2); }
+@media (hover: hover) {
+  .u-meta :is(.u-copy, .u-edit-wrap),
+  .u-meta :deep(.msg-time) {
+    opacity: 0;
+    transition: opacity var(--duration-fast) var(--ease-out);
+    transition-delay: 0ms;
+  }
+  .u-turn:is(:hover, :focus-within) .u-meta :is(.u-copy, .u-edit-wrap),
+  .u-turn:is(:hover, :focus-within) .u-meta :deep(.msg-time) { opacity: 1; }
+  .u-turn:hover .u-meta :is(.u-copy, .u-edit-wrap),
+  .u-turn:hover .u-meta :deep(.msg-time) { transition-delay: 70ms; }
+  .u-turn:focus-within .u-meta :is(.u-copy, .u-edit-wrap),
+  .u-turn:focus-within .u-meta :deep(.msg-time) { transition-delay: 0ms; }
+  @media (prefers-reduced-motion: reduce) {
+    .u-meta :is(.u-copy, .u-edit-wrap),
+    .u-meta :deep(.msg-time) { transition: none; }
+  }
+}
 .a-cpbtn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 3px;
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
+  padding: 0;
+  margin: -2px 0;
   background: none;
   border: none;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-sm);
   color: var(--color-text-muted);
   font: inherit;
   font-size: var(--text-base);
   line-height: 1;
   cursor: pointer;
-  transition: opacity 0.12s, color 0.12s, background-color 0.12s;
-  min-height: 20px;
+  transition: color var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out), transform var(--duration-fast) var(--ease-out);
   box-sizing: border-box;
 }
-.a-cpbtn:hover { opacity: 1; color: var(--color-accent); background: var(--color-hover); }
+.a-cpbtn:hover:not(:disabled) { opacity: 1; color: var(--color-text); background: var(--color-fill-2); }
+.a-cpbtn:active:not(:disabled) { transform: scale(0.96); }
+.a-cpbtn:disabled { opacity: 0.5; cursor: default; }
 .u-edit-wrap { display: flex; justify-content: flex-end; }
 
 .compact-divider {
@@ -2647,6 +2699,8 @@ function streamingTailIndex(turn: ChatTurn): number | null {
     margin-top: 6px;
   }
   .a-cpbtn {
+    width: auto;
+    height: auto;
     font-size: var(--text-sm);
     padding: 8px 10px;
     margin: -4px -6px;
@@ -2660,78 +2714,6 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 }
 .a-msg .msg :deep(p) { margin: 0; }
 .a-msg .msg :deep(p + p) { margin-top: 8px; }
-.a-msg > :deep(.think),
-.a-msg > :deep(.block-list > .history-row > .think),
-.a-msg > :deep(.tool-group),
-.a-msg > :deep(.block-list > .history-row > .tool-group),
-.a-msg > :deep(.activity-run),
-.a-msg > :deep(.block-list > .history-row > .activity-run),
-.a-msg > :deep(.agent-group),
-.a-msg > :deep(.block-list > .history-row > .agent-group),
-.a-msg > :deep(.tool-line),
-.a-msg > :deep(.block-list > .history-row > .tool-line),
-.a-msg > :deep(.media-tool),
-.a-msg > :deep(.block-list > .history-row > .media-tool),
-.a-msg > :deep(.ask-receipt),
-.a-msg > :deep(.block-list > .history-row > .ask-receipt) {
-  margin-top: var(--chat-block-gap);
-}
-.a-msg > :deep(.think),
-.a-msg > :deep(.block-list > .history-row > .think),
-.a-msg > :deep(.turn-fold),
-.a-msg > :deep(.block-list > .history-row > .turn-fold),
-.a-msg > :deep(.activity-run),
-.a-msg > :deep(.block-list > .history-row > .activity-run) {
-  margin-top: var(--chat-strip-gap);
-}
-.a-msg > :deep(.tool-line),
-.a-msg > :deep(.block-list > .history-row > .tool-line),
-.a-msg > :deep(.ntf-list),
-.a-msg > :deep(.block-list > .history-row > .ntf-list) {
-  margin-top: var(--chat-group-gap);
-}
-.a-msg > .msg + :deep(.tool-line),
-.a-msg > :deep(.block-list > .history-row:has(> .msg) + .history-row > .tool-line),
-.a-msg > .msg + :deep(.ntf-list),
-.a-msg > :deep(.block-list > .history-row:has(> .msg) + .history-row > .ntf-list) {
-  margin-top: var(--chat-strip-gap);
-}
-.a-msg > :deep(.tool-line + .tool-line),
-.a-msg > :deep(.block-list > .history-row:has(> .tool-line) + .history-row > .tool-line),
-.a-msg > :deep(.ntf-list + .tool-line),
-.a-msg > :deep(.block-list > .history-row:has(> .ntf-list) + .history-row > .tool-line),
-.a-msg > :deep(.tool-line + .ntf-list),
-.a-msg > :deep(.block-list > .history-row:has(> .tool-line) + .history-row > .ntf-list) {
-  margin-top: var(--chat-strip-tight);
-}
-.a-msg > :deep(.tool-line.open + .tool-line),
-.a-msg > :deep(.block-list > .history-row:has(> .tool-line.open) + .history-row > .tool-line),
-.a-msg > :deep(.ntf-list:has(.tool-line.open) + .tool-line),
-.a-msg > :deep(.block-list > .history-row:has(> .ntf-list .tool-line.open) + .history-row > .tool-line),
-.a-msg > :deep(.tool-line.open + .ntf-list),
-.a-msg > :deep(.block-list > .history-row:has(> .tool-line.open) + .history-row > .ntf-list) {
-  margin-top: var(--chat-group-gap);
-}
-.a-msg > :deep(.tool-line + .think),
-.a-msg > :deep(.tool-line + .activity-run),
-.a-msg > :deep(.ntf-list + .think),
-.a-msg > :deep(.ntf-list + .activity-run),
-.a-msg > :deep(.block-list > .history-row:has(> .tool-line) + .history-row > .think),
-.a-msg > :deep(.block-list > .history-row:has(> .tool-line) + .history-row > .activity-run),
-.a-msg > :deep(.block-list > .history-row:has(> .ntf-list) + .history-row > .think),
-.a-msg > :deep(.block-list > .history-row:has(> .ntf-list) + .history-row > .activity-run) {
-  margin-top: var(--chat-strip-tight);
-}
-.a-msg > :deep(.tool-line.open + .think),
-.a-msg > :deep(.tool-line.open + .activity-run),
-.a-msg > :deep(.ntf-list:has(.tool-line.open) + .think),
-.a-msg > :deep(.ntf-list:has(.tool-line.open) + .activity-run),
-.a-msg > :deep(.block-list > .history-row:has(> .tool-line.open) + .history-row > .think),
-.a-msg > :deep(.block-list > .history-row:has(> .tool-line.open) + .history-row > .activity-run),
-.a-msg > :deep(.block-list > .history-row:has(> .ntf-list .tool-line.open) + .history-row > .think),
-.a-msg > :deep(.block-list > .history-row:has(> .ntf-list .tool-line.open) + .history-row > .activity-run) {
-  margin-top: var(--chat-group-gap);
-}
 
 .a-msg > .msg:first-child,
 .a-msg > :deep(.think:first-child),
