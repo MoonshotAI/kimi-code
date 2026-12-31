@@ -2720,6 +2720,16 @@ describe('AuthSummaryService', () => {
     expect(track2).toHaveBeenCalledTimes(1);
   });
 
+  it('ensureReady accepts api_key_command without running it', async () => {
+    providers['cmd-key'] = {
+      type: 'openai',
+      baseUrl: 'https://llm.example.com',
+      apiKeyCommand: 'exit 7',
+    };
+    models['cmd'] = { provider: 'cmd-key', model: 'gpt-4.1', maxContextSize: 128000 };
+    await expect(createSummary().ensureReady('cmd')).resolves.toBeUndefined();
+  });
+
   it('ensureReady names the provider that has no credential at all', async () => {
     providers['bare'] = { type: 'openai', baseUrl: 'https://llm.example.com' };
     models['bare'] = { provider: 'bare', model: 'gpt-4.1', maxContextSize: 128000 };

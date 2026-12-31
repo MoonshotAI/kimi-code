@@ -66,6 +66,8 @@ function transportErrorOf(
 function credentialErrorOf(request: LlmRequest, error: unknown): LlmErrorMessage {
   const statusCode = errorStatusCode(error);
   if (isAbortError(error)) return transportErrorOf(request, error);
+  const carried = readCarriedLlmErrorMessage(error);
+  if (carried !== undefined) return carried;
   const unreachable = toLlmUnreachableErrorMessage(error, request.endpoint, 'credentials');
   if (unreachable !== undefined) return unreachable;
   if (statusCode !== 401 && statusCode !== 403) return transportErrorOf(request, error);
@@ -75,6 +77,13 @@ function credentialErrorOf(request: LlmRequest, error: unknown): LlmErrorMessage
     retryable: false,
     code: errorCode(error),
   });
+}
+
+function readCarriedLlmErrorMessage(error: unknown): LlmErrorMessage | undefined {
+  if (typeof error !== 'object' || error === null) return undefined;
+  const carry = (error as { readonly toLlmErrorMessage?: unknown }).toLlmErrorMessage;
+  if (typeof carry !== 'function') return undefined;
+  return (carry as () => LlmErrorMessage).call(error);
 }
 
 interface EventSink extends DecodeSink {

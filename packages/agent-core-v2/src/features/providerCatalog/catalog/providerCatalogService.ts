@@ -32,6 +32,12 @@ import {
   type ProviderCatalog,
   type ProviderCatalogChanged,
 } from '#human/provider-catalog/catalog';
+import type { LlmRemoteErrorMessage } from '@moonshot-ai/core/llm/response';
+import {
+  ApiKeyCommandError,
+  createApiKeyCommandCredentialProvider,
+  normalizeApiKeyCommand,
+} from '#/features/providerCatalog/config/api-key-command';
 import {
   createOAuthCredentialProvider,
   createStaticCredentialProvider,
@@ -1032,6 +1038,36 @@ export class ProviderCatalogService extends Disposable implements IProviderCatal
     if (auth.apiKey !== undefined) {
       return createStaticCredentialProvider(auth.apiKey);
     }
+    if (auth.apiKeyCommand !== undefined) {
+      const inner = createApiKeyCommandCredentialProvider(auth.apiKeyCommand, {
+        providerName,
+      });
+      return {
+        resolve: async () => {
+          try {
+            return await inner.resolve();
+          } catch (error) {
+            if (error instanceof ApiKeyCommandError) {
+              const wrapped = new Error2(CONFIG_INVALID_ERROR_CODE, error.message, {
+                cause: error,
+              });
+              throw Object.assign(wrapped, {
+                toLlmErrorMessage: (): LlmRemoteErrorMessage => ({
+                  kind: 'provider',
+                  message: wrapped.message,
+                  retryable: false,
+                  code: CONFIG_INVALID_ERROR_CODE,
+                  name: wrapped.name,
+                }),
+              });
+            }
+            throw error;
+          }
+        },
+        canRecover: (error) => inner.canRecover?.(error) === true,
+        invalidate: () => inner.invalidate?.(),
+      };
+    }
     if (auth.apiKeyEnv !== undefined) {
       const envName = auth.apiKeyEnv;
       return {
@@ -1331,13 +1367,15 @@ function locationFromVertexAIBaseUrl(baseUrl: string | undefined): string | unde
 }
 
 function hasDeclaredApiKey(declared: DeclaredProviderCredential): boolean {
-  if (declared.kind === 'inline') return true;
+  if (declared.kind === 'inline' || declared.kind === 'command') return true;
   if (declared.kind === 'env') return nonEmpty(process.env[declared.apiKeyEnv]) !== undefined;
   return false;
 }
 
 function hasConfiguredApiKey(provider: CatalogProviderInfo): boolean {
-  if (nonEmpty(provider.apiKey) !== undefined) return true;
+  if (nonEmpty(provider.apiKey) !== undefined || normalizeApiKeyCommand(provider.apiKeyCommand) !== undefined) {
+    return true;
+  }
   const apiKeyEnv = nonEmpty(provider.apiKeyEnv);
   if (apiKeyEnv !== undefined) return nonEmpty(process.env[apiKeyEnv]) !== undefined;
   if (provider.type === undefined) return false;

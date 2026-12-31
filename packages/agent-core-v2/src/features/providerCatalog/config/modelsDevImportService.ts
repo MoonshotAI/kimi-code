@@ -193,6 +193,7 @@ export class ModelsDevImportService implements IModelsDevImportService {
     }
     provider.apiKey = credential.apiKey;
     provider.apiKeyEnv = credential.apiKeyEnv;
+    provider.apiKeyCommand = credential.apiKeyCommand;
     await config.replace(PROVIDERS_SECTION, { ...providers, [targetId]: provider });
 
     const records = config.inspect<ModelsSection>(MODELS_SECTION).userValue ?? {};

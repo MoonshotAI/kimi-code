@@ -30,7 +30,7 @@ export function withProviderRegistryCredential(
   provider: Readonly<Record<string, unknown>>,
   registry: ManagedKimiProviderRegistry,
 ): Record<string, unknown> {
-  const { apiKey: _apiKey, apiKeyEnv: _apiKeyEnv, ...rest } = provider;
+  const { apiKey: _apiKey, apiKeyEnv: _apiKeyEnv, apiKeyCommand: _apiKeyCommand, ...rest } = provider;
   const apiKey = nonEmptyString(registry.apiKey);
   const apiKeyEnv = nonEmptyString(registry.apiKeyEnv);
   return {

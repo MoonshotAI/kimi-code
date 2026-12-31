@@ -1,6 +1,9 @@
+import { normalizeApiKeyCommand, type ApiKeyCommand } from '#/features/providerCatalog/config/api-key-command';
+
 export interface ProviderCredentialView {
   readonly apiKey?: unknown;
   readonly apiKeyEnv?: unknown;
+  readonly apiKeyCommand?: unknown;
   readonly oauth?: unknown;
   readonly registry?: unknown;
 }
@@ -13,6 +16,7 @@ export interface ProviderRegistryCredentialView {
 export type DeclaredProviderCredential =
   | { readonly kind: 'inline'; readonly apiKey: string }
   | { readonly kind: 'env'; readonly apiKeyEnv: string }
+  | { readonly kind: 'command'; readonly apiKeyCommand: ApiKeyCommand }
   | { readonly kind: 'none' }
   | { readonly kind: 'conflict'; readonly message: string };
 
@@ -27,28 +31,26 @@ export function declaredProviderCredential(
   }
   const inlineApiKey = nonEmptyString(provider.apiKey);
   const apiKeyEnv = nonEmptyString(provider.apiKeyEnv);
-  const hasOAuth = provider.oauth !== undefined;
-  if (inlineApiKey !== undefined && apiKeyEnv !== undefined) {
+  const apiKeyCommand = normalizeApiKeyCommand(provider.apiKeyCommand);
+  const present: Array<{ readonly name: string; readonly credential: DeclaredProviderCredential }> = [];
+  if (inlineApiKey !== undefined) present.push({ name: 'apiKey', credential: { kind: 'inline', apiKey: inlineApiKey } });
+  if (apiKeyEnv !== undefined) present.push({ name: 'apiKeyEnv', credential: { kind: 'env', apiKeyEnv } });
+  if (apiKeyCommand !== undefined) present.push({ name: 'apiKeyCommand', credential: { kind: 'command', apiKeyCommand } });
+  if (provider.oauth !== undefined) present.push({ name: 'oauth', credential: { kind: 'none' } });
+  if (present.length > 2) {
     return {
       kind: 'conflict',
-      message: credentialConflictMessage('Provider', providerName, 'apiKey', 'apiKeyEnv'),
+      message: `Provider "${providerName}" sets ${present.map((item) => item.name).join(', ')} in config.toml - they are mutually exclusive. Keep only one.`,
     };
   }
-  if (apiKeyEnv !== undefined && hasOAuth) {
+  const [first, second] = present;
+  if (first !== undefined && second !== undefined) {
     return {
       kind: 'conflict',
-      message: credentialConflictMessage('Provider', providerName, 'apiKeyEnv', 'oauth'),
+      message: credentialConflictMessage('Provider', providerName, first.name, second.name),
     };
   }
-  if (inlineApiKey !== undefined && hasOAuth) {
-    return {
-      kind: 'conflict',
-      message: credentialConflictMessage('Provider', providerName, 'apiKey', 'oauth'),
-    };
-  }
-  if (inlineApiKey !== undefined) return { kind: 'inline', apiKey: inlineApiKey };
-  if (apiKeyEnv !== undefined) return { kind: 'env', apiKeyEnv };
-  return { kind: 'none' };
+  return first?.credential ?? { kind: 'none' };
 }
 
 function declaredRegistryCredential(
@@ -61,6 +63,12 @@ function declaredRegistryCredential(
     return {
       kind: 'conflict',
       message: `Provider "${providerName}" belongs to provider registry "${registryId}" and must not set oauth in config.toml. Set the credential on [provider_registries.${registryId}] instead.`,
+    };
+  }
+  if (normalizeApiKeyCommand(provider.apiKeyCommand) !== undefined) {
+    return {
+      kind: 'conflict',
+      message: `Provider "${providerName}" belongs to provider registry "${registryId}" and must not set api_key_command in config.toml. Configure api_key or api_key_env on [provider_registries.${registryId}] instead, or detach the provider from the registry.`,
     };
   }
   if (registry === undefined) {
@@ -98,10 +106,16 @@ export function apiKeyEnvMissingMessage(providerName: string, envName: string): 
 export interface ProviderCredentialUpdate {
   readonly apiKey?: string;
   readonly apiKeyEnv?: string;
+  readonly apiKeyCommand?: ApiKeyCommand;
 }
 
 export type ProviderCredentialReconciliation =
-  | { readonly ok: true; readonly apiKey?: string; readonly apiKeyEnv?: string }
+  | {
+      readonly ok: true;
+      readonly apiKey?: string;
+      readonly apiKeyEnv?: string;
+      readonly apiKeyCommand?: ApiKeyCommand;
+    }
   | { readonly ok: false; readonly message: string };
 
 export function reconcileProviderCredentialUpdate(
@@ -111,18 +125,33 @@ export function reconcileProviderCredentialUpdate(
 ): ProviderCredentialReconciliation {
   const key = nonEmptyString(submitted.apiKey);
   const env = nonEmptyString(submitted.apiKeyEnv);
-  if (key !== undefined && env !== undefined) {
+  const command = submitted.apiKeyCommand === '' ? undefined : normalizeApiKeyCommand(submitted.apiKeyCommand);
+  const submittedNames = [
+    ...(key !== undefined ? (['apiKey'] as const) : []),
+    ...(env !== undefined ? (['apiKeyEnv'] as const) : []),
+    ...(command !== undefined ? (['apiKeyCommand'] as const) : []),
+  ];
+  if (submittedNames.length > 2) {
     return {
       ok: false,
-      message: credentialConflictMessage('Provider', providerName, 'apiKey', 'apiKeyEnv'),
+      message: `Provider "${providerName}" sets ${submittedNames.join(', ')} in config.toml - they are mutually exclusive. Keep only one.`,
+    };
+  }
+  const [first, second] = submittedNames;
+  if (first !== undefined && second !== undefined) {
+    return {
+      ok: false,
+      message: credentialConflictMessage('Provider', providerName, first, second),
     };
   }
   if (env !== undefined) return { ok: true, apiKeyEnv: env };
   if (key !== undefined) return { ok: true, apiKey: key };
+  if (command !== undefined) return { ok: true, apiKeyCommand: command };
   return {
     ok: true,
     apiKey: submitted.apiKey === undefined ? existing.apiKey : undefined,
     apiKeyEnv: submitted.apiKeyEnv === undefined ? existing.apiKeyEnv : undefined,
+    apiKeyCommand: submitted.apiKeyCommand === undefined ? existing.apiKeyCommand : undefined,
   };
 }
 

@@ -157,3 +157,68 @@ describe('reconcileProviderCredentialUpdate', () => {
     ).toEqual({ ok: true, apiKey: 'sk-old', apiKeyEnv: undefined });
   });
 });
+
+describe('declaredProviderCredential with apiKeyCommand', () => {
+  it('declares a command credential when set alone', () => {
+    expect(
+      declaredProviderCredential({ apiKeyCommand: 'pass show kimi' }, 'acme'),
+    ).toEqual({ kind: 'command', apiKeyCommand: 'pass show kimi' });
+  });
+
+  it('reports mutual-exclusion conflicts for apiKeyCommand', () => {
+    const pairs: Array<[Record<string, unknown>, string]> = [
+      [{ apiKey: 'sk-a', apiKeyCommand: 'print-key' }, 'has both apiKey and apiKeyCommand'],
+      [{ apiKeyEnv: 'ACME_KEY', apiKeyCommand: 'print-key' }, 'has both apiKeyEnv and apiKeyCommand'],
+      [{ apiKeyCommand: 'print-key', oauth: { key: 'k' } }, 'has both apiKeyCommand and oauth'],
+      [{ apiKey: 'sk-a', apiKeyEnv: 'ACME_KEY', apiKeyCommand: 'print-key' }, 'sets apiKey, apiKeyEnv, apiKeyCommand'],
+    ];
+    for (const [provider, expected] of pairs) {
+      expect(declaredProviderCredential(provider, 'acme')).toMatchObject({
+        kind: 'conflict',
+        message: expect.stringContaining(expected),
+      });
+    }
+  });
+
+  it('rejects apiKeyCommand on a registry-owned provider', () => {
+    const declared = declaredProviderCredential(
+      { registry: 'team', apiKeyCommand: 'print-key' },
+      'acme',
+      { apiKey: 'sk-r' },
+    );
+    expect(declared).toMatchObject({
+      kind: 'conflict',
+      message: expect.stringMatching(/api_key_command.*provider_registries\.team/s),
+    });
+  });
+});
+
+describe('reconcileProviderCredentialUpdate with apiKeyCommand', () => {
+  it('keeps, replaces and rejects command credentials consistently', () => {
+    const existing = { apiKeyCommand: 'pass show kimi' };
+    expect(reconcileProviderCredentialUpdate(existing, {}, 'acme')).toEqual({
+      ok: true,
+      apiKey: undefined,
+      apiKeyEnv: undefined,
+      apiKeyCommand: 'pass show kimi',
+    });
+    expect(reconcileProviderCredentialUpdate(existing, { apiKey: 'sk-new' }, 'acme')).toEqual({
+      ok: true,
+      apiKey: 'sk-new',
+    });
+    expect(reconcileProviderCredentialUpdate(existing, { apiKeyEnv: 'ACME_KEY' }, 'acme')).toEqual({
+      ok: true,
+      apiKeyEnv: 'ACME_KEY',
+    });
+    expect(
+      reconcileProviderCredentialUpdate(existing, { apiKeyCommand: '' }, 'acme'),
+    ).toMatchObject({ ok: true, apiKeyCommand: undefined });
+    expect(
+      reconcileProviderCredentialUpdate(
+        {},
+        { apiKey: 'sk-new', apiKeyCommand: 'print-key' },
+        'acme',
+      ),
+    ).toMatchObject({ ok: false });
+  });
+});

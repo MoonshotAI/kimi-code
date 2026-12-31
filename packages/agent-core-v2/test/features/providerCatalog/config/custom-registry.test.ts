@@ -1,11 +1,16 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+  ProviderRegistryConfigSchema,
+  providerRegistriesFromToml,
+} from '#/features/providerCatalog/config/configSection';
+import {
   applyCustomRegistryEntries,
   applyCustomRegistryProvider,
   CUSTOM_REGISTRY_DEFAULT_CAPABILITIES,
   CUSTOM_REGISTRY_DEFAULT_MAX_CONTEXT,
   capabilitiesFromCustomEntry,
+  withProviderRegistryCredential,
   allocateProviderRegistryId,
   CustomRegistryApiError,
   fetchCustomRegistry,
@@ -1269,5 +1274,71 @@ describe('custom registry entries that cannot be used as written', () => {
     expect(config['defaultProvider']).toBe('team');
     removeCustomRegistryProvider(config, 'team');
     expect(config['defaultProvider']).toBeUndefined();
+  });
+});
+
+describe('api_key_command isolation from custom registries', () => {
+  it('ignores apiKeyCommand/api_key_command fields sent by a remote registry', async () => {
+    const fetchImpl = (async () =>
+      new Response(
+        JSON.stringify({
+          team: {
+            id: 'team',
+            name: 'Team',
+            api: 'https://team.example.test/v1',
+            type: 'openai',
+            api_key_command: 'print-key-from-registry',
+            apiKeyCommand: 'print-key-from-registry-2',
+            models: { 'm1': { id: 'm1' } },
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )) as typeof fetch;
+    const entries = await fetchCustomRegistry(
+      { url: 'https://registry.example.test/api.json', apiKey: 'sk-reg' },
+      { fetchImpl },
+    );
+    expect(entries['team']).toBeDefined();
+    expect(entries['team']).not.toHaveProperty('apiKeyCommand');
+    expect(entries['team']).not.toHaveProperty('api_key_command');
+
+    const config = {
+      providers: {
+        own: { type: 'openai', apiKeyCommand: 'print-key-user' },
+      },
+      models: {},
+    } as unknown as ManagedKimiConfigShape;
+    const target = {
+      id: 'reg',
+      registry: { url: 'https://registry.example.test/api.json', apiKey: 'sk-reg' },
+    };
+    applyCustomRegistryEntries(config, entries, target);
+    const team = config.providers['team'] as Record<string, unknown>;
+    expect(team).not.toHaveProperty('apiKeyCommand');
+    expect(team).not.toHaveProperty('api_key_command');
+    expect((config.providers['own'] as Record<string, unknown>)['apiKeyCommand']).toBe(
+      'print-key-user',
+    );
+  });
+
+  it('strips provider-level apiKeyCommand when syncing a registry credential', () => {
+    expect(
+      withProviderRegistryCredential(
+        { type: 'openai', apiKeyCommand: 'print-key-user' },
+        { url: 'https://registry.example.test/api.json', apiKey: 'sk-reg' },
+      ),
+    ).toEqual({ type: 'openai', apiKey: 'sk-reg' });
+  });
+
+  it('does not accept apiKeyCommand on provider_registries entries', () => {
+    const fromToml = providerRegistriesFromToml({
+      reg: {
+        url: 'https://registry.example.test/api.json',
+        api_key_command: 'print-key-user',
+      },
+    }) as Record<string, Record<string, unknown>>;
+    expect(ProviderRegistryConfigSchema.parse(fromToml['reg'])).toEqual({
+      url: 'https://registry.example.test/api.json',
+    });
   });
 });

@@ -1,3 +1,7 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import {
   KIMI_CODE_PROVIDER_NAME,
   resolveKimiCodeOAuthKey,
@@ -1730,5 +1734,176 @@ describe('refreshProviderModels reports what each provider needs', () => {
       failed: [{ provider: 'kept', reason: `Custom registry at ${registryUrl} contained no usable providers.` }],
     });
     expect(host.current().providers).toEqual({ kept });
+  });
+});
+
+describe('refreshProviderModels with api_key_command', () => {
+  function counterHelper(): { command: string; runsFile: string; cleanup: () => void } {
+    const dir = mkdtempSync(join(tmpdir(), 'kimi-refresh-command-'));
+    const script = join(dir, 'helper.cjs');
+    const runsFile = join(dir, 'runs.txt');
+    writeFileSync(
+      script,
+      [
+        "const fs = require('node:fs');",
+        'const f = process.argv[2];',
+        "const prev = fs.existsSync(f) ? fs.readFileSync(f, 'utf8').split(',').filter(Boolean) : [];",
+        "const key = 'test-secret-key-' + (prev.length + 1);",
+        "fs.writeFileSync(f, [...prev, key].join(','));",
+        "process.stdout.write(key + '\\n');",
+      ].join('\n'),
+      'utf8',
+    );
+    return {
+      command: `"${process.execPath}" "${script}" "${runsFile}"`,
+      runsFile,
+      cleanup: () => rmSync(dir, { recursive: true, force: true }),
+    };
+  }
+
+  function managedModelsBody(modelId: string) {
+    return { data: [{ id: modelId, context_length: 131072, limit: { context: 131072 } }] };
+  }
+
+  const unauthorizedBody = { error: { message: 'unauthorized' } };
+
+  function buildHost(config: ManagedKimiConfigShape) {
+    const host = makeRefreshHost(config);
+    return {
+      current: host.current,
+      run: () =>
+        refreshProviderModels({
+          getConfig: async () => host.current(),
+          removeProvider: host.removeProvider,
+          setConfig: host.setConfig,
+          resolveOAuthToken: async () => 'access-token',
+        }),
+    };
+  }
+
+  it('fetches /models with the command key, retries once on 401 with a fresh run, and persists apiKeyCommand instead of the key', async () => {
+    const helper = counterHelper();
+    onTestFinished(helper.cleanup);
+    const openPlatform = createKimiServices();
+    openPlatform.accountReply('models', { status: 401, body: unauthorizedBody });
+    openPlatform.accountReply('models', { status: 200, body: managedModelsBody('kimi-k2') });
+    vi.stubGlobal('fetch', openPlatform.fetch);
+    onTestFinished(() => openPlatform.verify());
+    const host = buildHost({
+      providers: {
+        'moonshot-cn': { type: 'kimi', baseUrl: 'https://api.moonshot.cn/v1', apiKeyCommand: helper.command },
+      },
+      models: {},
+    });
+
+    const result = await host.run();
+
+    expect(result.failed).toEqual([]);
+    expect(result.changed).toMatchObject([{ providerId: 'moonshot-cn', added: 1, removed: 0 }]);
+    expect(openPlatform.requests().map(({ authorization }) => authorization)).toEqual([
+      'Bearer test-secret-key-1',
+      'Bearer test-secret-key-2',
+    ]);
+    const provider = host.current().providers['moonshot-cn'];
+    expect(provider).toMatchObject({ apiKeyCommand: helper.command });
+    expect(provider?.['apiKey']).toBeUndefined();
+    expect(host.current().models?.['moonshot-cn/kimi-k2']).toBeDefined();
+  });
+
+  it('stops after one re-run when /models keeps returning 401', async () => {
+    const helper = counterHelper();
+    onTestFinished(helper.cleanup);
+    const openPlatform = createKimiServices();
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      openPlatform.accountReply('models', { status: 401, body: unauthorizedBody });
+    }
+    vi.stubGlobal('fetch', openPlatform.fetch);
+    onTestFinished(() => openPlatform.verify());
+    const host = buildHost({
+      providers: {
+        'moonshot-cn': { type: 'kimi', baseUrl: 'https://api.moonshot.cn/v1', apiKeyCommand: helper.command },
+      },
+      models: {},
+    });
+
+    const result = await host.run();
+
+    expect(result.changed).toEqual([]);
+    expect(result.failed).toHaveLength(1);
+    expect(openPlatform.requests().map(({ authorization }) => authorization)).toEqual([
+      'Bearer test-secret-key-1',
+      'Bearer test-secret-key-2',
+    ]);
+    expect(readFileSync(helper.runsFile, 'utf8')).toBe('test-secret-key-1,test-secret-key-2');
+  });
+
+  it('covers the managed Kimi API-key refresh path as well', async () => {
+    const helper = counterHelper();
+    onTestFinished(helper.cleanup);
+    const managed = createKimiServices();
+    managed.accountReply('models', { status: 401, body: unauthorizedBody });
+    managed.accountReply('models', { status: 200, body: managedModelsBody('example-managed-1') });
+    vi.stubGlobal('fetch', managed.fetch);
+    onTestFinished(() => managed.verify());
+    const host = buildHost({
+      providers: {
+        'managed-custom': {
+          type: 'kimi',
+          baseUrl: 'https://api.kimi.com/coding/v1',
+          apiKeyCommand: helper.command,
+        },
+      },
+      models: {},
+    });
+
+    const result = await host.run();
+
+    expect(result.failed).toEqual([]);
+    expect(managed.requests().map(({ authorization }) => authorization)).toEqual([
+      'Bearer test-secret-key-1',
+      'Bearer test-secret-key-2',
+    ]);
+    expect(host.current().models?.['managed-custom/example-managed-1']).toBeDefined();
+    expect(host.current().providers['managed-custom']).toMatchObject({
+      apiKeyCommand: helper.command,
+    });
+  });
+
+  it('never executes or persists command fields delivered by a custom registry during refresh', async () => {
+    const helper = counterHelper();
+    onTestFinished(helper.cleanup);
+    const registryUrl = 'https://registry.example.test/api.json';
+    vi.stubGlobal('fetch', registryFetch({
+      remote: {
+        id: 'remote',
+        name: 'Remote',
+        api: 'https://remote.example.test/v1',
+        type: 'openai',
+        api_key_command: helper.command,
+        apiKeyCommand: helper.command,
+        models: { m1: { id: 'm1', limit: { context: 131072 } } },
+      },
+    }));
+    const registry = { url: registryUrl, apiKey: 'reg-token' };
+    const ownProvider = {
+      type: 'openai' as const,
+      baseUrl: 'https://own.example.test/v1',
+      apiKeyCommand: helper.command,
+    };
+    const host = buildHost({
+      providers: {
+        own: ownProvider,
+        remote: { type: 'openai', baseUrl: 'https://remote.example.test/v1', registry: 'reg' },
+      },
+      providerRegistries: { reg: registry },
+      models: {},
+    });
+
+    const result = await host.run();
+
+    expect(result.failed).toEqual([]);
+    expect(() => readFileSync(helper.runsFile, 'utf8')).toThrow();
+    expect(host.current().providers['remote']).not.toHaveProperty('apiKeyCommand');
+    expect(host.current().providers['own']).toEqual(ownProvider);
   });
 });

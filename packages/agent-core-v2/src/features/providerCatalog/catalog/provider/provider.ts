@@ -1,3 +1,5 @@
+import type { ApiKeyCommand } from '#/features/providerCatalog/config/api-key-command';
+
 export type ProviderType = string;
 
 export interface OAuthRef {
@@ -21,6 +23,7 @@ export interface ProviderConfig {
   type?: ProviderType;
   apiKey?: string;
   apiKeyEnv?: string;
+  apiKeyCommand?: ApiKeyCommand;
   oauth?: OAuthRef;
   env?: Record<string, string>;
   registry?: string;

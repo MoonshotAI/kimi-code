@@ -430,6 +430,7 @@ enabled = true
   # type: string
   # api_key: string
   # api_key_env: string
+  # api_key_command: string | string[]
   # oauth: object
     # storage: "file" | "keyring"
     # key: string

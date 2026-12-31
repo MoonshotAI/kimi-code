@@ -1,3 +1,4 @@
+import type { ApiKeyCommand } from '#/features/providerCatalog/config/api-key-command';
 import { readApiErrorMessage, parseKimiCodeCustomHeaders } from '@moonshot-ai/kimi-code-account';
 import { isPlainObject as isRecord } from '#/app/config/configPure';
 import { parseSupportsThinkingType, parseThinkEfforts } from './managedModels';
@@ -156,7 +157,10 @@ export function applyOpenPlatformConfig(
     readonly selectedModel: ManagedKimiCodeModelInfo;
     readonly thinking: boolean;
     readonly effort?: string;
-    readonly credential: { readonly apiKey: string } | { readonly apiKeyEnv: string };
+    readonly credential:
+      | { readonly apiKey: string }
+      | { readonly apiKeyEnv: string }
+      | { readonly apiKeyCommand: ApiKeyCommand };
   },
 ): ApplyOpenPlatformResult {
   const providerKey = options.platform.id;
@@ -166,6 +170,7 @@ export function applyOpenPlatformConfig(
   const {
     apiKey: _droppedKey,
     apiKeyEnv: _droppedEnv,
+    apiKeyCommand: _droppedCommand,
     oauth: _droppedOAuth,
     registry: _droppedRegistry,
     ...preserved

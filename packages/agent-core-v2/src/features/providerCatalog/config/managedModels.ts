@@ -1,3 +1,4 @@
+import type { ApiKeyCommand } from '#/features/providerCatalog/config/api-key-command';
 import {
   readApiErrorDetails,
   OAuthUnauthorizedError,
@@ -97,6 +98,7 @@ export interface ManagedKimiProviderConfig {
   baseUrl?: string | undefined;
   apiKey?: string | undefined;
   apiKeyEnv?: string;
+  apiKeyCommand?: ApiKeyCommand;
   oauth?: ManagedKimiOAuthRef | undefined;
   readonly [key: string]: unknown;
 }
