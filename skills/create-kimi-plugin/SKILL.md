@@ -187,13 +187,13 @@ Kimi Code never executes plugin JavaScript directly inside the host `kap-server`
 - **`permissions.network`**: Outbound HTTP(S) / WS(S) origin allowlist for `ctx.net.fetch` (or global `fetch`) and `ctx.ui.openBrowser`. Supports origins (`https://board.example.com` or `https://board.example.com/*`), multi-label HTTPS subdomain wildcards (`https://*.studio.example.com`), fixed loopback ports (`http://localhost:<port>` / `http://127.0.0.1:<port>`), and loopback dynamic port wildcards (`http://127.0.0.1:*` / `http://localhost:*`, plus `https://127.0.0.1:*` / `https://localhost:*`) for local companion web apps that bind a dynamic port (`:*` is strictly limited to `127.0.0.1` and `localhost`, never injected into `script-src`, and host internal ports remain blocked).
 - **`permissions.sandbox`**: Subset of `"clipboardRead" | "clipboardWrite" | "downloads" | "media" | "openExternal"`.
 - **`permissions.scopes`** (confirmed at install time; no runtime dynamic permission requests):
-  - `"session:read"`: `ctx.session.getCurrent / get / getMessages / listTurns / onEvent / listInteractions`.
-  - `"session:write"`: `ctx.session.fillDraft / sendPrompt / runPrompt / ask / steer / cancel / rename / generateTitle / compact / undo` and `ctx.composer.insertReference`.
+  - `"session:read"`: `ctx.session.getCurrent / get / getMessages / listTurns / onEvent / listInteractions` (also required by `ctx.session.runPrompt / ask`).
+  - `"session:write"`: `ctx.session.fillDraft / sendPrompt / runPrompt / ask / steer / cancel / rename / generateTitle / compact / undo` and `ctx.composer.insertReference` (`runPrompt / ask` requires `"session:read"` + `"session:write"`, plus `"workspace:sessions"` when `sessionId` is omitted).
   - `"session:interactions"`: `ctx.session.listInteractions / respondApproval / respondQuestion`.
   - `"workspace:read"`: `ctx.workspace.getCurrent / listSessions` (never grants background access to project source files; for single-file user imports, call `ctx.ui.pickFile({ accept? })`).
   - `"workspace:files"`: `ctx.workspace.listFiles / readText` (read-only inside workspace/worktree, guarded by `realpath` and sensitive-file checks).
   - `"workspace:git"`: `ctx.workspace.getGitStatus`.
-  - `"workspace:sessions"`: `ctx.workspace.createSession / openSession / activateSession / removeMergedWorktree / removeWorktree / forkSession / archiveSession / restoreSession / deleteSession` and `ctx.session.fork`.
+  - `"workspace:sessions"`: `ctx.workspace.createSession / openSession / activateSession / removeMergedWorktree / removeWorktree / forkSession / archiveSession / restoreSession / deleteSession`, `ctx.session.fork`, and `ctx.session.runPrompt / ask` when `sessionId` is omitted.
   - `"workspace:all"`: `ctx.workspace.listWorkspaces`.
   - `"tools:register"`: `ctx.tools.register` (`disclosure?: 'inline' | 'deferred'`, default `'deferred'`).
   - `"hooks:register"`: `ctx.hooks.on`.

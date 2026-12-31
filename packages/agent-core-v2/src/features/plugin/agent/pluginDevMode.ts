@@ -87,6 +87,7 @@ const REMOVED_RUNTIME_API_PATTERNS: ReadonlyArray<{
 
 const SCOPE_USAGE_RULES: ReadonlyArray<{
   readonly scope: string;
+  readonly anyOf?: readonly string[];
   readonly pattern: RegExp;
 }> = [
   {
@@ -101,6 +102,11 @@ const SCOPE_USAGE_RULES: ReadonlyArray<{
   {
     scope: 'session:interactions',
     pattern: /\bctx\.session\.(?:respondApproval|respondQuestion)\s*\(/,
+  },
+  {
+    scope: 'session:interactions',
+    anyOf: ['session:interactions', 'session:read'],
+    pattern: /\bctx\.session\.listInteractions\s*\(/,
   },
   {
     scope: 'workspace:read',
@@ -934,10 +940,10 @@ export interface StaticPluginValidationReport {
   readonly warnings: readonly string[];
 }
 
-const KNOWN_TOP_KEYS = ['$schema', 'id', 'name', 'displayName', 'icon', 'version', 'apiVersion', 'description', 'keywords', 'author', 'maintainers', 'repository', 'homepage', 'license', 'main', 'backend', 'trustLevel', 'activationEvents', 'pages', 'panels', 'sessionCards', 'marketplaces', 'settings', 'permissions', 'skills', 'rootSkillFallback', 'agents', 'sessionStart', 'mcpServers', 'hooks', 'commands', 'locales', 'interface', 'skillInstructions', 'systemPrompt', 'systemPromptPath'] as const;
+const KNOWN_TOP_KEYS = ['$schema', 'id', 'name', 'displayName', 'icon', 'version', 'apiVersion', 'description', 'keywords', 'author', 'maintainers', 'repository', 'homepage', 'license', 'main', 'backend', 'trustLevel', 'activationEvents', 'pages', 'panels', 'sessionCards', 'selectionActions', 'marketplaces', 'settings', 'permissions', 'skills', 'rootSkillFallback', 'agents', 'sessionStart', 'mcpServers', 'hooks', 'commands', 'locales', 'interface', 'skillInstructions', 'systemPrompt', 'systemPromptPath'] as const;
 const KNOWN_SUB_KEYS = {
   pages: ['id', 'title', 'icon', 'url'], panels: ['id', 'title', 'icon', 'url', 'expandable', 'keepAlive'],
-  sessionCards: ['id', 'title', 'url', 'order', 'collapsed'], marketplaces: ['id', 'title', 'url', 'page'],
+  sessionCards: ['id', 'title', 'url', 'order', 'collapsed'], selectionActions: ['id', 'title', 'icon'], marketplaces: ['id', 'title', 'url', 'page'],
   settings: ['key', 'title', 'description', 'type', 'default', 'options'], options: ['label', 'value'],
   permissions: ['network', 'sandbox', 'scopes', 'kap'], author: ['name', 'email', 'url'], backend: ['entry', 'env'],
   sessionStart: ['skill'], hooks: ['event', 'matcher', 'command', 'timeout'], override: ['displayName', 'description', 'iconUrl'],
@@ -972,7 +978,7 @@ function collectManifestWarnings(rawObj: Record<string, unknown>): string[] {
   };
   const scanArr = (list: unknown, known: readonly string[], prefix: string) => { if (Array.isArray(list)) list.forEach((it, idx) => scanObj(it, known, `${prefix}[${idx}]`)); };
   scanObj(rawObj, KNOWN_TOP_KEYS, '', REMOVED_MANIFEST_TOP_KEYS);
-  for (const k of ['pages', 'panels', 'sessionCards', 'marketplaces', 'hooks'] as const) scanArr(rawObj[k], KNOWN_SUB_KEYS[k], k);
+  for (const k of ['pages', 'panels', 'sessionCards', 'selectionActions', 'marketplaces', 'hooks'] as const) scanArr(rawObj[k], KNOWN_SUB_KEYS[k], k);
   if (Array.isArray(rawObj['settings'])) rawObj['settings'].forEach((s, i) => { scanObj(s, KNOWN_SUB_KEYS.settings, `settings[${i}]`); if (isPlainRecord(s)) scanArr(s['options'], KNOWN_SUB_KEYS.options, `settings[${i}].options`); });
   scanObj(rawObj['permissions'], KNOWN_SUB_KEYS.permissions, 'permissions', REMOVED_PERMISSION_KEYS);
   for (const k of ['author', 'backend', 'sessionStart', 'interface'] as const) scanObj(rawObj[k], KNOWN_SUB_KEYS[k], k);
@@ -988,6 +994,7 @@ function collectManifestWarnings(rawObj: Record<string, unknown>): string[] {
   if (isPlainRecord(rawObj['interface'])) checkIcon(rawObj['interface']['iconUrl'], 'interface.iconUrl', true);
   if (Array.isArray(rawObj['pages'])) rawObj['pages'].forEach((p, i) => { if (isPlainRecord(p)) checkIcon(p['icon'], `pages[${i}].icon`, false); });
   if (Array.isArray(rawObj['panels'])) rawObj['panels'].forEach((p, i) => { if (isPlainRecord(p)) checkIcon(p['icon'], `panels[${i}].icon`, false); });
+  if (Array.isArray(rawObj['selectionActions'])) rawObj['selectionActions'].forEach((a, i) => { if (isPlainRecord(a)) checkIcon(a['icon'], `selectionActions[${i}].icon`, false); });
   if (Array.isArray(rawObj['activationEvents'])) {
     rawObj['activationEvents'].forEach((it, i) => { const t = typeof it === 'string' ? it.trim() : ''; if (t && !isKnownPluginActivationEvent(t)) warnings.push(`Unknown activation event "${t}" at "activationEvents[${i}]" (supported events: "onStartup", "onSessionOpen", "onToolCall", "onToolCall:<toolName>").`); });
     if (rawObj['activationEvents'].length > 0 && (typeof rawObj['main'] !== 'string' || !rawObj['main'].trim())) warnings.push('Manifest declares "activationEvents" without a "main" entry module.');
@@ -1297,7 +1304,7 @@ export async function runStaticPluginValidation(
       for (const removedKey of REMOVED_MANIFEST_TOP_KEYS) {
         if (rawObj[removedKey] !== undefined) {
           errors.push(
-            `Manifest uses removed top-level field "${removedKey}". Use the flat top-level contract (id, name, apiVersion, main, activationEvents, pages, panels, sessionCards, marketplaces, settings, permissions).`,
+            `Manifest uses removed top-level field "${removedKey}". Use the flat top-level contract (id, name, apiVersion, main, activationEvents, pages, panels, sessionCards, selectionActions, marketplaces, settings, permissions).`,
           );
         }
       }
@@ -1311,6 +1318,41 @@ export async function runStaticPluginValidation(
         }
       }
       warnings.push(...collectManifestWarnings(rawObj));
+      if (Array.isArray(rawObj['selectionActions'])) {
+        const rawSelectionActions: readonly unknown[] = rawObj['selectionActions'];
+        const rootReal = await realpath(pluginDir).catch(() => path.resolve(pluginDir));
+        for (let i = 0; i < rawSelectionActions.length; i += 1) {
+          const item: unknown = rawSelectionActions[i];
+          if (!isPlainRecord(item) || typeof item['icon'] !== 'string') continue;
+          const rawIcon = item['icon'].trim();
+          const isRelFile =
+            rawIcon.startsWith('./') ||
+            (!rawIcon.startsWith('../') &&
+              !rawIcon.startsWith('..\\') &&
+              !rawIcon.startsWith('data:') &&
+              !path.isAbsolute(rawIcon) &&
+              !/^[A-Za-z][A-Za-z0-9+.-]*:/.test(rawIcon) &&
+              ICON_EXTS.has(path.extname(rawIcon).toLowerCase()));
+          if (!isRelFile) continue;
+          const fieldPath = `selectionActions[${i}].icon`;
+          if (
+            errors.some((msg) => msg.includes(fieldPath)) ||
+            warnings.some((msg) => msg.includes(fieldPath))
+          ) {
+            continue;
+          }
+          const relTarget = rawIcon.startsWith('./') ? rawIcon : `./${rawIcon}`;
+          const targetReal = await realpath(path.resolve(pluginDir, relTarget)).catch(() => undefined);
+          const targetStat = targetReal !== undefined ? await stat(targetReal).catch(() => undefined) : undefined;
+          const insideRoot =
+            targetReal !== undefined &&
+            targetReal !== rootReal &&
+            targetReal.startsWith(`${rootReal}${path.sep}`);
+          if (!insideRoot || targetStat === undefined || !targetStat.isFile()) {
+            errors.push(`Invalid "${fieldPath}" (${rawIcon}): referenced icon file does not exist inside plugin directory.`);
+          }
+        }
+      }
       if (Array.isArray(rawObj['marketplaces']) && rawObj['marketplaces'].length > 0) {
         const rawScopes = isPlainRecord(rawObj['permissions'])
           ? rawObj['permissions']['scopes']
@@ -1369,16 +1411,41 @@ export async function runStaticPluginValidation(
     const usedScopes = new Set<string>();
 
     for (const rule of SCOPE_USAGE_RULES) {
-      if (rule.pattern.test(combinedCode)) {
-        usedScopes.add(rule.scope);
-        const coveredByAll =
-          hasWorkspaceAll &&
-          (rule.scope === 'workspace:read' || rule.scope === 'workspace:sessions');
-        if (!declaredScopes.has(rule.scope) && !coveredByAll) {
+      if (!rule.pattern.test(combinedCode)) continue;
+      if (rule.anyOf !== undefined) {
+        for (const candidate of rule.anyOf) usedScopes.add(candidate);
+        if (!rule.anyOf.some((candidate) => declaredScopes.has(candidate))) {
           errors.push(
-            `Code uses APIs requiring scope "${rule.scope}", which is missing from permissions.scopes.`,
+            `Code uses APIs requiring scope "${rule.anyOf.join('" or "')}", which is missing from permissions.scopes.`,
           );
         }
+        continue;
+      }
+      usedScopes.add(rule.scope);
+      const coveredByAll =
+        hasWorkspaceAll &&
+        (rule.scope === 'workspace:read' || rule.scope === 'workspace:sessions');
+      if (!declaredScopes.has(rule.scope) && !coveredByAll) {
+        errors.push(
+          `Code uses APIs requiring scope "${rule.scope}", which is missing from permissions.scopes.`,
+        );
+      }
+    }
+
+    if (/\bctx\.session\.(?:runPrompt|ask)\s*\(/.test(combinedCode)) {
+      usedScopes.add('workspace:sessions');
+      const createsHiddenSession =
+        /\bctx\.session\.(?:runPrompt|ask)\s*\(\s*['"`]/.test(combinedCode) ||
+        !/\bsessionId\b/.test(combinedCode);
+      if (
+        createsHiddenSession &&
+        !declaredScopes.has('workspace:sessions') &&
+        !hasWorkspaceAll &&
+        !errors.some((msg) => msg.includes('requiring scope "workspace:sessions"'))
+      ) {
+        errors.push(
+          'Code uses APIs requiring scope "workspace:sessions", which is missing from permissions.scopes.',
+        );
       }
     }
 

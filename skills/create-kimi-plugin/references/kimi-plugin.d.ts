@@ -175,6 +175,7 @@ export interface PluginOpenBrowserOptions {
   readonly activate?: boolean;
   readonly muted?: boolean;
   readonly requestAudio?: boolean;
+  readonly timeoutMs?: number;
 }
 
 export type KimiPluginOpenBrowserOptions = PluginOpenBrowserOptions;
@@ -317,13 +318,18 @@ export interface KimiPluginSessionDetail extends KimiPluginSessionSummary {
 }
 
 export interface KimiPluginSessionTurn {
-  readonly id?: string;
+  readonly turn_id: string;
   readonly ordinal?: number;
   readonly kind?: string;
   readonly status?: string;
   readonly outcome?: string;
   readonly prompt_ids?: readonly string[];
+  readonly started_at?: string;
+  readonly ended_at?: string;
+  readonly duration_ms?: number;
+  readonly steps?: ReadonlyArray<Record<string, unknown>>;
   readonly items?: ReadonlyArray<{
+    readonly item_id?: string;
     readonly type: string;
     readonly text?: string;
     readonly prompt_ids?: readonly string[];
@@ -574,6 +580,7 @@ export interface KimiPluginContext {
         readonly path: string;
         readonly isDirectory: boolean;
         readonly size?: number;
+        readonly updatedAt?: string;
       }>
     >;
     delete(
@@ -738,7 +745,7 @@ export interface KimiPluginContext {
     listInteractions(
       sessionIdOrOptions?: string | { readonly sessionId?: string },
     ): Promise<{
-      readonly sessionId: string;
+      readonly sessionId: string | null;
       readonly approvals: KimiPluginPendingApproval[];
       readonly questions: KimiPluginPendingQuestion[];
     }>;

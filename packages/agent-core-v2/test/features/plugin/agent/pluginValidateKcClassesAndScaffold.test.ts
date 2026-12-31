@@ -217,6 +217,11 @@ describe('plugin_validate unknown .kc-* class interception and focus-safe plugin
         expect(generatedDts).toContain('export interface PluginSelectionActionPayload {');
         expect(generatedDts).toContain('registerSelectionAction(');
         expect(generatedDts).toContain('toast(message: string, options?: KimiPluginToastOptions): Promise<void>;');
+        expect(generatedDts).toContain('readonly turn_id: string;');
+        expect(generatedDts).toContain('readonly timeoutMs?: number;');
+        expect(generatedDts).toContain('readonly updatedAt?: string;');
+        expect(generatedDts).toContain('readonly sessionId: string | null;');
+        expect(generatedDts).not.toContain('readonly id?: string;\n  readonly ordinal?: number;');
         expect(generatedDts).not.toContain('bytesBase64');
       } finally {
         await agent.get(IPluginUiGovernanceService).flush();
@@ -224,4 +229,152 @@ describe('plugin_validate unknown .kc-* class interception and focus-safe plugin
       }
     },
   );
+
+  it('validates selectionActions manifest fields/icons and listInteractions / runPrompt scopes cleanly', async () => {
+    const root = await makeTempDir('kimi-plugin-validate-sel-');
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>';
+
+    const validDir = path.join(root, 'kimi-code-notes');
+    await mkdir(path.join(validDir, 'dist'), { recursive: true });
+    await mkdir(path.join(validDir, 'icons'), { recursive: true });
+    await writeFile(path.join(validDir, 'icons', 'note.svg'), svg, 'utf8');
+    await writeFile(
+      path.join(validDir, 'kimi.plugin.json'),
+      JSON.stringify(
+        {
+          id: 'kimi-code-notes',
+          name: 'Notes',
+          version: '0.1.0',
+          apiVersion: 1,
+          main: './dist/index.js',
+          selectionActions: [
+            { id: 'save-note', title: { en: 'Save Note', 'zh-CN': '保存笔记' }, icon: './icons/note.svg' },
+            { id: 'pin-note', title: 'Pin Note', icon: 'bookmark' },
+          ],
+          permissions: {
+            scopes: ['session:read', 'session:write', 'workspace:sessions'],
+          },
+        },
+        null,
+        2,
+      ),
+      'utf8',
+    );
+    await writeFile(
+      path.join(validDir, 'dist', 'index.js'),
+      [
+        'export async function activate(ctx) {',
+        '  ctx.ui.registerSelectionAction({',
+        '    id: "save-note",',
+        '    async run(payload) {',
+        '      await ctx.session.listInteractions();',
+        '      await ctx.session.runPrompt("Summarize: " + payload.markdown);',
+        '      await ctx.ui.toast("Saved", { variant: "success" });',
+        '    }',
+        '  });',
+        '}',
+      ].join('\n'),
+      'utf8',
+    );
+
+    const validReport = await runStaticPluginValidation(validDir);
+    expect(validReport).toEqual({
+      valid: true,
+      pluginId: 'kimi-code-notes',
+      trustLevel: 'sandbox',
+      errors: [],
+      warnings: [],
+    });
+
+    const interactionsOnlyDir = path.join(root, 'kimi-code-interactions-only');
+    await mkdir(path.join(interactionsOnlyDir, 'dist'), { recursive: true });
+    await writeFile(
+      path.join(interactionsOnlyDir, 'kimi.plugin.json'),
+      JSON.stringify(
+        {
+          id: 'kimi-code-interactions-only',
+          name: 'Interactions Desk',
+          version: '0.1.0',
+          apiVersion: 1,
+          main: './dist/index.js',
+          permissions: { scopes: ['session:interactions'] },
+        },
+        null,
+        2,
+      ),
+      'utf8',
+    );
+    await writeFile(
+      path.join(interactionsOnlyDir, 'dist', 'index.js'),
+      'export async function activate(ctx) { await ctx.session.listInteractions(); }\n',
+      'utf8',
+    );
+    const interactionsOnlyReport = await runStaticPluginValidation(interactionsOnlyDir);
+    expect(interactionsOnlyReport.valid).toBe(true);
+    expect(interactionsOnlyReport.errors).toEqual([]);
+    expect(interactionsOnlyReport.warnings).toEqual([]);
+
+    const badDir = path.join(root, 'kimi-code-bad-sel');
+    await mkdir(path.join(badDir, 'dist'), { recursive: true });
+    await writeFile(
+      path.join(badDir, 'kimi.plugin.json'),
+      JSON.stringify(
+        {
+          id: 'kimi-code-bad-sel',
+          name: 'Bad Selection',
+          version: '0.1.0',
+          apiVersion: 1,
+          main: './dist/index.js',
+          selectionActions: [
+            { id: 'a1', title: 'Action 1', icon: 'nonexistent-glyph-xyz', extraKey: true },
+            { id: 'a2', title: 'Action 2', icon: './icons/missing.svg' },
+          ],
+          permissions: { scopes: ['session:read', 'session:write'] },
+        },
+        null,
+        2,
+      ),
+      'utf8',
+    );
+    await writeFile(
+      path.join(badDir, 'dist', 'index.js'),
+      'export async function activate(ctx) { await ctx.session.runPrompt("Hello"); }\n',
+      'utf8',
+    );
+    const badReport = await runStaticPluginValidation(badDir);
+    expect(badReport.valid).toBe(false);
+    expect(badReport.warnings.join('\n')).toContain('Unknown manifest field "selectionActions[0].extraKey"');
+    expect(badReport.warnings.join('\n')).toContain('Unknown built-in icon "nonexistent-glyph-xyz" in "selectionActions[0].icon"');
+    expect(badReport.errors.join('\n')).toContain('selectionActions[1].icon');
+    expect(badReport.errors.join('\n')).toContain('requiring scope "workspace:sessions"');
+
+    const missingListInteractionsScopeDir = path.join(root, 'kimi-code-no-scope');
+    await mkdir(path.join(missingListInteractionsScopeDir, 'dist'), { recursive: true });
+    await writeFile(
+      path.join(missingListInteractionsScopeDir, 'kimi.plugin.json'),
+      JSON.stringify(
+        {
+          id: 'kimi-code-no-scope',
+          name: 'No Scope',
+          version: '0.1.0',
+          apiVersion: 1,
+          main: './dist/index.js',
+          permissions: { scopes: [] },
+        },
+        null,
+        2,
+      ),
+      'utf8',
+    );
+    await writeFile(
+      path.join(missingListInteractionsScopeDir, 'dist', 'index.js'),
+      'export async function activate(ctx) { await ctx.session.listInteractions(); }\n',
+      'utf8',
+    );
+    const missingScopeReport = await runStaticPluginValidation(missingListInteractionsScopeDir);
+    expect(missingScopeReport.valid).toBe(false);
+    expect(missingScopeReport.errors.join('\n')).toContain(
+      'Code uses APIs requiring scope "session:interactions" or "session:read", which is missing from permissions.scopes.',
+    );
+  });
 });
