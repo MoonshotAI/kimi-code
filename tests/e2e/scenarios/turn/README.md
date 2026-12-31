@@ -36,6 +36,7 @@ ACP 上编辑器在一个回合里只能发一个 `session/prompt`，所以排�
 | `steer-reaches-the-running-turn` | 模型输出时插话：这次请求被中止，带着插话重发；命令运行时插话：不中止，插话排在工具结果后面随下一次请求送出 | #5373 | 契约：两种时机的处理方式。插话早到、晚到两种时序都合法，剧本两种都接受 |
 | `steered-message-stays-visible-while-its-prompt-hook-runs` | 配了 `UserPromptSubmit` hook 时插话：hook 没放行前，消息一直看得见，模型收不到；放行后插话进入正在跑的回合 | #7014 之后 Desktop 和 Web 上消息会从对话里消失，直到 hook 结束 | 契约。hook 等工作区里的文件，由场景决定何时放行 |
 | `steered-message-survives-a-page-refresh-while-its-prompt-hook-runs` | 同上，hook 没放行时刷新 Web 页面，消息仍在对话里 | #7014 之后排队列表不说明消息正在等 hook，刷新后只能回到排队区 | 契约。只有 Web 能在同一个服务进程继续生成时刷新页面 |
+| `steered-message-survives-a-page-refresh-while-a-command-runs` | 命令还在运行时插话，再刷新 Web 页面，插话仍在对话里；命令结束后模型只收到一次 | #7102 只让等 hook 的插话在刷新后留下；等命令结束的插话刷新后要到命令结束才重新显示，用户以为丢了会再发一遍 | 契约。只有 Web 能在同一个服务进程继续运行回合时刷新页面。**产品修好之前这条是红的** |
 | `steer-twice-while-thinking` | 模型思考时连续插话两次，每条提示和最终回复都只出现一次，重启后也是 | #5423，迁自 P0 journey | 契约：恰好一次。被中止的思考不进上下文是现状 |
 | `thinking-time-leaves-out-the-answer` | 思考几秒、再写更长的回答：思考时看到计时，答完和重启后显示的都只是思考用掉的时间 | #7537 之后答完时把写回答的时间也算进去，3 秒显示成 9 秒，重启后又变回来 | 契约。造景：下限是页面上已经走到的秒数，上限是从发送到看见回答开头的时间，机器慢时两边一起变长，不会误报；回答还要再写 6 秒，算进去就超过上限。TUI 用自己的时钟计时、重启后不显示，ACP 不传时间，都排除 |
 | `steered-message-ends-a-wait-for-a-background-command` | 等后台命令（TaskOutput 带正数 `timeout`）时排队的消息先留在队列里；改成插话后结束等待，命令继续在后台跑，完成后再通知 | #5623 | 契约。`WaitFor` 已合并进 `TaskOutput`，默认常驻可用 |
