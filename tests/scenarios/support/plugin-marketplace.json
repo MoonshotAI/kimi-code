@@ -1,0 +1,19 @@
+{
+  "plugins": [
+    {
+      "id": "demo-plugin",
+      "displayName": "Demo Plugin",
+      "version": "2.0.0",
+      "description": "Demo description",
+      "source": "https://cdn.example.test/demo.zip",
+      "keywords": ["demo"],
+      "billing": "free"
+    },
+    {
+      "id": "other-plugin",
+      "displayName": "Other Plugin",
+      "version": "1.0.0",
+      "source": "https://cdn.example.test/other.zip"
+    }
+  ]
+}

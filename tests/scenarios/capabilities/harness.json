@@ -35,6 +35,10 @@
     {
       "id": "skills-mcp-and-tools",
       "behavior": "Skills are listed with their files, a project skill is activated in a session, MCP entries and servers are saved, shown, switched off and removed, capabilities and tools are listed, and what is missing or malformed is refused."
+    },
+    {
+      "id": "plugins-and-marketplace",
+      "behavior": "A plugin is previewed and installed from a folder, shown beside the marketplace catalog, replaced only on request, switched off and on, reloaded and removed, and what is missing or malformed is refused."
     }
   ],
   "divergences": {

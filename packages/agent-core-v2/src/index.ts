@@ -805,6 +805,8 @@ export * from '#/kap/operations/fileHistory';
 export * from '#/kap/operations/fs';
 export * from '#/kap/operations/mcp';
 export * from '#/kap/operations/mcpEntries';
+export * from '#/kap/operations/plugins';
+export * from '#/kap/plugins/pluginWire';
 export * from '#/kap/operations/providers';
 export { enqueueProviderWrite } from '#/kap/providers/providerWrites';
 export * from '#/kap/operations/sessionContext';
