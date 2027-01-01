@@ -139,7 +139,7 @@ test('reads a file outside the project from disk when the editor cannot find it,
   expect(await readFile(outside, 'utf8')).toBe('House rules.\n');
 });
 
-test('names the tool cards of a loaded session the way they were named while they ran', T, async ({ openEditor, model, testHome }) => {
+test('keeps tool card titles and lets the editor resume a finished helper from the loaded session', T, async ({ openEditor, model, testHome }) => {
   const denied = ['Glob', 'Grep', 'FetchURL'];
   const editor = await openEditor({
     config: { defaultPermissionMode: 'yolo', extra: { permission: { rules: denied.map((pattern) => ({ decision: 'deny', pattern })) } } },
@@ -147,6 +147,7 @@ test('names the tool cards of a loaded session the way they were named while the
   const session = await editor.openSession();
   const path = join(testHome.workspace, 'notes.txt');
   const long = 'x'.repeat(60);
+  const count = { prompt: 'Count.', description: 'Count files' };
   model.lane('subagent').script(say('Counted.'));
   model.script(
     write({ path, content: 'one\n' }),
@@ -159,7 +160,7 @@ test('names the tool cards of a loaded session the way they were named while the
     grep({ pattern: 'two', path }),
     call('FetchURL', { url: `https://example.com/${long}` }),
     skill('write-goal'),
-    agent({ prompt: 'Count.', description: 'Count files' }),
+    agent(count),
     say('Done.'),
   );
   await session.prompt('Work.');
@@ -172,7 +173,27 @@ test('names the tool cards of a loaded session the way they were named while the
   const live = titles(session.updates());
   expect(live).toHaveLength(11);
   expect(live).toContain(`Reading ${path}`);
-  expect(titles(await reopened(editor, session, testHome.workspace))).toEqual(live);
+  const restored = await reopened(editor, session, testHome.workspace);
+  expect(titles(restored)).toEqual(live);
+
+  const cards = toolUpdates(restored);
+  const helper = cards.find(({ rawInput }) => typeof rawInput === 'object' && rawInput !== null && 'prompt' in rawInput && rawInput.prompt === count.prompt);
+  if (!helper) throw new Error('The loaded session has no card for the count.');
+  const result = cards.findLast(update => update.toolCallId === helper.toolCallId && update.status);
+  expect(result?.status).toBe('completed');
+  const text = result?.content?.flatMap(part => part.type === 'content' && part.content.type === 'text' ? [part.content.text] : []).join('') ?? '';
+  expect(text).toContain('Counted.');
+  const id = /^agent_id: (\S+)$/m.exec(text)?.[1];
+  if (!id) throw new Error('The editor cannot resume the helper without its ID.');
+
+  model.script(agent({ resume: id, prompt: 'Check again.', description: 'Verify the count' }), say('Verified.'));
+  model.lane('subagent').script(say('Checked.'));
+  await session.prompt('Ask the same helper to double-check.');
+  const requests = model.requests('subagent');
+  expect(requests).toHaveLength(2);
+  expect(requests[1]?.texts('assistant')).toEqual(['Counted.']);
+  expect(requests[1]?.userTextsSinceReply).toContain('Check again.');
+  expect(model.requests('main').at(-1)?.texts('tool').at(-1)).toContain('Checked.');
 });
 
 const REPORTED_LATER = { command: 'echo counted', run_in_background: true, description: 'Count' };
