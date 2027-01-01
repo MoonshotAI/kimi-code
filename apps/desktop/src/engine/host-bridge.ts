@@ -255,6 +255,7 @@ export function serveEngineBridge(port: RpcPort, start: EngineStarter): EngineBr
       },
       close: async () => {
         const current = ready();
+        await telemetry?.shutdown().catch(() => {});
         try {
           await current.close();
         } finally {

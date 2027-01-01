@@ -406,8 +406,9 @@ describe('startDesktopServer', () => {
     expect(testEndpointCloseMock).toHaveBeenCalledOnce();
   });
 
-  it('close shuts telemetry down before closing the server', async () => {
-    const telemetryShutdown = vi.fn().mockResolvedValue(undefined);
+  it('closes the server only after telemetry shutdown settles', async () => {
+    let release = (): void => {};
+    const telemetryShutdown = vi.fn(() => new Promise<void>((resolve) => { release = resolve; }));
     wireDesktopTelemetryMock.mockResolvedValue({ shutdown: telemetryShutdown });
     const close = vi.fn().mockResolvedValue(undefined);
     startServerMock.mockResolvedValue({
@@ -418,14 +419,93 @@ describe('startDesktopServer', () => {
     });
 
     const handle = await startDesktopServer({});
-    await handle.close();
+    const closing = handle.close();
+    await vi.waitFor(() => expect(telemetryShutdown).toHaveBeenCalledOnce());
+    expect(close).not.toHaveBeenCalled();
 
-    expect(telemetryShutdown).toHaveBeenCalledOnce();
+    release();
+    await closing;
+
     expect(close).toHaveBeenCalledOnce();
     expect(registrationDisposeMock).toHaveBeenCalledOnce();
-    expect(telemetryShutdown.mock.invocationCallOrder[0]).toBeLessThan(
-      close.mock.invocationCallOrder[0]!,
-    );
+  });
+
+  it('closes the utility engine only after telemetry shutdown settles', async () => {
+    vi.stubEnv('KIMI_DESKTOP_ENGINE_PROCESS', 'utility');
+    let release = (): void => {};
+    const telemetryShutdown = vi.fn(() => new Promise<void>((resolve) => { release = resolve; }));
+    wireDesktopTelemetryMock.mockResolvedValue({ shutdown: telemetryShutdown });
+    const engineClose = vi.fn().mockResolvedValue(undefined);
+    const killTrackedProcessesSync = vi.fn();
+    startUtilityEngineMock.mockResolvedValue({
+      host: '127.0.0.1',
+      port: 61234,
+      deviceId: 'device-utility',
+      recoverHosts: vi.fn(),
+      imageMaxEdgePx: vi.fn(),
+      sessionCount: vi.fn(),
+      wireTelemetry: vi.fn(),
+      trackedProcesses: () => [],
+      onDidChangeTrackedProcesses: () => ({ dispose: () => {} }),
+      killTrackedProcessesSync,
+      close: engineClose,
+      pid: 4242,
+      eventLoopDelay: vi.fn(),
+      onDidExit: () => ({ dispose: () => {} }),
+    });
+
+    const handle = await startDesktopServer({});
+    const closing = handle.close();
+    await vi.waitFor(() => expect(telemetryShutdown).toHaveBeenCalledOnce());
+    expect(engineClose).not.toHaveBeenCalled();
+    expect(killTrackedProcessesSync).not.toHaveBeenCalled();
+
+    release();
+    await closing;
+
+    expect(engineClose).toHaveBeenCalledOnce();
+    expect(killTrackedProcessesSync).toHaveBeenCalledOnce();
+  });
+
+  it('closes the server even when telemetry shutdown fails', async () => {
+    const close = vi.fn().mockResolvedValue(undefined);
+    wireDesktopTelemetryMock.mockResolvedValue({ shutdown: vi.fn().mockRejectedValue(new Error('flush failed')) });
+    startServerMock.mockResolvedValue({
+      host: '127.0.0.1',
+      port: 54321,
+      core: core(),
+      close,
+    });
+
+    const handle = await startDesktopServer({});
+
+    await expect(handle.close()).rejects.toThrow('Server cleanup failed');
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it('closes the server only after a telemetry flush already started on quit settles', async () => {
+    let release = (): void => {};
+    let shutdownOnce: Promise<void> | undefined;
+    const telemetryShutdown = vi.fn(() => (shutdownOnce ??= new Promise<void>((resolve) => { release = resolve; })));
+    wireDesktopTelemetryMock.mockResolvedValue({ shutdown: telemetryShutdown });
+    const close = vi.fn().mockResolvedValue(undefined);
+    startServerMock.mockResolvedValue({
+      host: '127.0.0.1',
+      port: 54321,
+      core: core(),
+      close,
+    });
+
+    const handle = await startDesktopServer({});
+    const flushing = handle.shutdownTelemetry();
+    const closing = handle.close();
+    await vi.waitFor(() => expect(telemetryShutdown).toHaveBeenCalled());
+    expect(close).not.toHaveBeenCalled();
+
+    release();
+    await Promise.all([flushing, closing]);
+
+    expect(close).toHaveBeenCalledOnce();
   });
 
   it('kills the tracked child processes on demand and leaves the process exit sweep to the engine', async () => {

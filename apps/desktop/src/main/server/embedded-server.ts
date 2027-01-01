@@ -71,6 +71,15 @@ function engineEventLoopDelay(engine: SupervisedEngine): () => Promise<EventLoop
   return () => engine.eventLoopDelay();
 }
 
+async function settle(run: () => unknown): Promise<PromiseSettledResult<void>> {
+  try {
+    await run();
+    return { status: 'fulfilled', value: undefined };
+  } catch (reason) {
+    return { status: 'rejected', reason };
+  }
+}
+
 export async function startDesktopServer(
   opts: StartDesktopServerOptions,
 ): Promise<DesktopServerHandle> {
@@ -129,13 +138,18 @@ export async function startDesktopServer(
   let telemetry: Awaited<ReturnType<typeof wireDesktopTelemetry>>;
   const close = async (): Promise<void> => {
     browserPolicyEnforcement.dispose();
-    const results = await Promise.allSettled([
-      Promise.resolve().then(() => browserTestEndpoint?.close()),
-      Promise.resolve().then(() => telemetry?.shutdown()),
-      Promise.resolve().then(() => engine.close()),
-      Promise.resolve().then(() => browserHost.dispose()),
+    const telemetryThenEngine = (async () => {
+      const flushed = await settle(() => telemetry?.shutdown());
+      const closed = await settle(() => engine.close());
+      return [flushed, closed];
+    })();
+    const [endpointResult, browserResult, engineResults] = await Promise.all([
+      settle(() => browserTestEndpoint?.close()),
+      settle(() => browserHost.dispose()),
+      telemetryThenEngine,
     ]);
     engine.killTrackedProcessesSync();
+    const results = [endpointResult, browserResult, ...engineResults];
     const failures = results.filter(result => result.status === 'rejected');
     if (failures.length > 0) throw new AggregateError(failures.map(result => result.reason), 'Server cleanup failed');
   };

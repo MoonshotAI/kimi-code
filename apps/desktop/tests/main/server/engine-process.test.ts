@@ -73,8 +73,9 @@ class FakeUtilityProcess extends EventEmitter {
   }
 }
 
-function fakeEngine(calls: string[]): EngineHost {
+function fakeEngine(calls: string[], flushTelemetry?: () => Promise<void>): EngineHost {
   const changed = new Emitter<void>();
+  let shutdownOnce: Promise<void> | undefined;
   return {
     host: '127.0.0.1',
     port: 50999,
@@ -82,7 +83,12 @@ function fakeEngine(calls: string[]): EngineHost {
     recoverHosts: () => {},
     imageMaxEdgePx: async () => 1568,
     sessionCount: async () => 0,
-    wireTelemetry: async () => null,
+    wireTelemetry: async () => (flushTelemetry === undefined ? null : {
+      shutdown: () => (shutdownOnce ??= (async () => {
+        calls.push('telemetry flushes');
+        await flushTelemetry();
+      })()),
+    }),
     trackedProcesses: () => [],
     onDidChangeTrackedProcesses: (listener) => changed.event(listener),
     killTrackedProcessesSync: () => { calls.push('engine kills its processes'); },
@@ -252,6 +258,79 @@ describe('startUtilityEngine', () => {
     await engine.close();
 
     expect(calls).toEqual(['engine closes', 'engine kills its processes', 'process ends']);
+  });
+
+  it('flushes telemetry before closing the engine and ending the process', async () => {
+    const calls: string[] = [];
+    let release = (): void => {};
+    spawnEngine(async () => fakeEngine(calls, () => new Promise<void>((resolve) => {
+      release = () => {
+        calls.push('telemetry flushed');
+        resolve();
+      };
+    })));
+    const engine = await startUtilityEngine(options());
+    await engine.wireTelemetry({ deviceId: 'device-1', firstLaunch: false, onTrackReady: () => {} });
+    child.kill.mockImplementation(() => {
+      calls.push('process ends');
+      child.exit(0);
+      return true;
+    });
+
+    const closing = engine.close();
+    await vi.waitFor(() => expect(calls).toContain('telemetry flushes'));
+    expect(calls).not.toContain('engine closes');
+    expect(child.kill).not.toHaveBeenCalled();
+
+    release();
+    await closing;
+
+    expect(calls).toEqual(['telemetry flushes', 'telemetry flushed', 'engine closes', 'engine kills its processes', 'process ends']);
+  });
+
+  it('waits for an in-flight telemetry flush before closing the engine and ending the process', async () => {
+    const calls: string[] = [];
+    let release = (): void => {};
+    spawnEngine(async () => fakeEngine(calls, () => new Promise<void>((resolve) => {
+      release = () => {
+        calls.push('telemetry flushed');
+        resolve();
+      };
+    })));
+    const engine = await startUtilityEngine(options());
+    const telemetry = await engine.wireTelemetry({ deviceId: 'device-1', firstLaunch: false, onTrackReady: () => {} });
+    child.kill.mockImplementation(() => {
+      calls.push('process ends');
+      child.exit(0);
+      return true;
+    });
+
+    const flushing = telemetry!.shutdown();
+    const closing = engine.close();
+    await vi.waitFor(() => expect(calls).toContain('telemetry flushes'));
+    expect(calls).not.toContain('engine closes');
+    expect(child.kill).not.toHaveBeenCalled();
+
+    release();
+    await Promise.all([flushing, closing]);
+
+    expect(calls).toEqual(['telemetry flushes', 'telemetry flushed', 'engine closes', 'engine kills its processes', 'process ends']);
+  });
+
+  it('closes the engine and ends the process when the telemetry flush fails', async () => {
+    const calls: string[] = [];
+    spawnEngine(async () => fakeEngine(calls, () => Promise.reject(new Error('flush failed'))));
+    const engine = await startUtilityEngine(options());
+    await engine.wireTelemetry({ deviceId: 'device-1', firstLaunch: false, onTrackReady: () => {} });
+    child.kill.mockImplementation(() => {
+      calls.push('process ends');
+      child.exit(0);
+      return true;
+    });
+
+    await engine.close();
+
+    expect(calls).toEqual(['telemetry flushes', 'engine closes', 'engine kills its processes', 'process ends']);
   });
 
   it('ends the engine process first when a stuck quit kills the child processes', async () => {
