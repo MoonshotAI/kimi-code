@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { deferred } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { h, provide, ref } from 'vue';
 
@@ -6,12 +7,13 @@ import { MobilePredictionHostKey, noopProductTracker, setProductTracker } from '
 import type { ConversationTurn } from '../../../src/renderer/core/conversation';
 import Composer from '../../../src/renderer/features/composer/Composer.vue';
 import { settle, useLiveUi } from '../support/liveUi';
+import { press } from './helpers/dom';
 
 const IPHONE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
 const originalUserAgent = window.navigator.userAgent;
 const SESSION_IDS = Array.from({ length: 8 }, (_, index) => `sess-pred-${String(index + 1)}`);
 
-let suggested: string | null = null;
+let suggested: string | Promise<string> | null = null;
 
 const ui = useLiveUi({
   locale: 'zh',
@@ -62,7 +64,7 @@ function turn(ordinal: number): ConversationTurn {
   };
 }
 
-async function finishTurn(ordinal: number, suggestion: string): Promise<void> {
+async function finishTurn(ordinal: number, suggestion: string | Promise<string>): Promise<void> {
   suggested = suggestion;
   const asked = ui.sent('predictNextPrompt').length;
   const turns = Array.from({ length: ordinal + 1 }, (_, index) => turn(index));
@@ -104,6 +106,51 @@ function editorDom(): HTMLElement {
 afterEach(() => {
   suggested = null;
   Object.defineProperty(window.navigator, 'userAgent', { configurable: true, value: originalUserAgent });
+});
+
+describe('late prompt predictions', () => {
+  async function submit(field: HTMLElement, expected: string) {
+    await settle();
+    expect.soft(field.textContent).toBe(expected);
+    expect(submits).toEqual([]);
+    press(field, 'Enter');
+    await settle();
+    expect(submits).toEqual([expected]);
+  }
+
+  it('sends the typed draft once when a suggestion arrives before Enter', async () => {
+    await showComposer({ mobile: false });
+    const late = deferred<string>();
+    await finishTurn(0, late.promise);
+    const field = editorDom();
+    field.focus();
+    const draft = '只看差异，先别提交';
+    const line = field.querySelector('p') ?? field;
+    line.textContent = draft;
+    document.getSelection()?.collapse(line, line.childNodes.length);
+    await settle();
+    expect(field.textContent).toBe(draft);
+
+    late.resolve('提交所有改动');
+    await settle();
+    press(field, 'ArrowRight');
+    await submit(field, draft);
+  });
+
+  it('accepts the current suggestion even when the previous turn replies last', async () => {
+    await showComposer({ mobile: false });
+    const previous = deferred<string>();
+    await finishTurn(0, previous.promise);
+    await finishTurn(1, '跑一下测试');
+    const field = editorDom();
+    expect(field.getAttribute('aria-placeholder')).toContain('跑一下测试');
+
+    previous.resolve('提交所有改动');
+    await settle();
+    field.focus();
+    press(field, 'Tab');
+    await submit(field, '跑一下测试');
+  });
 });
 
 describe('mobile prompt prediction', () => {
