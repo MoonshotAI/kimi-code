@@ -246,7 +246,7 @@ function colorIn(mode: TerminalColorMode, color: number): number {
 	return packColor(ColorMode.Palette16, ansi256ToAnsi16(index));
 }
 
-function isErased(buffer: CellBuffer, index: number): boolean {
+export function isErased(buffer: CellBuffer, index: number): boolean {
 	return (
 		buffer.chars[index] === SPACE &&
 		buffer.fg[index] === 0 &&

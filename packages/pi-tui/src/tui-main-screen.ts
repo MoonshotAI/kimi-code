@@ -1,6 +1,9 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { parseAnsiLine } from "./dom/ansi-line.ts";
+import { CellBuffer } from "./dom/cell-buffer.ts";
+import { patchRow, rewriteRow } from "./dom/frame-presenter.ts";
 import { deleteKittyImage, isImageLine } from "./terminal-image.ts";
 import { CURSOR_MARKER, SEGMENT_RESET, type TUI, TuiBase, type TuiStopOptions } from "./tui.ts";
 import { asciiVisibleWidthWithinLimit, normalizeTerminalOutput, sliceByColumn, visibleWidth } from "./utils.ts";
@@ -112,6 +115,19 @@ function extractKittyImageRows(line: string): number {
 	return parseKittyImageHeader(line)?.rows ?? 1;
 }
 
+function cellsOf(line: string, width: number): CellBuffer {
+	const cells = new CellBuffer(width, 1);
+	cells.writeLine(parseAnsiLine(line, width), 0, 0, 0, width);
+	return cells;
+}
+
+type CursorPlacement = { readonly row: number; readonly col: number; readonly shown: boolean } | "hidden";
+
+function samePlacement(placed: CursorPlacement | "unknown", wanted: CursorPlacement): boolean {
+	if (typeof placed === "string" || typeof wanted === "string") return placed === wanted;
+	return placed.row === wanted.row && placed.col === wanted.col && placed.shown === wanted.shown;
+}
+
 function isTermuxSession(): boolean {
 	return Boolean(process.env['TERMUX_VERSION']);
 }
@@ -145,6 +161,7 @@ export class TuiMainScreen extends TuiBase implements TUI {
 	private previousHeight = 0;
 	private cursorRow = 0;
 	private hardwareCursorRow = 0;
+	private placedCursor: CursorPlacement | "unknown" = "unknown";
 	private maxLinesRendered = 0;
 	private previousViewportTop = 0;
 
@@ -169,6 +186,7 @@ export class TuiMainScreen extends TuiBase implements TUI {
 		this.previousHeight = state.previousHeight;
 		this.cursorRow = state.cursorRow;
 		this.hardwareCursorRow = state.hardwareCursorRow;
+		this.placedCursor = "unknown";
 		this.maxLinesRendered = state.maxLinesRendered;
 		this.previousViewportTop = state.previousViewportTop;
 	}
@@ -181,11 +199,13 @@ export class TuiMainScreen extends TuiBase implements TUI {
 		this.previousHeight = -1;
 		this.cursorRow = 0;
 		this.hardwareCursorRow = 0;
+		this.placedCursor = "unknown";
 		this.maxLinesRendered = 0;
 		this.previousViewportTop = 0;
 	}
 
 	protected override beforeTerminalStop(options: TuiStopOptions): void {
+		this.placedCursor = "unknown";
 		if (options.preserveScreen || this.previousLines.length === 0) return;
 		this.terminal.write(" ");
 		const targetRow = this.previousLines.length;
@@ -463,7 +483,9 @@ export class TuiMainScreen extends TuiBase implements TUI {
 
 		// No changes - but still need to update hardware cursor position if it moved
 		if (firstChanged === -1) {
-			this.positionHardwareCursor(cursorPos, newLines.length);
+			if (!samePlacement(this.placedCursor, this.cursorPlacement(cursorPos, newLines.length))) {
+				this.positionHardwareCursor(cursorPos, newLines.length);
+			}
 			this.previousViewportTop = prevViewportTop;
 			this.previousHeight = height;
 			// Processed output is unchanged, but keep the raw/image-id caches in
@@ -538,7 +560,8 @@ export class TuiMainScreen extends TuiBase implements TUI {
 		// Keep updates wrapped in synchronized output while writing bounded chunks.
 		const output = new BoundedTerminalWriter((data) => this.terminal.write(data));
 		output.append("\x1b[?2026h"); // Begin synchronized output
-		output.append(this.deleteChangedKittyImages(firstChanged, lastChanged));
+		const deletedImages = this.deleteChangedKittyImages(firstChanged, lastChanged);
+		output.append(deletedImages);
 		const prevViewportBottom = prevViewportTop + height - 1;
 		const moveTargetRow = appendStart ? firstChanged - 1 : firstChanged;
 		if (moveTargetRow > prevViewportBottom) {
@@ -593,8 +616,22 @@ export class TuiMainScreen extends TuiBase implements TUI {
 				continue;
 			}
 
-			output.append("\x1b[2K"); // Clear current line
-			output.append(line);
+			const previous = this.previousLines[i];
+			const isNewOrImageRow = previous === undefined || isImage || isImageLine(previous);
+			if (isNewOrImageRow) {
+				output.append("\x1b[2K");
+				output.append(line);
+				continue;
+			}
+			// A row that shows text is written over rather than cleared first: the terminal may show the output at
+			// any point within the frame, and a cleared row would flash.
+			const runs =
+				deletedImages !== ""
+					? [rewriteRow(cellsOf(line, width), 0, "truecolor")]
+					: previous === line
+						? []
+						: patchRow(cellsOf(previous, width), cellsOf(line, width), 0, "truecolor");
+			for (const { column, text } of runs) output.append(`\x1b[${column + 1}G${text}`);
 		}
 
 		// Track where cursor ended up after rendering
@@ -669,23 +706,30 @@ export class TuiMainScreen extends TuiBase implements TUI {
 		this.previousHeight = height;
 	}
 
+	private cursorPlacement(cursorPos: { row: number; col: number } | null, totalLines: number): CursorPlacement {
+		if (!cursorPos || totalLines <= 0) return "hidden";
+		return {
+			row: Math.max(0, Math.min(cursorPos.row, totalLines - 1)),
+			col: Math.max(0, cursorPos.col),
+			shown: this.getShowHardwareCursor(),
+		};
+	}
+
 	/**
 	 * Position the hardware cursor for IME candidate window.
 	 * @param cursorPos The cursor position extracted from rendered output, or null
 	 * @param totalLines Total number of rendered lines
 	 */
 	private positionHardwareCursor(cursorPos: { row: number; col: number } | null, totalLines: number): void {
-		if (!cursorPos || totalLines <= 0) {
+		const target = this.cursorPlacement(cursorPos, totalLines);
+		this.placedCursor = target;
+		if (target === "hidden") {
 			this.terminal.hideCursor();
 			return;
 		}
 
-		// Clamp cursor position to valid range
-		const targetRow = Math.max(0, Math.min(cursorPos.row, totalLines - 1));
-		const targetCol = Math.max(0, cursorPos.col);
-
 		// Move cursor from current position to target
-		const rowDelta = targetRow - this.hardwareCursorRow;
+		const rowDelta = target.row - this.hardwareCursorRow;
 		let buffer = "";
 		if (rowDelta > 0) {
 			buffer += `\x1b[${rowDelta}B`; // Move down
@@ -693,14 +737,11 @@ export class TuiMainScreen extends TuiBase implements TUI {
 			buffer += `\x1b[${-rowDelta}A`; // Move up
 		}
 		// Move to absolute column (1-indexed)
-		buffer += `\x1b[${targetCol + 1}G`;
+		buffer += `\x1b[${target.col + 1}G`;
+		this.terminal.write(buffer);
 
-		if (buffer) {
-			this.terminal.write(buffer);
-		}
-
-		this.hardwareCursorRow = targetRow;
-		if (this.getShowHardwareCursor()) {
+		this.hardwareCursorRow = target.row;
+		if (target.shown) {
 			this.terminal.showCursor();
 		} else {
 			this.terminal.hideCursor();

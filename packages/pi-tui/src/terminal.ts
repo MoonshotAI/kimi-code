@@ -120,6 +120,9 @@ export interface Terminal {
 	// Whether Kitty keyboard protocol is active
 	get kittyProtocolActive(): boolean;
 
+	/** False when a frame must not move rows by scrolling a region of the screen, and writes over them instead. */
+	readonly scrollsRows?: boolean;
+
 	// Cursor positioning (relative to current position)
 	moveBy(lines: number): void; // Move cursor up (negative) or down (positive) by N lines
 
@@ -168,6 +171,8 @@ export function resolveEscapeTimeoutMs(env: NodeJS.ProcessEnv = process.env): nu
  * Real terminal using process.stdin/stdout
  */
 export class ProcessTerminal implements Terminal {
+	/** The Windows console is not known to move rows right with a scroll region, so frames write over them there. */
+	readonly scrollsRows = process.platform !== "win32";
 	private wasRaw = false;
 	private inputHandler?: (data: string) => void;
 	private resizeHandler?: () => void;

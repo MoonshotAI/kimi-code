@@ -1,4 +1,4 @@
-import { AltScreenModes, BEGIN_SYNCHRONIZED_OUTPUT, END_SYNCHRONIZED_OUTPUT } from "./alt-screen-modes.ts";
+import { AltScreenModes } from "./alt-screen-modes.ts";
 import {
 	DOUBLE_CLICK_INTERVAL_MS,
 	type SelectionModel,
@@ -17,7 +17,12 @@ import {
 } from "./alt-screen-search.ts";
 import { AltScreenFlashContainer } from "./components/alt-screen-flash.ts";
 import { ScrollView } from "./components/scroll-view.ts";
+import { parseAnsiLine } from "./dom/ansi-line.ts";
+import { CellBuffer } from "./dom/cell-buffer.ts";
+import { FramePresenter, type PresentedImage } from "./dom/frame-presenter.ts";
+import { placeImageLine } from "./dom/image-placement.ts";
 import type { PointerRoute } from "./dom/pointer.ts";
+import { FrameCache } from "./frame-cache.ts";
 import { getKeybindings } from "./keybindings.ts";
 import { isKeyRelease, matchesKey } from "./keys.ts";
 import {
@@ -103,6 +108,7 @@ interface CachedKittyImage {
 
 export interface ImageFrame {
 	readonly before: string;
+	readonly screenClearFreesImages: boolean;
 	readonly rewriteRows: boolean;
 	readonly lines: readonly string[];
 	readonly drawImagesLast: boolean;
@@ -863,12 +869,8 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 
 		let before = "";
 		if (fullRedraw) {
-			if (this.imageProtocol === "kitty" && hadUploadedKittyImages) {
-				// Kitty frees image data without placements on ED 2, which would break placement-only reuse.
-				// Every row is rewritten after an EL 2, so keep the uploads and skip the screen clear.
-				before += deleteAllKittyPlacements();
-			} else {
-				before += `${this.deleteKittyImages()}\x1b[2J`;
+			if (this.imageProtocol === "kitty") {
+				before += hadUploadedKittyImages ? deleteAllKittyPlacements() : deleteAllKittyImages();
 			}
 		} else if (imagesNeedRedraw) {
 			if (this.imageProtocol === "iterm2") before += "\x1b[2J";
@@ -878,6 +880,8 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 
 		return {
 			before,
+			// Kitty frees image data without placements on ED 2, which would break placement-only reuse.
+			screenClearFreesImages: this.imageProtocol === "kitty" && hadUploadedKittyImages,
 			rewriteRows: redrawImages,
 			lines: preparedKittyScreen.lines,
 			// Some terminals store Kitty images in the cells they cover (WezTerm, xterm.js's image addon in Orca),
@@ -2173,6 +2177,11 @@ export class TuiAltScreen extends AltScreenTuiBase {
 	private previousScreen: string[] = [];
 	private previousScreenWidth = 0;
 	private previousScreenHeight = 0;
+	private cells: CellBuffer | undefined;
+	/** The line each row of `cells` was written from. */
+	private cellLines: string[] = [];
+	private readonly parsedRows = new FrameCache((line: string) => parseAnsiLine(line));
+	private readonly framePresenter = new FramePresenter("truecolor", this.terminal.scrollsRows);
 	private readonly screenRows = this.createScreenRowModel(() => this.previousScreen);
 	protected override readonly textSelection = new TextSelection(this.screenRows);
 
@@ -2209,42 +2218,47 @@ export class TuiAltScreen extends AltScreenTuiBase {
 			this.previousScreen.length === 0 || this.previousScreenWidth !== width || this.previousScreenHeight !== height;
 		if (fullRedraw) this.fullRedrawCount += 1;
 		const changed = screen.map((line, row) => line !== this.previousScreen[row]);
-		const images = this.prepareImageFrame(screen, this.previousScreen, fullRedraw, {
+		const imageFrame = this.prepareImageFrame(screen, this.previousScreen, fullRedraw, {
 			any: changed.includes(true),
 			has: (row) => changed[row]!,
 		});
 
-		let buffer = BEGIN_SYNCHRONIZED_OUTPUT + images.before;
-		if (images.drawImagesLast) {
-			for (let row = 0; row < height; row++) {
-				if (!images.rewriteRows && screen[row] === this.previousScreen[row]) continue;
-				buffer += `\x1b[${row + 1};1H\x1b[2K`;
-			}
-			for (let row = 0; row < height; row++) {
-				if (!images.rewriteRows && screen[row] === this.previousScreen[row]) continue;
-				if (isImageLine(images.lines[row] ?? "")) continue;
-				buffer += `\x1b[${row + 1};1H${images.lines[row] ?? ""}`;
-			}
-			for (let row = 0; row < height; row++) {
-				if (!images.rewriteRows && screen[row] === this.previousScreen[row]) continue;
-				if (!isImageLine(images.lines[row] ?? "")) continue;
-				buffer += `\x1b[${row + 1};1H${images.lines[row] ?? ""}`;
-			}
-		} else {
-			for (let row = 0; row < height; row++) {
-				if (!images.rewriteRows && screen[row] === this.previousScreen[row]) continue;
-				buffer += `\x1b[${row + 1};1H\x1b[2K${images.lines[row] ?? ""}`;
-			}
+		if (this.cells?.width !== width || this.cells.height !== height) {
+			this.cells = new CellBuffer(width, height);
+			this.cells.recordsPainters = false;
+			this.cellLines = [];
 		}
-
-		if (cursor) {
-			buffer += `\x1b[${cursor.row + 1};${Math.min(width, cursor.col) + 1}H`;
-			buffer += this.getShowHardwareCursor() ? "\x1b[?25h" : "\x1b[?25l";
-		} else {
-			buffer += "\x1b[?25l";
+		const cells = this.cells;
+		const images: PresentedImage[] = [];
+		const dirtyRows: number[] = [];
+		for (let row = 0; row < height; row++) {
+			let line = imageFrame.lines[row] ?? "";
+			if (isImageLine(line)) {
+				const placed = placeImageLine(line, row, 0, width);
+				images.push(...placed.images);
+				line = placed.text;
+			}
+			// A line that scrolls is on another row in the next frame, so its parsed form is kept while it is on screen.
+			const parsed = this.parsedRows.get(line);
+			if (line === this.cellLines[row]) continue;
+			cells.clearRow(row);
+			cells.writeLine(parsed, 0, row, 0, width);
+			this.cellLines[row] = line;
+			dirtyRows.push(row);
 		}
-		buffer += END_SYNCHRONIZED_OUTPUT;
-		this.terminal.write(buffer);
+		this.parsedRows.endFrame();
+		const output = this.framePresenter.present(cells, {
+			fullRedraw,
+			rewriteRows: imageFrame.rewriteRows,
+			dirtyRows,
+			screenClearFreesImages: imageFrame.screenClearFreesImages,
+			before: imageFrame.before,
+			images,
+			imagesLast: imageFrame.drawImagesLast,
+			cursor,
+			showHardwareCursor: this.getShowHardwareCursor(),
+		});
+		if (output !== "") this.terminal.write(output);
 
 		this.previousScreen = screen;
 		this.previousScreenWidth = width;

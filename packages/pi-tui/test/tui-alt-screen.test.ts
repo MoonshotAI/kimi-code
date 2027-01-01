@@ -29,7 +29,7 @@ import { CURSOR_MARKER, renderFakeCursor, type TuiMouseEvent } from "../src/tui.
 import { TuiAltScreen } from "../src/tui-alt-screen.ts";
 import { stripTerminalSequences, visibleWidth } from "../src/utils.ts";
 import { defaultEditorTheme } from "./test-themes.ts";
-import { VirtualTerminal } from "./virtual-terminal.ts";
+import { VirtualTerminal, type VirtualTerminalCell } from "./virtual-terminal.ts";
 
 const OSC133_ZONE_START = "\x1b]133;A\x07";
 
@@ -72,6 +72,35 @@ class RecordingTerminal extends VirtualTerminal {
 		super.stop();
 	}
 }
+
+interface ShownRun {
+	readonly row: number;
+	readonly column: number;
+	readonly text: string;
+}
+
+function shownRuns(terminal: VirtualTerminal, has: (cell: VirtualTerminalCell) => boolean): ShownRun[] {
+	const runs: ShownRun[] = [];
+	for (let row = 0; row < terminal.rows; row++) {
+		let text = "";
+		for (let column = 0; column <= terminal.columns; column++) {
+			const cell = column < terminal.columns ? terminal.getCell(column, row) : undefined;
+			if (cell && has(cell)) {
+				text += cell.chars;
+			} else if (text !== "") {
+				runs.push({ row, column: column - text.length, text });
+				text = "";
+			}
+		}
+	}
+	return runs;
+}
+
+const hasBackground =
+	(index: number) =>
+	(cell: VirtualTerminalCell): boolean =>
+		cell.bgMode === 1 && cell.bg === index;
+const isInverse = (cell: VirtualTerminalCell): boolean => cell.inverse;
 
 function countNonMouseWrites(terminal: RecordingTerminal): number {
 	return terminal.events.filter((event) => event.type === "write" && !event.data.startsWith("\x1b[?1000h")).length;
@@ -259,16 +288,8 @@ describe("TuiAltScreen", () => {
 		terminal.sendInput("needle");
 		await terminal.waitForRender();
 		assert.ok(terminal.getViewport().some((line) => line.includes("1/2")));
-		assert.ok(
-			terminal.events.some(
-				(event) => event.type === "write" && event.data.includes("\x1b[42mneedle\x1b[49m first"),
-			),
-		);
-		assert.ok(
-			terminal.events.every(
-				(event) => event.type !== "write" || !event.data.includes("\x1b[42mneedle\x1b[49m pill"),
-			),
-		);
+		assert.strictEqual(terminal.getViewport()[1]?.trimEnd().startsWith("needle first"), true);
+		assert.deepStrictEqual(shownRuns(terminal, hasBackground(2)), [{ row: 1, column: 0, text: "needle" }]);
 		tui.stop();
 	});
 
@@ -385,7 +406,7 @@ describe("TuiAltScreen", () => {
 		terminal.sendInput("\x1b[<64;1;1M");
 		await terminal.waitForRender();
 		assert.strictEqual(transcript.isFollowingEnd, false);
-		assert.strictEqual(terminal.getViewport()[3], "line 7  ↓ Jump to end         ");
+		assert.strictEqual(terminal.getViewport()[3]?.trimEnd(), "line 7  ↓ Jump to end");
 		assert.strictEqual(terminal.getViewport()[4]?.trimEnd(), "editor");
 
 		// Pressing next to the label starts a selection instead of jumping.
@@ -427,20 +448,20 @@ describe("TuiAltScreen", () => {
 			assert.strictEqual(transcript.isScrollbarVisible, true);
 			assert.strictEqual(transcript.isFollowingEnd, false);
 			const scrollTop = transcript.scrollTop;
-			const visibleColumn = terminal.getViewport()[5].indexOf(label);
+			const visibleColumn = terminal.getViewport()[5].indexOf(label.trimEnd());
 
 			// Leaving the track lets the auto-hide timer expire without changing the content.
 			terminal.sendInput("\x1b[<35;79;1M");
 			await terminal.waitForRender();
 			assert.strictEqual(transcript.isScrollbarVisible, false);
 			assert.strictEqual(transcript.scrollTop, scrollTop);
-			const hiddenColumn = terminal.getViewport()[5].indexOf(label);
+			const hiddenColumn = terminal.getViewport()[5].indexOf(label.trimEnd());
 
 			terminal.sendInput("\x1b[<35;80;1M");
 			await terminal.waitForRender();
 			assert.strictEqual(transcript.isScrollbarVisible, true);
 			assert.strictEqual(transcript.scrollTop, scrollTop);
-			const revealedColumn = terminal.getViewport()[5].indexOf(label);
+			const revealedColumn = terminal.getViewport()[5].indexOf(label.trimEnd());
 
 			assert.deepStrictEqual([visibleColumn, hiddenColumn, revealedColumn], [24, 24, 24]);
 		} finally {
@@ -1233,13 +1254,12 @@ describe("TuiAltScreen", () => {
 		let arrowRow = viewport.findIndex((line) => line.includes("↑") && line.includes("↓"));
 		let arrowColumn = viewport[arrowRow]?.lastIndexOf("Next") ?? -1;
 		assert.ok(arrowRow >= 0 && arrowColumn >= 0);
-		const hoverEventCount = terminal.events.length;
+		assert.deepStrictEqual(shownRuns(terminal, hasBackground(5)), []);
 		terminal.sendInput(`\x1b[<35;${arrowColumn + 1};${arrowRow + 1}M`);
 		await terminal.waitForRender();
-		assert.ok(
-			terminal.events
-				.slice(hoverEventCount)
-				.some((event) => event.type === "write" && event.data.includes("\x1b[45m↓ Next\x1b[49m")),
+		assert.deepStrictEqual(
+			shownRuns(terminal, hasBackground(5)).map(({ text }) => text),
+			["↓ Next"],
 		);
 		terminal.sendInput(`\x1b[<0;${arrowColumn + 1};${arrowRow + 1}M`);
 		await terminal.waitForRender();
@@ -1387,12 +1407,8 @@ describe("TuiAltScreen", () => {
 		terminal.sendInput("needle");
 		await terminal.waitForRender();
 
-		assert.ok(
-			terminal.events.some((event) => event.type === "write" && event.data.includes("\x1b[42mneedle\x1b[49m")),
-		);
-		assert.ok(
-			terminal.events.some((event) => event.type === "write" && event.data.includes("\x1b[41mneedle\x1b[49m")),
-		);
+		assert.deepStrictEqual(shownRuns(terminal, hasBackground(2)), [{ row: 0, column: 0, text: "needle" }]);
+		assert.deepStrictEqual(shownRuns(terminal, hasBackground(1)), [{ row: 2, column: 0, text: "needle" }]);
 		tui.stop();
 	});
 
@@ -1469,7 +1485,8 @@ describe("TuiAltScreen", () => {
 		assert.ok(terminal.getViewport().some((line) => line.includes("line 10 needle two")));
 		assert.deepStrictEqual(editorInputs, []);
 		assert.ok(
-			terminal.events.some((event) => event.type === "write" && event.data.includes("\x1b[1;7mneedle\x1b[22;27m")),
+			shownRuns(terminal, (cell) => cell.bold && cell.inverse).some(({ text }) => text === "needle"),
+			"the current match is bold and inverse",
 		);
 
 		for (let index = 0; index < 6; index++) terminal.sendInput("\x1b[<64;1;4M");
@@ -2281,11 +2298,12 @@ describe("TuiAltScreen", () => {
 			clipboardWrites.some((event) => event.type === "write" && event.data.includes(expectedClipboardSequence)),
 			JSON.stringify(clipboardWrites),
 		);
-		assert.ok(terminal.events.some((event) => event.type === "write" && event.data.includes("\x1b[7m")));
+		const selected = shownRuns(terminal, isInverse);
 		assert.ok(
-			terminal.events.some((event) => event.type === "write" && event.data.includes("al\x1b[0m\x1b[7mpha")),
+			selected.some(({ row, column, text }) => row === 0 && column === 0 && text.startsWith("alpha")),
 			"selection inverse must be reapplied after a reset inside the selection",
 		);
+		assert.deepStrictEqual(selected[1], { row: 1, column: 0, text: "beta" });
 		assert.ok(terminal.getViewport().some((line) => line.includes("Copied!")));
 
 		tui.stop();
@@ -2304,7 +2322,7 @@ describe("TuiAltScreen", () => {
 		await terminal.waitForRender();
 
 		assert.ok(
-			terminal.events.some((event) => event.type === "write" && event.data.includes("\x1b[27m\x1b[7mbcd")),
+			shownRuns(terminal, isInverse).some(({ text }) => text.endsWith("bcd")),
 			"selection inverse must be reapplied after the fake cursor ends",
 		);
 
@@ -2515,7 +2533,7 @@ describe("TuiAltScreen", () => {
 		terminal.sendInput("\x1b[<0;3;1M");
 		await terminal.waitForRender();
 
-		assert.ok(terminal.events.some((event) => event.type === "write" && event.data.includes("foo\x1b[27m")));
+		assert.deepStrictEqual(shownRuns(terminal, isInverse), [{ row: 0, column: 0, text: "foo" }]);
 		tui.stop();
 	});
 
@@ -2564,7 +2582,7 @@ describe("TuiAltScreen", () => {
 		terminal.sendInput("\x1b[<32;4;1M");
 		await terminal.waitForRender();
 
-		assert.ok(terminal.events.some((event) => event.type === "write" && event.data.includes("foo  \x1b[27m")));
+		assert.deepStrictEqual(shownRuns(terminal, isInverse), [{ row: 0, column: 0, text: "foo  " }]);
 		tui.stop();
 	});
 

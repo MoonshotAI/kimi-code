@@ -335,6 +335,16 @@ export const CellAttr = {
 export const CONTINUATION = "";
 export const SPACE = " ";
 
+/** `cells.copyWithin(to, from, fromEnd)`, which takes many times as long on an array that is not a typed one. */
+function moveCells<T>(cells: T[], to: number, from: number, fromEnd: number): T[] {
+	if (to < from) {
+		for (let index = from; index < fromEnd; index++) cells[index + to - from] = cells[index]!;
+	} else {
+		for (let index = fromEnd - 1; index >= from; index--) cells[index + to - from] = cells[index]!;
+	}
+	return cells;
+}
+
 export class CellBuffer {
 	readonly width: number;
 	readonly height: number;
@@ -376,15 +386,33 @@ export class CellBuffer {
 		this.forgetPainters();
 	}
 
+	clearRow(y: number): void {
+		const start = y * this.width;
+		const end = start + this.width;
+		this.chars.fill(SPACE, start, end);
+		this.fg.fill(0, start, end);
+		this.bg.fill(0, start, end);
+		this.attrs.fill(0, start, end);
+		this.links.fill("", start, end);
+		this.hrefs.fill("", start, end);
+		if (this.paintersRecorded) this.painters.fill(undefined, start, end);
+	}
+
 	copyFrom(source: CellBuffer): void {
-		for (let index = 0; index < source.chars.length; index++) {
+		this.copyRowsFrom(source, 0, source.height - 1);
+	}
+
+	copyRowsFrom(source: CellBuffer, firstRow: number, lastRow: number): void {
+		const start = firstRow * this.width;
+		const end = (lastRow + 1) * this.width;
+		for (let index = start; index < end; index++) {
 			this.chars[index] = source.chars[index]!;
 			this.links[index] = source.links[index]!;
 			this.hrefs[index] = source.hrefs[index]!;
 		}
-		this.fg.set(source.fg);
-		this.bg.set(source.bg);
-		this.attrs.set(source.attrs);
+		this.fg.set(source.fg.subarray(start, end), start);
+		this.bg.set(source.bg.subarray(start, end), start);
+		this.attrs.set(source.attrs.subarray(start, end), start);
 	}
 
 	writeLine(line: ParsedLine, x: number, y: number, clipStart: number, clipEnd: number, painter?: Element): void {
@@ -455,18 +483,21 @@ export class CellBuffer {
 		this.paintersRecorded = false;
 	}
 
-	/** Moves every cell up by `rows` rows, and blanks the rows it leaves at the bottom. */
-	moveRowsUp(rows: number): void {
-		if (rows <= 0) return;
-		const offset = Math.min(rows, this.height) * this.width;
-		const fillFrom = this.chars.length - offset;
-		this.chars.copyWithin(0, offset).fill(SPACE, fillFrom);
-		this.links.copyWithin(0, offset).fill("", fillFrom);
-		this.hrefs.copyWithin(0, offset).fill("", fillFrom);
-		if (this.paintersRecorded) this.painters.copyWithin(0, offset).fill(undefined, fillFrom);
-		this.fg.copyWithin(0, offset).fill(0, fillFrom);
-		this.bg.copyWithin(0, offset).fill(0, fillFrom);
-		this.attrs.copyWithin(0, offset).fill(0, fillFrom);
+	scrollRows(firstRow: number, lastRow: number, rowsUp: number): void {
+		const start = firstRow * this.width;
+		const end = (lastRow + 1) * this.width;
+		const offset = Math.min(Math.abs(rowsUp), lastRow + 1 - firstRow) * this.width;
+		if (offset === 0) return;
+		const [to, from, blankFrom] = rowsUp > 0 ? [start, start + offset, end - offset] : [start + offset, start, start];
+		const fromEnd = from + end - start - offset;
+		const blankTo = blankFrom + offset;
+		moveCells(this.chars, to, from, fromEnd).fill(SPACE, blankFrom, blankTo);
+		moveCells(this.links, to, from, fromEnd).fill("", blankFrom, blankTo);
+		moveCells(this.hrefs, to, from, fromEnd).fill("", blankFrom, blankTo);
+		if (this.paintersRecorded) moveCells(this.painters, to, from, fromEnd).fill(undefined, blankFrom, blankTo);
+		this.fg.copyWithin(to, from, fromEnd).fill(0, blankFrom, blankTo);
+		this.bg.copyWithin(to, from, fromEnd).fill(0, blankFrom, blankTo);
+		this.attrs.copyWithin(to, from, fromEnd).fill(0, blankFrom, blankTo);
 	}
 
 	private recordPainter(painter: Element | undefined, start: number, end: number): void {
