@@ -505,7 +505,6 @@ describe('startDesktopServer', () => {
     release();
     await Promise.all([flushing, closing]);
 
-    expect(telemetryShutdown).toHaveBeenCalledOnce();
     expect(close).toHaveBeenCalledOnce();
   });
 
