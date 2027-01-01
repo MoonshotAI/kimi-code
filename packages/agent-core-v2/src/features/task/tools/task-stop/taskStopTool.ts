@@ -48,7 +48,7 @@ export class TaskStopTool implements ITaskStopTool {
     if (TERMINAL_STATUSES.has(info.status)) {
       return okTextToolReturn(
         ctx,
-        `task_elapsed: ${formatTaskWallTime(info)}\n` +
+        `Wall time: ${formatTaskWallTime(info)}\n` +
           `task_id: ${info.taskId}\n` +
           `status: ${info.status}\n` +
           `reason: ${terminalStopReason(info.stopReason)}`,
@@ -61,7 +61,7 @@ export class TaskStopTool implements ITaskStopTool {
     await handler.stop(reason);
     const result = agentTaskInfo(handler);
     return okTextToolReturn(ctx, [
-      `task_elapsed: ${formatTaskWallTime(result)}`,
+      `Wall time: ${formatTaskWallTime(result)}`,
       `task_id: ${result.taskId}`,
       `status: ${result.status}`,
       `reason: ${result.stopReason ?? reason}`,

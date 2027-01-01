@@ -103,14 +103,14 @@ Collaboration tools handle inter-Agent coordination, user interaction, and Skill
 | `description` | Required | A 3–5 word short summary |
 | `subagent_type` | Optional | Agent profile; defaults to `coder` |
 | `resume` | Optional | ID of an existing Agent to resume; mutually exclusive with `subagent_type` |
-| `run_in_background` | Optional | Defaults to true |
+| `run_in_background` | Optional | Defaults to false |
 | `model` | Optional | A [subagent model pool](../configuration/config-files.md#subagent-model-pool) alias announced via system reminder; rejected without a configured pool or when resuming |
 
 Without `model`, the subagent binds the pool's only candidate; when the pool has two or more candidates, `model` is required. Without a configured pool, subagents always inherit the caller's model.
 
 Agent tasks time out after 2 hours by default. Configure the limit with `[subagent] timeout_ms` in `config.toml` or the `KIMI_SUBAGENT_TIMEOUT_MS` environment variable. A value of `0` means no timeout. Print mode started with `kimi -p` defaults to no timeout.
 
-By default (`run_in_background=true`), the call runs in background mode: a task ID is returned immediately and the result is automatically delivered back to the main Agent via a synthetic User message when done. With `run_in_background=false`, the call runs in foreground mode and the parent Agent waits for the sub-Agent to complete before continuing. If a subagent is stopped, times out, or fails before it finishes, the parent Agent still receives the text the subagent wrote during that run, marked as incomplete.
+In foreground mode, the parent Agent waits for the sub-Agent to complete before continuing. In background mode, a task ID is returned immediately and the result is automatically delivered back to the main Agent via a synthetic User message when done. If a subagent is stopped, times out, or fails before it finishes, the parent Agent still receives the text the subagent wrote during that run, marked as incomplete.
 
 When several foreground `Agent` calls run in the same step, the TUI groups them and shows each subagent's running, waiting, completed, or failed status with elapsed time. See [Agent & Sub-Agents](../customization/agents.md) for details.
 
@@ -162,9 +162,9 @@ Background task tools manage tasks started via `Bash`, `Agent`, or `AskUserQuest
 | `TaskOutput` | Auto-allow | Read incremental output of a background task, or wait for background tasks to finish |
 | `TaskStop` | Requires approval | Stop a running background task |
 
-**`TaskList`** returns the list of background tasks with `task_id`, status, description, human-readable `task_elapsed` (the task's runtime, not the tool call duration), ISO `started_at` (and `ended_at` once finished), and `output_size_bytes`. Optional parameters: `active_only` (defaults to true; lists only running tasks) and `limit` (defaults to 20; range 1–100, with a note when more tasks exist).
+**`TaskList`** returns the list of background tasks with `task_id`, status, description, human-readable `Wall time`, ISO `started_at` (and `ended_at` once finished), and `output_size_bytes`. Optional parameters: `active_only` (defaults to true; lists only running tasks) and `limit` (defaults to 20; range 1–100, with a note when more tasks exist).
 
-**`TaskOutput`** reads a background task's output immediately or waits until a task finishes, the timeout expires, or a steer message arrives. The `timeout` parameter is in seconds, from 0 to 1500 (25 minutes). With the default `timeout` of `0`, you must specify `task_id`. A running task returns a non-blocking snapshot (`output_status: snapshot`). Task records include `task_elapsed` (the task's own runtime, distinct from tool call duration), and the result states how long this call waited before retrieving the output.
+**`TaskOutput`** reads a background task's output immediately or waits until a task finishes, the timeout expires, or a steer message arrives. The `timeout` parameter is in seconds, from 0 to 1500 (25 minutes). With the default `timeout` of `0`, you must specify `task_id`. A running task returns a non-blocking snapshot (`output_status: snapshot`).
 
 With `task_id`, the first preview shows up to the last 32 KiB of the log in `[new_output]`. It can include the preceding lines in `[earlier_context]`. Later reads show up to the last 32 KiB of new output and can repeat previously seen lines in `[old_output]`. Both context sections are limited to 20 lines and 4 KiB each.
 

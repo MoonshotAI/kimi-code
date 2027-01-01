@@ -562,7 +562,7 @@ describe('TaskListTool', () => {
     expect(output).toContain('task_id: bash-running1');
     expect(output).toContain('command: sleep 60');
     expect(output).toContain('description: running list');
-    expect(output).toMatch(/task_elapsed: .+/);
+    expect(output).toMatch(/Wall time: .+/);
     expect(output).toMatch(/^started_at: \d{4}-\d{2}-\d{2}T/m);
     expect(output).toContain('output_size_bytes: 0');
     expect(output).not.toMatch(/^detached:/m);
@@ -736,7 +736,6 @@ describe('TaskOutputTool', () => {
 
     expect(result.isError ?? false).toBe(false);
     expect(output).toContain('output_status: snapshot');
-    expect(output).toContain('The following output was retrieved after waiting ');
     expect(output).toContain('retrieval_status: not_ready');
     expect(output).toContain('[task]');
     expect(output).toContain('status: running');
@@ -760,10 +759,8 @@ describe('TaskOutputTool', () => {
     expect(output).toContain('kind: agent');
     expect(output).toContain('agent_id: agent-child');
     expect(output).toContain('subagent_type: coder');
-    expect(output).toContain('task_elapsed: 1.0s');
-    expect(output.indexOf('task_elapsed:')).toBeLessThan(output.indexOf('\nstatus: completed'));
-    expect(output).toContain('The following output was retrieved after waiting ');
-    expect(output).not.toMatch(/^Wall time:/m);
+    expect(output).toContain('Wall time: 1.0s');
+    expect(output.indexOf('Wall time:')).toBeLessThan(output.indexOf('\nstatus: completed'));
     expect(output).toMatch(/^started_at: \d{4}-\d{2}-\d{2}T/m);
     expect(output).toMatch(/^ended_at: \d{4}-\d{2}-\d{2}T/m);
     expect(output).not.toMatch(/^detached:/m);
@@ -1146,7 +1143,7 @@ describe('TaskStopTool', () => {
     const output = outputString(result);
 
     expect(result.isError ?? false).toBe(false);
-    expect(output.split('\n')[0]).toBe('task_elapsed: 2.0s');
+    expect(output.split('\n')[0]).toBe('Wall time: 2.0s');
     expect(output).toContain('task_id: bash-stop0001');
     expect(output).toContain('status: killed');
     expect(output).toContain('reason: custom stop reason');
@@ -1195,7 +1192,7 @@ describe('TaskStopTool', () => {
 
     expect(result.isError ?? false).toBe(false);
     expect(outputString(result).trim().split('\n')).toEqual([
-      'task_elapsed: 1.0s',
+      'Wall time: 1.0s',
       `task_id: ${taskId}`,
       'status: completed',
       'reason: Task already in terminal state',

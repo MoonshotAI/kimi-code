@@ -79,20 +79,6 @@ describe('a tool result with a note', () => {
       [{ type: 'text', text: 'Wall time: 1.500 seconds\ndone' }, { type: 'text', text: '<system>Output truncated.</system>' }],
     ],
     [
-      'TaskOutput does not prepend tool wall time',
-      'TaskOutput',
-      { output: 'task_elapsed: 6m 00s\nstatus: running' },
-      360000,
-      [{ type: 'text', text: 'task_elapsed: 6m 00s\nstatus: running' }],
-    ],
-    [
-      'TaskStop does not prepend tool wall time',
-      'TaskStop',
-      { output: 'task_elapsed: 6m 21s\nstatus: killed' },
-      31,
-      [{ type: 'text', text: 'task_elapsed: 6m 21s\nstatus: killed' }],
-    ],
-    [
       'a tool whose output the executor reported as empty',
       'Write',
       { output: 'Tool output is empty.', note: NOTE },

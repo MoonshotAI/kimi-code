@@ -103,14 +103,14 @@ Plan 模式是一种受约束的工作状态，只能由用户打开（`Shift-Ta
 | `description` | 必填 | 3–5 个词的简短说明 |
 | `subagent_type` | 可选 | subagent 类型，默认 `coder` |
 | `resume` | 可选 | 要恢复的已有 Agent ID，与 `subagent_type` 互斥 |
-| `run_in_background` | 可选 | 默认 true |
+| `run_in_background` | 可选 | 默认 false |
 | `model` | 可选 | 通过系统提醒告知的 [subagent 模型池](../configuration/config-files.md#subagent-模型池) 别名；未配置模型池或 `resume` 时传入会报错 |
 
 未传入 `model` 时，subagent 自动绑定池中唯一的候选；候选有 2 个及以上时必须传入 `model`。未配置模型池时，subagent 一律继承调用方模型。
 
 Agent 任务默认 2 小时超时，可通过 `config.toml` 的 `[subagent] timeout_ms` 或 `KIMI_SUBAGENT_TIMEOUT_MS` 环境变量配置。设为 `0` 表示不限制时间。使用 `kimi -p` 启动的 print 模式默认不限制时间。
 
-默认（`run_in_background=true`）以后台模式运行：立即返回任务 ID，完成时通过合成 User 消息自动回到 main agent。传 `run_in_background=false` 时以前台模式运行，父 Agent 等待 subagent 完成再继续。subagent 在完成前被停止、超时或失败时，父 Agent 仍会收到它在这次运行中已写出的文字，并标注为未完成。
+前台模式下，父 Agent 等待 subagent 完成再继续。后台模式立即返回任务 ID，完成时通过合成 User 消息自动回到 main agent。subagent 在完成前被停止、超时或失败时，父 Agent 仍会收到它在这次运行中已写出的文字，并标注为未完成。
 
 多个前台 `Agent` 调用在同一步运行时，TUI 会合并展示，并为每个 subagent 显示运行、等待、完成或失败状态以及已耗时长。subagent 体系细节见 [Agent 与 subagent](../customization/agents.md)。
 
@@ -162,9 +162,9 @@ swarm mode 开启期间，`AgentSwarm` 会自动放行。权限规则只能按�
 | `TaskOutput` | 自动放行 | 读取后台任务的增量输出，或等待后台任务结束 |
 | `TaskStop` | 需审批 | 停止正在运行的后台任务 |
 
-**`TaskList`** 返回后台任务列表，包含 `task_id`、状态、描述、可读的 `task_elapsed`（任务已运行时长，非工具调用耗时）、ISO 格式的 `started_at`（结束后含 `ended_at`）以及 `output_size_bytes`。可选参数 `active_only`（默认 true，仅列出运行中的任务）和 `limit`（默认 20，取值范围 1–100；超出时会附总数提示）。
+**`TaskList`** 返回后台任务列表，包含 `task_id`、状态、描述、可读的 `Wall time`（已耗时）、ISO 格式的 `started_at`（结束后含 `ended_at`）以及 `output_size_bytes`。可选参数 `active_only`（默认 true，仅列出运行中的任务）和 `limit`（默认 20，取值范围 1–100；超出时会附总数提示）。
 
-**`TaskOutput`** 立即读取后台任务的输出，或等待任务结束、超时或收到 steer 消息。`timeout` 以秒为单位，范围为 0–1500（最多 25 分钟）。省略 `timeout` 或传 `0` 时必须指定 `task_id`。任务仍在运行时会立即返回快照（`output_status: snapshot`）。任务记录包含 `task_elapsed`（任务自身已运行时长，与工具调用耗时区分），并说明本次调用在等待多久后获取到该输出。
+**`TaskOutput`** 立即读取后台任务的输出，或等待任务结束、超时或收到 steer 消息。`timeout` 以秒为单位，范围为 0–1500（最多 25 分钟）。省略 `timeout` 或传 `0` 时必须指定 `task_id`。任务仍在运行时会立即返回快照（`output_status: snapshot`）。
 
 指定 `task_id` 后，首次预览在 `[new_output]` 中显示日志末尾最多 32 KiB 的内容，还可能在 `[earlier_context]` 中附上紧邻这段内容的前几行。后续读取在 `[new_output]` 中显示新增内容的末尾最多 32 KiB，并可能在 `[old_output]` 中重复显示已读的内容。两种上下文各自最多 20 行、4 KiB。
 

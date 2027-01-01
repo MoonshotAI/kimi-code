@@ -17,7 +17,6 @@ import {
 import { IAgentTaskService, PARTIAL_OUTPUT_NOTICE, type AgentTaskIncrementalOutput, type AgentTaskInfo } from '#/features/task/agent/task';
 import { TERMINAL_STATUSES } from '#/features/task/agent/types';
 import { formatPlainObject, formatTaskRecord, terminalReason } from '#/features/task/agent/tools/format';
-import { formatTaskWallTime } from '#/features/task/agent/wallTime';
 import { taskToolPreparation } from '#/features/task/tools/taskPrepared';
 import { formatTaskList } from '#/features/task/tools/task-list/taskListTool';
 import { IAgentGoalService } from '#/features/goal/goalService';
@@ -225,13 +224,7 @@ export class TaskOutputTool implements ITaskOutputTool {
     if (args.task_id !== undefined) {
       const current = this.getTask(args.task_id);
       if (current !== undefined) {
-        lines.push(
-          '',
-          `The following output was retrieved after waiting ${formatTaskWallTime({ startedAt, endedAt: Date.now() })}.`,
-          '',
-          '[task]',
-          ...(await this.formatTaskBody(current)),
-        );
+        lines.push('', '[task]', ...(await this.formatTaskBody(current)));
       }
     }
     const running = listRunningTasks(this.toolExecutor);
@@ -264,7 +257,6 @@ export class TaskOutputTool implements ITaskOutputTool {
         waitedMs: Date.now() - startedAt,
         timeoutMs,
       }),
-      `The following output was retrieved after waiting ${formatTaskWallTime({ startedAt, endedAt: Date.now() })}.`,
     ];
     if (guidance !== undefined) lines.push('', guidance);
     lines.push('', `[${section}]`, ...(await this.formatTaskBody(info)));

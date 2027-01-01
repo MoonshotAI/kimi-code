@@ -36,7 +36,7 @@ export function formatTaskRecord<T extends { readonly startedAt: number; readonl
   record: T,
 ): string {
   const lines = [
-    `task_elapsed: ${formatTaskWallTime(record)}`,
+    `Wall time: ${formatTaskWallTime(record)}`,
     `started_at: ${new Date(record.startedAt).toISOString()}`,
   ];
   if (record.endedAt !== null) lines.push(`ended_at: ${new Date(record.endedAt).toISOString()}`);
