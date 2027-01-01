@@ -29,7 +29,12 @@ const TOWER_WORKER_PROFILE_NAME = 'tower-worker';
 
 export type SessionFact =
   | { readonly kind: 'turn-started'; readonly origin: PromptOrigin | undefined }
-  | { readonly kind: 'turn-ended'; readonly requestId?: string }
+  | {
+      readonly kind: 'turn-ended';
+      readonly requestId?: string;
+      readonly completed?: boolean;
+      readonly turnId?: string;
+    }
   | { readonly kind: 'tool-call-started'; readonly toolCallId: string; readonly toolName: string }
   | { readonly kind: 'tool-call-ended'; readonly toolCallId: string }
   | {
@@ -83,6 +88,7 @@ export interface SessionRatingMount {
   observe(fact: SessionFact): void;
   recover(recovery: SurveyTurnRecovery): void;
   evaluate(): RatingOffer | undefined;
+  consumePendingEvaluation(): void;
   end(): void;
 }
 
@@ -150,7 +156,7 @@ class SessionRatingMountImpl implements SessionRatingMount {
         this.turnStarted(isSurveyTurnOrigin(fact.origin) === true);
         return;
       case 'turn-ended':
-        this.turnEnded(fact.requestId);
+        this.turnEnded(fact.requestId, fact.completed !== false);
         return;
       case 'tool-call-started':
         this.toolCallCount += 1;
@@ -205,6 +211,11 @@ class SessionRatingMountImpl implements SessionRatingMount {
     }
   }
 
+  consumePendingEvaluation(): void {
+    this.evaluationPending = false;
+    this.pendingRequestId = undefined;
+  }
+
   end(): void {
     if (this.ended) return;
     this.ended = true;
@@ -217,18 +228,25 @@ class SessionRatingMountImpl implements SessionRatingMount {
     this.turnInProgress = true;
     this.idleSince = undefined;
     if (!userOrigin) return;
-    this.userTurnsSinceMount += 1;
     this.evaluationPending = false;
     this.pendingRequestId = undefined;
   }
 
-  private turnEnded(requestId: string | undefined): void {
-    if (this.currentTurnUserOrigin === true) {
+  private turnEnded(requestId: string | undefined, completed: boolean): void {
+    const userOrigin = this.currentTurnUserOrigin === true;
+    this.currentTurnUserOrigin = undefined;
+    this.turnInProgress = false;
+    if (!completed) {
+      this.evaluationPending = false;
+      this.pendingRequestId = undefined;
+      this.idleSince = undefined;
+      return;
+    }
+    if (userOrigin) {
+      this.userTurnsSinceMount += 1;
       this.evaluationPending = true;
       this.pendingRequestId = requestId;
     }
-    this.currentTurnUserOrigin = undefined;
-    this.turnInProgress = false;
     if (this.evaluationPending) this.idleSince = this.now();
   }
 

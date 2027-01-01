@@ -78,7 +78,7 @@ export function useInteractionNotifications() {
     if (opts.firstTurn) {
       sessionListStore().maybeGenerateSessionTitle(sid);
     }
-    if (opts.ratingTurnId !== undefined) {
+    if (opts.ratingTurnId !== undefined && status === 'idle') {
       sessionRatingStore().noteMainTurnEnded(sid, opts.ratingTurnId, () => isUserWatching(sid));
     }
 

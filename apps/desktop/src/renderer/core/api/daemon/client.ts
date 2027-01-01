@@ -83,8 +83,10 @@ import type {
   AppSession,
   AppSessionProfileUpdate,
   UpdateSessionInput,
+  AppNpsStatusValue,
+  AppSessionRatingEvaluateOptions,
   AppSessionRatingReport,
-  AppSessionRatingOffer,
+  AppTailSurveyOffer,
   ServerMeta,
   SessionContextItemDetail,
   SessionContextItemsResponse,
@@ -256,6 +258,7 @@ import {
   toAppSession,
   toSessionTask,
   toWireApprovalResponse,
+  toAppNpsStatusValue,
   toAppSessionRatingOffer,
   toAppSkillEntry,
   toWireMcpEditTarget,
@@ -797,10 +800,19 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return data.agent === undefined ? { session } : { session, agent: toAppAgentState(data.agent) };
   }
 
-  async evaluateSessionRating(sessionId: string, turnId: string): Promise<AppSessionRatingOffer | null> {
+  async evaluateSessionRating(
+    sessionId: string,
+    turnId: string,
+    options?: AppSessionRatingEvaluateOptions,
+  ): Promise<AppTailSurveyOffer | null> {
     const data = await this.http.post<WireSessionRatingResult>(
       `/sessions/${encodeURIComponent(sessionId)}/rating`,
-      { op: 'evaluate', turn_id: turnId },
+      {
+        op: 'evaluate',
+        turn_id: turnId,
+        ...(options?.allowNps === undefined ? {} : { allow_nps: options.allowNps }),
+        ...(options?.allowSurvey === undefined ? {} : { allow_survey: options.allowSurvey }),
+      },
     );
     return toAppSessionRatingOffer(data);
   }
@@ -810,6 +822,14 @@ export class DaemonKimiWebApi implements KimiWebApi {
       `/sessions/${encodeURIComponent(sessionId)}/rating`,
       toWireSessionRatingReport(report),
     );
+  }
+
+  async checkSessionNpsStatus(sessionId: string, appearanceId: string): Promise<AppNpsStatusValue> {
+    const data = await this.http.post<WireSessionRatingResult>(
+      `/sessions/${encodeURIComponent(sessionId)}/rating`,
+      { op: 'nps_status', appearance_id: appearanceId },
+    );
+    return toAppNpsStatusValue(data);
   }
 
   async getTurnFileChanges(

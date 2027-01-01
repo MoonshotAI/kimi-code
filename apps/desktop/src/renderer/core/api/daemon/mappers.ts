@@ -33,9 +33,10 @@ import type {
   FsEntry,
   ImageSource,
   AppMessageContent,
+  AppNpsStatusValue,
   AppSession,
   AppSessionRatingReport,
-  AppSessionRatingOffer,
+  AppTailSurveyOffer,
   AppSessionUsage,
   AppSessionWorktree,
   AppSkillEntry,
@@ -774,10 +775,25 @@ function recordNullableNumber(source: Record<string, unknown>, key: string): num
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
-export function toAppSessionRatingOffer(result: WireSessionRatingResult): AppSessionRatingOffer | null {
-  return result.appearance === null
-    ? null
-    : { appearanceId: result.appearance.id, survey: result.appearance.survey };
+export function toAppSessionRatingOffer(result: WireSessionRatingResult): AppTailSurveyOffer | null {
+  const appearance = result.appearance;
+  if (appearance === null) return null;
+  if (appearance.survey === 'nps') {
+    return {
+      appearanceId: appearance.id,
+      survey: 'nps',
+      activityId: appearance.activity_id,
+      surveyUrl: appearance.survey_url,
+      ...(appearance.turn_id === undefined ? {} : { turnId: appearance.turn_id }),
+      linkText: appearance.link_text,
+      subText: appearance.sub_text,
+    };
+  }
+  return { appearanceId: appearance.id, survey: appearance.survey };
+}
+
+export function toAppNpsStatusValue(result: WireSessionRatingResult): AppNpsStatusValue {
+  return result.nps_status ?? 'open';
 }
 
 export function toWireSessionRatingReport(report: AppSessionRatingReport): WireSessionRatingReport {

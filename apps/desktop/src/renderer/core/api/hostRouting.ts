@@ -30,6 +30,7 @@ const ROUTES = {
   updateSession: 'session',
   evaluateSessionRating: 'session',
   reportSessionRating: 'session',
+  checkSessionNpsStatus: 'session',
   createFeedback: 'custom',
   updateFeedback: 'custom',
   uploadFeedbackAttachment: 'local',

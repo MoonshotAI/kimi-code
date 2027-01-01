@@ -876,19 +876,47 @@ export type AppSessionRatingSurvey = 'session' | 'long_context';
 
 export type AppSessionRatingResponse = 'bad' | 'fine' | 'good';
 
+export interface AppSessionRatingLocalizedCopy {
+  zh: string;
+  en: string;
+}
+
 export interface AppSessionRatingOffer {
   appearanceId: string;
   survey: AppSessionRatingSurvey;
 }
 
+export interface AppNpsSurveyOffer {
+  appearanceId: string;
+  survey: 'nps';
+  activityId: string;
+  surveyUrl: string;
+  turnId?: string;
+  linkText: AppSessionRatingLocalizedCopy;
+  subText: AppSessionRatingLocalizedCopy;
+}
+
+export type AppTailSurveyOffer = AppSessionRatingOffer | AppNpsSurveyOffer;
+
+export type AppNpsSurveyView = AppNpsSurveyOffer & { phase: 'open' | 'thanks' };
+
 export type AppSessionRatingView =
   | { phase: 'closed' }
   | (AppSessionRatingOffer & { phase: 'open' })
-  | (AppSessionRatingOffer & { phase: 'pending' | 'thanks'; response: AppSessionRatingResponse });
+  | (AppSessionRatingOffer & { phase: 'pending' | 'thanks'; response: AppSessionRatingResponse })
+  | AppNpsSurveyView;
+
+export interface AppSessionRatingEvaluateOptions {
+  allowNps?: boolean;
+  allowSurvey?: boolean;
+}
+
+export type AppNpsStatusValue = 'open' | 'submitted' | 'withdrawn';
 
 export type AppSessionRatingReport =
   | { op: 'shown' | 'abandon'; appearanceId: string }
-  | { op: 'respond'; appearanceId: string; response: AppSessionRatingResponse | 'dismissed' };
+  | { op: 'respond'; appearanceId: string; response: AppSessionRatingResponse | 'dismissed' }
+  | { op: 'nps_shown' | 'nps_clicked' | 'nps_dismiss' | 'nps_abandon'; appearanceId: string };
 
 export interface PendingCompaction {
   promptId: string;
@@ -2320,8 +2348,13 @@ export interface KimiWebApi {
   createSession(input: { waitForPromptOnRecovery?: boolean; title?: string; cwd?: string; model?: string; workspaceId?: string; planMode?: boolean; hidden?: boolean; tools?: 'none' | 'default'; worktree?: AppWorktreeSetupRequest; agentProfileId?: string }): Promise<AppSession>;
   getSession(sessionId: string, options?: ReadRequestOptions): Promise<AppSession>;
   updateSession(sessionId: string, input: UpdateSessionInput): Promise<AppSessionProfileUpdate>;
-  evaluateSessionRating(sessionId: string, turnId: string): Promise<AppSessionRatingOffer | null>;
+  evaluateSessionRating(
+    sessionId: string,
+    turnId: string,
+    options?: AppSessionRatingEvaluateOptions,
+  ): Promise<AppTailSurveyOffer | null>;
   reportSessionRating(sessionId: string, report: AppSessionRatingReport): Promise<void>;
+  checkSessionNpsStatus(sessionId: string, appearanceId: string): Promise<AppNpsStatusValue>;
   createFeedback(input: CreateFeedbackInput): Promise<{ feedback_id: number }>;
   updateFeedback(feedbackId: number, input: UpdateFeedbackInput, sessionId?: string): Promise<{ feedback_id: number }>;
   uploadFeedbackAttachment(feedbackId: number, input: FeedbackAttachmentInput, signal?: AbortSignal): Promise<{ upload_id: number }>;

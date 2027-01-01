@@ -3478,6 +3478,8 @@ POST /api/v1/sessions/{session_id}/prompts:steer response 200<code=40930>: shape
 POST /api/v1/sessions/{session_id}/prompts:steer: operation
 POST /api/v1/sessions/{session_id}/rating param path:session_id: string minLength=1
 POST /api/v1/sessions/{session_id}/rating request: oneOf
+POST /api/v1/sessions/{session_id}/rating request<#0>.allow_nps: boolean optional
+POST /api/v1/sessions/{session_id}/rating request<#0>.allow_survey: boolean optional
 POST /api/v1/sessions/{session_id}/rating request<#0>.op: enum "evaluate"
 POST /api/v1/sessions/{session_id}/rating request<#0>.turn_id: string minLength=1
 POST /api/v1/sessions/{session_id}/rating request<#0>: object
@@ -3491,11 +3493,40 @@ POST /api/v1/sessions/{session_id}/rating request<#2>: object
 POST /api/v1/sessions/{session_id}/rating request<#3>.appearance_id: string minLength=1
 POST /api/v1/sessions/{session_id}/rating request<#3>.op: enum "abandon"
 POST /api/v1/sessions/{session_id}/rating request<#3>: object
+POST /api/v1/sessions/{session_id}/rating request<#4>.appearance_id: string minLength=1
+POST /api/v1/sessions/{session_id}/rating request<#4>.op: enum "nps_shown"
+POST /api/v1/sessions/{session_id}/rating request<#4>: object
+POST /api/v1/sessions/{session_id}/rating request<#5>.appearance_id: string minLength=1
+POST /api/v1/sessions/{session_id}/rating request<#5>.op: enum "nps_clicked"
+POST /api/v1/sessions/{session_id}/rating request<#5>: object
+POST /api/v1/sessions/{session_id}/rating request<#6>.appearance_id: string minLength=1
+POST /api/v1/sessions/{session_id}/rating request<#6>.op: enum "nps_dismiss"
+POST /api/v1/sessions/{session_id}/rating request<#6>: object
+POST /api/v1/sessions/{session_id}/rating request<#7>.appearance_id: string minLength=1
+POST /api/v1/sessions/{session_id}/rating request<#7>.op: enum "nps_abandon"
+POST /api/v1/sessions/{session_id}/rating request<#7>: object
+POST /api/v1/sessions/{session_id}/rating request<#8>.appearance_id: string minLength=1
+POST /api/v1/sessions/{session_id}/rating request<#8>.op: enum "nps_status"
+POST /api/v1/sessions/{session_id}/rating request<#8>: object
 POST /api/v1/sessions/{session_id}/rating response 200: oneOf
 POST /api/v1/sessions/{session_id}/rating response 200<code=0>.code: enum 0
-POST /api/v1/sessions/{session_id}/rating response 200<code=0>.data.appearance.id: string
-POST /api/v1/sessions/{session_id}/rating response 200<code=0>.data.appearance.survey: enum "long_context"|"session"
-POST /api/v1/sessions/{session_id}/rating response 200<code=0>.data.appearance: object nullable closed
+POST /api/v1/sessions/{session_id}/rating response 200<code=0>.data.appearance: oneOf nullable
+POST /api/v1/sessions/{session_id}/rating response 200<code=0>.data.appearance<#0>.id: string
+POST /api/v1/sessions/{session_id}/rating response 200<code=0>.data.appearance<#0>.survey: enum "long_context"|"session"
+POST /api/v1/sessions/{session_id}/rating response 200<code=0>.data.appearance<#0>: object closed
+POST /api/v1/sessions/{session_id}/rating response 200<code=0>.data.appearance<#1>.activity_id: string
+POST /api/v1/sessions/{session_id}/rating response 200<code=0>.data.appearance<#1>.id: string
+POST /api/v1/sessions/{session_id}/rating response 200<code=0>.data.appearance<#1>.link_text.en: string
+POST /api/v1/sessions/{session_id}/rating response 200<code=0>.data.appearance<#1>.link_text.zh: string
+POST /api/v1/sessions/{session_id}/rating response 200<code=0>.data.appearance<#1>.link_text: object closed
+POST /api/v1/sessions/{session_id}/rating response 200<code=0>.data.appearance<#1>.sub_text.en: string
+POST /api/v1/sessions/{session_id}/rating response 200<code=0>.data.appearance<#1>.sub_text.zh: string
+POST /api/v1/sessions/{session_id}/rating response 200<code=0>.data.appearance<#1>.sub_text: object closed
+POST /api/v1/sessions/{session_id}/rating response 200<code=0>.data.appearance<#1>.survey: enum "nps"
+POST /api/v1/sessions/{session_id}/rating response 200<code=0>.data.appearance<#1>.survey_url: string
+POST /api/v1/sessions/{session_id}/rating response 200<code=0>.data.appearance<#1>.turn_id: string optional
+POST /api/v1/sessions/{session_id}/rating response 200<code=0>.data.appearance<#1>: object closed
+POST /api/v1/sessions/{session_id}/rating response 200<code=0>.data.nps_status: enum "open"|"submitted"|"withdrawn" optional
 POST /api/v1/sessions/{session_id}/rating response 200<code=0>.data: object nullable closed
 POST /api/v1/sessions/{session_id}/rating response 200<code=0>.details: any optional
 POST /api/v1/sessions/{session_id}/rating response 200<code=0>.msg: string

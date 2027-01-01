@@ -62,10 +62,11 @@ function observeHistory(
   if (record.type === 'turn.ended') {
     if ('promptIds' in record && Array.isArray(record.promptIds)) return history;
     const origin = history.currentOrigin;
+    const completed = !('reason' in record) || record.reason === 'completed';
     return {
       ...history,
       currentOrigin: undefined,
-      evaluation: isSurveyTurnOrigin(origin) === true
+      evaluation: completed && isSurveyTurnOrigin(origin) === true
         ? {
             origin,
             requestId: 'requestId' in record && typeof record.requestId === 'string' ? record.requestId : undefined,

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import { ClientConfigClient, requestClientConfigs, RESOURCE_CONFIGS_PATH } from '#/client-configs/node/index';
+import { NpsSubmissionStatusClient } from '#/session-rating/node/index';
 
 const ACCESS_TOKEN = 'contract-token';
 
@@ -90,6 +91,28 @@ describe.each([
     expect(await client.fetch('survey_popup', surveySchema, { accessToken: ACCESS_TOKEN, fetchImpl })).toBeUndefined();
 
     expect(services.requests('client-configs')).toHaveLength(1);
+    services.verify();
+  });
+
+  it('NPS submission status queries with bearer auth and service error fallback', async () => {
+    const { services, fetchImpl } = await start();
+    const statusClient = new NpsSubmissionStatusClient({
+      baseUrl: () => services.baseUrl,
+      fetchImpl,
+      throttleMs: 0,
+    });
+    services.npsSubmissionStatus('nps_2027_q1', { submitted: false });
+    services.npsSubmissionStatus('nps_2027_q2', serviceError(502, 'bad gateway'));
+
+    expect(await statusClient.check('nps_2027_q1', ACCESS_TOKEN)).toEqual({
+      activity_id: 'nps_2027_q1',
+      submitted: false,
+    });
+    expect(await statusClient.check('nps_2027_q2', ACCESS_TOKEN)).toBeUndefined();
+    expect(services.requests('nps-submission-status').map((req) => req.authorization)).toEqual([
+      `Bearer ${ACCESS_TOKEN}`,
+      `Bearer ${ACCESS_TOKEN}`,
+    ]);
     services.verify();
   });
 });

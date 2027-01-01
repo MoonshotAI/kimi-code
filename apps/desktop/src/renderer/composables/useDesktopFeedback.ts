@@ -203,6 +203,28 @@ export function useDesktopFeedback(deps: {
     return target === undefined ? undefined : accounts.get(deps.sessionHost(target.sessionId))?.turnStates.get(turnFeedbackKey(target));
   }
 
+  function hasNegativeRatingForTurn(sessionId: string, turnId?: string): boolean {
+    const turnStates = accounts.get(deps.sessionHost(sessionId))?.turnStates;
+    if (turnStates === undefined) return false;
+    for (const [rawKey, entry] of turnStates.entries()) {
+      const rating = entry.kind === 'saving' ? entry.rating : entry.record.rating;
+      if (rating !== 'down') continue;
+      try {
+        const parsed = JSON.parse(rawKey) as unknown;
+        if (
+          Array.isArray(parsed) &&
+          parsed[0] === sessionId &&
+          (turnId === undefined || parsed[1] === turnId)
+        ) {
+          return true;
+        }
+      } catch {
+        continue;
+      }
+    }
+    return false;
+  }
+
   function isPopoverOpen(target: TurnFeedbackTarget | undefined): boolean {
     return target !== undefined && activePopover.value?.key === turnFeedbackKey(target);
   }
@@ -541,7 +563,7 @@ export function useDesktopFeedback(deps: {
     }, 2000));
   }
 
-  return { accountEpoch, clearHostAccount: (hostId: string) => clearAccountState(hostId), state, isPopoverOpen, closePopover, consumePopoverClose, hostKind, savedContact, peekForm, prefetchForm, loadForm, requireLogin, submitGlobal, chooseRating, submitDetails };
+  return { accountEpoch, clearHostAccount: (hostId: string) => clearAccountState(hostId), state, hasNegativeRatingForTurn, isPopoverOpen, closePopover, consumePopoverClose, hostKind, savedContact, peekForm, prefetchForm, loadForm, requireLogin, submitGlobal, chooseRating, submitDetails };
 }
 
 export const DesktopFeedbackKey: InjectionKey<ReturnType<typeof useDesktopFeedback>> = Symbol('desktop-feedback');

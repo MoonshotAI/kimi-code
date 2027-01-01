@@ -126,6 +126,10 @@ export type {
 } from './managed-usage';
 
 export {
+  fetchManagedJson,
+  type ManagedEndpointError,
+} from './managed-fetch';
+export {
   activeBusinessWorkspaceName,
   buildManagedAccountProfile,
   fetchManagedAccountProfile,

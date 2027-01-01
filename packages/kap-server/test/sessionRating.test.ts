@@ -11,6 +11,7 @@ import {
   IEventBus,
   IAgentLoopService,
   IEventDispatcher,
+  IOAuthToolkit,
   ISessionRequestAttributionService,
   ISessionManager,
   ISessionMetadata,
@@ -532,5 +533,120 @@ describe('session rating lifecycle', () => {
     client = new RatingClient(server);
     await client.respond(id, appearance, 'fine');
     expect(ratingEvents(id)).toEqual([['appeared', undefined, 1]]);
+  });
+});
+
+describe('NPS survey over KAP rating route', () => {
+  let server: RunningServer;
+  let home: string;
+  let client: RatingClient;
+  let cloud: KimiServices;
+
+  const ACCESS_TOKEN = 'kap-nps-access-token';
+  const NPS_CONFIG = {
+    enable: true,
+    activity_id: 'nps_2027_q1',
+    survey_url: 'https://survey.example.com/nps-2027-q1',
+    min_user_turns: 2,
+    cooldown_ms: 604_800_000,
+    link_text: { zh: '花 3 分钟给 Kimi Code 打个分', en: 'Rate Kimi Code in 3 minutes' },
+    sub_text: { zh: '有机会获得月度会员', en: 'for a chance at a 1-month membership' },
+  };
+
+  beforeAll(async () => {
+    home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-nps-'));
+    cloud = await startKimiServices({ accessToken: ACCESS_TOKEN });
+    cloud.clientConfig('survey_popup', OPEN_RIGHT_AWAY_SURVEY_POPUP);
+    cloud.clientConfig('nps_survey', NPS_CONFIG);
+    await writeFile(join(home, 'config.toml'), '[prompt_prediction]\nenabled = false\n', 'utf8');
+    server = await startServer({
+      hostIdentity: TEST_HOST_IDENTITY,
+      host: '127.0.0.1',
+      port: 0,
+      homeDir: home,
+      env: serverEnv({ KIMI_CODE_BASE_URL: cloud.baseUrl }),
+      logger: pino({ level: 'silent' }),
+    });
+    vi.spyOn(server.core.accessor.get(IOAuthToolkit), 'getCachedAccessToken').mockResolvedValue(ACCESS_TOKEN);
+    client = new RatingClient(server);
+  });
+
+  afterAll(async () => {
+    vi.restoreAllMocks();
+    await server.close();
+    cloud.verify();
+    await cloud.close();
+    await removeDirectory(home);
+  });
+
+  it('skips NPS when allow_nps is false, then serves NPS and syncs submitted status', async () => {
+    // Warm up survey_popup feed so fallback is ready
+    const warm = await client.createSession(home);
+    await client.finishUserTurn(warm, undefined, 1);
+    await client.evaluate(warm);
+    await vi.waitFor(() => {
+      const fetched = cloud
+        .requests('client-configs')
+        .some((req) => (req.json as { name?: unknown } | undefined)?.name === 'survey_popup');
+      expect(fetched).toBe(true);
+    });
+
+    // Session where the user disliked the last reply (allow_nps: false) falls back to regular survey without consuming NPS cooldown
+    const dislikedSession = await client.createSession(home);
+    await client.finishUserTurn(dislikedSession, undefined, 1);
+    await client.finishUserTurn(dislikedSession, undefined, 2);
+    const turnId1 = await client.latestTurnId(dislikedSession);
+    const fallback = await client.request<SessionRatingResult>(
+      `/api/v1/sessions/${dislikedSession}/rating`,
+      { op: 'evaluate', turn_id: turnId1, allow_nps: false, allow_survey: true },
+    );
+    expect(fallback.data.appearance).toMatchObject({ survey: 'session' });
+
+    // Eligible session after the 24h cross-survey cooldown receives NPS offer, reports shown + clicked, and transitions to submitted via nps_status
+    const afterSurveyCooldown = Date.now() + 86_400_000 + 1_000;
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(afterSurveyCooldown);
+    try {
+      cloud.npsSubmissionStatus('nps_2027_q1', { submitted: false });
+      const npsSession = await client.createSession(home);
+      await client.finishUserTurn(npsSession, undefined, 1);
+      await client.finishUserTurn(npsSession, undefined, 2);
+      const turnId2 = await client.latestTurnId(npsSession);
+      const evaluated = await client.request<SessionRatingResult>(
+        `/api/v1/sessions/${npsSession}/rating`,
+        { op: 'evaluate', turn_id: turnId2 },
+      );
+      expect(evaluated.data.appearance).toMatchObject({
+        survey: 'nps',
+        activity_id: 'nps_2027_q1',
+        survey_url: 'https://survey.example.com/nps-2027-q1',
+        turn_id: turnId2,
+        link_text: NPS_CONFIG.link_text,
+        sub_text: NPS_CONFIG.sub_text,
+      });
+      const appearanceId = evaluated.data.appearance!.id;
+
+      expect(
+        await client.request(`/api/v1/sessions/${npsSession}/rating`, {
+          op: 'nps_shown',
+          appearance_id: appearanceId,
+        }),
+      ).toMatchObject({ code: 0, data: null });
+      expect(
+        await client.request(`/api/v1/sessions/${npsSession}/rating`, {
+          op: 'nps_clicked',
+          appearance_id: appearanceId,
+        }),
+      ).toMatchObject({ code: 0, data: null });
+
+      nowSpy.mockReturnValue(afterSurveyCooldown + 5_000);
+      cloud.npsSubmissionStatus('nps_2027_q1', { submitted: true });
+      const statusReply = await client.request<SessionRatingResult>(
+        `/api/v1/sessions/${npsSession}/rating`,
+        { op: 'nps_status', appearance_id: appearanceId },
+      );
+      expect(statusReply.data).toEqual({ appearance: null, nps_status: 'submitted' });
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 });

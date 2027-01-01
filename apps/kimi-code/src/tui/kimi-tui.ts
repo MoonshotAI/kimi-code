@@ -2548,7 +2548,10 @@ export class KimiTUI {
 
   handleTurnEnded(event: TurnEndedEvent): void {
     this.staging.handleTurnEnded(event);
-    this.surveyController.notifyTurnEnded(event.requestId);
+    this.surveyController.notifyTurnEnded(event.requestId, {
+      completed: event.reason === 'completed',
+      turnId: String(event.turnId),
+    });
     this.programStatus.finishTurn(event);
     this.state.footer.refreshGitStatus();
     void this.refreshContextUsage();

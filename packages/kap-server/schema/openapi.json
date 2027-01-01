@@ -6787,6 +6787,22 @@
         ],
         "type": "object"
       },
+      "PostSessionsRatingResponseOkAppearanceLinkText": {
+        "additionalProperties": false,
+        "properties": {
+          "en": {
+            "type": "string"
+          },
+          "zh": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "zh",
+          "en"
+        ],
+        "type": "object"
+      },
       "PostSessionsRequestMetadata": {
         "additionalProperties": {},
         "properties": {
@@ -21172,6 +21188,12 @@
                 "oneOf": [
                   {
                     "properties": {
+                      "allow_nps": {
+                        "type": "boolean"
+                      },
+                      "allow_survey": {
+                        "type": "boolean"
+                      },
                       "op": {
                         "enum": [
                           "evaluate"
@@ -21255,6 +21277,101 @@
                       "appearance_id"
                     ],
                     "type": "object"
+                  },
+                  {
+                    "properties": {
+                      "appearance_id": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "op": {
+                        "enum": [
+                          "nps_shown"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "op",
+                      "appearance_id"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "properties": {
+                      "appearance_id": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "op": {
+                        "enum": [
+                          "nps_clicked"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "op",
+                      "appearance_id"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "properties": {
+                      "appearance_id": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "op": {
+                        "enum": [
+                          "nps_dismiss"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "op",
+                      "appearance_id"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "properties": {
+                      "appearance_id": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "op": {
+                        "enum": [
+                          "nps_abandon"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "op",
+                      "appearance_id"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "properties": {
+                      "appearance_id": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "op": {
+                        "enum": [
+                          "nps_status"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "op",
+                      "appearance_id"
+                    ],
+                    "type": "object"
                   }
                 ]
               }
@@ -21282,25 +21399,75 @@
                           "nullable": true,
                           "properties": {
                             "appearance": {
-                              "additionalProperties": false,
                               "nullable": true,
-                              "properties": {
-                                "id": {
-                                  "type": "string"
-                                },
-                                "survey": {
-                                  "enum": [
-                                    "session",
-                                    "long_context"
+                              "oneOf": [
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "id": {
+                                      "type": "string"
+                                    },
+                                    "survey": {
+                                      "enum": [
+                                        "session",
+                                        "long_context"
+                                      ],
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "id",
+                                    "survey"
                                   ],
-                                  "type": "string"
+                                  "type": "object"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "activity_id": {
+                                      "type": "string"
+                                    },
+                                    "id": {
+                                      "type": "string"
+                                    },
+                                    "link_text": {
+                                      "$ref": "#/components/schemas/PostSessionsRatingResponseOkAppearanceLinkText"
+                                    },
+                                    "sub_text": {
+                                      "$ref": "#/components/schemas/PostSessionsRatingResponseOkAppearanceLinkText"
+                                    },
+                                    "survey": {
+                                      "enum": [
+                                        "nps"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    "survey_url": {
+                                      "type": "string"
+                                    },
+                                    "turn_id": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "id",
+                                    "survey",
+                                    "activity_id",
+                                    "survey_url",
+                                    "link_text",
+                                    "sub_text"
+                                  ],
+                                  "type": "object"
                                 }
-                              },
-                              "required": [
-                                "id",
-                                "survey"
+                              ]
+                            },
+                            "nps_status": {
+                              "enum": [
+                                "open",
+                                "submitted",
+                                "withdrawn"
                               ],
-                              "type": "object"
+                              "type": "string"
                             }
                           },
                           "required": [

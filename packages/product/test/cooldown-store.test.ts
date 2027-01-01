@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   RATING_COOLDOWN_FILE_NAME,
   ratingCooldownFile,
+  sharedSurveyStateFile,
   type RatingCooldownStore,
 } from '#/session-rating/node/cooldown-store';
 
@@ -61,5 +62,54 @@ describe('ratingCooldownFile', () => {
       'utf-8',
     );
     expect(store.read()).toBe(1_700_000_000_000);
+  });
+
+  it('migrates v1 state seamlessly and merges multi-process updates without clobbering', async () => {
+    await writeFile(
+      file,
+      `${JSON.stringify({ version: 1, last_shown_time: 1_700_000_000_000 }, null, 2)}\n`,
+      'utf-8',
+    );
+    const desktopProcessStore = sharedSurveyStateFile(dir);
+    const cliProcessStore = sharedSurveyStateFile(dir);
+
+    expect(desktopProcessStore.readState()).toEqual({
+      version: 2,
+      last_survey_shown_time: 1_700_000_000_000,
+      nps_activities: {},
+    });
+
+    desktopProcessStore.writeNpsShown(1_700_050_000_000);
+    desktopProcessStore.enterNpsCooldown('nps_2027_q1', 1_700_050_010_000);
+    cliProcessStore.recordValidUserTurn();
+    cliProcessStore.writeSurveyShown(1_700_200_000_000);
+
+    expect(desktopProcessStore.readState()).toEqual({
+      version: 2,
+      last_survey_shown_time: 1_700_200_000_000,
+      last_nps_shown_time: 1_700_050_000_000,
+      nps_activities: {
+        nps_2027_q1: {
+          submitted: false,
+          cooldown_started_at: 1_700_050_010_000,
+          valid_turns_since_cooldown: 1,
+          consecutive_cooldowns: 1,
+        },
+      },
+    });
+    expect(store.read()).toBe(1_700_200_000_000);
+  });
+
+  it('clears pending cooldown fields without incrementing cooldown count when marked submitted', () => {
+    const shared = sharedSurveyStateFile(dir);
+    shared.enterNpsCooldown('nps_2027_q1', 1_700_000_000_000);
+    shared.recordValidUserTurn();
+    shared.markNpsSubmitted('nps_2027_q1');
+
+    expect(shared.readState().nps_activities['nps_2027_q1']).toEqual({
+      submitted: true,
+      valid_turns_since_cooldown: 0,
+      consecutive_cooldowns: 1,
+    });
   });
 });

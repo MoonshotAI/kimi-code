@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Link, Tooltip } from '../../ui';
-import type { AppSessionRatingResponse, AppSessionRatingView } from '../../core/api';
+import type { AppNpsSurveyView, AppSessionRatingResponse, AppSessionRatingView } from '../../core/api';
 
 const ENTRANCE_GUARD_MS = 600;
 const PICK_MS = 150;
@@ -30,7 +30,7 @@ const SPARKS = Array.from({ length: 10 }, (_, i) => ({
 }));
 
 const props = defineProps<{
-  view: Exclude<AppSessionRatingView, { phase: 'closed' }>;
+  view: Exclude<AppSessionRatingView, { phase: 'closed' } | AppNpsSurveyView>;
   standalone?: boolean;
 }>();
 

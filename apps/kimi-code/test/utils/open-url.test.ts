@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { openUrl } from '#/utils/open-url';
+import { canOpenExternalBrowser, openUrl } from '#/utils/open-url';
 import { execFile } from 'node:child_process';
 import { resolveCommandPath } from '#/utils/process/resolve-command';
 
@@ -195,4 +195,66 @@ it('reports PowerShell failures through onError on win32', () => {
   const error = new Error('Start-Process failed');
   callback(error);
   expect(onError).toHaveBeenCalledWith(error);
+});
+
+it.each([
+  {
+    label: 'macOS desktop terminal',
+    platform: 'darwin' as const,
+    env: {},
+    cmd: 'open',
+    expected: true,
+  },
+  {
+    label: 'macOS over SSH',
+    platform: 'darwin' as const,
+    env: { SSH_CONNECTION: '10.0.0.1 51234 10.0.0.2 22' },
+    cmd: 'open',
+    expected: false,
+  },
+  {
+    label: 'Windows desktop terminal',
+    platform: 'win32' as const,
+    env: {},
+    cmd: 'powershell.exe',
+    expected: true,
+  },
+  {
+    label: 'Linux desktop with WAYLAND_DISPLAY',
+    platform: 'linux' as const,
+    env: { WAYLAND_DISPLAY: 'wayland-0' },
+    cmd: 'xdg-open',
+    expected: true,
+  },
+  {
+    label: 'Linux headless without DISPLAY or WAYLAND_DISPLAY',
+    platform: 'linux' as const,
+    env: {},
+    cmd: 'xdg-open',
+    expected: false,
+  },
+  {
+    label: 'Linux container without host browser bridge',
+    platform: 'linux' as const,
+    env: { DISPLAY: ':0' },
+    cmd: 'xdg-open',
+    containerFile: '/.dockerenv',
+    expected: false,
+  },
+  {
+    label: 'WSL with xdg-open',
+    platform: 'linux' as const,
+    env: { WSL_DISTRO_NAME: 'Ubuntu' },
+    cmd: 'xdg-open',
+    expected: true,
+  },
+])('canOpenExternalBrowser evaluates $label -> $expected', ({ platform, env, cmd, containerFile, expected }) => {
+  expect(
+    canOpenExternalBrowser({
+      platform,
+      env,
+      resolveCommand: (name) => (name === cmd ? `/usr/bin/${name}` : undefined),
+      fileExists: (path) => path === containerFile,
+    }),
+  ).toBe(expected);
 });
