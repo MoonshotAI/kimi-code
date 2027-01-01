@@ -105,3 +105,18 @@ export interface ISessionIndexMirror {
 
 export const ISessionIndexMirror: ServiceIdentifier<ISessionIndexMirror> =
   createDecorator<ISessionIndexMirror>('sessionIndexMirror');
+
+export function isContainmentSafeSessionId(id: string): boolean {
+  if (
+    !id ||
+    id.includes('\0') ||
+    id.startsWith('/') ||
+    id.endsWith('/') ||
+    id.startsWith('\\') ||
+    id.endsWith('\\') ||
+    /^[A-Za-z]:/.test(id)
+  ) {
+    return false;
+  }
+  return id.split(/[\\/]/).every((segment) => segment.length > 0 && segment !== '.' && segment !== '..');
+}
