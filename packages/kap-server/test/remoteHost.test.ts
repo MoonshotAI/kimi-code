@@ -5,6 +5,7 @@ import { duplexPair } from 'node:stream';
 
 import { ISessionIndex, type Scope } from '@moonshot-ai/agent-core-v2';
 import { removeDirectory, slashPathOf } from '@moonshot-ai/testkit/fixtures';
+import { createFakeModel, say } from '@moonshot-ai/testkit/model';
 import { KapRest, KapSocket } from '@moonshot-ai/testkit/kap';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { WebSocketServer } from 'ws';
@@ -47,9 +48,9 @@ model = "large"
 max_context_size = 200000
 `;
 
-async function start(name: string, config: string, options: Partial<ServerStartOptions> = {}): Promise<{ home: string; server: RunningServer }> {
-  const home = await realpath(await mkdtemp(join(tmpdir(), `kimi-${name}-`)));
-  await writeFile(join(home, 'config.toml'), config);
+async function start(name: string, config: string | { reopen: string }, options: Partial<ServerStartOptions> = {}): Promise<{ home: string; server: RunningServer }> {
+  const home = typeof config === 'string' ? await realpath(await mkdtemp(join(tmpdir(), `kimi-${name}-`))) : config.reopen;
+  if (typeof config === 'string') await writeFile(join(home, 'config.toml'), config);
   const server = await startServer({
     hostIdentity: TEST_HOST_IDENTITY,
     host: '127.0.0.1',
@@ -60,7 +61,7 @@ async function start(name: string, config: string, options: Partial<ServerStartO
   });
   onTestFinished(async () => {
     await server.close();
-    await removeDirectory(home);
+    if (typeof config === 'string') await removeDirectory(home);
   });
   return { home, server };
 }
@@ -77,9 +78,9 @@ function clientOf(server: RunningServer) {
   };
 }
 
-async function hostPair() {
+async function hostPair(config: string | { reopen: string } = '') {
   const local = await start('local', LOCAL_CONFIG);
-  const remote = await start('remote', '', { managedBy: 'ensure-daemon', disableAuth: true });
+  const remote = await start('remote', config, { managedBy: 'ensure-daemon', disableAuth: true });
   const [near, far] = duplexPair();
   attachRpcStream(far, { app: remote.server.app, wssV1: liveEndpoints.get(remote.server.core)! });
   const session = new StdioHostSession(near);
@@ -148,6 +149,69 @@ describe('a session on a remote host', () => {
     expect(await rest.post('/api/v1/hosts:copy-providers', { id: 'dev' })).toEqual({ providers: ['gateway'] });
 
     expect(await remoteConfig()).toHaveProperty('providers.gateway');
+  });
+
+  it('routes remote prompts to the right provider across projects and a restart', async () => {
+    const gateway = createFakeModel();
+    const other = createFakeModel();
+    const targets = new Map([
+      ['https://gateway.example.test/v1/chat/completions', gateway],
+      ['https://other.example.test/v1/chat/completions', other],
+    ]);
+    for (const model of [gateway, other]) {
+      model.lane('main').unscripted({ reply: say('Received') });
+      onTestFinished(async () => {
+        try { model.verify(); } finally { await model.close(); }
+      });
+    }
+    const native = globalThis.fetch;
+    const router = vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      return (targets.get(url)?.fetch ?? native)(input, init);
+    });
+    onTestFinished(() => { router.mockRestore(); });
+
+    const { rest, remote } = await hostPair(`[prompt_prediction]
+enabled = false
+[providers.other]
+type = "openai"
+base_url = "https://other.example.test/v1"
+api_key = "synthetic-other"
+[models."other/large"]
+provider = "other"
+model = "large"
+max_context_size = 200000
+`);
+    await rest.post('/api/v1/hosts:copy-providers', { id: 'dev' });
+
+    const sessions = PROXY + '/api/v1/sessions';
+    const create = async (prefix: string) => {
+      const cwd = await mkdtemp(join(remote.home, prefix));
+      const { id } = await rest.post<{ id: string }>(sessions, { cwd });
+      return sessions + '/' + id;
+    };
+    const ask = async (client: KapRest, path: string, text: string, model?: string) => {
+      await client.put(path + '/prompts/' + text, { content: [{ type: 'text', text }], model });
+      expect(await client.post(path + ':wait', { timeout_ms: 5000 })).toMatchObject({
+        timed_out: false, session: { last_turn_outcome: 'completed' },
+      });
+    };
+    const first = await create('one-');
+    await ask(rest, first, 'first-question');
+    await ask(rest, await create('two-'), 'other-project', 'other/large');
+    await remote.server.close();
+    const reopened = await hostPair({ reopen: remote.home });
+    await ask(reopened.rest, first, 'continue-here');
+
+    const deliveries = (text: string) => [gateway, other].map(model =>
+      model.requests('main').some(req => req.userTextsSinceReply.includes(text)),
+    );
+    expect(deliveries('first-question')).toEqual([true, false]);
+    expect(deliveries('other-project')).toEqual([false, true]);
+    expect(deliveries('continue-here')).toEqual([true, false]);
+    const resumed = gateway.requests('main').find(req => req.userTextsSinceReply.includes('continue-here'));
+    expect(resumed?.texts('user')).toContain('first-question');
+    expect(resumed?.texts('user')).not.toContain('other-project');
   });
 });
 
