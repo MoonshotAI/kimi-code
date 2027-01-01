@@ -142,6 +142,16 @@ describe('a session on a remote host', () => {
   });
 
   it('can use the model providers copied from this computer', async () => {
+    const { rest } = await hostPair();
+    const remoteConfig = () => rest.get(`${PROXY}/api/v1/config`);
+    expect(await remoteConfig()).not.toHaveProperty('providers.gateway');
+
+    expect(await rest.post('/api/v1/hosts:copy-providers', { id: 'dev' })).toEqual({ providers: ['gateway'] });
+
+    expect(await remoteConfig()).toHaveProperty('providers.gateway');
+  });
+
+  it('routes remote prompts to the right provider across projects and a restart', async () => {
     const gateway = createFakeModel();
     const other = createFakeModel();
     const targets = new Map([
@@ -172,12 +182,7 @@ provider = "other"
 model = "large"
 max_context_size = 200000
 `);
-    const remoteConfig = () => rest.get(`${PROXY}/api/v1/config`);
-    expect(await remoteConfig()).not.toHaveProperty('providers.gateway');
-
-    expect(await rest.post('/api/v1/hosts:copy-providers', { id: 'dev' })).toEqual({ providers: ['gateway'] });
-
-    expect(await remoteConfig()).toHaveProperty('providers.gateway');
+    await rest.post('/api/v1/hosts:copy-providers', { id: 'dev' });
 
     const sessions = PROXY + '/api/v1/sessions';
     const create = async (prefix: string) => {
