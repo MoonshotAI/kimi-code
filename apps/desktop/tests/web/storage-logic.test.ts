@@ -327,17 +327,24 @@ describe('loadWorkspaceRecencyFloor / saveWorkspaceRecencyFloor', () => {
     expect(loadWorkspaceRecencyFloor()).toEqual({});
   });
 
-  it('round-trips the per-workspace floor', () => {
-    saveWorkspaceRecencyFloor({ 'ws-1': 100, 'ws-2': 200 });
-    expect(loadWorkspaceRecencyFloor()).toEqual({ 'ws-1': 100, 'ws-2': 200 });
+  it('round-trips the per-workspace floor and reads legacy numeric entries as anchor-less values', () => {
+    const floor = { 'ws-1': { at: 100, sessionId: 's1' }, 'ws-2': { at: 200 } };
+    saveWorkspaceRecencyFloor(floor);
+    expect(loadWorkspaceRecencyFloor()).toEqual(floor);
+
+    safeSetString(STORAGE_KEYS.workspaceRecencyFloor, JSON.stringify({ 'ws-legacy': 300 }));
+    expect(loadWorkspaceRecencyFloor()).toEqual({ 'ws-legacy': { at: 300 } });
   });
 
-  it('drops non-finite or non-number entries and returns {} for malformed values', () => {
+  it('drops malformed floor entries and returns {} for unparseable values', () => {
     safeSetString(
       STORAGE_KEYS.workspaceRecencyFloor,
-      JSON.stringify({ 'ws-1': 100, bad: 'x', worse: null }),
+      JSON.stringify({ 'ws-1': { at: 100, sessionId: 's1' }, 'ws-2': 100, bad: 'x', worse: { at: 'x' } }),
     );
-    expect(loadWorkspaceRecencyFloor()).toEqual({ 'ws-1': 100 });
+    expect(loadWorkspaceRecencyFloor()).toEqual({
+      'ws-1': { at: 100, sessionId: 's1' },
+      'ws-2': { at: 100 },
+    });
 
     safeSetString(STORAGE_KEYS.workspaceRecencyFloor, '{not json');
     expect(loadWorkspaceRecencyFloor()).toEqual({});

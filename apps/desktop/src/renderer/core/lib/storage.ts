@@ -1,7 +1,7 @@
 
 import { UI_PREFERENCE_KEYS, type UiPreferenceKey } from '@moonshot-ai/kimi-code-product/ui-preferences';
 
-import type { WorkspaceSortMode } from './workspaceOrder';
+import type { WorkspaceRecencyFloor, WorkspaceSortMode } from './workspaceOrder';
 import { workspaceRootKey } from './rootKey';
 import { UI_PREFERENCES_IMPORT_VERSION, uiPreferences } from './uiPreferences';
 import { safeGetString, safeRemove, safeSetJson, safeSetString } from './safeStorage';
@@ -140,11 +140,20 @@ function decodeOneOf<T extends string>(...allowed: readonly T[]): (value: unknow
   return (value) => ((allowed as readonly unknown[]).includes(value) ? (value as T) : undefined);
 }
 
-function decodeRecencyFloor(value: unknown): Record<string, number> | undefined {
+function decodeRecencyFloor(value: unknown): WorkspaceRecencyFloor | undefined {
   if (!value || typeof value !== 'object') return undefined;
-  const out: Record<string, number> = {};
-  for (const [id, at] of Object.entries(value as Record<string, unknown>)) {
-    if (typeof at === 'number' && Number.isFinite(at)) out[id] = at;
+  const out: WorkspaceRecencyFloor = {};
+  for (const [id, raw] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof raw === 'number' && Number.isFinite(raw)) {
+      out[id] = { at: raw };
+      continue;
+    }
+    if (!raw || typeof raw !== 'object') continue;
+    const entry = raw as Record<string, unknown>;
+    const at = entry['at'];
+    if (typeof at !== 'number' || !Number.isFinite(at)) continue;
+    const sessionId = entry['sessionId'];
+    out[id] = typeof sessionId === 'string' && sessionId !== '' ? { at, sessionId } : { at };
   }
   return out;
 }
@@ -489,11 +498,11 @@ export function saveWorkspaceSort(mode: WorkspaceSortMode): void {
   writePreference(PREF.workspaceSort, mode);
 }
 
-export function loadWorkspaceRecencyFloor(): Record<string, number> {
+export function loadWorkspaceRecencyFloor(): WorkspaceRecencyFloor {
   return readPreference(PREF.workspaceRecencyFloor) ?? {};
 }
 
-export function saveWorkspaceRecencyFloor(floor: Record<string, number>): void {
+export function saveWorkspaceRecencyFloor(floor: WorkspaceRecencyFloor): void {
   writePreference(PREF.workspaceRecencyFloor, floor);
 }
 

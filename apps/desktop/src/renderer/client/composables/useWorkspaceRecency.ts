@@ -1,9 +1,9 @@
 import { watch } from 'vue';
 import {
-  currentActivityKeys,
   pruneRecencyFloor,
   reconcileRecencyFloor,
   reconcileWorkspaceOrder,
+  workspaceActivityKeys,
 } from '../../core/lib';
 import { hostsStore } from '../stores/hosts';
 import { sessionShellStore } from '../stores/sessionShell';
@@ -24,10 +24,11 @@ export function useWorkspaceRecency() {
 
   function observeWorkspaceRecency(): () => void {
     return watch(
-      () => sessionsStore().sessions,
-      (sessions) => {
-        const current = currentActivityKeys(sessions, store.workspaceIdForSession);
-        const { next, changed } = reconcileRecencyFloor(store.workspaceRecencyFloor, current);
+      () => [sessionsStore().sessions, sessionsStore().pinnedSessionIds] as const,
+      ([sessions, pinnedSessionIds]) => {
+        const pinned = new Set(pinnedSessionIds);
+        const activity = workspaceActivityKeys(sessions, pinned, store.workspaceIdForSession);
+        const { next, changed } = reconcileRecencyFloor(store.workspaceRecencyFloor, activity, pinned);
         if (changed) store.setWorkspaceRecencyFloor(next);
       },
     );
