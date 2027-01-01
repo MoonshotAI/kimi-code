@@ -17,7 +17,6 @@ import {
   ITelemetryService,
   MAIN_AGENT_ID,
   resumeSessionById,
-  SubagentSpawned,
   type CompactionResult,
   type TelemetryAppenderRecord,
 } from '@moonshot-ai/agent-core-v2';
@@ -27,6 +26,7 @@ import { IWireService } from '@moonshot-ai/agent-core-v2/wire/wire';
 import {
   ToolCallStarted,
   ToolResultEvent,
+  ToolUpdated,
 } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
 import { startKimiServices, type KimiServices } from '@moonshot-ai/testkit/services';
 import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
@@ -449,12 +449,16 @@ describe('session rating lifecycle', () => {
       const turn = { agentId: MAIN_AGENT_ID, turnId: 1 };
       bus.publish(new ToolCallStarted({ origin: 'loop', ...turn, toolCallId: 'call-agent', name: 'Agent', args: {} }));
       bus.publish(
-        new SubagentSpawned({
-          subagentId: 'sub-1',
-          subagentName: 'coder',
-          parentToolCallId: 'call-agent',
-          runInBackground: false,
-          model: 'model-a',
+        new ToolUpdated({
+          origin: 'loop',
+          ...turn,
+          toolCallId: 'call-agent',
+          taskId: 'task-1',
+          status: 'running',
+          detached: false,
+          fields: {
+            task: { kind: 'agent', description: 'check', agentId: 'sub-1', model: 'model-a' },
+          },
         }),
       );
       bus.publish(new ToolResultEvent({ origin: 'loop', ...turn, toolCallId: 'call-agent', output: 'done' }));

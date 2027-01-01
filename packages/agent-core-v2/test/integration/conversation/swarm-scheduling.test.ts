@@ -4,7 +4,10 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
+import { ISessionEventBus } from '#/app/event/eventBus';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
+import { AgentOpened, type AgentOpenedPayload } from '#/session/agentLifecycle/agentLifecycleEvents';
+import { ISessionSubagentService, type AgentRunStateChange } from '#/features/subagent/session/subagent';
 
 import {
   createCommandRunner,
@@ -31,12 +34,25 @@ const slowDown = httpError(429, { message: 'Slow down.' });
 let session: TestAgentContext;
 let clock = 0;
 let launched = 0;
+let opened: AgentOpenedPayload[];
+let runStates: AgentRunStateChange[];
 
 afterEach(async () => {
   vi.useRealTimers();
   vi.unstubAllEnvs();
   await session.dispose();
 });
+
+function trackLifecycle(target: TestAgentContext): void {
+  opened = [];
+  runStates = [];
+  target.get(ISessionEventBus).subscribe(AgentOpened, (event) => {
+    opened.push(event);
+  });
+  target.get(ISessionSubagentService).onDidChangeAgentRunState((change) => {
+    runStates.push(change);
+  });
+}
 
 async function open(...inputs: TestAgentInput[]): Promise<void> {
   session = await openTestAgent(
@@ -45,6 +61,7 @@ async function open(...inputs: TestAgentInput[]): Promise<void> {
     ...inputs,
     { model: model() },
   );
+  trackLifecycle(session);
   await session.rpc.enterSwarm({ trigger: 'manual' });
 }
 
@@ -108,25 +125,51 @@ interface Told {
 }
 
 const told = (name: string) => session.allEvents.filter(({ type, event }) => type !== '[wire]' && event === name).map(({ args }) => args as Told);
-const idOf = (name: number) => told('subagent.spawned').findLast(({ description }) => description?.includes(`#${name} `))!.subagentId!;
+const startedInfos = () => told('task.started').map(({ info }) => info!);
+const partIndexOf = (description: unknown): number => {
+  const text = typeof description === 'string' ? description : '';
+  const match = /#(\d+) /.exec(text);
+  return match === null ? -1 : Number(match[1]);
+};
+const spawnedByPart = () => new Map(opened.filter((event) => event.swarmIndex !== undefined).map((event) => [event.agentId, event.swarmIndex ?? partIndexOf(event.description)]));
+const idOf = (name: number) =>
+  startedInfos().findLast((info) => info['swarmIndex'] === name || partIndexOf(info['description']) === name)!['agentId'] as string;
+const settledParts = (outcome: 'completed' | 'failed' | 'cancelled') => {
+  const names = spawnedByPart();
+  return runStates
+    .filter((change) => change.state === 'settled' && change.outcome === outcome)
+    .map(({ agentId }) => names.get(agentId) ?? partIndexOf(startedInfos().findLast((info) => info['agentId'] === agentId)?.['description']))
+    .toSorted();
+};
+const suspendedRuns = () => runStates.filter((change) => change.state === 'suspended');
+const suspendedParts = () => {
+  const names = spawnedByPart();
+  return suspendedRuns().map(({ agentId }) => names.get(agentId)).toSorted();
+};
 const toldAbout = (name: string) => {
-  const names = new Map(told('subagent.spawned').map(({ subagentId, description }) => [subagentId, partOf(description!)]));
-  return told(`subagent.${name}`).map(({ subagentId }) => names.get(subagentId)).toSorted();
+  if (name === 'spawned') {
+    return [...new Set(opened.filter((event) => event.swarmIndex !== undefined).map((event) => event.swarmIndex ?? partIndexOf(event.description)))].toSorted();
+  }
+  if (name === 'suspended') return suspendedParts();
+  if (name === 'completed' || name === 'failed' || name === 'cancelled') return settledParts(name);
+  throw new Error(`unknown observation: ${name}`);
 };
 const tasksEnded = () => told('task.terminated')
   .map(({ info }) => [info!['swarmIndex'], info!['status'], info!['stopReason'] ?? info!['resultSummary']])
   .toSorted(([one], [other]) => Number(one) - Number(other));
+const clientSuspendedCalls = () => told('tool.updated')
+  .filter(({ fields }) => Array.isArray((fields as { swarmSuspended?: unknown[] } | undefined)?.swarmSuspended) && (fields as { swarmSuspended: unknown[] }).swarmSuspended.length > 0);
 
 async function finish(...names: number[]): Promise<void> {
-  const total = told('subagent.completed').length + names.length;
+  const total = settledParts('completed').length + names.length;
   for (const name of names) model().hold(`part ${name}`).release();
-  await until(() => told('subagent.completed').length >= total);
+  await until(() => settledParts('completed').length >= total);
 }
 
 async function reject(name: string): Promise<void> {
-  const total = told('subagent.suspended').length + 1;
+  const total = suspendedRuns().length + 1;
   model().hold(name).release();
-  await until(() => told('subagent.suspended').length >= total);
+  await until(() => suspendedRuns().length >= total);
 }
 
 const report = (text = model().requests('main').at(-1)!.texts('tool').at(-1)!) => {
@@ -228,14 +271,23 @@ it('when the provider limits the rate, the swarm slows down and tries the reject
     ...[3, 4, 5, 6, 7, 8].map(fine),
   ]);
   expect(toldAbout('spawned')).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
-  expect(told('subagent.spawned').find(({ subagentId }) => subagentId === idOf(3))).toMatchObject({
-    subagentName: 'coder', description: 'Check parts #3 (coder)', swarmIndex: 3, parentToolCallId: model().callId(0, 0), runInBackground: false,
+  expect(opened.find(({ agentId }) => agentId === idOf(3))).toMatchObject({
+    profile: 'coder', description: 'Check parts #3 (coder)', swarmIndex: 3, parentToolCallId: model().callId(0, 0), runInBackground: false,
+    model: 'mock-model',
+  });
+  expect(startedInfos().find((info) => info['agentId'] === idOf(3))).toMatchObject({
+    subagentType: 'coder', description: 'Check parts #3 (coder)', swarmIndex: 3, parentToolCallId: model().callId(0, 0), detached: false,
     model: 'mock-model',
   });
   expect(toldAbout('suspended')).toEqual([2, 2, 3]);
-  expect(told('subagent.suspended')[0]).toMatchObject({ reason: 'Provider rate limit; subagent requeued for retry.' });
+  expect(clientSuspendedCalls().length).toBeGreaterThanOrEqual(1);
+  expect(clientSuspendedCalls()[0]!['fields']).toMatchObject({
+    swarmSuspended: expect.arrayContaining([
+      expect.objectContaining({ reason: 'Provider rate limit; subagent requeued for retry.' }),
+    ]),
+  });
   expect(toldAbout('failed')).toEqual([2]);
-  expect(told('subagent.failed')).toMatchObject([{ error: 'Slow down.' }]);
+  expect(tasksEnded().filter(([, status]) => status === 'failed')).toEqual([[2, 'failed', 'Slow down.']]);
   expect(toldAbout('cancelled')).toEqual([]);
   expect(told('task.started').map(({ info }) => info!['swarmIndex']).toSorted()).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
   expect(tasksEnded()).toEqual([
@@ -359,7 +411,7 @@ it('a subagent that the user stops or that runs out of time leaves the others wo
     fine(4),
   ]);
   expect([toldAbout('cancelled'), toldAbout('failed')]).toEqual([[1], [2]]);
-  expect(told('subagent.failed')).toMatchObject([{ error: 'Subagent timed out.' }]);
+  expect(tasksEnded().filter(([, status]) => status === 'failed')).toEqual([[2, 'failed', 'Subagent timed out.']]);
   expect(tasksEnded()).toEqual([[1, 'killed', STOPPED], [2, 'failed', 'Subagent timed out.'], [3, 'completed', '3 is fine'], [4, 'completed', '4 is fine']]);
 });
 
@@ -462,8 +514,9 @@ it('stopping the turn while a subagent is being tried again or its start hook is
     ['<summary>completed: 1, aborted: 1</summary>', HINT, fine(1), stopped(2)],
     ['<summary>completed: 1, aborted: 1</summary>', HINT, fine(3), stopped(4)],
   ]);
-  expect(told('subagent.cancelled').map(({ subagentId }) => subagentId)).toEqual([told('subagent.suspended')[0]!.subagentId, idOf(2)]);
-  expect(told('subagent.failed')).toEqual([]);
+  const cancelledIds = runStates.filter((change) => change.state === 'settled' && change.outcome === 'cancelled').map((change) => change.agentId);
+  expect(cancelledIds).toEqual([suspendedRuns()[0]!.agentId, idOf(2)]);
+  expect(settledParts('failed')).toEqual([]);
 });
 
 it('cancelling the goal that started a swarm ends every running subagent and one that waits for another try, not one that is done', async () => {
@@ -534,12 +587,13 @@ it('after the session is reopened, a swarm continues its own subagents with thei
   await storage.write(scope, file, new TextEncoder().encode(JSON.stringify(saved)));
   session = await closed.resumeFromWire();
   await closed.dispose();
+  trackLifecycle(session);
 
   await session.rpc.setPermission({ mode: 'yolo' });
   heldParts(4);
   await ask(subagent({ description: 'Check #4 alone', prompt: 'Check part 4.', run_in_background: true }), say('Started.'));
   const running = idOf(4);
-  const before = told('subagent.spawned').length;
+  const before = opened.length;
   const resumed = await ask(
     call('AgentSwarm', { description: 'Go on', resume_agent_ids: { [first]: 'Go on with 1.', [second]: 'Go on with 2.', [third]: 'Go on with 3.', [running]: 'Go on with 4.' } }),
     say('Done.'),
@@ -552,9 +606,9 @@ it('after the session is reopened, a swarm continues its own subagents with thei
     `<subagent mode="resume" state="not_started" outcome="failed">Agent instance "${third}" does not belong to this parent agent</subagent>`,
     `<subagent mode="resume" state="not_started" outcome="failed">Agent instance "${running}" is already running and cannot run concurrently</subagent>`,
   ]);
-  expect(told('subagent.spawned').slice(before).toSorted((one, other) => Number(one['swarmIndex']) - Number(other['swarmIndex']))).toMatchObject([
-    { subagentId: first, subagentName: 'coder', description: 'Go on #1 (resume)', swarmIndex: 1, model: 'fast', runInBackground: false },
-    { subagentId: second, subagentName: 'coder', description: 'Go on #2 (resume)', swarmIndex: 2, model: 'fast', runInBackground: false },
+  expect(opened.slice(before).filter((event) => event.swarmIndex !== undefined).toSorted((one, other) => Number(one.swarmIndex) - Number(other.swarmIndex))).toMatchObject([
+    { agentId: first, profile: 'coder', description: 'Go on #1 (resume)', swarmIndex: 1, model: 'fast', runInBackground: false, reopened: true },
+    { agentId: second, profile: 'coder', description: 'Go on #2 (resume)', swarmIndex: 2, model: 'fast', runInBackground: false, reopened: true },
   ]);
   expect(told('task.started').map(({ info }) => info!).filter(({ description }) => String(description).startsWith('Go on #'))).toMatchObject([
     { agentId: first, model: 'fast', thinkingEffort: 'off' },

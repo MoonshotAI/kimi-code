@@ -1,5 +1,5 @@
 import { createControlledPromise } from '@antfu/utils';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import type { IAgentScopeHandle } from '#/_base/di/scope';
 import { Event } from '#/_base/event';
@@ -13,19 +13,15 @@ import { Error2, ErrorCodes } from '#/errors';
 import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 import { APIProviderRateLimitError } from '#/features/providerCatalog/catalog/errors';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
-import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
 import {
   mirrorAgentRun,
-  SubagentCancelled,
-  SubagentCompleted,
-  SubagentFailed,
-  SubagentStarted,
   type MirrorAgentRunOptions,
 } from '#/features/subagent/session/mirrorAgentRun';
 import {
   ISessionSubagentService,
   type AgentRunCompletion,
   type AgentRunHandle,
+  type AgentRunStateChange,
   type AgentTaskStartHookContext,
   type AgentTaskStopHookContext,
 } from '#/features/subagent/session/subagent';
@@ -34,26 +30,19 @@ import { IEventDispatcher } from '#/state/eventDispatcher';
 interface MirrorFixture {
   readonly requester: IAgentScopeHandle;
   readonly dispatched: Event2[];
+  readonly runStates: AgentRunStateChange[];
   readonly stopped: AgentTaskStopHookContext[];
   readonly onWillStartAgentTask: ISessionSubagentService['onWillStartAgentTask'];
 }
 
-function createMirrorFixture(contextTokens?: number): MirrorFixture {
+function createMirrorFixture(): MirrorFixture {
   const dispatched: Event2[] = [];
+  const runStates: AgentRunStateChange[] = [];
   const stopped: AgentTaskStopHookContext[] = [];
   const startListeners = new Set<(context: AgentTaskStartHookContext) => void | Promise<void>>();
   const onWillStartAgentTask: ISessionSubagentService['onWillStartAgentTask'] = (listener) => {
     startListeners.add(listener);
     return { dispose: () => { startListeners.delete(listener); } };
-  };
-  const child = {
-    accessor: {
-      get: (id: unknown) => {
-        if (id === IAgentScopeContext) return { agentContext: {} };
-        if (id === ISessionTokenCountingService) return { statusSize: () => contextTokens };
-        return undefined;
-      },
-    },
   };
   const services = new Map<unknown, unknown>([
     [
@@ -73,15 +62,19 @@ function createMirrorFixture(contextTokens?: number): MirrorFixture {
           await Promise.all([...startListeners].map(async (listener) => listener(context)));
         },
         onDidStopAgentTask: Event.None,
+        onDidChangeAgentRunState: Event.None,
         notifyAgentTaskStopped: (context: AgentTaskStopHookContext) => {
           stopped.push(context);
+        },
+        notifyAgentRunState: (change: AgentRunStateChange) => {
+          runStates.push(change);
         },
       },
     ],
     [
       IAgentLifecycleService,
       {
-        handleOf: () => (contextTokens === undefined ? undefined : child),
+        handleOf: () => undefined,
       },
     ],
   ]);
@@ -95,6 +88,7 @@ function createMirrorFixture(contextTokens?: number): MirrorFixture {
       dispose: () => {},
     },
     dispatched,
+    runStates,
     stopped,
     onWillStartAgentTask,
   };
@@ -108,18 +102,13 @@ function runHandle(completion: Promise<AgentRunCompletion>): AgentRunHandle {
   };
 }
 
-function terminalEvents(dispatched: readonly Event2[]): Event2[] {
-  return dispatched.filter(
-    (event) =>
-      event.type === SubagentCompleted.type ||
-      event.type === SubagentFailed.type ||
-      event.type === SubagentCancelled.type,
-  );
+function terminalStates(runStates: readonly AgentRunStateChange[]): AgentRunStateChange[] {
+  return runStates.filter((change) => change.state === 'settled');
 }
 
 describe('mirrorAgentRun', () => {
-  it('emits SubagentStarted and a single SubagentCompleted with context tokens and stop notification', async () => {
-    const fixture = createMirrorFixture(321);
+  it('reports started and a single completed settlement plus the stop notification, without domain events', async () => {
+    const fixture = createMirrorFixture();
     const result: AgentRunCompletion = { summary: 'child result' };
     const mirrored = await mirrorAgentRun(fixture.requester, runHandle(Promise.resolve(result)), {
       profileName: 'coder',
@@ -128,16 +117,12 @@ describe('mirrorAgentRun', () => {
     });
 
     expect(mirrored).toBe(result);
-    expect(fixture.dispatched.map((event) => event.type)).toEqual([
-      'subagent.started',
-      'subagent.completed',
+    expect(fixture.runStates).toEqual([
+      { agentId: 'agent-child', state: 'started' },
+      { agentId: 'agent-child', state: 'settled', outcome: 'completed' },
     ]);
-    expect(fixture.dispatched[1]).toMatchObject({
-      subagentId: 'agent-child',
-      resultSummary: 'child result',
-      contextTokens: 321,
-    });
     expect(fixture.stopped).toEqual([{ agentName: 'coder', response: 'child result' }]);
+    expect(fixture.dispatched).toEqual([]);
   });
 
   it('respects deferStarted without changing terminal settlement', async () => {
@@ -149,10 +134,12 @@ describe('mirrorAgentRun', () => {
       deferStarted: true,
     });
 
-    expect(fixture.dispatched.map((event) => event.type)).toEqual(['subagent.completed']);
+    expect(fixture.runStates).toEqual([
+      { agentId: 'agent-child', state: 'settled', outcome: 'completed' },
+    ]);
   });
 
-  it('emits SubagentFailed exactly once when the pre-start hook throws and cancel also rejects run.completion', async () => {
+  it('settles failed exactly once when the pre-start hook throws and cancel also rejects run.completion', async () => {
     const fixture = createMirrorFixture();
     const controller = new AbortController();
     const blocked = new Error('blocked by PreToolUse hook');
@@ -172,13 +159,13 @@ describe('mirrorAgentRun', () => {
     await expect(mirrorAgentRun(fixture.requester, runHandle(completion), options)).rejects.toBe(blocked);
     await Promise.resolve();
 
-    const terminal = terminalEvents(fixture.dispatched);
-    expect(terminal).toHaveLength(1);
-    expect(terminal[0]).toMatchObject({ type: 'subagent.failed', subagentId: 'agent-child', error: blocked.message });
+    expect(terminalStates(fixture.runStates)).toEqual([
+      { agentId: 'agent-child', state: 'settled', outcome: 'failed' },
+    ]);
     expect(fixture.stopped).toEqual([]);
   });
 
-  it('emits SubagentCancelled exactly once when aborted before start and the start hook resolves anyway', async () => {
+  it('settles cancelled exactly once when aborted before start and the start hook resolves anyway', async () => {
     const fixture = createMirrorFixture();
     const controller = new AbortController();
     const reason = userCancellationReason();
@@ -195,12 +182,12 @@ describe('mirrorAgentRun', () => {
     })).rejects.toBe(reason);
     await Promise.resolve();
 
-    const terminal = terminalEvents(fixture.dispatched);
-    expect(terminal).toHaveLength(1);
-    expect(terminal[0]).toMatchObject({ type: 'subagent.cancelled', subagentId: 'agent-child' });
+    expect(terminalStates(fixture.runStates)).toEqual([
+      { agentId: 'agent-child', state: 'settled', outcome: 'cancelled' },
+    ]);
   });
 
-  it('emits SubagentCancelled exactly once when aborted during the start hook and the hook resolves anyway', async () => {
+  it('settles cancelled exactly once when aborted during the start hook and the hook resolves anyway', async () => {
     const fixture = createMirrorFixture();
     const controller = new AbortController();
     const gate = createControlledPromise<void>();
@@ -215,21 +202,19 @@ describe('mirrorAgentRun', () => {
       signal: controller.signal,
       cancel: (next) => controller.abort(next),
     });
-    await vi.waitFor(() => {
-      expect(fixture.dispatched.some((event) => event.type === SubagentStarted.type)).toBe(true);
-    });
+    expect(fixture.runStates).toContainEqual({ agentId: 'agent-child', state: 'started' });
 
     controller.abort(reason);
     gate.resolve();
     await expect(mirrored).rejects.toBe(reason);
     await Promise.resolve();
 
-    const terminal = terminalEvents(fixture.dispatched);
-    expect(terminal).toHaveLength(1);
-    expect(terminal[0]).toMatchObject({ type: 'subagent.cancelled', subagentId: 'agent-child' });
+    expect(terminalStates(fixture.runStates)).toEqual([
+      { agentId: 'agent-child', state: 'settled', outcome: 'cancelled' },
+    ]);
   });
 
-  it('suppresses SubagentFailed for rate-limit failures when suppressRateLimitFailureEvent is enabled', async () => {
+  it('suppresses failed settlement for rate-limit failures when suppressRateLimitSettle is enabled', async () => {
     const fixture = createMirrorFixture();
     const rateLimited = new APIProviderRateLimitError('rate limited', 'req-1', null, null, { statusCode: 429 });
 
@@ -237,29 +222,10 @@ describe('mirrorAgentRun', () => {
       profileName: 'coder',
       prompt: 'Investigate',
       signal: new AbortController().signal,
-      suppressRateLimitFailureEvent: true,
+      suppressRateLimitSettle: true,
     })).rejects.toBe(rateLimited);
 
-    expect(terminalEvents(fixture.dispatched)).toEqual([]);
-  });
-
-  it('routes the single terminal event through options.terminalize instead of the dispatcher', async () => {
-    const fixture = createMirrorFixture();
-    const terminalized: Array<{ readonly agentId: string; readonly event: Event2 }> = [];
-    const failure = new Error('child crashed');
-
-    await expect(mirrorAgentRun(fixture.requester, runHandle(Promise.reject(failure)), {
-      profileName: 'coder',
-      signal: new AbortController().signal,
-      terminalize: (agentId, event) => {
-        terminalized.push({ agentId, event });
-      },
-    })).rejects.toBe(failure);
-
-    expect(terminalEvents(fixture.dispatched)).toEqual([]);
-    expect(terminalized).toHaveLength(1);
-    expect(terminalized[0]!.agentId).toBe('agent-child');
-    expect(terminalized[0]!.event).toMatchObject({ type: 'subagent.failed', error: 'child crashed' });
+    expect(terminalStates(fixture.runStates)).toEqual([]);
   });
 
   it('reports how a run ended even when its session closed first and the services are gone', async () => {
@@ -285,7 +251,9 @@ describe('mirrorAgentRun', () => {
     completion.reject(reason);
 
     await expect(mirrored).rejects.toBe(reason);
-    expect(terminalEvents(fixture.dispatched).map((event) => event.type)).toEqual([SubagentCancelled.type]);
+    expect(terminalStates(fixture.runStates)).toEqual([
+      { agentId: 'agent-child', state: 'settled', outcome: 'cancelled' },
+    ]);
   });
 
   it('tracks subagent_finished with usage on failed and cancelled runs from session usage', async () => {

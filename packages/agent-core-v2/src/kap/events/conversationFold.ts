@@ -28,6 +28,7 @@ import {
 
 import {
   conversationContinuationSchema,
+  type AgentRef,
   type CompactionItem,
   type ConversationItem,
   type ConversationOutcome,
@@ -142,6 +143,7 @@ export interface ConversationState {
   stepIds: Record<string, string>;
   stepSettlements: Record<string, LoopLlmSettlement>;
   stepObserved: Record<string, StepObservedFrame>;
+  pendingAgentRefs: Map<string, AgentRef[]>;
   compaction?: CompactionDetails;
   modelContext: Record<string, ModelContextEntry[]>;
   pendingModelContext: ModelContextItem[];
@@ -174,6 +176,7 @@ export function createConversationState(agentId: string, fork?: ConversationFork
     stepIds: {},
     stepSettlements: {},
     stepObserved: {},
+    pendingAgentRefs: new Map(),
     modelContext: {},
     pendingModelContext: [],
     modelContextSeq: 0,
@@ -252,6 +255,18 @@ export function reduceConversationFrame(
     case 'tool.started':
       applyToolCall(state, event.turnId, event.step, event.toolCall.id, event.toolCall.name, event.args ?? safeToolArgs(event.toolCall.arguments), event.display, time);
       return;
+    case 'tool.delta': {
+      const agentId = agentIdFromToolFields(event.fields);
+      if (agentId !== undefined) {
+        const existing = findToolCall(state, event.toolCallId)?.item.agent_refs
+          ?? state.pendingAgentRefs.get(event.toolCallId)
+          ?? [];
+        if (!existing.some((ref) => ref.agent_id === agentId)) {
+          attachAgentRef(state, event.toolCallId, agentRefOf(agentId, undefined, undefined));
+        }
+      }
+      return;
+    }
     case 'tool.ended': {
       if (event.detached) return;
       const found = findToolCall(state, event.toolCallId);
@@ -267,10 +282,12 @@ export function reduceConversationFrame(
         if (found.item.status !== 'ended') {
           endToolCall(found.item, result.content, 'interrupted', result.note, time);
           refreshTool(state, found.item);
+          attachOutputAgentRefs(state, found.item, result.content);
         }
         return;
       }
       finishToolCall(state, found, result.content, result.isError, result.note, time, false);
+      attachOutputAgentRefs(state, found.item, result.content);
       return;
     }
     case 'llm.ended':
@@ -410,6 +427,9 @@ export function reduceConversationFrame(
     case 'subagent.spawned':
       applySubagentSpawned(state, event);
       return;
+    case 'agent.opened':
+      applyAgentOpened(state, event);
+      return;
     case 'task.started':
       applyTaskStarted(state, event);
       return;
@@ -453,7 +473,6 @@ export function reduceConversationFrame(
     case 'prompt.submitted':
     case 'system_prompt.settled':
     case 'tool.async_ended':
-    case 'tool.delta':
     case 'tools.settled':
       return;
   }
@@ -1015,25 +1034,122 @@ function applyInteractionResolved(state: ConversationState, record: Record<strin
   refreshRecordedTool(state, toolCallId);
 }
 
+function agentIdFromToolFields(fields: unknown): string | undefined {
+  if (fields === null || typeof fields !== 'object') return undefined;
+  const task = (fields as { readonly task?: unknown }).task;
+  if (task === null || typeof task !== 'object') return undefined;
+  const candidate = task as { readonly kind?: unknown; readonly agentId?: unknown };
+  return candidate.kind === 'agent' ? stringField(candidate.agentId) : undefined;
+}
+
+function attachAgentRef(state: ConversationState, toolCallId: string, ref: AgentRef): void {
+  const found = findToolCall(state, toolCallId);
+  if (found === undefined) {
+    const pending = (state.pendingAgentRefs.get(toolCallId) ?? []).filter((existing) => existing.agent_id !== ref.agent_id);
+    pending.push(ref);
+    state.pendingAgentRefs.set(toolCallId, pending);
+    return;
+  }
+  const refs = found.item.agent_refs ?? [];
+  const existing = refs.find((candidate) => candidate.agent_id === ref.agent_id);
+  if (existing !== undefined) {
+    if (
+      (existing.swarm_index === undefined && ref.swarm_index !== undefined) ||
+      (existing.task_id === undefined && ref.task_id !== undefined)
+    ) {
+      found.item.agent_refs = refs.map((candidate) => candidate.agent_id === ref.agent_id
+        ? {
+            ...candidate,
+            role: ref.role === 'member' ? 'member' : candidate.role,
+            swarm_index: candidate.swarm_index ?? ref.swarm_index,
+            task_id: candidate.task_id ?? ref.task_id,
+          }
+        : candidate);
+    }
+    return;
+  }
+  found.item.agent_refs = [...refs, ref];
+}
+
+function textOfOutput(content: string | readonly ContentPart[]): string {
+  if (typeof content === 'string') return content;
+  return content.map((part) => (part.type === 'text' ? part.text : '')).join('\n');
+}
+
+function attachOutputAgentRefs(
+  state: ConversationState,
+  item: ToolCallItem,
+  content: string | readonly ContentPart[],
+): void {
+  const text = textOfOutput(content);
+  const linked = new Set((item.agent_refs ?? []).map((ref) => ref.agent_id));
+  const fromLine = /^agent_id:[ \t]*(\S+)$/m.exec(text)?.[1];
+  if (fromLine !== undefined && !linked.has(fromLine)) {
+    attachAgentRef(state, item.item_id, agentRefOf(fromLine, undefined, item.task_id));
+    linked.add(fromLine);
+  }
+  for (const match of text.matchAll(/<subagent\b[^>]*?\bagent_id="([^"]+)"/g)) {
+    const agentId = match[1];
+    if (agentId === undefined || linked.has(agentId)) continue;
+    attachAgentRef(state, item.item_id, agentRefOf(agentId, undefined, undefined));
+    linked.add(agentId);
+  }
+}
+
+function mergeAgentRefs(current: readonly AgentRef[] | undefined, incoming: readonly AgentRef[]): AgentRef[] {
+  const merged = [...(current ?? [])];
+  for (const ref of incoming) {
+    const index = merged.findIndex((candidate) => candidate.agent_id === ref.agent_id);
+    if (index === -1) merged.push(ref);
+    else {
+      const existing = merged[index]!;
+      merged[index] = {
+        ...existing,
+        role: ref.role === 'member' ? 'member' : existing.role,
+        swarm_index: existing.swarm_index ?? ref.swarm_index,
+        task_id: existing.task_id ?? ref.task_id,
+      };
+    }
+  }
+  return merged;
+}
+
 function applySubagentSpawned(state: ConversationState, record: Record<string, unknown>): void {
   const toolCallId = stringField(record['parentToolCallId']);
   const agentId = stringField(record['subagentId']);
   if (toolCallId === undefined || agentId === undefined) return;
-  const ref = agentRefOf(agentId, numberField(record['swarmIndex']), stringField(record['taskId']));
-  const found = findToolCall(state, toolCallId);
-  if (found === undefined) return;
-  found.item.agent_refs = [...(found.item.agent_refs ?? []).filter((existing) => existing.agent_id !== agentId), ref];
+  attachAgentRef(state, toolCallId, agentRefOf(agentId, numberField(record['swarmIndex']), stringField(record['taskId'])));
+}
+
+function applyAgentOpened(state: ConversationState, record: Record<string, unknown>): void {
+  const toolCallId = stringField(record['parentToolCallId']);
+  const agentId = stringField(record['agentId']);
+  if (toolCallId === undefined || agentId === undefined) return;
+  attachAgentRef(state, toolCallId, agentRefOf(agentId, numberField(record['swarmIndex']), undefined));
 }
 
 function applyTaskStarted(state: ConversationState, record: Record<string, unknown>): void {
   const info = record['info'] as
-    | { readonly taskId?: unknown; readonly parentToolCallId?: unknown; readonly toolCallId?: unknown }
+    | {
+        readonly kind?: unknown;
+        readonly taskId?: unknown;
+        readonly agentId?: unknown;
+        readonly swarmIndex?: unknown;
+        readonly parentToolCallId?: unknown;
+        readonly toolCallId?: unknown;
+      }
     | undefined;
   const taskId = stringField(info?.taskId);
   const toolCallId = stringField(info?.parentToolCallId) ?? stringField(info?.toolCallId);
   if (taskId === undefined || toolCallId === undefined) return;
   const found = findToolCall(state, toolCallId);
   if (found !== undefined) found.item.task_id = taskId;
+  if (info?.kind === 'agent') {
+    const agentId = stringField(info.agentId);
+    if (agentId !== undefined) {
+      attachAgentRef(state, toolCallId, agentRefOf(agentId, numberField(info.swarmIndex), taskId));
+    }
+  }
 }
 
 function applyCompactionSummary(state: ConversationState, record: Record<string, unknown>, time: number): void {
@@ -1308,6 +1424,11 @@ function upsertToolCall(state: ConversationState, turn: ConversationTurn, fresh:
     display: fresh.display ?? previous?.display,
     agent_refs: previous?.agent_refs,
   };
+  const pendingRefs = state.pendingAgentRefs.get(fresh.item_id);
+  if (pendingRefs !== undefined) {
+    state.pendingAgentRefs.delete(fresh.item_id);
+    item.agent_refs = mergeAgentRefs(item.agent_refs, pendingRefs);
+  }
   track.turnId = turn.turn_id;
   refreshToolCall(item, track.interaction, track.planDisplay);
   upsertItem(turn, item);

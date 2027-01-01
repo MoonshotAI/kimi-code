@@ -21,6 +21,7 @@ import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle'
 import {
   type AgentRunHandle,
   type AgentRunRequest,
+  type AgentRunStateChange,
   type AgentTaskStartHookContext,
   type AgentTaskStopHookContext,
   ISessionSubagentService,
@@ -59,6 +60,14 @@ export class SessionSubagentService extends Service implements ISessionSubagentS
 
   get onDidStopAgentTask() {
     return this.onDidStopAgentTaskEmitter.event;
+  }
+
+  private readonly onDidChangeAgentRunStateEmitter = this._register(
+    new Emitter<AgentRunStateChange>(),
+  );
+
+  get onDidChangeAgentRunState() {
+    return this.onDidChangeAgentRunStateEmitter.event;
   }
 
   constructor(
@@ -159,6 +168,7 @@ export class SessionSubagentService extends Service implements ISessionSubagentS
           thinking: plan.thinking,
         },
         labels: opts.labels,
+        attribution: opts.attribution,
         environmentId: callerBinding.environmentId,
         environmentCwd: callerBinding.cwd,
       });
@@ -191,6 +201,11 @@ export class SessionSubagentService extends Service implements ISessionSubagentS
   notifyAgentTaskStopped(context: AgentTaskStopHookContext): void {
     this.onDidStopAgentTaskEmitter.fire(context);
   }
+
+  notifyAgentRunState(change: AgentRunStateChange): void {
+    this.onDidChangeAgentRunStateEmitter.fire(change);
+  }
+
 
   private requireCaller(agentId: string): IAgentScopeHandle {
     const handle = this.agentLifecycle.handleOf(agentId);

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { registryFor, subagentEvents, type SubagentFixturePayload } from './subagent-fixture';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -4395,14 +4396,9 @@ command = "vim"
     emit({ type: 'turn.started', turnId: 1, origin: { kind: 'user' } });
     for (let index = 1; index <= 25; index++) {
       const label = String(index).padStart(2, '0');
-      emit({
-        type: 'subagent.spawned',
-        subagentId: `agent-${label}`,
-        subagentName: 'explore',
-        parentToolCallId: `tc-${label}`,
-        description: `scout ${label}`,
-        runInBackground: true,
-      });
+      for (const fixtureEvent of subagentEvents('subagent.spawned', { subagentId: `agent-${label}`, subagentName: 'explore', parentToolCallId: `tc-${label}`, description: `scout ${label}`, runInBackground: true } as SubagentFixturePayload, { sessionId: 'ses-1', registry: registryFor(driver) })) {
+        emit(fixtureEvent as unknown as Record<string, unknown>);
+      }
       emit({
         type: 'background.task.started',
         info: {
@@ -4414,12 +4410,9 @@ command = "vim"
           startedAt: 0,
         },
       });
-      emit({
-        type: 'subagent.completed',
-        subagentId: `agent-${label}`,
-        parentToolCallId: `tc-${label}`,
-        resultSummary: `done ${label}`,
-      });
+      for (const fixtureEvent of subagentEvents('subagent.completed', { subagentId: `agent-${label}`, parentToolCallId: `tc-${label}`, resultSummary: `done ${label}` } as SubagentFixturePayload, { sessionId: 'ses-1', registry: registryFor(driver) })) {
+        emit(fixtureEvent as unknown as Record<string, unknown>);
+      }
       emit({
         type: 'background.task.terminated',
         info: {
@@ -10973,16 +10966,9 @@ enabled = false
 
     expect(stripSgr(renderTranscript(driver))).toContain('FINAL-ANSWER');
 
-    emit({
-      type: 'subagent.spawned',
-      agentId: 'main',
-      sessionId: 'ses-1',
-      subagentId: 'agent-9',
-      subagentName: 'explore',
-      parentToolCallId: 'tc-9',
-      description: 'scout the fleet',
-      runInBackground: true,
-    } as unknown as Event);
+    for (const fixtureEvent of subagentEvents('subagent.spawned', { subagentId: 'agent-9', subagentName: 'explore', parentToolCallId: 'tc-9', description: 'scout the fleet', runInBackground: true } as SubagentFixturePayload, { sessionId: 'ses-1', registry: registryFor(driver) })) {
+      emit(fixtureEvent);
+    }
     emit({
       type: 'background.task.started',
       agentId: 'main',
@@ -10995,14 +10981,9 @@ enabled = false
         startedAt: 0,
       },
     } as unknown as Event);
-    emit({
-      type: 'subagent.completed',
-      agentId: 'main',
-      sessionId: 'ses-1',
-      subagentId: 'agent-9',
-      parentToolCallId: 'tc-9',
-      resultSummary: 'fleet scouted',
-    } as unknown as Event);
+    for (const fixtureEvent of subagentEvents('subagent.completed', { subagentId: 'agent-9', parentToolCallId: 'tc-9', resultSummary: 'fleet scouted' } as SubagentFixturePayload, { sessionId: 'ses-1', registry: registryFor(driver) })) {
+      emit(fixtureEvent);
+    }
     emit({
       type: 'background.task.terminated',
       agentId: 'main',
@@ -13653,35 +13634,13 @@ enabled = false
       sendQueued,
     );
 
-    driver.sessionEventHandler.handleEvent(
-      {
-        type: 'subagent.spawned',
-        agentId: 'main',
-        sessionId: 'ses-1',
-        parentToolCallId: 'call_swarm',
-        subagentId: 'agent-1',
-        subagentName: 'coder',
-        description: 'Review changed files #1 (coder)',
-        swarmIndex: 1,
-        runInBackground: false,
-      } as Event,
-      sendQueued,
-    );
+    for (const fixtureEvent of subagentEvents('subagent.spawned', { parentToolCallId: 'call_swarm', subagentId: 'agent-1', subagentName: 'coder', description: 'Review changed files #1 (coder)', swarmIndex: 1, runInBackground: false } as SubagentFixturePayload, { sessionId: 'ses-1', registry: registryFor(driver) })) {
+      driver.sessionEventHandler.handleEvent(fixtureEvent, sendQueued);
+    }
 
-    driver.sessionEventHandler.handleEvent(
-      {
-        type: 'subagent.spawned',
-        agentId: 'main',
-        sessionId: 'ses-1',
-        parentToolCallId: 'call_swarm',
-        subagentId: 'agent-2',
-        subagentName: 'coder',
-        description: 'Review changed files #2 (coder)',
-        swarmIndex: 2,
-        runInBackground: false,
-      } as Event,
-      sendQueued,
-    );
+    for (const fixtureEvent of subagentEvents('subagent.spawned', { parentToolCallId: 'call_swarm', subagentId: 'agent-2', subagentName: 'coder', description: 'Review changed files #2 (coder)', swarmIndex: 2, runInBackground: false } as SubagentFixturePayload, { sessionId: 'ses-1', registry: registryFor(driver) })) {
+      driver.sessionEventHandler.handleEvent(fixtureEvent, sendQueued);
+    }
 
     vi.mocked(driver.state.ui.requestRender).mockClear();
     driver.sessionEventHandler.handleEvent(
@@ -13713,16 +13672,9 @@ enabled = false
     expect(transcript).toContain('Reviewing src/a.ts');
 
     vi.mocked(driver.state.ui.requestRender).mockClear();
-    driver.sessionEventHandler.handleEvent(
-      {
-        type: 'subagent.suspended',
-        agentId: 'main',
-        sessionId: 'ses-1',
-        subagentId: 'agent-1',
-        reason: 'Provider rate limit; subagent requeued for retry.',
-      } as Event,
-      sendQueued,
-    );
+    for (const fixtureEvent of subagentEvents('subagent.suspended', { subagentId: 'agent-1', reason: 'Provider rate limit; subagent requeued for retry.' } as SubagentFixturePayload, { sessionId: 'ses-1', registry: registryFor(driver) })) {
+      driver.sessionEventHandler.handleEvent(fixtureEvent, sendQueued);
+    }
     expect(driver.state.ui.requestRender).toHaveBeenCalled();
 
     transcript = stripSgr(renderTranscript(driver));
@@ -13732,15 +13684,9 @@ enabled = false
     expect(transcript).not.toContain('Failed');
 
     vi.mocked(driver.state.ui.requestRender).mockClear();
-    driver.sessionEventHandler.handleEvent(
-      {
-        type: 'subagent.started',
-        agentId: 'main',
-        sessionId: 'ses-1',
-        subagentId: 'agent-1',
-      } as Event,
-      sendQueued,
-    );
+    for (const fixtureEvent of subagentEvents('subagent.started', { subagentId: 'agent-1' } as SubagentFixturePayload, { sessionId: 'ses-1', registry: registryFor(driver) })) {
+      driver.sessionEventHandler.handleEvent(fixtureEvent, sendQueued);
+    }
     expect(driver.state.ui.requestRender).toHaveBeenCalled();
 
     transcript = stripSgr(renderTranscript(driver));
@@ -13770,16 +13716,9 @@ enabled = false
     expect(transcript).toContain('002 Queued…');
     expect(transcript).not.toContain('002 [');
 
-    driver.sessionEventHandler.handleEvent(
-      {
-        type: 'subagent.completed',
-        agentId: 'main',
-        sessionId: 'ses-1',
-        subagentId: 'agent-1',
-        resultSummary: 'Imports are stable',
-      } as Event,
-      sendQueued,
-    );
+    for (const fixtureEvent of subagentEvents('subagent.completed', { subagentId: 'agent-1', resultSummary: 'Imports are stable' } as SubagentFixturePayload, { sessionId: 'ses-1', registry: registryFor(driver) })) {
+      driver.sessionEventHandler.handleEvent(fixtureEvent, sendQueued);
+    }
 
     transcript = stripSgr(renderTranscript(driver));
     expect(transcript).toContain('✓ Imports are stable');
@@ -13809,42 +13748,17 @@ enabled = false
     );
 
     for (const [index, subagentId] of ['agent-1', 'agent-2'].entries()) {
-      driver.sessionEventHandler.handleEvent(
-        {
-          type: 'subagent.spawned',
-          agentId: 'main',
-          sessionId: 'ses-1',
-          parentToolCallId: 'call_swarm',
-          subagentId,
-          subagentName: 'coder',
-          description: `Review changed files #${String(index + 1)} (coder)`,
-          swarmIndex: index + 1,
-          runInBackground: false,
-        } as Event,
-        sendQueued,
-      );
+      for (const fixtureEvent of subagentEvents('subagent.spawned', { parentToolCallId: 'call_swarm', subagentId, subagentName: 'coder', description: `Review changed files #${String(index + 1)} (coder)`, swarmIndex: index + 1, runInBackground: false } as SubagentFixturePayload, { sessionId: 'ses-1', registry: registryFor(driver) })) {
+        driver.sessionEventHandler.handleEvent(fixtureEvent, sendQueued);
+      }
     }
 
-    driver.sessionEventHandler.handleEvent(
-      {
-        type: 'subagent.failed',
-        agentId: 'main',
-        sessionId: 'ses-1',
-        subagentId: 'agent-1',
-        error: 'Aborted by the user',
-      } as Event,
-      sendQueued,
-    );
-    driver.sessionEventHandler.handleEvent(
-      {
-        type: 'subagent.failed',
-        agentId: 'main',
-        sessionId: 'ses-1',
-        subagentId: 'agent-2',
-        error: 'The user manually interrupted this subagent x.',
-      } as Event,
-      sendQueued,
-    );
+    for (const fixtureEvent of subagentEvents('subagent.failed', { subagentId: 'agent-1', error: 'Aborted by the user' } as SubagentFixturePayload, { sessionId: 'ses-1', registry: registryFor(driver) })) {
+      driver.sessionEventHandler.handleEvent(fixtureEvent, sendQueued);
+    }
+    for (const fixtureEvent of subagentEvents('subagent.failed', { subagentId: 'agent-2', error: 'The user manually interrupted this subagent x.' } as SubagentFixturePayload, { sessionId: 'ses-1', registry: registryFor(driver) })) {
+      driver.sessionEventHandler.handleEvent(fixtureEvent, sendQueued);
+    }
 
     const transcript = stripSgr(driver.state.transcriptContainer.render(200).join('\n'));
     expect(transcript).toContain('⊘ Cancelled.');
@@ -13864,20 +13778,9 @@ enabled = false
       },
     };
 
-    driver.sessionEventHandler.handleEvent(
-      {
-        type: 'subagent.spawned',
-        agentId: 'main',
-        sessionId: 'ses-1',
-        parentToolCallId: 'call_agent',
-        subagentId: 'agent-1',
-        subagentName: 'explore',
-        description: 'explore project',
-        runInBackground: false,
-        model: 'k2-cheap',
-      } as Event,
-      sendQueued,
-    );
+    for (const fixtureEvent of subagentEvents('subagent.spawned', { parentToolCallId: 'call_agent', subagentId: 'agent-1', subagentName: 'explore', description: 'explore project', runInBackground: false, model: 'k2-cheap' } as SubagentFixturePayload, { sessionId: 'ses-1', registry: registryFor(driver) })) {
+      driver.sessionEventHandler.handleEvent(fixtureEvent, sendQueued);
+    }
 
     expect(stripSgr(renderTranscript(driver))).toContain('Kimi K2 Cheap');
   });
@@ -13886,20 +13789,9 @@ enabled = false
     const { driver } = await makeDriver();
     const sendQueued = vi.fn();
 
-    driver.sessionEventHandler.handleEvent(
-      {
-        type: 'subagent.spawned',
-        agentId: 'main',
-        sessionId: 'ses-1',
-        parentToolCallId: 'call_agent',
-        subagentId: 'agent-1',
-        subagentName: 'explore',
-        description: 'explore project',
-        runInBackground: false,
-        model: 'k2-cheap',
-      } as Event,
-      sendQueued,
-    );
+    for (const fixtureEvent of subagentEvents('subagent.spawned', { parentToolCallId: 'call_agent', subagentId: 'agent-1', subagentName: 'explore', description: 'explore project', runInBackground: false, model: 'k2-cheap' } as SubagentFixturePayload, { sessionId: 'ses-1', registry: registryFor(driver) })) {
+      driver.sessionEventHandler.handleEvent(fixtureEvent, sendQueued);
+    }
 
     expect(stripSgr(renderTranscript(driver))).toContain('k2-cheap');
   });
@@ -13909,21 +13801,9 @@ enabled = false
     const sendQueued = vi.fn();
     driver.state.appState.thinkingEffort = 'high';
 
-    driver.sessionEventHandler.handleEvent(
-      {
-        type: 'subagent.spawned',
-        agentId: 'main',
-        sessionId: 'ses-1',
-        parentToolCallId: 'call_agent',
-        subagentId: 'agent-1',
-        subagentName: 'explore',
-        description: 'explore project',
-        runInBackground: false,
-        model: 'k2-cheap',
-        thinkingEffort: 'high',
-      } as Event,
-      sendQueued,
-    );
+    for (const fixtureEvent of subagentEvents('subagent.spawned', { parentToolCallId: 'call_agent', subagentId: 'agent-1', subagentName: 'explore', description: 'explore project', runInBackground: false, model: 'k2-cheap', thinkingEffort: 'high' } as SubagentFixturePayload, { sessionId: 'ses-1', registry: registryFor(driver) })) {
+      driver.sessionEventHandler.handleEvent(fixtureEvent, sendQueued);
+    }
     expect(stripSgr(renderTranscript(driver))).toContain('· high');
   });
 
@@ -13932,21 +13812,9 @@ enabled = false
     const sendQueued = vi.fn();
 
     for (const effort of ['on', 'off']) {
-      driver.sessionEventHandler.handleEvent(
-        {
-          type: 'subagent.spawned',
-          agentId: 'main',
-          sessionId: 'ses-1',
-          parentToolCallId: `call_agent_${effort}`,
-          subagentId: `agent-${effort}`,
-          subagentName: 'explore',
-          description: `explore ${effort}`,
-          runInBackground: false,
-          model: 'k2-cheap',
-          thinkingEffort: effort,
-        } as Event,
-        sendQueued,
-      );
+      for (const fixtureEvent of subagentEvents('subagent.spawned', { parentToolCallId: `call_agent_${effort}`, subagentId: `agent-${effort}`, subagentName: 'explore', description: `explore ${effort}`, runInBackground: false, model: 'k2-cheap', thinkingEffort: effort } as SubagentFixturePayload, { sessionId: 'ses-1', registry: registryFor(driver) })) {
+        driver.sessionEventHandler.handleEvent(fixtureEvent, sendQueued);
+      }
     }
 
     const transcript = stripSgr(renderTranscript(driver));
@@ -13958,19 +13826,9 @@ enabled = false
     const { driver } = await makeDriver();
     const sendQueued = vi.fn();
 
-    driver.sessionEventHandler.handleEvent(
-      {
-        type: 'subagent.spawned',
-        agentId: 'main',
-        sessionId: 'ses-1',
-        parentToolCallId: 'call_agent',
-        subagentId: 'agent-1',
-        subagentName: 'explore',
-        description: 'explore project',
-        runInBackground: false,
-      } as Event,
-      sendQueued,
-    );
+    for (const fixtureEvent of subagentEvents('subagent.spawned', { parentToolCallId: 'call_agent', subagentId: 'agent-1', subagentName: 'explore', description: 'explore project', runInBackground: false } as SubagentFixturePayload, { sessionId: 'ses-1', registry: registryFor(driver) })) {
+      driver.sessionEventHandler.handleEvent(fixtureEvent, sendQueued);
+    }
     expect(stripSgr(renderTranscript(driver))).not.toContain('k2-cheap');
 
     driver.sessionEventHandler.handleEvent(
@@ -14006,21 +13864,9 @@ enabled = false
       } as Event,
       sendQueued,
     );
-    driver.sessionEventHandler.handleEvent(
-      {
-        type: 'subagent.spawned',
-        agentId: 'main',
-        sessionId: 'ses-1',
-        parentToolCallId: 'call_swarm',
-        subagentId: 'agent-1',
-        subagentName: 'coder',
-        description: 'Review changed files #1 (coder)',
-        swarmIndex: 1,
-        runInBackground: false,
-        model: 'k2-cheap',
-      } as Event,
-      sendQueued,
-    );
+    for (const fixtureEvent of subagentEvents('subagent.spawned', { parentToolCallId: 'call_swarm', subagentId: 'agent-1', subagentName: 'coder', description: 'Review changed files #1 (coder)', swarmIndex: 1, runInBackground: false, model: 'k2-cheap' } as SubagentFixturePayload, { sessionId: 'ses-1', registry: registryFor(driver) })) {
+      driver.sessionEventHandler.handleEvent(fixtureEvent, sendQueued);
+    }
 
     const progress = driver.state.transcriptContainer.children.find(
       (child): child is AgentSwarmProgressComponent => child instanceof AgentSwarmProgressComponent,
@@ -14033,20 +13879,9 @@ enabled = false
     const { driver } = await makeDriver();
     const sendQueued = vi.fn();
 
-    driver.sessionEventHandler.handleEvent(
-      {
-        type: 'subagent.spawned',
-        agentId: 'main',
-        sessionId: 'ses-1',
-        parentToolCallId: 'call_agent',
-        subagentId: 'agent-1',
-        subagentName: 'explore',
-        description: 'explore project',
-        runInBackground: true,
-        model: 'k2-cheap',
-      } as Event,
-      sendQueued,
-    );
+    for (const fixtureEvent of subagentEvents('subagent.spawned', { parentToolCallId: 'call_agent', subagentId: 'agent-1', subagentName: 'explore', description: 'explore project', runInBackground: true, model: 'k2-cheap' } as SubagentFixturePayload, { sessionId: 'ses-1', registry: registryFor(driver) })) {
+      driver.sessionEventHandler.handleEvent(fixtureEvent, sendQueued);
+    }
 
     expect(stripSgr(renderTranscript(driver))).toContain('k2-cheap');
   });
@@ -14213,20 +14048,9 @@ enabled = false
     expect(transcript).toContain('001 src/a.ts');
     expect(transcript).toContain('002 src/b');
 
-    driver.sessionEventHandler.handleEvent(
-      {
-        type: 'subagent.spawned',
-        agentId: 'main',
-        sessionId: 'ses-1',
-        parentToolCallId: 'call_swarm',
-        subagentId: 'agent-1',
-        subagentName: 'coder',
-        description: 'Review changed files #1 (coder)',
-        swarmIndex: 1,
-        runInBackground: false,
-      } as Event,
-      sendQueued,
-    );
+    for (const fixtureEvent of subagentEvents('subagent.spawned', { parentToolCallId: 'call_swarm', subagentId: 'agent-1', subagentName: 'coder', description: 'Review changed files #1 (coder)', swarmIndex: 1, runInBackground: false } as SubagentFixturePayload, { sessionId: 'ses-1', registry: registryFor(driver) })) {
+      driver.sessionEventHandler.handleEvent(fixtureEvent, sendQueued);
+    }
 
     transcript = stripSgr(renderTranscript(driver));
     expect(transcript).toContain('001 Queued…');
@@ -14380,20 +14204,9 @@ enabled = false
     );
     expect(stripSgr(renderTranscript(driver))).not.toContain('Agent Swarm');
 
-    driver.sessionEventHandler.handleEvent(
-      {
-        type: 'subagent.spawned',
-        agentId: 'main',
-        sessionId: 'ses-1',
-        parentToolCallId: 'call_swarm',
-        subagentId: 'agent-1',
-        subagentName: 'coder',
-        description: 'Review changed files #1 (coder)',
-        swarmIndex: 1,
-        runInBackground: false,
-      } as Event,
-      sendQueued,
-    );
+    for (const fixtureEvent of subagentEvents('subagent.spawned', { parentToolCallId: 'call_swarm', subagentId: 'agent-1', subagentName: 'coder', description: 'Review changed files #1 (coder)', swarmIndex: 1, runInBackground: false } as SubagentFixturePayload, { sessionId: 'ses-1', registry: registryFor(driver) })) {
+      driver.sessionEventHandler.handleEvent(fixtureEvent, sendQueued);
+    }
 
     const transcript = stripSgr(renderTranscript(driver));
     expect(transcript).toContain('Agent Swarm');
@@ -17617,16 +17430,9 @@ describe('activity bar Ctrl+B hint', () => {
         name: 'Agent',
         args: { description: 'explore' },
       });
-      emitSlowBash(driver, {
-        type: 'subagent.spawned',
-        agentId: 'main',
-        sessionId: 'ses-1',
-        parentToolCallId: 'call_slow',
-        subagentId: 'agent-1',
-        subagentName: 'explore',
-        description: 'explore',
-        runInBackground: false,
-      });
+      for (const fixtureEvent of subagentEvents('subagent.spawned', { parentToolCallId: 'call_slow', subagentId: 'agent-1', subagentName: 'explore', description: 'explore', runInBackground: false } as SubagentFixturePayload, { sessionId: 'ses-1', registry: registryFor(driver) })) {
+        emitSlowBash(driver, fixtureEvent as unknown as Record<string, unknown>);
+      }
       expect(hintCounts(driver)).toEqual({ transcript: 0, activity: 0 });
 
       emitSlowBash(driver, taskUpdatedEvent('call_slow', '', {

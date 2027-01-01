@@ -1,12 +1,11 @@
-/* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { Error2, ErrorCodes } from '#/errors';
 import { linkAbortSignal, userCancellationReason } from '#/_base/utils/abort';
 import type { IAgentScopeHandle } from '#/_base/di/scope';
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { onLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentPermissionModeService } from '#/features/permission/agent/permissionMode/permissionMode';
-import { Event2 } from '#/app/event/event2';
 import { IEventBus } from '#/app/event/eventBus';
 import { agentContextOf } from '#/agent/scopeContext/scopeContext';
 import { hasPinnedPermissionMode } from '#/features/tower/tower';
@@ -21,14 +20,16 @@ import {
 } from '#/session/agentLifecycle/subagentMetadata';
 import {
   classifyRunTermination,
-  emitAgentRunSpawned,
   mirrorAgentRun,
-  SubagentCancelled,
-  SubagentFailed,
+  trackAgentRunSpawned,
 } from '#/features/subagent/session/mirrorAgentRun';
-import { type AgentRunHandle, ISessionSubagentService } from '#/features/subagent/session/subagent';
+import type { AgentOpenAttribution } from '#/session/agentLifecycle/agentLifecycleEvents';
+import {
+  type AgentRunHandle,
+  type AgentRunOutcome,
+  ISessionSubagentService,
+} from '#/features/subagent/session/subagent';
 import { ISessionMetadata, type AgentMeta } from '#/session/sessionMetadata/sessionMetadata';
-import { IEventDispatcher } from '#/state/eventDispatcher';
 import { IAgentTaskLifecycleBridge } from '#/features/task/agent/taskLifecycle';
 
 import {
@@ -36,6 +37,7 @@ import {
   type SessionSwarmRunArgs,
   type SessionSwarmRunResult,
   type SessionSwarmTask,
+  type SwarmMemberStateChange,
 } from './sessionSwarm';
 import {
   resolveSwarmMaxConcurrency,
@@ -47,24 +49,19 @@ import {
 } from './agentRunBatch';
 import { SwarmMemberTasks } from './swarmMemberTask';
 
-export interface SubagentSuspendedPayload {
-  readonly subagentId: string;
-  readonly reason: string;
-}
-
-export class SubagentSuspended extends Event2<SubagentSuspendedPayload> {
-  static override readonly type = 'subagent.suspended';
-  static override readonly observable = true;
-}
-export interface SubagentSuspended extends SubagentSuspendedPayload {}
-
-export interface SubagentSuspendedEvent extends SubagentSuspendedPayload {
-  readonly type: 'subagent.suspended';
-}
-
 const RESUMED_PROFILE_FALLBACK = 'subagent';
 
-type TerminalizeSubagent = (agentId: string, event: Event2) => void;
+type SettleSubagent = (agentId: string, outcome: AgentRunOutcome) => void;
+
+function attributionOf(options: AgentRunAttemptOptions): AgentOpenAttribution {
+  return {
+    parentToolCallId: options.parentToolCallId,
+    parentToolCallUuid: options.parentToolCallUuid,
+    description: options.description,
+    swarmIndex: options.swarmIndex,
+    runInBackground: options.runInBackground,
+  };
+}
 
 export class SessionSwarmService implements ISessionSwarmService {
   declare readonly _serviceBrand: undefined;
@@ -88,7 +85,7 @@ export class SessionSwarmService implements ISessionSwarmService {
   }
 
   run<T>(args: SessionSwarmRunArgs<T>): Promise<readonly SessionSwarmRunResult<T>[]> {
-    const { callerAgentId, tasks } = args;
+    const { callerAgentId, tasks, onMemberStateChange } = args;
     const maxConcurrency = resolveSwarmMaxConcurrency();
     const controller = new AbortController();
     this.inFlight.set(callerAgentId, controller);
@@ -108,35 +105,41 @@ export class SessionSwarmService implements ISessionSwarmService {
       linkedTasks,
     );
     const terminalized = new Set<string>();
-    const terminalize: TerminalizeSubagent = (agentId, event) => {
+    const notifyState = (change: Parameters<ISessionSubagentService['notifyAgentRunState']>[0]): void => {
+      this.agentLifecycle.handleOf(callerAgentId)?.accessor
+        .get(ISessionSubagentService)
+        ?.notifyAgentRunState(change);
+    };
+    const settle: SettleSubagent = (agentId, outcome) => {
       if (terminalized.has(agentId)) return;
       terminalized.add(agentId);
-      this.dispatchSubagentEvent(callerAgentId, event);
+      notifyState({ agentId, state: 'settled', outcome });
+    };
+    const notifyMember = (change: SwarmMemberStateChange): void => {
+      try {
+        onMemberStateChange?.(change);
+      } catch (error) {
+        onUnexpectedError(error);
+      }
     };
     const launcher: AgentRunBatchLauncher = {
-      spawn: (options) => this.spawnAttempt(callerAgentId, options, terminalize),
-      resume: (agentId, options) => this.resumeAttempt(callerAgentId, agentId, options, false, terminalize),
-      retry: (agentId, options) => this.resumeAttempt(callerAgentId, agentId, options, true, terminalize),
+      spawn: (options) => this.spawnAttempt(callerAgentId, options, settle, notifyMember),
+      resume: (agentId, options) =>
+        this.resumeAttempt(callerAgentId, agentId, options, false, settle, notifyMember),
+      retry: (agentId, options) =>
+        this.resumeAttempt(callerAgentId, agentId, options, true, settle, notifyMember),
       suspended: (event) => {
-        this.dispatchSubagentEvent(
-          callerAgentId,
-          new SubagentSuspended({
-            subagentId: event.agentId,
-            reason: event.reason,
-          }),
-        );
+        notifyState({ agentId: event.agentId, state: 'suspended' });
         members.suspended(event.task, event.reason);
+        notifyMember({
+          state: 'suspended',
+          agentId: event.agentId,
+          swarmIndex: event.task.swarmIndex,
+          reason: event.reason,
+        });
       },
       abandoned: (event) => {
-        terminalize(
-          event.agentId,
-          event.outcome === 'failed'
-            ? new SubagentFailed({
-                subagentId: event.agentId,
-                error: event.error ?? 'Provider rate limit',
-              })
-            : new SubagentCancelled({ subagentId: event.agentId }),
-        );
+        settle(event.agentId, event.outcome === 'failed' ? 'failed' : 'cancelled');
       },
     };
     const promise = new AgentRunBatch(launcher, linkedTasks, {
@@ -164,15 +167,11 @@ export class SessionSwarmService implements ISessionSwarmService {
     this.inFlight.get(callerAgentId)?.abort(userCancellationReason());
   }
 
-  private dispatchSubagentEvent(callerAgentId: string, event: Event2): void {
-    const caller = this.agentLifecycle.handleOf(callerAgentId);
-    void caller?.accessor.get(IEventDispatcher)?.dispatch(event);
-  }
-
   private async spawnAttempt(
     callerAgentId: string,
     options: AgentSpawnAttemptOptions,
-    terminalize: TerminalizeSubagent,
+    settle: SettleSubagent,
+    notifyMember: (change: SwarmMemberStateChange) => void,
   ): Promise<AgentRunAttemptHandle> {
     options.signal.throwIfAborted();
     const caller = this.requireHandle(callerAgentId, 'Caller agent');
@@ -182,8 +181,9 @@ export class SessionSwarmService implements ISessionSwarmService {
       plan,
       labels: subagentLabels(callerAgentId, { swarmItem: options.swarmItem }),
       prompt: options.prompt,
+      attribution: attributionOf(options),
     });
-    emitAgentRunSpawned(caller, spawned.agentId, {
+    trackAgentRunSpawned(caller, spawned.agentId, {
       profileName: plan.profileName,
       parentToolCallId: options.parentToolCallId,
       parentToolCallUuid: options.parentToolCallUuid,
@@ -197,7 +197,7 @@ export class SessionSwarmService implements ISessionSwarmService {
     try {
       options.signal.throwIfAborted();
     } catch (error) {
-      terminalize(spawned.agentId, runStartTerminalEvent(spawned.agentId, error, options.signal));
+      settle(spawned.agentId, classifyRunTermination(error, options.signal));
       await this.agentLifecycle.remove(agentContextOf(child)).catch(() => undefined);
       throw error;
     }
@@ -210,7 +210,8 @@ export class SessionSwarmService implements ISessionSwarmService {
         prompt: options.prompt,
       },
       options,
-      terminalize,
+      settle,
+      notifyMember,
     );
   }
 
@@ -219,20 +220,21 @@ export class SessionSwarmService implements ISessionSwarmService {
     agentId: string,
     options: AgentRunAttemptOptions,
     retryTurn: boolean,
-    terminalize: TerminalizeSubagent,
+    settle: SettleSubagent,
+    notifyMember: (change: SwarmMemberStateChange) => void,
   ): Promise<AgentRunAttemptHandle> {
     options.signal.throwIfAborted();
     const meta = await this.requireOwnedSubagent(callerAgentId, agentId);
     const caller = this.requireHandle(callerAgentId, 'Caller agent');
     const child =
       this.agentLifecycle.handleOf(agentId) ??
-      (await this.rebuildSubagent(agentId, meta, caller, options.signal));
+      (await this.rebuildSubagent(agentId, meta, caller, options.signal, attributionOf(options)));
     this.requireIdleSubagent(agentId, child);
     const profileName =
       child.accessor.get(IAgentLoopService).data().profileName ?? RESUMED_PROFILE_FALLBACK;
     if (!retryTurn) {
       const resumedModel = child.accessor.get(IAgentLoopService).data().modelAlias;
-      emitAgentRunSpawned(caller, agentId, {
+      trackAgentRunSpawned(caller, agentId, {
         profileName,
         parentToolCallId: options.parentToolCallId,
         parentToolCallUuid: options.parentToolCallUuid,
@@ -245,7 +247,7 @@ export class SessionSwarmService implements ISessionSwarmService {
     const request = retryTurn
       ? ({ kind: 'retry' } as const)
       : ({ kind: 'prompt', prompt: options.prompt } as const);
-    return this.observe(caller, child, profileName, request, options, terminalize);
+    return this.observe(caller, child, profileName, request, options, settle, notifyMember);
   }
 
   private async observe(
@@ -254,7 +256,8 @@ export class SessionSwarmService implements ISessionSwarmService {
     profileName: string,
     request: { kind: 'prompt'; prompt: string } | { kind: 'retry' },
     options: AgentRunAttemptOptions,
-    terminalize: TerminalizeSubagent,
+    settle: SettleSubagent,
+    notifyMember: (change: SwarmMemberStateChange) => void,
   ): Promise<AgentRunAttemptHandle> {
     const agentId = child.id;
     let firstToken: Promise<void> | undefined;
@@ -265,15 +268,15 @@ export class SessionSwarmService implements ISessionSwarmService {
         onReady: options.onReady,
       });
     } catch (error) {
-      terminalize(agentId, runStartTerminalEvent(agentId, error, options.signal));
+      settle(agentId, classifyRunTermination(error, options.signal));
       throw error;
     }
+    notifyMember({ state: 'started', agentId, swarmIndex: options.swarmIndex });
     const mirrored = mirrorAgentRun(caller, run, {
       profileName,
       prompt: request.kind === 'prompt' ? request.prompt : undefined,
-      suppressRateLimitFailureEvent: options.suppressRateLimitFailureEvent,
+      suppressRateLimitSettle: options.suppressRateLimitSettle,
       signal: options.signal,
-      terminalize,
     });
     const profile = child.accessor.get(IAgentLoopService);
     return {
@@ -318,10 +321,11 @@ export class SessionSwarmService implements ISessionSwarmService {
     meta: AgentMeta,
     caller: IAgentScopeHandle,
     signal: AbortSignal,
+    attribution: AgentOpenAttribution,
   ): Promise<IAgentScopeHandle> {
     await createAgentAwaitingClose(
       this.agentLifecycle,
-      { agentId, labels: labelsFromAgentMeta(meta), forkedFrom: meta.forkedFrom },
+      { agentId, labels: labelsFromAgentMeta(meta), forkedFrom: meta.forkedFrom, attribution },
       signal,
     );
     const rebuilt = this.agentLifecycle.handleOf(agentId);
@@ -387,12 +391,3 @@ function createFirstTokenSignal(
   });
 }
 
-function runStartTerminalEvent(agentId: string, error: unknown, signal: AbortSignal): Event2 {
-  if (classifyRunTermination(error, signal) === 'cancelled') {
-    return new SubagentCancelled({ subagentId: agentId });
-  }
-  return new SubagentFailed({
-    subagentId: agentId,
-    error: error instanceof Error ? error.message : String(error),
-  });
-}

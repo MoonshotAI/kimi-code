@@ -5,10 +5,10 @@ import type { IAgentScopeHandle, ISessionScopeHandle } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
 import { ISessionEventBus } from '#/app/event/eventBus';
 import type { ISessionManager } from '#/app/sessionManager/sessionManager';
-import { SubagentCancelled, SubagentCompleted, SubagentFailed, SubagentStarted } from '#/features/subagent/session/mirrorAgentRun';
-import { SubagentSuspended } from '#/features/swarm/session/sessionSwarmService';
+import { ISessionSubagentService } from '#/features/subagent/session/subagent';
 import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
+import { AgentClosed } from '#/session/agentLifecycle/agentLifecycleEvents';
 import { IWireService } from '#/wire/wire';
 
 const LARGEST_AGENTS_PER_SESSION = 8;
@@ -75,12 +75,12 @@ function watchSession(handle: ISessionScopeHandle): SessionSample {
       state: 'active',
     });
   };
-  const retire = ({ subagentId }: { subagentId: string }) => {
-    const agent = agents.get(subagentId);
+  const retire = (agentId: string) => {
+    const agent = agents.get(agentId);
     if (agent?.state === 'active') agent.state = 'retired';
   };
-  const revive = ({ subagentId }: { subagentId: string }) => {
-    const agent = agents.get(subagentId);
+  const revive = (agentId: string) => {
+    const agent = agents.get(agentId);
     if (agent?.state === 'retired') agent.state = 'active';
   };
   try {
@@ -91,18 +91,18 @@ function watchSession(handle: ISessionScopeHandle): SessionSample {
     subscriptions.add(lifecycle.onDidCreateScope(({ context, handle: agent }) => {
       add(context.agentId, context.generation, agent);
     }));
-    subscriptions.add(lifecycle.onWillClose(({ agentId, generation }) => {
+    subscriptions.add(lifecycle.registerClosingHook(({ agentId, generation }) => {
       const agent = agents.get(agentId);
       if (agent?.generation === generation) agent.state = 'closing';
     }));
-    subscriptions.add(lifecycle.onDidClose(({ agentId, generation }) => {
-      if (agents.get(agentId)?.generation === generation) agents.delete(agentId);
+    subscriptions.add(bus.subscribe(AgentClosed, (event) => {
+      const source = bus.sourceOf(event);
+      if (source !== undefined && agents.get(source.agentId)?.generation === source.generation) agents.delete(source.agentId);
     }));
-    subscriptions.add(bus.subscribe(SubagentCompleted, retire));
-    subscriptions.add(bus.subscribe(SubagentFailed, retire));
-    subscriptions.add(bus.subscribe(SubagentCancelled, retire));
-    subscriptions.add(bus.subscribe(SubagentStarted, revive));
-    subscriptions.add(bus.subscribe(SubagentSuspended, revive));
+    subscriptions.add(handle.accessor.get(ISessionSubagentService).onDidChangeAgentRunState((change) => {
+      if (change.state === 'settled') retire(change.agentId);
+      else revive(change.agentId);
+    }));
     return { slot: randomInt(2 ** 32), log: handle.accessor.get(ILogService), agents, subscriptions };
   } catch (error) {
     subscriptions.dispose();

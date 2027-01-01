@@ -922,31 +922,6 @@ sources:
     entries: [A1, B3]
 
   - kind: record
-    name: subagent.cancelled
-    affects: nothing
-    reason: Mirrors a subagent's run into the parent's records for clients; the parent sees the subagent only through the Agent tool result, and the subagent rebuilds its own requests from its own records.
-
-  - kind: record
-    name: subagent.completed
-    affects: nothing
-    reason: Mirrors a subagent's run into the parent's records for clients; the parent sees the subagent only through the Agent tool result, and the subagent rebuilds its own requests from its own records.
-
-  - kind: record
-    name: subagent.failed
-    affects: nothing
-    reason: Mirrors a subagent's run into the parent's records for clients; the parent sees the subagent only through the Agent tool result, and the subagent rebuilds its own requests from its own records.
-
-  - kind: record
-    name: subagent.spawned
-    affects: nothing
-    reason: Mirrors a subagent's run into the parent's records for clients; the parent sees the subagent only through the Agent tool result, and the subagent rebuilds its own requests from its own records.
-
-  - kind: record
-    name: subagent.started
-    affects: nothing
-    reason: Mirrors a subagent's run into the parent's records for clients; the parent sees the subagent only through the Agent tool result, and the subagent rebuilds its own requests from its own records.
-
-  - kind: record
     name: swarm_mode.enter
     affects: request
     entries: [B6]

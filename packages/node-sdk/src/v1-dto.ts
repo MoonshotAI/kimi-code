@@ -751,50 +751,31 @@ export interface McpOAuthAuthorizationUrlUpdateData {
   readonly expiresAt?: number;
 }
 
-export interface SubagentSpawnedEvent {
-  readonly type: 'subagent.spawned';
-  readonly subagentId: string;
-  readonly subagentName: string;
-  readonly parentToolCallId: string;
-  readonly parentToolCallUuid?: string;
+export type AgentOpenSource = 'startup' | 'resume' | 'fork' | 'subagent';
+
+export type AgentCloseReason = 'remove' | 'session_close' | 'evicted' | 'open_failed';
+
+export interface AgentOpenedEvent {
+  readonly type: 'agent.opened';
+  readonly agentId: string;
+  readonly source: AgentOpenSource;
+  readonly reopened: boolean;
   readonly parentAgentId?: string;
-  readonly callerAgentId?: string;
+  readonly forkedFrom?: string;
+  readonly profile?: string;
+  readonly parentToolCallId?: string;
+  readonly parentToolCallUuid?: string;
   readonly description?: string;
   readonly swarmIndex?: number;
-  readonly runInBackground: boolean;
+  readonly runInBackground?: boolean;
   readonly model?: string;
   readonly thinkingEffort?: string;
-  readonly taskId?: string;
 }
 
-export interface SubagentStartedEvent {
-  readonly type: 'subagent.started';
-  readonly subagentId: string;
-}
-
-export interface SubagentCompletedEvent {
-  readonly type: 'subagent.completed';
-  readonly subagentId: string;
-  readonly resultSummary: string;
-  readonly usage?: TokenUsage;
-  readonly contextTokens?: number;
-}
-
-export interface SubagentFailedEvent {
-  readonly type: 'subagent.failed';
-  readonly subagentId: string;
-  readonly error: string;
-}
-
-export interface SubagentCancelledEvent {
-  readonly type: 'subagent.cancelled';
-  readonly subagentId: string;
-}
-
-export interface SubagentSuspendedEvent {
-  readonly type: 'subagent.suspended';
-  readonly subagentId: string;
-  readonly reason: string;
+export interface AgentClosedEvent {
+  readonly type: 'agent.closed';
+  readonly agentId: string;
+  readonly reason: AgentCloseReason;
 }
 
 export interface CompactionStartedEvent {
@@ -909,12 +890,8 @@ export type AgentEvent =
   | ToolResultEvent
   | ToolListUpdatedEvent
   | McpServerStatusEvent
-  | SubagentSpawnedEvent
-  | SubagentStartedEvent
-  | SubagentSuspendedEvent
-  | SubagentCompletedEvent
-  | SubagentFailedEvent
-  | SubagentCancelledEvent
+  | AgentOpenedEvent
+  | AgentClosedEvent
   | CompactionStartedEvent
   | CompactionBlockedEvent
   | CompactionScheduleChangedEvent

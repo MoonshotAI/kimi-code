@@ -55,10 +55,13 @@ describe('Event public types', () => {
     >();
   });
 
-  it('narrows subagent lifecycle events by type', () => {
-    expectTypeOf<EventByType<'subagent.spawned'>['subagentId']>().toEqualTypeOf<string>();
-    expectTypeOf<EventByType<'subagent.spawned'>['runInBackground']>().toEqualTypeOf<boolean>();
-    expectTypeOf<EventByType<'subagent.suspended'>['reason']>().toEqualTypeOf<string>();
+  it('narrows agent lifecycle events by type', () => {
+    expectTypeOf<EventByType<'agent.opened'>['agentId']>().toEqualTypeOf<string>();
+    expectTypeOf<EventByType<'agent.opened'>['runInBackground']>().toEqualTypeOf<boolean | undefined>();
+    expectTypeOf<EventByType<'agent.opened'>['parentToolCallId']>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<EventByType<'agent.closed'>['reason']>().toEqualTypeOf<
+      'remove' | 'session_close' | 'evicted' | 'open_failed'
+    >();
   });
 
   it('narrows cron fired events by type', () => {
@@ -131,12 +134,8 @@ describe('Event public types', () => {
         case 'tool.result':
         case 'tool.list.updated':
         case 'mcp.server.status':
-        case 'subagent.spawned':
-        case 'subagent.started':
-        case 'subagent.suspended':
-        case 'subagent.completed':
-        case 'subagent.failed':
-        case 'subagent.cancelled':
+        case 'agent.opened':
+        case 'agent.closed':
         case 'compaction.started':
         case 'compaction.blocked':
         case 'compaction.schedule_changed':

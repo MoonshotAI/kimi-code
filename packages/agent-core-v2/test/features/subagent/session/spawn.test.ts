@@ -178,10 +178,10 @@ describe('SessionSubagentService planSpawn and spawn', () => {
     });
     ix.stub(IAgentLifecycleService, {
       _serviceBrand: undefined,
+      registerOpeningHook: () => ({ dispose: () => {} }),
       onDidCreate: Event.None,
       onDidCreateScope: Event.None,
-      onWillClose: Event.None,
-      onDidClose: Event.None,
+      registerClosingHook: () => ({ dispose: () => {} }),
       create: createAgent,
       get: (agentId: string) => (agentId === CALLER_ID ? stubAgentContext(CALLER_ID, 1) : undefined),
       handleOf: (agentId: string) =>

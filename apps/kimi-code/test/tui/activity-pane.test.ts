@@ -68,19 +68,18 @@ function startSwarmProgress(driver: ActivityDriver, state: TUIState): AgentSwarm
   handler.handleAgentSwarmToolCallStarted('call_swarm', {
     description: 'Review changed files',
   });
-  handler.handleLifecycleEvent({
-    type: 'subagent.spawned',
-    subagentId: 'agent-1',
-    subagentName: 'coder',
+  handler.handleAgentOpened({
+    agentId: 'agent-1',
+    type: 'agent.opened',
+    source: 'subagent',
+    reopened: false,
+    profile: 'coder',
+    parentAgentId: 'main',
     parentToolCallId: 'call_swarm',
     description: 'Review changed files #1 (coder)',
     swarmIndex: 1,
     runInBackground: false,
-  } as Parameters<typeof handler.handleLifecycleEvent>[0]);
-  handler.handleLifecycleEvent({
-    type: 'subagent.started',
-    subagentId: 'agent-1',
-  } as Parameters<typeof handler.handleLifecycleEvent>[0]);
+  });
 
   const progress = state.transcriptContainer.children.find(
     (child): child is AgentSwarmProgressComponent => child instanceof AgentSwarmProgressComponent,

@@ -6,7 +6,8 @@ import type { AgentContext } from '#/agent/agentContext/agentContext';
 import { EngineMemory } from '#/app/diagnostics/engineMemory';
 import { ISessionEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
-import { SubagentCompleted, SubagentStarted } from '#/features/subagent/session/mirrorAgentRun';
+import { AgentClosed } from '#/session/agentLifecycle/agentLifecycleEvents';
+import { ISessionSubagentService, type AgentRunStateChange } from '#/features/subagent/session/subagent';
 import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 import { IAgentLifecycleService, type AgentScopeCreatedEvent } from '#/session/agentLifecycle/agentLifecycle';
 import { IWireService } from '#/wire/wire';
@@ -14,11 +15,11 @@ import { IWireService } from '#/wire/wire';
 it('counts only the current agent generation and detaches its listeners when a session leaves', () => {
   const create = new Emitter<AgentScopeCreatedEvent>();
   const closing = new Emitter<AgentContext>();
-  const closed = new Emitter<AgentContext>();
   const sessionClosed = new Emitter<{ sessionId: string }>();
   const bus = new EventBusService();
-  const lifecycle = { list: () => [], onDidCreateScope: create.event, onWillClose: closing.event, onDidClose: closed.event };
-  const services = new Map<unknown, unknown>([[ISessionEventBus, bus], [IAgentLifecycleService, lifecycle]]);
+  const runState = new Emitter<AgentRunStateChange>();
+  const lifecycle = { list: () => [], onDidCreateScope: create.event, registerClosingHook: closing.event };
+  const services = new Map<unknown, unknown>([[ISessionEventBus, bus], [IAgentLifecycleService, lifecycle], [ISessionSubagentService, { onDidChangeAgentRunState: runState.event }]]);
   const session = { id: 'private-session', accessor: { get: (id: unknown) => services.get(id) } } as ISessionScopeHandle;
   const manager = { list: () => [session], onDidCloseSession: sessionClosed.event };
   const memory = new EngineMemory(manager);
@@ -34,20 +35,20 @@ it('counts only the current agent generation and detaches its listeners when a s
   };
   try {
     const a = join(1, false);
-    bus.publish(new SubagentCompleted({ subagentId: a.agentId, resultSummary: 'private-body' }));
+    runState.fire({ agentId: a.agentId, state: 'settled', outcome: 'completed' });
     expect(memory.snapshot()).toMatchObject({ retiredScopes: 1, activeScopes: 0, wireRecords: 10,
       outputHandles: 1, outputWriters: 1, outputReaders: 2 });
-    bus.publish(new SubagentStarted({ subagentId: a.agentId }));
+    runState.fire({ agentId: a.agentId, state: 'started' });
     expect(memory.snapshot().activeScopes).toBe(1);
     closing.fire(a);
     expect(memory.snapshot().closingScopes).toBe(1);
     join(2, true);
-    closed.fire(a);
+    bus.publish(new AgentClosed({ agentId: a.agentId, reason: 'remove' }), a);
     expect(memory.snapshot()).toMatchObject({ readOnlyScopes: 1, wireRecords: 20, closingScopes: 0,
       largest: [{ slot: expect.any(Number), wireRecords: 20, scopes: 1 }] });
     sessionClosed.fire({ sessionId: session.id });
     expect(memory.snapshot()).toMatchObject({ sessions: 0, wireRecords: 0, largest: [] });
-    expect([create.listenerCount, closing.listenerCount, closed.listenerCount]).toEqual([0, 0, 0]);
+    expect([create.listenerCount, closing.listenerCount]).toEqual([0, 0]);
     memory.dispose();
     expect(sessionClosed.listenerCount).toBe(0);
   } finally {
@@ -55,8 +56,8 @@ it('counts only the current agent generation and detaches its listeners when a s
     bus.dispose();
     create.dispose();
     closing.dispose();
-    closed.dispose();
     sessionClosed.dispose();
+    runState.dispose();
   }
 });
 
@@ -64,8 +65,9 @@ it('lists the agents of each session by the size of their journals', () => {
   const create = new Emitter<AgentScopeCreatedEvent>();
   const bus = new EventBusService();
   const log = { info: () => {} };
-  const lifecycle = { list: () => [], onDidCreateScope: create.event, onWillClose: () => ({ dispose: () => {} }), onDidClose: () => ({ dispose: () => {} }) };
-  const services = new Map<unknown, unknown>([[ISessionEventBus, bus], [IAgentLifecycleService, lifecycle], [ILogService, log]]);
+  const runState = new Emitter<AgentRunStateChange>();
+  const lifecycle = { list: () => [], onDidCreateScope: create.event, registerClosingHook: () => ({ dispose: () => {} }) };
+  const services = new Map<unknown, unknown>([[ISessionEventBus, bus], [IAgentLifecycleService, lifecycle], [ILogService, log], [ISessionSubagentService, { onDidChangeAgentRunState: runState.event }]]);
   const session = { id: 'private-session', accessor: { get: (id: unknown) => services.get(id) } } as ISessionScopeHandle;
   const memory = new EngineMemory({ list: () => [session] });
   const join = (agentId: string, wireRecords: number, wireBytes: number | undefined, readOnly = false) => {
@@ -84,7 +86,7 @@ it('lists the agents of each session by the size of their journals', () => {
     join('agent-large', 30, 9_000);
     join('agent-unsized', 7, undefined, true);
     for (let i = 0; i < 6; i++) join(`agent-${i}`, 1, 100 + i);
-    bus.publish(new SubagentCompleted({ subagentId: 'agent-large', resultSummary: 'private-body' }));
+    runState.fire({ agentId: 'agent-large', state: 'settled', outcome: 'completed' });
     const sample = memory.snapshot();
     expect(sample).toMatchObject({ subagentScopes: 9, wireRecords: 88, wireBytes: 14_115,
       largest: [{ wireRecords: 88, wireBytes: 14_115, scopes: 10 }] });
@@ -101,5 +103,6 @@ it('lists the agents of each session by the size of their journals', () => {
     memory.dispose();
     bus.dispose();
     create.dispose();
+    runState.dispose();
   }
 });

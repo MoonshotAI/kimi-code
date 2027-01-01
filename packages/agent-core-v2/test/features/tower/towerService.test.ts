@@ -53,7 +53,7 @@ import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
 import { TaskTerminatedNotice } from '#/features/task/agent/taskOps';
 import { IAgentTaskService } from '#/features/task/agent/task';
-import { SubagentStarted } from '#/features/subagent/session/mirrorAgentRun';
+import { ISessionSubagentService, type AgentRunStateChange } from '#/features/subagent/session/subagent';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
@@ -64,7 +64,7 @@ import { IConfigService } from '#/app/config/config';
 import { ISessionPermissionModeCoordinator } from '#/features/permission/session/permissionMode/sessionPermissionModeCoordinator';
 import { SessionPermissionModeCoordinator } from '#/features/permission/session/permissionMode/sessionPermissionModeCoordinatorService';
 import { stubConfigService } from '../../app/config/stubs';
-import { Event } from '#/_base/event';
+import { Emitter, Event } from '#/_base/event';
 import { resetUnexpectedErrorHandler, setUnexpectedErrorHandler } from '#/_base/errors/unexpectedError';
 import { IFeatureManager } from '#/app/feature/featureManager';
 import { IFlagService } from '#/app/flag/flag';
@@ -116,6 +116,12 @@ const signal = new AbortController().signal;
 
 let mainAgentContext: ReturnType<typeof makeAgentScopeContext>['agentContext'];
 
+const runStateEmitters = new WeakMap<TestInstantiationService, Emitter<AgentRunStateChange>>();
+
+function notifyRunStarted(ix: TestInstantiationService, agentId: string): void {
+  runStateEmitters.get(ix)?.fire({ agentId, state: 'started' });
+}
+
 function stubMainAgentScope(ix: TestInstantiationService): void {
   const agentScope = makeAgentScopeContext({
     agentId: 'main',
@@ -131,6 +137,9 @@ function stubMainAgentScope(ix: TestInstantiationService): void {
   }
   ix.set(ISessionPermissionModeCoordinator, new SyncDescriptor(SessionPermissionModeCoordinator));
   ix.set(IBashParserService, new SyncDescriptor(BashParserService));
+  const runStates = new Emitter<AgentRunStateChange>();
+  runStateEmitters.set(ix, runStates);
+  ix.stub(ISessionSubagentService, { _serviceBrand: undefined, onDidChangeAgentRunState: runStates.event, notifyAgentRunState: (change: AgentRunStateChange) => runStates.fire(change) });
   ix.set(IConfigService, { ...stubConfigService(), onDidChangeConfiguration: Event.None });
 }
 
@@ -854,7 +863,7 @@ describe('AgentTowerService', () => {
           return pending;
         });
       try {
-        publishAsMain(ix, new SubagentStarted({ subagentId: 'agent-w1' }));
+        notifyRunStarted(ix, 'agent-w1');
         await deathCleared.promise;
       } finally {
         clearSpy.mockRestore();
@@ -870,7 +879,7 @@ describe('AgentTowerService', () => {
 
       const notice = infos.find((entry) => entry.msg === 'tower: clearing roster agent death mark');
       expect(notice?.payload).toMatchObject({
-        event: 'SubagentStarted',
+        event: 'AgentRunStarted',
         agentId: 'agent-w1',
         sessionId: 'session-main',
         pid: process.pid,
@@ -928,7 +937,7 @@ describe('AgentTowerService', () => {
             },
           }),
         );
-        publishAsMain(ix, new SubagentStarted({ subagentId: 'agent-w1' }));
+        notifyRunStarted(ix, 'agent-w1');
 
         await new Promise((resolve) => setTimeout(resolve, 20));
         expect(markSpy).not.toHaveBeenCalled();
@@ -1005,7 +1014,7 @@ describe('AgentTowerService', () => {
           },
         }),
       );
-      publishAsMain(ix, new SubagentStarted({ subagentId: 'agent-w2' }));
+      notifyRunStarted(ix, 'agent-w2');
 
       await bothSkipped.promise;
       const state = await store.load();

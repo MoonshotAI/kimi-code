@@ -2,14 +2,14 @@ import { Disposable } from '#/_base/di/lifecycle';
 import type { IAgentScopeHandle } from '#/_base/di/scope';
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { ISessionEventBus } from '#/app/event/eventBus';
+import { AgentClosed } from '#/session/agentLifecycle/agentLifecycleEvents';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { SubagentSuspended } from '#/features/swarm/session/sessionSwarmService';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { ILogService } from '#/_base/log/log';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 
-import { SubagentCancelled, SubagentCompleted, SubagentFailed, SubagentStarted } from './mirrorAgentRun';
+import { ISessionSubagentService } from './subagent';
 import {
   ISessionSubagentScopeCacheService,
   resolveSubagentScopeCacheSize,
@@ -36,34 +36,16 @@ export class SessionSubagentScopeCacheService
     @IAgentLifecycleService private readonly agentLifecycle: IAgentLifecycleService,
     @ISessionEventBus bus: ISessionEventBus,
     @ILogService private readonly log: ILogService,
+    @ISessionSubagentService subagents: ISessionSubagentService,
   ) {
     super();
     this.capacity = resolveSubagentScopeCacheSize();
     this.removeTimeoutMs = resolveSubagentScopeEvictTimeoutMs();
     if (this.capacity === 0) return;
     this._register(
-      bus.subscribe(SubagentCompleted, (event) => {
-        this.retire(event.subagentId);
-      }),
-    );
-    this._register(
-      bus.subscribe(SubagentFailed, (event) => {
-        this.retire(event.subagentId);
-      }),
-    );
-    this._register(
-      bus.subscribe(SubagentCancelled, (event) => {
-        this.retire(event.subagentId);
-      }),
-    );
-    this._register(
-      bus.subscribe(SubagentStarted, (event) => {
-        this.revive(event.subagentId);
-      }),
-    );
-    this._register(
-      bus.subscribe(SubagentSuspended, (event) => {
-        this.revive(event.subagentId);
+      subagents.onDidChangeAgentRunState((change) => {
+        if (change.state === 'settled') this.retire(change.agentId);
+        else this.revive(change.agentId);
       }),
     );
     this._register(
@@ -72,14 +54,14 @@ export class SessionSubagentScopeCacheService
       }),
     );
     this._register(
-      this.agentLifecycle.onWillClose((agent) => {
+      this.agentLifecycle.registerClosingHook((agent) => {
         this.closing.add(agent.agentId);
       }),
     );
     this._register(
-      this.agentLifecycle.onDidClose((agent) => {
-        this.closing.delete(agent.agentId);
-        this.revive(agent.agentId);
+      bus.subscribe(AgentClosed, (event) => {
+        this.closing.delete(event.agentId);
+        this.revive(event.agentId);
       }),
     );
   }
@@ -148,7 +130,7 @@ export class SessionSubagentScopeCacheService
     }
     if (this.busy(handle)) return 'deferred';
     const startedAt = Date.now();
-    const removal = this.agentLifecycle.remove(context).then(
+    const removal = this.agentLifecycle.remove(context, { reason: 'evicted' }).then(
       () => 'removed' as const,
       (error: unknown) => ({ error }),
     );

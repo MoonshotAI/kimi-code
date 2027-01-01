@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  AgentOpened,
   ensureMainAgent,
   getLiveSessionById,
   IAgentLifecycleService,
@@ -106,6 +107,65 @@ describe('memory dispatcher specifics', () => {
     } finally {
       subscribeAgentSpy.mockRestore();
       sub.dispose();
+      app.dispose();
+      await removeDirectory(homeDir);
+    }
+  });
+
+  it('delivers schema-validated agent lifecycle events over the agent stream', async () => {
+    const { homeDir, app } = await makeEngine();
+    const klient = createKlient({ scope: app });
+    const dispatcher = createMemoryDispatcher(app);
+    const created = await dispatcher.call({}, 'sessionManager', 'create', [{ workDir: process.cwd() }]) as { id: string };
+    const sessionId = created.id;
+    await resumeSessionById(app.accessor, sessionId);
+    const session = getLiveSessionById(app.accessor, sessionId)!;
+    const lifecycle = session.accessor.get(IAgentLifecycleService);
+    await ensureMainAgent(session);
+
+    const received: Array<{ readonly type: string; readonly agentId?: string; readonly source?: string; readonly reason?: string }> = [];
+    const types = ['agent.opened', 'agent.closed'] as const;
+    const track = (agentId: string) =>
+      types.map((type) =>
+        klient.session(sessionId).agent(agentId).events.on(type, (payload) => {
+          received.push(payload as (typeof received)[number]);
+        }),
+      );
+
+    const earlySubs: ReturnType<typeof track>[] = [];
+    const earlyAttach = lifecycle.onDidCreateScope(({ context }) => {
+      if (context.agentId === 'agent-lifecycle') earlySubs.push(track(context.agentId));
+    });
+    try {
+      const child = await lifecycle.create({ agentId: 'agent-lifecycle' });
+      await vi.waitFor(() => {
+        expect(received.some((e) => e.type === 'agent.opened' && e.agentId === child.agentId)).toBe(true);
+      });
+      await lifecycle.remove(child, { reason: 'session_close' });
+      await vi.waitFor(() => {
+        const sequence = received.filter((e) => e.agentId === 'agent-lifecycle').map((e) => `${e.type}:${e.reason ?? e.source ?? ''}`);
+        expect(sequence).toEqual(['agent.opened:subagent', 'agent.closed:session_close']);
+      });
+
+      const mainBus = lifecycle.handleOf('main')!.accessor.get(IEventBus);
+      const subscribeSpy = vi.spyOn(EventBusService.prototype, 'subscribeAgent');
+      const lateSubs = track('main');
+      try {
+        await vi.waitFor(() => {
+          expect(subscribeSpy.mock.calls.some(([agent, arg]) => agent.agentId === 'main' && typeof arg === 'function')).toBe(true);
+        });
+        mainBus.publish(new AgentOpened({ agentId: 'main', source: 'resume', reopened: true }));
+        await vi.waitFor(() => {
+          expect(received).toContainEqual(expect.objectContaining({ type: 'agent.opened', agentId: 'main', source: 'resume', reopened: true }));
+        });
+      } finally {
+        subscribeSpy.mockRestore();
+        lateSubs.forEach((sub) => sub.dispose());
+      }
+    } finally {
+      earlyAttach.dispose();
+      earlySubs.flat().forEach((sub) => sub.dispose());
+      await klient.close();
       app.dispose();
       await removeDirectory(homeDir);
     }

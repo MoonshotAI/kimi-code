@@ -39,6 +39,7 @@ import {
   resumeSessionById,
   sessionMetadataDataKey,
   interactions,
+  ISessionEventBus,
   toDisposable,
 } from '@moonshot-ai/agent-core-v2';
 import type {
@@ -534,13 +535,15 @@ export class SessionEventBroadcaster {
     const session = getLiveSessionById(this.opts.core.accessor, sessionId);
     if (session === undefined) return;
     const agents = session.accessor.get(IAgentLifecycleService);
-    const tasks = new SessionTaskFeed(agents, (agentId, info) => {
+    const sessionBus = session.accessor.get(ISessionEventBus) as ISessionEventBus | undefined;
+    const tasks = new SessionTaskFeed(agents, sessionBus, (agentId, info) => {
       this.sendAgentFrame(state, agentId, toTaskMessage(state.sessionId, agentId, info));
     });
     const config = this.opts.core.accessor.get(IConfigService) as IConfigService | undefined;
     const agentStates = new SessionAgentFeed(
       sessionId,
       agents,
+      sessionBus,
       (agentId, message) => {
         this.sendAgentFrame(state, agentId, message);
       },

@@ -57,6 +57,7 @@ import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import { IEnvironmentService } from '#/app/environment/environment';
 import { AgentEventBusView, EventBusService } from '#/app/event/eventBusService';
+import { AgentClosed } from '#/session/agentLifecycle/agentLifecycleEvents';
 import { IFlagService } from '#/app/flag/flag';
 import { IManagedPolicyService } from '#/features/managedPolicy/managedPolicy';
 import { createMcpOAuthStore } from '#/features/mcp/app/mcpConfig/oauthStore';
@@ -68,7 +69,6 @@ import { ISessionNotify } from '#/features/notify/sessionNotify';
 import { IProviderDiscoveryService } from '#/features/providerCatalog/config/discovery';
 import { AgentReminderService, IAgentReminderService } from '#/features/reminder/reminderService';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
-import { SubagentSuspended } from '#/features/swarm/session/sessionSwarmService';
 import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
 import { McpOAuthService } from '#/mcpCore/oauth/service';
@@ -99,11 +99,6 @@ import { ISessionToolPolicyGate } from '#/features/permission/session/sessionToo
 import { ISessionStateService } from '#/session/state/sessionState';
 import { SessionStateService } from '#/session/state/sessionStateService';
 import {
-    SubagentCancelled,
-    SubagentCompleted,
-    SubagentStarted,
-} from '#/features/subagent/session/mirrorAgentRun';
-import {
     DEFAULT_SUBAGENT_SCOPE_CACHE_SIZE,
     DEFAULT_SUBAGENT_SCOPE_EVICT_TIMEOUT_MS,
     ISessionSubagentScopeCacheService,
@@ -113,6 +108,7 @@ import {
     SUBAGENT_SCOPE_EVICT_TIMEOUT_ENV,
 } from '#/features/subagent/session/subagentScopeCache';
 import { SessionSubagentScopeCacheService } from '#/features/subagent/session/subagentScopeCacheService';
+import { ISessionSubagentService, type AgentRunStateChange } from '#/features/subagent/session/subagent';
 import { ISessionWorkdir } from '#/session/workdir/workdir';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { IEventDispatcher } from '#/state/eventDispatcher';
@@ -304,6 +300,8 @@ describe('SessionSubagentScopeCacheService', () => {
     ix.set(ISessionPermissionModeCoordinator, disposables.add(new SessionPermissionModeCoordinator()));
     ix.set(IAgentStateService, new AgentStateService());
     ix.set(ISessionEventBus, new SyncDescriptor(EventBusService));
+    const runStates = disposables.add(new Emitter<AgentRunStateChange>());
+    ix.stub(ISessionSubagentService, { _serviceBrand: undefined, onDidChangeAgentRunState: runStates.event, notifyAgentRunState: (c: AgentRunStateChange) => runStates.fire(c) });
     ix.get(IAgentStateService).contributeState(permissionModeKey);
     ix.get(IAgentStateService).contributeState(permissionModeConfiguredKey);
     appendLog = recordingAppendLog();
@@ -427,6 +425,7 @@ describe('SessionSubagentScopeCacheService', () => {
       addLoopHook: () => ({ dispose: () => {} }),
       addLoopImplementer: () => ({ dispose: () => {} }),
       ready: async () => {},
+      data: () => ({ thinkingLevel: 'off', systemPrompt: '' }),
       snapshot: () => ({
         state: 'idle',
         queue: [],
@@ -572,16 +571,16 @@ describe('SessionSubagentScopeCacheService', () => {
     return ix.get(ISessionSubagentScopeCacheService);
   }
 
-  function bus(): ISessionEventBus {
-    return ix.get(ISessionEventBus);
+  function notify(change: AgentRunStateChange): void {
+    ix.get(ISessionSubagentService).notifyAgentRunState!(change);
   }
 
   function completed(agentId: string): void {
-    bus().publish(new SubagentCompleted({ subagentId: agentId, resultSummary: 'done' }));
+    notify({ agentId, state: 'settled', outcome: 'completed' });
   }
 
   function cancelled(agentId: string): void {
-    bus().publish(new SubagentCancelled({ subagentId: agentId }));
+    notify({ agentId, state: 'settled', outcome: 'cancelled' });
   }
 
   async function settle(): Promise<void> {
@@ -667,9 +666,7 @@ describe('SessionSubagentScopeCacheService', () => {
     }
 
     completed('agent-1');
-    bus().publish(
-      new SubagentSuspended({ subagentId: 'agent-1', reason: 'Provider rate limit; requeued.' }),
-    );
+    notify({ agentId: 'agent-1', state: 'suspended' });
     completed('agent-2');
     await settle();
     expect(svc.handleOf('agent-1')).toBeDefined();
@@ -690,9 +687,7 @@ describe('SessionSubagentScopeCacheService', () => {
       await svc.create({ agentId });
     }
 
-    bus().publish(
-      new SubagentSuspended({ subagentId: 'agent-1', reason: 'Provider rate limit; requeued.' }),
-    );
+    notify({ agentId: 'agent-1', state: 'suspended' });
     cancelled('agent-1');
     completed('agent-2');
     await vi.waitFor(() => {
@@ -875,9 +870,10 @@ describe('SessionSubagentScopeCacheService eviction guards', () => {
   let handles: Map<string, IAgentScopeHandle>;
   let closingAgents: Set<string>;
   let willClose: Emitter<AgentContext>;
-  let didClose: Emitter<AgentContext>;
+  let publishClosed: (context: AgentContext) => void;
   let removeAgent: Mock<(context: AgentContext) => Promise<void>>;
   let bus: EventBusService;
+  let runStates: Emitter<AgentRunStateChange>;
   let logs: ReturnType<typeof recordingLog>;
 
   beforeEach(() => {
@@ -887,22 +883,25 @@ describe('SessionSubagentScopeCacheService eviction guards', () => {
     handles = new Map();
     closingAgents = new Set();
     willClose = disposables.add(new Emitter<AgentContext>());
-    didClose = disposables.add(new Emitter<AgentContext>());
     bus = disposables.add(new EventBusService());
+    runStates = disposables.add(new Emitter<AgentRunStateChange>());
     logs = recordingLog();
+    publishClosed = (context: AgentContext) => {
+      bus.publish(new AgentClosed({ agentId: context.agentId, reason: 'remove' }), context);
+    };
     removeAgent = vi.fn(async (context: AgentContext) => {
       closingAgents.add(context.agentId);
       willClose.fire(context);
       handles.delete(context.agentId);
       closingAgents.delete(context.agentId);
-      didClose.fire(context);
+      publishClosed(context);
     });
     ix.stub(IAgentLifecycleService, {
       _serviceBrand: undefined,
+      registerOpeningHook: () => ({ dispose: () => {} }),
       onDidCreate: Event.None,
       onDidCreateScope: Event.None,
-      onWillClose: willClose.event,
-      onDidClose: didClose.event,
+      registerClosingHook: willClose.event,
       create: vi.fn(),
       fork: vi.fn(),
       get: (agentId: string) =>
@@ -914,6 +913,7 @@ describe('SessionSubagentScopeCacheService eviction guards', () => {
       adopt: () => stubAgentContext('unused'),
     } as unknown as IAgentLifecycleService);
     ix.stub(ISessionEventBus, bus);
+    ix.stub(ISessionSubagentService, { _serviceBrand: undefined, onDidChangeAgentRunState: runStates.event, notifyAgentRunState: (c: AgentRunStateChange) => runStates.fire(c) });
     ix.stub(ILogService, logs.log);
     vi.stubEnv(SUBAGENT_SCOPE_CACHE_SIZE_ENV, '1');
   });
@@ -977,8 +977,8 @@ describe('SessionSubagentScopeCacheService eviction guards', () => {
     );
     handles.set('agent-2', idleHandle('agent-2'));
 
-    bus.publish(new SubagentCompleted({ subagentId: 'agent-1', resultSummary: 'done' }));
-    bus.publish(new SubagentCompleted({ subagentId: 'agent-2', resultSummary: 'done' }));
+    runStates.fire({ agentId: 'agent-1', state: 'settled', outcome: 'completed' });
+    runStates.fire({ agentId: 'agent-2', state: 'settled', outcome: 'completed' });
     await vi.waitFor(() => {
       expect(removeAgent).toHaveBeenCalledOnce();
     });
@@ -986,7 +986,7 @@ describe('SessionSubagentScopeCacheService eviction guards', () => {
     expect(handles.has('agent-1')).toBe(true);
 
     handles.set('agent-3', idleHandle('agent-3'));
-    bus.publish(new SubagentCompleted({ subagentId: 'agent-3', resultSummary: 'done' }));
+    runStates.fire({ agentId: 'agent-3', state: 'settled', outcome: 'completed' });
     await vi.waitFor(() => {
       expect(removeAgent).toHaveBeenCalledTimes(2);
     });
@@ -1018,8 +1018,8 @@ describe('SessionSubagentScopeCacheService eviction guards', () => {
     );
     handles.set('agent-2', idleHandle('agent-2'));
 
-    bus.publish(new SubagentCompleted({ subagentId: 'agent-1', resultSummary: 'done' }));
-    bus.publish(new SubagentCompleted({ subagentId: 'agent-2', resultSummary: 'done' }));
+    runStates.fire({ agentId: 'agent-1', state: 'settled', outcome: 'completed' });
+    runStates.fire({ agentId: 'agent-2', state: 'settled', outcome: 'completed' });
     await vi.waitFor(() => {
       expect(removeAgent).toHaveBeenCalledOnce();
     });
@@ -1027,7 +1027,7 @@ describe('SessionSubagentScopeCacheService eviction guards', () => {
 
     const completeAndEvict = async (agentId: string): Promise<void> => {
       handles.set(agentId, idleHandle(agentId));
-      bus.publish(new SubagentCompleted({ subagentId: agentId, resultSummary: 'done' }));
+      runStates.fire({ agentId: agentId, state: 'settled', outcome: 'completed' });
       await vi.waitFor(() => {
         expect(removeAgent.mock.calls.some((call) => call[0].agentId === agentId)).toBe(true);
       });
@@ -1055,7 +1055,7 @@ describe('SessionSubagentScopeCacheService eviction guards', () => {
 
     agent1Busy = false;
     handles.set('agent-6', idleHandle('agent-6'));
-    bus.publish(new SubagentCompleted({ subagentId: 'agent-6', resultSummary: 'done' }));
+    runStates.fire({ agentId: 'agent-6', state: 'settled', outcome: 'completed' });
     await vi.waitFor(() => {
       expect(removeAgent.mock.calls.some((call) => call[0].agentId === 'agent-1')).toBe(true);
     });
@@ -1069,7 +1069,7 @@ describe('SessionSubagentScopeCacheService eviction guards', () => {
       willClose.fire(context);
       handles.delete(context.agentId);
       closingAgents.delete(context.agentId);
-      didClose.fire(context);
+      publishClosed(context);
       return context.agentId === 'agent-old'
         ? Promise.reject(new Error('stop failed'))
         : Promise.resolve();
@@ -1077,8 +1077,8 @@ describe('SessionSubagentScopeCacheService eviction guards', () => {
     handles.set('agent-old', idleHandle('agent-old'));
     handles.set('agent-new', idleHandle('agent-new'));
 
-    bus.publish(new SubagentCompleted({ subagentId: 'agent-old', resultSummary: 'done' }));
-    bus.publish(new SubagentCompleted({ subagentId: 'agent-new', resultSummary: 'done' }));
+    runStates.fire({ agentId: 'agent-old', state: 'settled', outcome: 'completed' });
+    runStates.fire({ agentId: 'agent-new', state: 'settled', outcome: 'completed' });
     await vi.waitFor(() => {
       expect(removeAgent).toHaveBeenCalledOnce();
     });
@@ -1095,7 +1095,7 @@ describe('SessionSubagentScopeCacheService eviction guards', () => {
     expect(removeAgent.mock.calls.some((call) => call[0].agentId === 'agent-new')).toBe(false);
 
     handles.set('agent-later', idleHandle('agent-later'));
-    bus.publish(new SubagentCompleted({ subagentId: 'agent-later', resultSummary: 'done' }));
+    runStates.fire({ agentId: 'agent-later', state: 'settled', outcome: 'completed' });
     await vi.waitFor(() => {
       expect(removeAgent.mock.calls.some((call) => call[0].agentId === 'agent-new')).toBe(true);
     });
@@ -1116,14 +1116,14 @@ describe('SessionSubagentScopeCacheService eviction guards', () => {
       willClose.fire(context);
       handles.delete(context.agentId);
       closingAgents.delete(context.agentId);
-      didClose.fire(context);
+      publishClosed(context);
       return Promise.resolve();
     });
     handles.set('agent-1', idleHandle('agent-1'));
     handles.set('agent-2', idleHandle('agent-2'));
 
-    bus.publish(new SubagentCompleted({ subagentId: 'agent-1', resultSummary: 'done' }));
-    bus.publish(new SubagentCompleted({ subagentId: 'agent-2', resultSummary: 'done' }));
+    runStates.fire({ agentId: 'agent-1', state: 'settled', outcome: 'completed' });
+    runStates.fire({ agentId: 'agent-2', state: 'settled', outcome: 'completed' });
     await vi.waitFor(() => {
       expect(removeAgent).toHaveBeenCalledTimes(2);
     });
@@ -1139,14 +1139,14 @@ describe('SessionSubagentScopeCacheService eviction guards', () => {
     expect((timedOut[0]!.payload as { agentId: string }).agentId).toBe('agent-1');
 
     handles.set('agent-3', idleHandle('agent-3'));
-    bus.publish(new SubagentCompleted({ subagentId: 'agent-3', resultSummary: 'done' }));
+    runStates.fire({ agentId: 'agent-3', state: 'settled', outcome: 'completed' });
     await vi.waitFor(() => {
       expect(removeAgent).toHaveBeenCalledTimes(3);
     });
     expect(removeAgent.mock.calls[2]![0]).toMatchObject({ agentId: 'agent-3' });
 
     handles.set('agent-4', idleHandle('agent-4'));
-    bus.publish(new SubagentCompleted({ subagentId: 'agent-4', resultSummary: 'done' }));
+    runStates.fire({ agentId: 'agent-4', state: 'settled', outcome: 'completed' });
     await vi.waitFor(() => {
       expect(removeAgent).toHaveBeenCalledTimes(4);
     });
@@ -1168,18 +1168,18 @@ describe('SessionSubagentScopeCacheService eviction guards', () => {
       await firstRemoval;
       handles.delete(context.agentId);
       closingAgents.delete(context.agentId);
-      didClose.fire(context);
+      publishClosed(context);
     });
     for (const agentId of ['agent-a', 'agent-b', 'agent-c']) handles.set(agentId, idleHandle(agentId));
 
-    bus.publish(new SubagentCompleted({ subagentId: 'agent-a', resultSummary: 'done' }));
-    bus.publish(new SubagentCompleted({ subagentId: 'agent-b', resultSummary: 'done' }));
+    runStates.fire({ agentId: 'agent-a', state: 'settled', outcome: 'completed' });
+    runStates.fire({ agentId: 'agent-b', state: 'settled', outcome: 'completed' });
     await vi.waitFor(() => {
       expect(removeAgent).toHaveBeenCalledOnce();
     });
-    bus.publish(new SubagentCompleted({ subagentId: 'agent-c', resultSummary: 'done' }));
-    bus.publish(new SubagentStarted({ subagentId: 'agent-b' }));
-    bus.publish(new SubagentCompleted({ subagentId: 'agent-b', resultSummary: 'done again' }));
+    runStates.fire({ agentId: 'agent-c', state: 'settled', outcome: 'completed' });
+    runStates.fire({ agentId: 'agent-b', state: 'started' });
+    runStates.fire({ agentId: 'agent-b', state: 'settled', outcome: 'completed' });
     firstRemoval.resolve();
 
     await vi.waitFor(() => {
@@ -1209,8 +1209,8 @@ describe('SessionSubagentScopeCacheService eviction guards', () => {
     handles.set('agent-1', loopHandle('agent-1', idle, flush));
     handles.set('agent-2', idleHandle('agent-2'));
 
-    bus.publish(new SubagentCompleted({ subagentId: 'agent-1', resultSummary: 'done' }));
-    bus.publish(new SubagentCompleted({ subagentId: 'agent-2', resultSummary: 'done' }));
+    runStates.fire({ agentId: 'agent-1', state: 'settled', outcome: 'completed' });
+    runStates.fire({ agentId: 'agent-2', state: 'settled', outcome: 'completed' });
     await vi.waitFor(() => {
       expect(removeAgent).toHaveBeenCalledOnce();
     });
@@ -1219,7 +1219,7 @@ describe('SessionSubagentScopeCacheService eviction guards', () => {
     expect(handles.has('agent-1')).toBe(true);
 
     handles.set('agent-3', idleHandle('agent-3'));
-    bus.publish(new SubagentCompleted({ subagentId: 'agent-3', resultSummary: 'done' }));
+    runStates.fire({ agentId: 'agent-3', state: 'settled', outcome: 'completed' });
     await vi.waitFor(() => {
       expect(removeAgent).toHaveBeenCalledTimes(2);
     });

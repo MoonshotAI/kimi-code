@@ -11,7 +11,7 @@ import { describe, expect, it, vi, type TestContext } from 'vitest';
 import type { IAgentScopeHandle } from '#/_base/di/scope';
 import { Emitter } from '#/_base/event';
 import { userCancellationReason } from '#/_base/utils/abort';
-import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
+import { IEventBus } from '#/app/event/eventBus';
 import type { Event2 } from '#/app/event/event2';
 import { IFlagService } from '#/app/flag/flag';
 import { LifecycleScope } from '#/app/scopes';
@@ -30,7 +30,7 @@ import { IAgentPermissionModeService } from '#/features/permission/agent/permiss
 import { Error2, ErrorCodes, isError2 } from '#/errors';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { AUTO_REVIEW_FLAG_ID } from '#/features/autoReview/flag';
-import { mirrorAgentRun, SubagentCancelled } from '#/features/subagent/session/mirrorAgentRun';
+import { mirrorAgentRun } from '#/features/subagent/session/mirrorAgentRun';
 import { runAgentTurn } from '#/features/subagent/session/runAgentTurn';
 import { ISessionSubagentService } from '#/features/subagent/session/subagent';
 import { stubFlag } from '../../../app/flag/stubs';
@@ -1106,13 +1106,13 @@ describe('runAgentTurn engine lifecycle', () => {
     });
   });
 
-  it('cancels a child waiting on background tasks through mirrorAgentRun with a single SubagentCancelled', async (context) => {
+  it('cancels a child waiting on background tasks through mirrorAgentRun with a single cancelled settlement', async (context) => {
     await withEngine(context, async ({ model, main }) => {
       const child = await createChild(main);
       const controller = new AbortController();
-      const terminalTypes: string[] = [];
-      const subscription = main.accessor.get(ISessionEventBus).subscribe(SubagentCancelled, (event) => {
-        terminalTypes.push(event.type);
+      const terminalOutcomes: string[] = [];
+      const subscription = main.accessor.get(ISessionSubagentService).onDidChangeAgentRunState((change) => {
+        if (change.state === 'settled') terminalOutcomes.push(change.outcome);
       });
       const waitingBackground = new Promise<void>((resolve) => {
         const sub = child.accessor.get(IEventBus).subscribe(AgentLoopEvent, (envelope) => {
@@ -1147,7 +1147,7 @@ describe('runAgentTurn engine lifecycle', () => {
 
         controller.abort(userCancellationReason());
         await expect(mirrored).rejects.toThrow('Aborted by the user');
-        expect(terminalTypes).toEqual(['subagent.cancelled']);
+        expect(terminalOutcomes).toEqual(['cancelled']);
         expect(child.accessor.get(IAgentTaskService).list(true)).toHaveLength(0);
         expect(model.requests('subagent')).toHaveLength(2);
       } finally {

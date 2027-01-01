@@ -2,6 +2,8 @@ import { deferred } from '@moonshot-ai/testkit/fixtures';
 import { bash, batch, call, held, httpError, say, type ScriptedStep } from '@moonshot-ai/testkit/model';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import { IEventBus } from '#/app/event/eventBus';
+
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
 import {
   createCommandRunner,
@@ -23,6 +25,16 @@ const PROMPT = 'Review the files.';
 const swarm = (args: Record<string, unknown> = {}) => call('AgentSwarm', { ...REVIEW, ...args });
 
 let session: TestAgentContext;
+function onceCompletedMember(ctx: TestAgentContext): Promise<void> {
+  return new Promise((resolve) => {
+    const subscription = ctx.get(IEventBus).subscribe('task.terminated', (event) => {
+      const info = (event as unknown as { info?: { status?: string; swarmIndex?: number } }).info;
+      if (info?.swarmIndex === undefined || info.status !== 'completed') return;
+      subscription.dispose();
+      resolve();
+    });
+  });
+}
 let telemetry: TelemetryRecord[];
 
 afterEach(async () => {
@@ -112,9 +124,11 @@ it('a swarm runs one subagent per item, reports each of them, and can continue t
   const resumed = delegated().filter(({ firstUserText }) => firstUserText?.includes('src/b.ts'));
   expect(resumed.at(-1)!.texts('user')).toEqual(expect.arrayContaining(['Continue.', 'Once more.']));
 
-  const started = session.allEvents.flatMap(({ type, event, args }) => type !== '[wire]' && event === 'subagent.spawned'
-    ? [args as { readonly subagentName: string; readonly description: string; readonly swarmIndex: number }]
-    : []);
+  const started = session.allEvents.flatMap(({ type, event, args }) => {
+    if (type === '[wire]' || event !== 'task.started') return [];
+    const info = (args as { readonly info: Record<string, unknown> }).info;
+    return [{ subagentName: info['subagentType'], description: info['description'], swarmIndex: info['swarmIndex'] }];
+  });
   expect(started.map(({ subagentName, description, swarmIndex }) => [description, swarmIndex, subagentName]).toSorted()).toEqual([
     ['Resume review #1 (resume)', 1, 'plan'],
     ['Review files #1 (plan)', 1, 'plan'],
@@ -304,7 +318,7 @@ it('a swarm runs on the configured subagent model and gives up on a subagent aft
   model().scriptFor('Review src/a.ts', say('a is fine'));
   model().scriptFor('Review src/b.ts', held('slow', say('too late')));
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-  const oneFinished = session.once('subagent.completed');
+  const oneFinished = onceCompletedMember(session);
   const asked = ask(swarm());
   await model().hold('slow').reached();
   await oneFinished;
@@ -337,7 +351,7 @@ it('stopping the turn reports which subagents finished', async () => {
   await session.rpc.enterSwarm({ trigger: 'manual' });
   model().scriptFor('Review src/a.ts', say('a is fine'));
   model().scriptFor('Review src/b.ts', held('unfinished', say('too late')));
-  const oneFinished = session.once('subagent.completed');
+  const oneFinished = onceCompletedMember(session);
   const ended = session.untilTurnEnd();
   await send(swarm());
   await model().hold('unfinished').reached();

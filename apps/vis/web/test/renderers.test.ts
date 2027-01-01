@@ -65,6 +65,11 @@ const HISTORICAL_OR_HEADER_TYPES = new Set([
   'token_counting.rebased',
   'token_counting.truncated',
   'token_counting.turn_recorded',
+  'subagent.spawned',
+  'subagent.started',
+  'subagent.completed',
+  'subagent.failed',
+  'subagent.cancelled',
 ]);
 
 describe('wire renderers', () => {

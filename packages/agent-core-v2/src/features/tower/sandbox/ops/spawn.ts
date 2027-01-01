@@ -52,6 +52,7 @@ import { intersectTowerWorkerToolPolicy } from '#/features/tower/workerProfile';
 import { IConfigService } from '#/app/config/config';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
+import type { AgentOpenAttribution } from '#/session/agentLifecycle/agentLifecycleEvents';
 import { subagentLabels } from '#/session/agentLifecycle/subagentMetadata';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import {
@@ -59,7 +60,7 @@ import {
   resolveSubagentTimeoutMs,
   wrapSubagentModelError,
 } from '#/features/subagent/session/configSection';
-import { emitAgentRunSpawned, mirrorAgentRun } from '#/features/subagent/session/mirrorAgentRun';
+import { mirrorAgentRun, trackAgentRunSpawned } from '#/features/subagent/session/mirrorAgentRun';
 import { trackSubagentSpawnFailed } from '#/features/subagent/session/secondaryModelTelemetry';
 import { ISessionSubagentService } from '#/features/subagent/session/subagent';
 
@@ -345,7 +346,11 @@ export class TowerSpawnOp implements AgentCoreTool<TowerSpawnInput, TowerSpawnPr
     const controller = new AbortController();
     let createdContext: AgentContext;
     try {
-      createdContext = await this.createWorker(binding);
+      createdContext = await this.createWorker(binding, {
+        parentToolCallId: toolCallId,
+        description,
+        runInBackground: true,
+      });
     } catch (error) {
       return timedToolReturn(ctx, failedToolReturn(`tower spawn failed: ${error instanceof Error ? error.message : String(error)}`));
     }
@@ -567,7 +572,10 @@ export class TowerSpawnOp implements AgentCoreTool<TowerSpawnInput, TowerSpawnPr
     loop.cancel(undefined, reason);
   }
 
-  private async createWorker(binding: SubagentBinding | undefined): Promise<AgentContext> {
+  private async createWorker(
+    binding: SubagentBinding | undefined,
+    attribution: AgentOpenAttribution,
+  ): Promise<AgentContext> {
     try {
       const createdContext = await this.agentLifecycle.create({
         binding: {
@@ -576,6 +584,7 @@ export class TowerSpawnOp implements AgentCoreTool<TowerSpawnInput, TowerSpawnPr
           thinking: binding?.thinking,
         },
         labels: subagentLabels(this.callerAgentId),
+        attribution,
       });
       const handle = this.agentLifecycle.handleOf(createdContext.agentId)!;
       const workerLoop = handle.accessor.get(IAgentLoopService);
@@ -647,7 +656,7 @@ export class TowerSpawnOp implements AgentCoreTool<TowerSpawnInput, TowerSpawnPr
     const agentId = createdContext.agentId;
     const created = this.agentLifecycle.handleOf(agentId)!;
 
-    emitAgentRunSpawned(requester, agentId, {
+    trackAgentRunSpawned(requester, agentId, {
       profileName: TOWER_WORKER_PROFILE,
       parentToolCallId: toolCallId,
       description,

@@ -348,7 +348,7 @@ describe('Session.prompt events', () => {
       await done;
       unsubscribe();
 
-      expect(events.filter((event) => event.type === 'subagent.spawned')).toEqual([]);
+      expect(events.filter((event) => event.type === 'agent.opened' && event.source === 'subagent')).toEqual([]);
       expect(events).toContainEqual(
         expect.objectContaining({
           type: 'turn.started',
@@ -401,12 +401,13 @@ describe('Session.prompt events', () => {
       await done;
       unsubscribe();
 
-      const spawned = events.find((event) => event.type === 'subagent.spawned');
+      const opened = events.find((event) => event.type === 'agent.opened' && event.source === 'subagent');
+      expect(opened).toBeDefined();
       expect(events).toContainEqual(
         expect.objectContaining({
           type: 'turn.started',
           sessionId: session.id,
-          agentId: spawned?.type === 'subagent.spawned' ? spawned.subagentId : undefined,
+          agentId: opened?.type === 'agent.opened' ? opened.agentId : undefined,
           origin: { kind: 'system_trigger', name: 'subagent' },
           prompt: childPrompt,
         }),
@@ -505,8 +506,8 @@ describe('Session.prompt events', () => {
       );
       unsubscribe();
 
-      const spawned = events.find((event) => event.type === 'subagent.spawned');
-      if (spawned?.type !== 'subagent.spawned') throw new Error('Expected persisted subagent');
+      const opened = events.find((event) => event.type === 'agent.opened' && event.source === 'subagent');
+      if (opened?.type !== 'agent.opened') throw new Error('Expected persisted subagent');
       expect(child.requests()).toHaveLength(2);
       const stopResults = events.filter(
         (event) => event.type === 'tool.result' && event.toolCallId === 'call_stop',
@@ -525,15 +526,15 @@ describe('Session.prompt events', () => {
       expect(stoppedOutput).toContain(finding);
       expect(stoppedOutput.split(draft)).toHaveLength(2);
       const terminalEvents = events.filter(
-        (event) => event.type === 'subagent.cancelled' || event.type === 'subagent.failed',
+        (event): event is Extract<Event, { type: 'background.task.terminated' }> =>
+          event.type === 'background.task.terminated' &&
+          (event.info.kind === 'agent' ? event.info.agentId === opened.agentId : false),
       );
-      expect(terminalEvents).toEqual([
-        expect.objectContaining({ type: 'subagent.cancelled', subagentId: spawned.subagentId }),
-      ]);
+      expect(terminalEvents.map((event) => event.info.status)).toEqual(['killed']);
       await session.close();
 
       const defaultResume = await harness.resumeSession({ id: session.id });
-      expect(defaultResume.getResumeState()?.agents).not.toHaveProperty(spawned.subagentId);
+      expect(defaultResume.getResumeState()?.agents).not.toHaveProperty(opened.agentId);
       await defaultResume.close();
 
       const fullResume = await harness.resumeSession({
@@ -541,7 +542,7 @@ describe('Session.prompt events', () => {
         includeSubagents: true,
       });
       const agents = fullResume.getResumeState()?.agents ?? {};
-      const childReplay = agents[spawned.subagentId]?.replay ?? [];
+      const childReplay = agents[opened.agentId]?.replay ?? [];
       expect(childReplay).toContainEqual(
         expect.objectContaining({
           type: 'message',
@@ -653,9 +654,13 @@ describe('Session.prompt events', () => {
         }),
       );
       expect(started?.agentId).not.toBe('main');
-      expect(events).not.toContainEqual(expect.objectContaining({ type: 'subagent.spawned' }));
-      expect(events).not.toContainEqual(expect.objectContaining({ type: 'subagent.completed' }));
-      expect(events).not.toContainEqual(expect.objectContaining({ type: 'subagent.failed' }));
+      expect(
+        events.filter(
+          (event) =>
+            event.type === 'agent.opened' &&
+            (event.agentId === agentId ? event.source === 'subagent' : true),
+        ),
+      ).toEqual([]);
       expect(events).not.toContainEqual(
         expect.objectContaining({
           type: 'session.meta.updated',
@@ -991,7 +996,7 @@ describe('Session.prompt events', () => {
         say('AGENTS.md written.'),
         say('future answer'),
       );
-      const spawned = waitForEvent(source, (event) => event.type === 'subagent.spawned', 5_000);
+      const spawned = waitForEvent(source, (event) => event.type === 'agent.opened' && event.source === 'subagent', 5_000);
       const done = waitForEvent(source, (event) => event.type === 'turn.ended' && event.agentId === 'main', 5_000);
       await source.prompt('future prompt');
       await spawned;

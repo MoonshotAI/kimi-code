@@ -21,11 +21,11 @@ import { fromCoreToolOutput } from '@moonshot-ai/agent-core-v2/human/message';
 /**
  * DomainEvent types the v1 SDK event stream never carries:
  * - v2-internal facts with no v1 protocol counterpart: `context.spliced`,
- *   `task.notified`, `plan.revision`, and the `permission.approval.*` pair
+ *   `task.notified`, `plan.revision`, the `permission.approval.*` pair
  *   (v1 surfaces approvals through the `requestApproval` callback, never as
- *   events). Raw `core.loop.event` envelopes are projected into v1 turn/step/delta
- *   events by `subscribeLegacyTurnEvents` at the wiring boundary and never cross
- *   as-is.
+ *   events). Raw `core.loop.event`
+ *   envelopes are projected into v1 turn/step/delta events by
+ *   `subscribeLegacyTurnEvents` at the wiring boundary and never cross as-is.
  * - `prompt.steered`: published on the v2 agent bus, but in v1 it is synthesized
  *   by the daemon services layer onto the global `IEventService` — the
  *   in-process SDK client never sees it. The other `prompt.*` events stay visible: `prompt.queued`

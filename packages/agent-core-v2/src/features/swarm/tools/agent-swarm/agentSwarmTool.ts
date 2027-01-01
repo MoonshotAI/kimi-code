@@ -10,7 +10,11 @@ import { ToolAccesses } from '#/tool/toolContract';
 import { Error2, ErrorCodes } from '#/errors';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { IConfigService } from '#/app/config/config';
-import { ISessionSwarmService, type SessionSwarmTask } from '#/features/swarm/session/sessionSwarm';
+import {
+  ISessionSwarmService,
+  type SessionSwarmTask,
+  type SwarmMemberStateChange,
+} from '#/features/swarm/session/sessionSwarm';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentSwarmService } from '#/features/swarm/agent/swarm';
 import { resolveSwarmTimeoutMs } from '#/features/swarm/configSection';
@@ -109,7 +113,19 @@ export class AgentSwarmTool implements IAgentSwarmTool {
   ): Promise<ToolReturn> {
     if (!this.swarmMode.isActive) return failedToolReturn(SWARM_MODE_OFF_MESSAGE);
     try {
-      const result = await this.runSwarm(ctx.args, ctx.signal, ctx.call.id);
+      const suspended = new Map<string, { agentId: string; swarmIndex?: number; reason: string }>();
+      const result = await this.runSwarm(ctx.args, ctx.signal, ctx.call.id, (change) => {
+        if (change.state === 'suspended') {
+          suspended.set(change.agentId, {
+            agentId: change.agentId,
+            swarmIndex: change.swarmIndex,
+            reason: change.reason,
+          });
+        } else if (!suspended.delete(change.agentId)) {
+          return;
+        }
+        ctx.set({ swarmSuspended: [...suspended.values()] });
+      });
       return textToolReturn(result);
     } catch (error) {
       return failedToolReturn(error instanceof Error ? error.message : String(error));
@@ -120,6 +136,7 @@ export class AgentSwarmTool implements IAgentSwarmTool {
     args: AgentSwarmToolInput,
     signal: AbortSignal,
     toolCallId: string,
+    onMemberStateChange?: (change: SwarmMemberStateChange) => void,
   ): Promise<string> {
     if ((args.items?.length ?? 0) === 0 && args.model !== undefined) {
       throw new Error2(ErrorCodes.VALIDATION_FAILED, SWARM_RESUME_ONLY_WITH_MODEL_UNAVAILABLE);
@@ -167,6 +184,7 @@ export class AgentSwarmTool implements IAgentSwarmTool {
     const results = await this.swarmService.run({
       callerAgentId: this.callerAgentId,
       tasks,
+      onMemberStateChange,
     });
     return renderSwarmResults(
       results.map(({ task, ...result }) => ({ spec: task.data, ...result })),

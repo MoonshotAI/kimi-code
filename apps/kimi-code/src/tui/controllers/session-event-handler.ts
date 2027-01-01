@@ -192,6 +192,11 @@ export class SessionEventHandler {
       syncBackgroundAgentBadge: () => {
         this.syncBackgroundTaskBadge();
       },
+      onSubagentSettled: (record) => {
+        if (this.host.state.tasksBrowser !== undefined) {
+          this.host.tasksBrowserController.onSubagentSettled(record);
+        }
+      },
     });
     this.pluginUpdateNotifier =
       pluginUpdateNotifier ??
@@ -390,22 +395,6 @@ export class SessionEventHandler {
       case 'compaction.blocked': break;
       case 'compaction.schedule_changed': this.handleCompactionScheduleChanged(event, sendQueued); break;
       case 'compaction.cancelled': this.handleCompactionCancel(event, sendQueued); break;
-      case 'subagent.spawned':
-        this.host.surveyController.notifySubagentSpawned(event);
-        this.subAgentEventHandler.handleLifecycleEvent(event); break;
-      case 'subagent.started':
-      case 'subagent.suspended':
-        this.subAgentEventHandler.handleLifecycleEvent(event); break;
-      case 'subagent.completed':
-      case 'subagent.failed':
-      case 'subagent.cancelled': {
-        const record = this.subAgentEventHandler.activityStore.get(event.subagentId);
-        this.subAgentEventHandler.handleLifecycleEvent(event);
-        if (record !== undefined && this.host.state.tasksBrowser !== undefined) {
-          this.host.tasksBrowserController.onSubagentSettled(record);
-        }
-        break;
-      }
       case 'background.task.started':
       case 'background.task.terminated':
         this.handleBackgroundTaskEvent(event); break;
@@ -818,6 +807,7 @@ export class SessionEventHandler {
   }
 
   private handleToolUpdated(event: ToolUpdatedEvent): void {
+    this.subAgentEventHandler.handleParentToolUpdated(event);
     if (event.fields['wait'] !== undefined && this.host.streamingUI.markTaskOutputWaitRunning(event.toolCallId)) {
       this.host.steerQueuedMessagesIntoRunningTurn();
     }
@@ -866,12 +856,19 @@ export class SessionEventHandler {
       is_error: event.isError,
       synthetic: event.synthetic,
     };
+    const knownCall = streamingUI.getActiveToolCall?.(event.toolCallId);
     const matchedCall = streamingUI.completeToolResult(event.toolCallId, resultData);
     if (matchedCall !== undefined && isPluginMcpToolName(matchedCall.name)) {
       this.pluginMcpToolsUsedInTurn.add(matchedCall.name);
     }
     this.subAgentEventHandler.handleAgentSwarmToolResult(
       event.toolCallId,
+      resultData,
+      event.isError === true,
+    );
+    this.subAgentEventHandler.handleParentToolResult(
+      event.toolCallId,
+      matchedCall?.name ?? knownCall?.name,
       resultData,
       event.isError === true,
     );
@@ -1434,7 +1431,8 @@ export class SessionEventHandler {
 
     if (event.type === 'background.task.started') {
       if (info.kind === 'agent') {
-        this.host.streamingUI.markSubagentBackgrounded(info.agentId);
+        this.subAgentEventHandler.handleAgentTaskEvent(info, true);
+        if (info.kind === 'agent' && info.swarmIndex === undefined) this.host.streamingUI.markSubagentBackgrounded(info.agentId);
         this.syncBackgroundTaskBadge();
         this.host.tasksBrowserController.repaint(info);
         return;
@@ -1447,25 +1445,14 @@ export class SessionEventHandler {
 
     if (event.type === 'background.task.terminated' && isTerminal) {
       if (info.kind === 'agent') {
-        this.host.streamingUI.applyBackgroundTaskTerminalStatus({
-          agentId: info.agentId,
-          description: info.description,
-          status: info.status,
-        });
-        const agentId = info.agentId;
-        if (agentId !== undefined) {
-          const parentToolCallId = 'parentToolCallId' in info && typeof info.parentToolCallId === 'string'
-            ? info.parentToolCallId
-            : undefined;
-          const record = this.subAgentEventHandler.activityStore.get(agentId, parentToolCallId);
-          if (record !== undefined && record.status === 'running') {
-            if (info.status === 'completed') {
-              this.subAgentEventHandler.activityStore.markCompleted(agentId);
-            } else {
-              this.subAgentEventHandler.activityStore.markFailed(agentId);
-            }
-          }
+        if (info.kind === 'agent' && info.swarmIndex === undefined) {
+          this.host.streamingUI.applyBackgroundTaskTerminalStatus({
+            agentId: info.agentId,
+            description: info.description,
+            status: info.status,
+          });
         }
+        this.subAgentEventHandler.handleAgentTaskEvent(info, false);
       }
       if (!this.backgroundTaskTranscriptedTerminal.has(info.taskId)) {
         if (info.kind === 'process' || info.kind === 'question') {

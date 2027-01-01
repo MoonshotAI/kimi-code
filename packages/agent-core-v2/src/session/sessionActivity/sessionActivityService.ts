@@ -7,7 +7,7 @@ import {
 } from '#/_base/di/scope';
 import { Emitter, type Event } from '#/_base/event';
 import { defineState } from '#/state/state';
-import { IEventBus } from '#/app/event/eventBus';
+import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
@@ -23,6 +23,7 @@ import {
   CompactionStarted,
 } from '#/features/compaction/compactionOps';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
+import { AgentClosed } from '#/session/agentLifecycle/agentLifecycleEvents';
 import {
   INTERACTION_TAG_SESSION_ID,
   type Interaction,
@@ -73,6 +74,7 @@ export class SessionActivityView extends Disposable implements ISessionActivityV
     @ISessionStateService private readonly states: ISessionStateService,
     @IAgentLifecycleService private readonly agents: IAgentLifecycleService,
     @ISessionContext private readonly ctx: ISessionContext,
+    @ISessionEventBus bus: ISessionEventBus,
   ) {
     super();
     if (!this.states.has(sessionActivityFoldsKey)) this.states.contributeState(sessionActivityFoldsKey);
@@ -89,11 +91,11 @@ export class SessionActivityView extends Disposable implements ISessionActivityV
       }),
     );
     this._register(
-      this.agents.onDidClose((agent) => {
-        this.agentSubscriptions.get(agent.agentId)?.dispose();
-        this.agentSubscriptions.delete(agent.agentId);
-        this.activeStepTurns.delete(agent.agentId);
-        if (this.folds.delete(agent.agentId)) this.recompute('agent_lifecycle');
+      bus.subscribe(AgentClosed, (event) => {
+        this.agentSubscriptions.get(event.agentId)?.dispose();
+        this.agentSubscriptions.delete(event.agentId);
+        this.activeStepTurns.delete(event.agentId);
+        if (this.folds.delete(event.agentId)) this.recompute('agent_lifecycle');
       }),
     );
     this._register(

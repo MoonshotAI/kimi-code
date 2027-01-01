@@ -26,7 +26,7 @@
 // cross-reducers), blobs (the folding states whose blob codec offloads inline
 // media to blob storage), owner (the source file declaring the class).
 
-// Index (63 record types)
+// Index (58 record types)
 //   auto_review.ancestry_recorded      autoReview.ancestry                                            src/features/autoReview/autoReviewEvents.ts
 //   auto_review.decision               autoReview.callDecisions                                       src/features/autoReview/autoReviewEvents.ts
 //   changeNotifier.snapshot            changeNotifier.snapshot                                        src/features/agentProfile/changeNotifier/changeNotifierOps.ts
@@ -66,11 +66,6 @@
 //   plan.revision                      plan                                                           src/features/plan/planOps.ts
 //   plugin.session_start               pluginSessionStartSnapshot                                     src/features/plugin/agent/agentPluginOps.ts
 //   profile.bind                       (none)                                                         src/features/agentProfile/agent/profileOps.ts
-//   subagent.cancelled                 (none)                                                         src/features/subagent/session/mirrorAgentRun.ts
-//   subagent.completed                 (none)                                                         src/features/subagent/session/mirrorAgentRun.ts
-//   subagent.failed                    (none)                                                         src/features/subagent/session/mirrorAgentRun.ts
-//   subagent.spawned                   (none)                                                         src/features/subagent/session/mirrorAgentRun.ts
-//   subagent.started                   (none)                                                         src/features/subagent/session/mirrorAgentRun.ts
 //   swarm_mode.enter                   swarm                                                          src/features/swarm/swarmOps.ts
 //   swarm_mode.exit                    swarm                                                          src/features/swarm/swarmOps.ts
 //   task.started                       task                                                           src/features/task/agent/taskOps.ts
@@ -683,66 +678,6 @@ interface ProfileBindPayload {
 }
 
 /**
- * states: (none)
- * owner: src/features/subagent/session/mirrorAgentRun.ts
- */
-interface SubagentCancelledPayload {
-  _name: 'subagent.cancelled';
-  subagentId: string;
-}
-
-/**
- * states: (none)
- * owner: src/features/subagent/session/mirrorAgentRun.ts
- */
-interface SubagentCompletedPayload {
-  _name: 'subagent.completed';
-  subagentId: string;
-  resultSummary: string;
-  usage?: TokenUsage;
-  contextTokens?: number;
-}
-
-/**
- * states: (none)
- * owner: src/features/subagent/session/mirrorAgentRun.ts
- */
-interface SubagentFailedPayload {
-  _name: 'subagent.failed';
-  subagentId: string;
-  error: string;
-}
-
-/**
- * states: (none)
- * owner: src/features/subagent/session/mirrorAgentRun.ts
- */
-interface SubagentSpawnedPayload {
-  _name: 'subagent.spawned';
-  subagentId: string;
-  subagentName: string;
-  parentToolCallId: string;
-  parentToolCallUuid?: string;
-  parentAgentId?: string;
-  callerAgentId?: string;
-  description?: string;
-  swarmIndex?: number;
-  runInBackground: boolean;
-  model?: string;
-  thinkingEffort?: string;
-  taskId?: string;
-}
-
-/**
- * states: (none)
- * owner: src/features/subagent/session/mirrorAgentRun.ts
- */
-interface SubagentStartedPayload {
-  _name: 'subagent.started';
-  subagentId: string;
-}
-
-/**
  * states: swarm
  * owner: src/features/swarm/swarmOps.ts
  */
@@ -1027,11 +962,6 @@ interface WirePayloadMap {
   "plan.revision": PlanRevisionPayload;
   "plugin.session_start": PluginSessionStartPayload;
   "profile.bind": ProfileBindPayload;
-  "subagent.cancelled": SubagentCancelledPayload;
-  "subagent.completed": SubagentCompletedPayload;
-  "subagent.failed": SubagentFailedPayload;
-  "subagent.spawned": SubagentSpawnedPayload;
-  "subagent.started": SubagentStartedPayload;
   "swarm_mode.enter": SwarmModeEnterPayload;
   "swarm_mode.exit": SwarmModeExitPayload;
   "task.started": TaskStartedPayload;

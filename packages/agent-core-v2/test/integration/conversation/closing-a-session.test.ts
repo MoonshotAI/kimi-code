@@ -7,7 +7,8 @@ import { join, normalize } from 'pathe';
 import { afterEach, expect, test as base, vi } from 'vitest';
 
 import { IModelSystemPromptService } from '#/features/systemPrompt/model/modelSystemPrompt';
-import { bootstrap, ensureMainAgentHandle, IAgentGoalService, IAgentLoopService, IEventBus, ISessionManager, logSeed, resolveLoggingConfig, type Scope, onLoopEvent } from '#/index';
+import { AgentClosed, AgentOpened, bootstrap, ensureMainAgentHandle, IAgentGoalService, IAgentLifecycleService, IAgentLoopService, IEventBus, ISessionManager, logSeed, resolveLoggingConfig, type Scope, onLoopEvent } from '#/index';
+import { ISessionEventBus } from '#/app/event/eventBus';
 
 import { stubClientIdentity } from '../../app/bootstrap/stubs';
 
@@ -221,4 +222,111 @@ test('a fork takes what was said so far, and the session it came from answers al
     ['one', 'while_answering'],
     ['one', 'One.', 'two', 'Two.', 'while_idle'],
   ]);
+});
+
+test('agent open/close lifecycle wraps scope init, precedes the MCP barrier and turns, and never lands in the wire journal', async ({ model, testHome, onTestFinished }) => {
+  const connected = deferred();
+  const mcpReached = deferred();
+  const server = await startFakeMcpHttpServer({
+    tools: [{ name: 'append', inputSchema: { properties: {} } }],
+    intercept: async () => { mcpReached.resolve(); await connected.promise; return undefined; },
+  });
+  onTestFinished(() => server.close());
+  await writeFile(join(testHome.dataDir, 'mcp.json'), JSON.stringify({ mcpServers: { notes: { type: 'http', url: server.url } } }));
+  const { sessions } = await start(testHome, model, { extra: { mcp: { startup_wait_ms: 60_000 } } });
+  const session = await sessions.create({ sessionId: ID, workDir: testHome.workspace });
+  const lifecycle = session!.accessor.get(IAgentLifecycleService);
+  const bus = session!.accessor.get(ISessionEventBus);
+
+  const timeline: string[] = [];
+  const busOrder: string[] = [];
+  const loopTypes: string[] = [];
+  let openedLoop: unknown;
+  const lifecycleNames = new Set<unknown>(['agent.opening', 'agent.opened', 'agent.closing', 'agent.closed']);
+  bus.subscribe((event) => {
+    if (lifecycleNames.has(event.type)) busOrder.push(event.type);
+  });
+  const watch = (target: typeof lifecycle, sessionBus: typeof bus) => {
+    target.registerOpeningHook((event) => {
+      expect(target.handleOf(event.agentId)).toBeUndefined();
+      timeline.push(`opening:${event.agentId}:${event.source}:${String(event.reopened)}`);
+    });
+    sessionBus.subscribe(AgentOpened, (event) => {
+      timeline.push(`opened:${event.agentId}`);
+      expect(sessionBus.sourceOf(event)).toBe(target.get(event.agentId));
+      const loop = target.handleOf(event.agentId)!.accessor.get(IAgentLoopService).loop;
+      openedLoop = loop;
+      loop.subscribe((e) => loopTypes.push(e.type));
+    });
+    target.registerClosingHook((event) => timeline.push(`closing:${event.agentId}:${event.reason}`));
+    sessionBus.subscribe(AgentClosed, (event) => timeline.push(`closed:${event.agentId}:${event.reason}`));
+  };
+  watch(lifecycle, bus);
+
+  await lifecycle.create({ agentId: 'main', binding: { profile: 'agent' } });
+  expect(timeline).toEqual(['opening:main:startup:false', 'opened:main']);
+  const loop = lifecycle.handleOf('main')!.accessor.get(IAgentLoopService);
+  expect(loop.loop).toBe(openedLoop);
+
+  await mcpReached.promise;
+  const ack = loop.submit({ role: 'user', content: [{ type: 'text', text: 'first' }], attributes: { promptId: 'first' } });
+  expect(ack.acceptedAs).toBe('queue');
+  expect(model.requests()).toEqual([]);
+  expect(loopTypes).not.toContain('turn.started');
+  expect(timeline).toEqual(['opening:main:startup:false', 'opened:main']);
+
+  model.script(say('One.'));
+  connected.resolve();
+  await loop.settled();
+  expect(sent(model)).toEqual([['first']]);
+  expect(loopTypes).toContain('turn.started');
+  expect(loopTypes).toContain('step.started');
+  expect(timeline.indexOf('opened:main')).toBe(1);
+
+  await sessions.close(ID);
+  expect(timeline).toEqual([
+    'opening:main:startup:false',
+    'opened:main',
+    'closing:main:session_close',
+    'closed:main:session_close',
+  ]);
+  expect(busOrder).toEqual(['agent.opened', 'agent.closed']);
+  expect((await saved(testHome)).some(({ type }) => lifecycleNames.has(type))).toBe(false);
+
+  const reopenedSession = await sessions.resume(ID);
+  expect(reopenedSession).toBeDefined();
+  const reopenedLifecycle = reopenedSession!.accessor.get(IAgentLifecycleService);
+  const existing = reopenedLifecycle.get('main');
+  if (existing !== undefined) await reopenedLifecycle.remove(existing);
+  timeline.length = 0;
+  busOrder.length = 0;
+  loopTypes.length = 0;
+  const reopenedBus = reopenedSession!.accessor.get(ISessionEventBus);
+  reopenedBus.subscribe((event) => {
+    if (lifecycleNames.has(event.type)) busOrder.push(event.type);
+  });
+  watch(reopenedLifecycle, reopenedBus);
+
+  const handle = await ensureMainAgentHandle(reopenedSession!, { binding: { profile: 'agent' } });
+  expect(handle).toBeDefined();
+  expect(timeline).toEqual(['opening:main:resume:true', 'opened:main']);
+  expect(busOrder).toEqual(['agent.opened']);
+
+  model.script(say('Two.'));
+  const reopenedLoop = handle!.accessor.get(IAgentLoopService);
+  reopenedLoop.submit({ role: 'user', content: [{ type: 'text', text: 'second' }], attributes: { promptId: 'second' } });
+  await reopenedLoop.settled();
+  expect(sent(model).at(-1)).toEqual(['first', 'One.', 'second']);
+  expect(loopTypes).toContain('turn.started');
+  expect(loopTypes).toContain('step.started');
+  expect((await saved(testHome)).some(({ type }) => lifecycleNames.has(type))).toBe(false);
+
+  await sessions.close(ID);
+  expect(timeline).toEqual([
+    'opening:main:resume:true',
+    'opened:main',
+    'closing:main:session_close',
+    'closed:main:session_close',
+  ]);
+  expect([AgentOpened.type, AgentClosed.type]).toEqual(['agent.opened', 'agent.closed']);
 });

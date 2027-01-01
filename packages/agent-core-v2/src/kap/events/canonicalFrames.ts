@@ -42,6 +42,7 @@ export type FoldDomainEvent =
   | { readonly type: 'interaction.request'; readonly id?: unknown; readonly toolCallId?: unknown; readonly kind?: unknown; readonly request?: unknown }
   | { readonly type: 'interaction.resolved'; readonly id?: unknown; readonly response?: unknown }
   | { readonly type: 'subagent.spawned'; readonly parentToolCallId?: unknown; readonly subagentId?: unknown; readonly swarmIndex?: unknown; readonly taskId?: unknown }
+  | { readonly type: 'agent.opened'; readonly agentId?: unknown; readonly parentToolCallId?: unknown; readonly swarmIndex?: unknown }
   | { readonly type: 'task.started'; readonly info?: unknown };
 
 export type FoldCanonicalEvent =

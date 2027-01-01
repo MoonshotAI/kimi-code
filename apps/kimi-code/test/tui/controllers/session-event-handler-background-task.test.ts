@@ -3,10 +3,9 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { SessionEventHandler } from '#/tui/controllers/session-event-handler';
 import { TurnTimeline } from '#/tui/utils/turn-timeline';
-import {
-  SubAgentEventHandler,
-  type SubagentLifecycleEvent,
-} from '#/tui/controllers/subagent-event-handler';
+import { SubAgentEventHandler } from '#/tui/controllers/subagent-event-handler';
+
+import { registryFor, subagentEvents, type SubagentFixturePayload } from '../subagent-fixture';
 import { getBuiltInPalette } from '#/tui/theme';
 
 function makeStreamingUIStub() {
@@ -54,38 +53,67 @@ function makeSubagentHandler() {
   return { handler, backgroundTasks, host, transcriptedTerminal };
 }
 
-function spawnEvent(subagentId: string, runInBackground: boolean): SubagentLifecycleEvent {
+type Fixture = SubagentFixturePayload & { readonly type: string; readonly sessionId: string };
+
+function spawnEvent(subagentId: string, runInBackground: boolean): Fixture {
   return {
     sessionId: 's1',
-    agentId: 'main',
     type: 'subagent.spawned',
     subagentId,
     subagentName: 'explore',
     parentToolCallId: `tc-${subagentId}`,
     description: `task ${subagentId}`,
     runInBackground,
-  } as unknown as SubagentLifecycleEvent;
+  };
 }
 
-function completedEvent(subagentId: string): SubagentLifecycleEvent {
+function completedEvent(subagentId: string): Fixture {
   return {
     sessionId: 's1',
-    agentId: 'main',
     type: 'subagent.completed',
     subagentId,
     parentToolCallId: `tc-${subagentId}`,
     resultSummary: 'done',
-  } as unknown as SubagentLifecycleEvent;
+  };
 }
 
-function cancelledEvent(subagentId: string): SubagentLifecycleEvent {
+function cancelledEvent(subagentId: string): Fixture {
   return {
     sessionId: 's1',
-    agentId: 'main',
     type: 'subagent.cancelled',
     subagentId,
     parentToolCallId: `tc-${subagentId}`,
-  } as unknown as SubagentLifecycleEvent;
+  };
+}
+
+function drive(handler: SubAgentEventHandler, fixture: Fixture): void {
+  const events = subagentEvents(fixture.type as never, fixture, {
+    registry: registryFor(handler),
+    sessionId: fixture.sessionId,
+  });
+  for (const event of events) {
+    if (event.type === 'agent.opened') {
+      handler.handleAgentOpened(event);
+    } else if (event.type === 'agent.closed') {
+      handler.handleAgentClosed(event);
+    } else if (event.type === 'tool.updated') {
+      handler.handleParentToolUpdated(event);
+    } else if (event.type === 'background.task.started' || event.type === 'background.task.terminated') {
+      if (event.info.kind === 'agent') {
+        handler.handleAgentTaskEvent(event.info as never, event.type === 'background.task.started');
+      }
+    } else if (event.agentId !== 'main') {
+      handler.routeChildAgentEvent(event);
+    }
+  }
+}
+
+function feedSession(handler: SessionEventHandler, fixture: Fixture): void {
+  const events = subagentEvents(fixture.type as never, fixture, {
+    registry: registryFor(handler),
+    sessionId: fixture.sessionId,
+  });
+  for (const event of events) handler.handleEvent(event, vi.fn());
 }
 
 describe('SubAgentEventHandler — background agent cancelled transcript', () => {
@@ -103,10 +131,10 @@ describe('SubAgentEventHandler — background agent cancelled transcript', () =>
   it('appends a stopped transcript entry when a background agent is cancelled', () => {
     const { handler, backgroundTasks, host, transcriptedTerminal } = makeSubagentHandler();
     backgroundTasks.set('task-a1', agentTask('a1'));
-    handler.handleLifecycleEvent(spawnEvent('a1', true));
+    drive(handler, spawnEvent('a1', true));
     (host.appendTranscriptEntry as ReturnType<typeof vi.fn>).mockClear();
 
-    handler.handleLifecycleEvent(cancelledEvent('a1'));
+    drive(handler, cancelledEvent('a1'));
 
     const appended = (host.appendTranscriptEntry as ReturnType<typeof vi.fn>).mock.calls.map(
       ([entry]) => entry as { content: string },
@@ -115,21 +143,16 @@ describe('SubAgentEventHandler — background agent cancelled transcript', () =>
     expect(appended[0]!.content).toContain('stopped');
     expect(transcriptedTerminal.has('task-a1')).toBe(true);
     expect(handler.backgroundAgentMetadata.has('a1')).toBe(false);
-    expect(host.streamingUI.applyBackgroundTaskTerminalStatus).toHaveBeenCalledWith({
-      agentId: 'a1',
-      description: 'task a1',
-      status: 'killed',
-    });
   });
 
   it('does not append a second entry when the task was already transcripted', () => {
     const { handler, backgroundTasks, host, transcriptedTerminal } = makeSubagentHandler();
     backgroundTasks.set('task-a1', agentTask('a1'));
     transcriptedTerminal.add('task-a1');
-    handler.handleLifecycleEvent(spawnEvent('a1', true));
+    drive(handler, spawnEvent('a1', true));
     (host.appendTranscriptEntry as ReturnType<typeof vi.fn>).mockClear();
 
-    handler.handleLifecycleEvent(cancelledEvent('a1'));
+    drive(handler, cancelledEvent('a1'));
 
     expect(host.appendTranscriptEntry).not.toHaveBeenCalled();
     expect(handler.backgroundAgentMetadata.has('a1')).toBe(false);
@@ -139,9 +162,9 @@ describe('SubAgentEventHandler — background agent cancelled transcript', () =>
     const { handler, host } = makeSubagentHandler();
     const tc = { onSubagentSpawned: vi.fn(), onSubagentFailed: vi.fn() };
     (host.streamingUI.getToolComponent as ReturnType<typeof vi.fn>).mockReturnValue(tc);
-    handler.handleLifecycleEvent(spawnEvent('a1', false));
+    drive(handler, spawnEvent('a1', false));
 
-    handler.handleLifecycleEvent(cancelledEvent('a1'));
+    drive(handler, cancelledEvent('a1'));
 
     expect(tc.onSubagentFailed).toHaveBeenCalledWith({ error: 'Aborted by the user' });
     expect(host.streamingUI.removeToolComponentIfInactive).toHaveBeenCalledWith('tc-a1');
@@ -151,7 +174,7 @@ describe('SubAgentEventHandler — background agent cancelled transcript', () =>
 describe('SubAgentEventHandler — activity record pruning', () => {
   it('drops the record of a foreground-only subagent at terminal state', () => {
     const { handler } = makeSubagentHandler();
-    handler.handleLifecycleEvent(spawnEvent('a1', false));
+    drive(handler, spawnEvent('a1', false));
     handler.activityStore.applyEvent({
       sessionId: 's1',
       agentId: 'a1',
@@ -161,14 +184,14 @@ describe('SubAgentEventHandler — activity record pruning', () => {
     } as Event);
     expect(handler.activityStore.get('a1')).toBeDefined();
 
-    handler.handleLifecycleEvent(completedEvent('a1'));
+    drive(handler, completedEvent('a1'));
 
     expect(handler.activityStore.get('a1')).toBeUndefined();
   });
 
   it('keeps the record of a spawn-time background agent even before the task syncs', () => {
     const { handler } = makeSubagentHandler();
-    handler.handleLifecycleEvent(spawnEvent('a2', true));
+    drive(handler, spawnEvent('a2', true));
     handler.activityStore.applyEvent({
       sessionId: 's1',
       agentId: 'a2',
@@ -177,7 +200,7 @@ describe('SubAgentEventHandler — activity record pruning', () => {
       step: 0,
     } as Event);
 
-    handler.handleLifecycleEvent(completedEvent('a2'));
+    drive(handler, completedEvent('a2'));
 
     const record = handler.activityStore.get('a2');
     expect(record?.status).toBe('completed');
@@ -281,7 +304,7 @@ describe('SessionEventHandler — background.task.terminated', () => {
     expect(host.handleBackgroundTaskStatus).toHaveBeenCalledWith(info);
   });
 
-  it('marks a still-running record failed when an agent is stopped without subagent.failed', () => {
+  it('marks a still-running record cancelled when an agent is killed without a failure reason', () => {
     const handler = new SessionEventHandler(makeSessionEventHost());
     handler.subAgentEventHandler.activityStore.ensureRecord({
       agentId: 'agent-9',
@@ -291,7 +314,7 @@ describe('SessionEventHandler — background.task.terminated', () => {
 
     handler.handleEvent(terminatedEvent('agent-9', 'killed'), vi.fn());
 
-    expect(handler.subAgentEventHandler.activityStore.get('agent-9')?.status).toBe('failed');
+    expect(handler.subAgentEventHandler.activityStore.get('agent-9')?.status).toBe('cancelled');
   });
 
   it('does not overwrite a record that already reached terminal state with a summary', () => {
@@ -434,30 +457,8 @@ describe('SessionEventHandler — task-notification turn anchoring', () => {
     const host = makeHost();
     const handler = new SessionEventHandler(host);
 
-    handler.handleEvent(
-      {
-        sessionId: 's1',
-        agentId: 'main',
-        type: 'subagent.spawned',
-        subagentId: 'agent-1',
-        subagentName: 'explore',
-        parentToolCallId: 'tc-agent-1',
-        description: 'task agent-1',
-        runInBackground: true,
-        taskId: 'task-agent-1',
-      } as unknown as Event,
-      vi.fn(),
-    );
-    handler.handleEvent(
-      {
-        sessionId: 's1',
-        agentId: 'main',
-        type: 'subagent.completed',
-        subagentId: 'agent-1',
-        resultSummary: 'done',
-      } as unknown as Event,
-      vi.fn(),
-    );
+    feedSession(handler, { sessionId: 's1', type: 'subagent.spawned', subagentId: 'agent-1', subagentName: 'explore', parentToolCallId: 'tc-agent-1', description: 'task agent-1', runInBackground: true, taskId: 'task-agent-1' });
+    feedSession(handler, { sessionId: 's1', type: 'subagent.completed', subagentId: 'agent-1', resultSummary: 'done' });
     handler.handleEvent(
       {
         sessionId: 's1',
@@ -495,29 +496,8 @@ describe('SessionEventHandler — task-notification turn anchoring', () => {
     const host = makeHost();
     const handler = new SessionEventHandler(host);
 
-    handler.handleEvent(
-      {
-        sessionId: 's1',
-        agentId: 'main',
-        type: 'subagent.spawned',
-        subagentId: 'agent-t1',
-        subagentName: 'explore',
-        parentToolCallId: 'tc-agent-t1',
-        description: 'task agent-t1',
-        runInBackground: true,
-      } as unknown as Event,
-      vi.fn(),
-    );
-    handler.handleEvent(
-      {
-        sessionId: 's1',
-        agentId: 'main',
-        type: 'subagent.completed',
-        subagentId: 'agent-t1',
-        resultSummary: 'done',
-      } as unknown as Event,
-      vi.fn(),
-    );
+    feedSession(handler, { sessionId: 's1', type: 'subagent.spawned', subagentId: 'agent-t1', subagentName: 'explore', parentToolCallId: 'tc-agent-t1', description: 'task agent-t1', runInBackground: true });
+    feedSession(handler, { sessionId: 's1', type: 'subagent.completed', subagentId: 'agent-t1', resultSummary: 'done' });
     handler.handleEvent(
       {
         sessionId: 's1',
@@ -573,20 +553,7 @@ describe('SessionEventHandler — task-notification turn anchoring', () => {
     const host = makeHost();
     const handler = new SessionEventHandler(host);
 
-    handler.handleEvent(
-      {
-        sessionId: 's1',
-        agentId: 'main',
-        type: 'subagent.spawned',
-        subagentId: 'agent-r1',
-        subagentName: 'explore',
-        parentToolCallId: 'tc-agent-r1',
-        description: 'task agent-r1',
-        runInBackground: true,
-        taskId: 'task-r1',
-      } as unknown as Event,
-      vi.fn(),
-    );
+    feedSession(handler, { sessionId: 's1', type: 'subagent.spawned', subagentId: 'agent-r1', subagentName: 'explore', parentToolCallId: 'tc-agent-r1', description: 'task agent-r1', runInBackground: true, taskId: 'task-r1' });
     handler.handleEvent(
       {
         sessionId: 's1',
@@ -603,16 +570,7 @@ describe('SessionEventHandler — task-notification turn anchoring', () => {
       } as unknown as Event,
       vi.fn(),
     );
-    handler.handleEvent(
-      {
-        sessionId: 's1',
-        agentId: 'main',
-        type: 'subagent.completed',
-        subagentId: 'agent-r1',
-        resultSummary: 'done',
-      } as unknown as Event,
-      vi.fn(),
-    );
+    feedSession(handler, { sessionId: 's1', type: 'subagent.completed', subagentId: 'agent-r1', resultSummary: 'done' });
 
     const terminalEntries = () =>
       (
@@ -669,5 +627,18 @@ describe('SessionEventHandler — task-notification turn anchoring', () => {
     expect(resumedCard).not.toBe(firstRunCard);
     expect(resumedCard.backgroundAgentStatus?.phase).toBe('failed');
     expect(terminalEntries().get('task-r2')).toBe(resumedCard);
+  });
+});
+
+describe('SessionEventHandler — background agent terminal UI status', () => {
+  it('applies killed terminal status from a background agent task termination', () => {
+    const host = makeSessionEventHost() as { streamingUI: { applyBackgroundTaskTerminalStatus: ReturnType<typeof vi.fn> } };
+    const handler = new SessionEventHandler(host as never);
+    feedSession(handler, spawnEvent('a1', true));
+    feedSession(handler, cancelledEvent('a1'));
+
+    expect(host.streamingUI.applyBackgroundTaskTerminalStatus).toHaveBeenCalledWith(
+      expect.objectContaining({ agentId: 'a1', description: 'task a1', status: 'killed' }),
+    );
   });
 });

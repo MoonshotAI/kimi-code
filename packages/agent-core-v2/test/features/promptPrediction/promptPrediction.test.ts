@@ -11,7 +11,7 @@ import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import type { ClientKind } from '#/app/clientKind/clientKind';
-import { IEventBus } from '#/app/event/eventBus';
+import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
 import { IConfigService, type ConfigChangedEvent } from '#/app/config/config';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
@@ -152,12 +152,10 @@ function createHarness(options: HarnessOptions = {}) {
   const configEmitter = new Emitter<ConfigChangedEvent>();
   const willClose = new Emitter<{ agentId: string }>();
   const didCreateScope = new Emitter<{ handle: unknown }>();
-  const didClose = new Emitter<{ agentId: string }>();
   const lifecycle = {
     handleOf: (id: string) => (id === MAIN_AGENT_ID ? handle : undefined),
-    onWillClose: willClose.event,
+    registerClosingHook: willClose.event,
     onDidCreateScope: didCreateScope.event,
-    onDidClose: didClose.event,
   } as unknown as IAgentLifecycleService;
   const activity = {
     state: () => activityState,
@@ -184,6 +182,7 @@ function createHarness(options: HarnessOptions = {}) {
   } as unknown as IBootstrapService;
   const ix = new InstantiationService(new ServiceCollection());
   ix.provide(IAgentLifecycleService, lifecycle);
+  ix.provide(ISessionEventBus, bus);
   ix.provide(ISessionActivityView, activity);
   ix.provide(IConfigService, config);
   ix.provide(ILogService, log);

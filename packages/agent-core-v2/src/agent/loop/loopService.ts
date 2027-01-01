@@ -465,6 +465,10 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     return this.decodeRestorable().turnErrors[turnId];
   }
 
+  get hasReleased(): boolean {
+    return this.released;
+  }
+
   get hasPersistedState(): boolean {
     const decoded = decode1xRecords(this.wire.readLoopChain().map(({ record }) => record));
     const state = decodeLoopState1x(decoded);

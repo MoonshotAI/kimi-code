@@ -970,11 +970,19 @@ describe('KimiTUI resume message replay', () => {
 
     driver.sessionEventHandler.handleEvent(
       {
-        type: 'subagent.completed',
+        type: 'background.task.terminated',
         agentId: 'main',
         sessionId: 'ses-replay',
-        subagentId: 'agent-bg1',
-        resultSummary: 'Reviewed the long-running work.',
+        info: {
+          taskId: 'task-bg1',
+          kind: 'agent',
+          agentId: 'agent-bg1',
+          description: 'bg',
+          status: 'completed',
+          startedAt: 0,
+          endedAt: 1,
+          resultSummary: 'Reviewed the long-running work.',
+        },
       },
       () => {},
     );
@@ -1016,17 +1024,6 @@ describe('KimiTUI resume message replay', () => {
       },
       () => {},
     );
-    driver.sessionEventHandler.handleEvent(
-      {
-        type: 'subagent.failed',
-        agentId: 'main',
-        sessionId: 'ses-replay',
-        subagentId: 'agent-bg-timeout',
-        error: 'The subagent was aborted.',
-      },
-      () => {},
-    );
-
     expect(applyTerminalStatus.mock.calls.map(([args]) => args.status)).toEqual(['timed_out']);
     expect(
       driver.sessionEventHandler.subAgentEventHandler.backgroundAgentMetadata.has(

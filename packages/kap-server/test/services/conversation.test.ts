@@ -747,6 +747,60 @@ describe('conversation fold', () => {
     });
   });
 
+  it('links subagents from task.started and tool outputs on replay (no subagent.* records)', () => {
+    const state = fold([
+      turnPrompt(0, 'p1'),
+      userMessage('p1', 'delegate'),
+      stepBegin(0, 1, 's1'),
+      toolCall(0, 1, 's1', 'call-fg', 'Agent'),
+      toolResult('call-fg', 'agent_id: agent-fg\nactual_subagent_type: explore\nstatus: completed\n\n[summary]\nok'),
+      toolCall(0, 1, 's1', 'call-swarm', 'AgentSwarm'),
+      record('task.started', { info: { taskId: 'agent-m1', kind: 'agent', status: 'running', detached: false, startedAt: 1, endedAt: null, description: 'm1', agentId: 'agent-m1', parentToolCallId: 'call-swarm', swarmIndex: 1 } }),
+      toolResult('call-swarm', '<agent_swarm_result><summary>completed: 2</summary><subagent agent_id="agent-m1" outcome="completed">a</subagent><subagent agent_id="agent-m2" outcome="completed">b</subagent></agent_swarm_result>'),
+      toolCall(0, 1, 's1', 'call-bg', 'Agent'),
+      record('task.started', { info: { taskId: 'task-bg', kind: 'agent', status: 'running', detached: true, startedAt: 1, endedAt: null, description: 'bg', agentId: 'agent-bg', parentToolCallId: 'call-bg' } }),
+    ]);
+
+    const items = (state.turns[0]?.items ?? []).filter((item) => item.type === 'tool_call');
+    expect(items[0]?.agent_refs).toMatchObject([{ agent_id: 'agent-fg', role: 'child' }]);
+    expect(items[1]).toMatchObject({
+      task_id: 'agent-m1',
+      agent_refs: [
+        { agent_id: 'agent-m1', role: 'member', swarm_index: 1, task_id: 'agent-m1' },
+        { agent_id: 'agent-m2', role: 'child' },
+      ],
+    });
+    expect(items[2]).toMatchObject({
+      task_id: 'task-bg',
+      agent_refs: [{ agent_id: 'agent-bg', role: 'child', task_id: 'task-bg' }],
+    });
+  });
+
+  it('attaches live tool-call attribution and opened-before-tool-call refs', () => {
+    const state = fold([
+      turnPrompt(0, 'p1'),
+      userMessage('p1', 'delegate'),
+      stepBegin(0, 1, 's1'),
+    ]);
+    let seq = 10;
+    const apply = (event: Record<string, unknown>) => {
+      reduceConversationFrame(state, { seq: seq++, time: Date.now(), event: event as never });
+    };
+    apply({ type: 'agent.opened', agentId: 'agent-early', parentToolCallId: 'call-live', swarmIndex: 2 });
+    apply({
+      type: 'tool.started', turnId: 0, step: 1,
+      toolCall: { id: 'call-live', name: 'Agent', arguments: '{}' }, args: {},
+    });
+    apply({
+      type: 'tool.delta', turnId: 0, step: 1, toolCallId: 'call-live',
+      fields: { task: { kind: 'agent', agentId: 'agent-early' } },
+    });
+    const item = (state.turns[0]?.items ?? []).find((candidate) => candidate.item_id === 'call-live');
+    expect(item?.type === 'tool_call' ? item.agent_refs : undefined).toMatchObject([
+      { agent_id: 'agent-early', role: 'member', swarm_index: 2 },
+    ]);
+  });
+
   it('reviews a plan as pending while it waits and as rejected with the feedback once answered', () => {
     const records = [
       turnPrompt(0, 'p1'),

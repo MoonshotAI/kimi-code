@@ -17,7 +17,7 @@ export interface AgentRunAttemptOptions {
   readonly runInBackground: boolean;
   readonly signal: AbortSignal;
   readonly onReady?: () => void;
-  readonly suppressRateLimitFailureEvent?: boolean;
+  readonly suppressRateLimitSettle?: boolean;
 }
 
 export interface AgentSpawnAttemptOptions extends AgentRunAttemptOptions {
@@ -306,7 +306,7 @@ export class AgentRunBatch<T> {
       onReady: () => {
         this.markAttemptReady(attempt);
       },
-      suppressRateLimitFailureEvent: true,
+      suppressRateLimitSettle: true,
     };
 
     let handle: AgentRunAttemptHandle;

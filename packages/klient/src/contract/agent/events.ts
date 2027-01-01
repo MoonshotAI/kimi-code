@@ -136,6 +136,35 @@ export const agentStatusUpdatedEventSchema = z.looseObject({
   phase: z.string().optional(),
 });
 
+export const agentOpenSourceSchema = z.enum(['startup', 'resume', 'fork', 'subagent']);
+
+export const agentCloseReasonSchema = z.enum(['remove', 'session_close', 'evicted', 'open_failed']);
+
+export const agentOpenedEventSchema = z.object({
+  type: z.literal('agent.opened'),
+  agentId: z.string(),
+  time: z.number(),
+  source: agentOpenSourceSchema,
+  reopened: z.boolean(),
+  parentAgentId: z.string().optional(),
+  forkedFrom: z.string().optional(),
+  profile: z.string().optional(),
+  parentToolCallId: z.string().optional(),
+  parentToolCallUuid: z.string().optional(),
+  description: z.string().optional(),
+  swarmIndex: z.number().optional(),
+  runInBackground: z.boolean().optional(),
+  model: z.string().optional(),
+  thinkingEffort: z.string().optional(),
+});
+
+export const agentClosedEventSchema = z.object({
+  type: z.literal('agent.closed'),
+  agentId: z.string(),
+  time: z.number(),
+  reason: agentCloseReasonSchema,
+});
+
 export interface AgentEventPayloads {
   'agent.loop.event': {
     readonly type: 'agent.loop.event';
@@ -158,6 +187,8 @@ export interface AgentEventPayloads {
   error: z.infer<typeof errorEventSchema>;
   warning: z.infer<typeof warningEventSchema>;
   'agent.status.updated': z.infer<typeof agentStatusUpdatedEventSchema>;
+  'agent.opened': z.infer<typeof agentOpenedEventSchema>;
+  'agent.closed': z.infer<typeof agentClosedEventSchema>;
 }
 
 export type AgentEventName = keyof AgentEventPayloads;
@@ -218,4 +249,6 @@ export const agentEvents = {
     type: 'agent.status.updated',
     schema: agentStatusUpdatedEventSchema,
   },
+  'agent.opened': { kind: 'stream', name: 'events', type: 'agent.opened', schema: agentOpenedEventSchema },
+  'agent.closed': { kind: 'stream', name: 'events', type: 'agent.closed', schema: agentClosedEventSchema },
 } satisfies Record<AgentEventName, AgentEventRegistration>;

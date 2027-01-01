@@ -2,10 +2,7 @@ import type { Event } from '@moonshot-ai/kimi-code-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { AgentSwarmProgressComponent } from '#/tui/components/messages/agent-swarm-progress';
-import {
-  SubAgentEventHandler,
-  type SubagentLifecycleEvent,
-} from '#/tui/controllers/subagent-event-handler';
+import { SubAgentEventHandler } from '#/tui/controllers/subagent-event-handler';
 
 function makeSwarmHandler() {
   const requestRender = vi.fn();
@@ -55,22 +52,38 @@ function swarmComponentOf(transcriptContainer: { addChild: ReturnType<typeof vi.
   return transcriptContainer.addChild.mock.calls[0]?.[0] as AgentSwarmProgressComponent;
 }
 
-function lifecycleEvent(
+function drive(
+  handler: SubAgentEventHandler,
   type: 'subagent.spawned' | 'subagent.started' | 'subagent.completed' | 'subagent.cancelled',
   subagentId: string,
   parentToolCallId: string,
-): SubagentLifecycleEvent {
-  return {
-    sessionId: 's1',
-    agentId: 'main',
-    type,
-    subagentId,
-    subagentName: 'explore',
+): void {
+  if (type === 'subagent.spawned' || type === 'subagent.started') {
+    handler.handleAgentOpened({
+      agentId: subagentId,
+      type: 'agent.opened',
+      source: 'subagent',
+      reopened: false,
+      profile: 'explore',
+      parentAgentId: 'main',
+      parentToolCallId,
+      description: `task ${subagentId}`,
+      runInBackground: false,
+    });
+    return;
+  }
+  handler.handleAgentTaskEvent({
+    taskId: subagentId,
+    kind: 'agent',
+    agentId: subagentId,
+    subagentType: 'explore',
     parentToolCallId,
     description: `task ${subagentId}`,
-    runInBackground: false,
+    status: type === 'subagent.completed' ? 'completed' : 'killed',
     resultSummary: type === 'subagent.completed' ? 'done' : undefined,
-  } as unknown as SubagentLifecycleEvent;
+    startedAt: 0,
+    endedAt: 1,
+  }, false);
 }
 
 function childEvent(type: 'assistant.delta' | 'tool.call.started', subagentId: string): Event {
@@ -90,8 +103,8 @@ function startSwarmWithChild(handler: SubAgentEventHandler): void {
     description: 'Review changed files',
     items: ['src/a.ts'],
   });
-  handler.handleLifecycleEvent(lifecycleEvent('subagent.spawned', 'child-1', 'tc-1'));
-  handler.handleLifecycleEvent(lifecycleEvent('subagent.started', 'child-1', 'tc-1'));
+  drive(handler, 'subagent.spawned', 'child-1', 'tc-1');
+  drive(handler, 'subagent.started', 'child-1', 'tc-1');
 }
 
 afterEach(() => {
@@ -101,8 +114,8 @@ afterEach(() => {
 describe('SubAgentEventHandler — naming a sub agent', () => {
   it('describes a sub agent by the task it was started for, and nothing once the session is reset', () => {
     const { handler } = makeSwarmHandler();
-    handler.handleLifecycleEvent(lifecycleEvent('subagent.spawned', 'child-1', 'tc-1'));
-    handler.handleLifecycleEvent(lifecycleEvent('subagent.spawned', 'child-2', 'tc-2'));
+    drive(handler, 'subagent.spawned', 'child-1', 'tc-1');
+    drive(handler, 'subagent.spawned', 'child-2', 'tc-2');
 
     expect(handler.descriptionOf('child-1')).toBe('task child-1');
     expect(handler.descriptionOf('child-2')).toBe('task child-2');
@@ -140,11 +153,11 @@ describe('SubAgentEventHandler — swarm render batching', () => {
       description: 'Review changed files',
       items: ['src/a.ts'],
     });
-    handler.handleLifecycleEvent(lifecycleEvent('subagent.spawned', 'child-1', 'tc-1'));
+    drive(handler, 'subagent.spawned', 'child-1', 'tc-1');
     requestRender.mockClear();
 
-    handler.handleLifecycleEvent(lifecycleEvent('subagent.started', 'child-1', 'tc-1'));
-    handler.handleLifecycleEvent(lifecycleEvent('subagent.completed', 'child-1', 'tc-1'));
+    drive(handler, 'subagent.started', 'child-1', 'tc-1');
+    drive(handler, 'subagent.completed', 'child-1', 'tc-1');
 
     expect(requestRender).toHaveBeenCalled();
   });
@@ -169,7 +182,7 @@ describe('SubAgentEventHandler — subagent.cancelled', () => {
     startSwarmWithChild(handler);
     const component = swarmComponentOf(transcriptContainer);
 
-    handler.handleLifecycleEvent(lifecycleEvent('subagent.cancelled', 'child-1', 'tc-1'));
+    drive(handler, 'subagent.cancelled', 'child-1', 'tc-1');
 
     const output = component.render(120).join('\n');
     expect(output).toContain('⊘');
@@ -185,7 +198,7 @@ describe('SubAgentEventHandler — subagent.cancelled', () => {
       { output: 'The user manually interrupted this subagent batch.' } as never,
       true,
     );
-    handler.handleLifecycleEvent(lifecycleEvent('subagent.cancelled', 'child-1', 'tc-1'));
+    drive(handler, 'subagent.cancelled', 'child-1', 'tc-1');
 
     const component = swarmComponentOf(transcriptContainer);
     const output = component.render(120).join('\n');
@@ -198,14 +211,14 @@ describe('SubAgentEventHandler — program status', () => {
   it('reports foreground spawn and completion with the task description', () => {
     const { handler, programStatus } = makeSwarmHandler();
 
-    handler.handleLifecycleEvent(lifecycleEvent('subagent.spawned', 'child-1', 'tc-1'));
+    drive(handler, 'subagent.spawned', 'child-1', 'tc-1');
     expect(programStatus.startSubagent).toHaveBeenCalledWith({
       agentId: 'child-1',
       title: 'task child-1',
       taskId: undefined,
     });
 
-    handler.handleLifecycleEvent(lifecycleEvent('subagent.completed', 'child-1', 'tc-1'));
+    drive(handler, 'subagent.completed', 'child-1', 'tc-1');
     expect(programStatus.completeSubagent).toHaveBeenCalledWith('child-1');
   });
 });

@@ -43,6 +43,12 @@ export interface AgentTaskStopHookContext {
   readonly response: string;
 }
 
+export type AgentRunOutcome = 'completed' | 'failed' | 'cancelled';
+
+export type AgentRunStateChange =
+  | { readonly agentId: string; readonly state: 'started' | 'suspended' }
+  | { readonly agentId: string; readonly state: 'settled'; readonly outcome: AgentRunOutcome };
+
 export interface ISessionSubagentService {
   readonly _serviceBrand: undefined;
 
@@ -51,6 +57,10 @@ export interface ISessionSubagentService {
   runWillStartAgentTask(context: AgentTaskStartHookContext): Promise<void>;
 
   readonly onDidStopAgentTask: Event<AgentTaskStopHookContext>;
+
+  readonly onDidChangeAgentRunState: Event<AgentRunStateChange>;
+
+  notifyAgentRunState(change: AgentRunStateChange): void;
 
   run(agent: AgentContext, request: AgentRunRequest, opts: RunAgentOptions): Promise<AgentRunHandle>;
 

@@ -1238,8 +1238,8 @@ function createGoalEffectHandlers(runtime: AgentActorContext<GoalRuntimeState>) 
       isTaskOutputEnabled: () => isTaskOutputAvailable(context),
     },
     normalize: () => { normalizeAfterReplay(context); },
-    closing: (agent: AgentContext) => {
-      if (agent !== runtime.agent) return;
+    closing: (event: { readonly context: AgentContext }) => {
+      if (event.context !== runtime.agent) return;
       const state = runtime.getState().goal;
       if (state === null || state.status !== 'active') return;
       applyLifecycle(context, state, 'paused', 'Paused after agent closed', 'runtime');
@@ -1337,7 +1337,7 @@ const goalEffects = fromCallback(({
   });
   const disposables: IDisposable[] = [deadline];
   if (input.runtime.agent.agentId === MAIN_AGENT_ID) {
-    disposables.push(input.runtime.get(IAgentLifecycleService).onWillClose(handlers.closing));
+    disposables.push(input.runtime.get(IAgentLifecycleService).registerClosingHook(handlers.closing));
     disposables.push(new GoalInjection(
       handlers.injection,
       reminderOf(input.runtime),

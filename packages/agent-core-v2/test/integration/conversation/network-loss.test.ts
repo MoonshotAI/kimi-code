@@ -108,7 +108,7 @@ test('a subagent that starts while the network is gone waits for it like the mai
 
   await ask(agent, 'Have a subagent review a.ts.');
 
-  expect(told(agent, 'subagent.failed')).toEqual([]);
+  expect(told(agent, 'task.terminated').filter(({ info }) => (info as { status?: string } | undefined)?.status === 'failed')).toEqual([]);
   expect(model.requests('main').at(-1)!.texts('tool').at(-1)).toContain('Nothing wrong in a.ts.');
 });
 

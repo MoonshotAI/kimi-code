@@ -3,11 +3,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
+  AgentOpened,
   IAgentLifecycleService,
   IAgentLoopService,
   IAgentMcpService,
   IEventBus,
-  SubagentSpawned,
   IAgentPermissionModeService,
   IAgentToolApprovalService,
   IAgentToolExecutorService,
@@ -643,9 +643,9 @@ it('passes trusted subagent runs through dynamic and direct tools without weaken
 
     const workerContext = await lifecycle.create({ agentId: 'worker' });
     const worker = await prepare('worker', true, 7, 'coder');
-    session.accessor.get(ISessionEventBus).publish(new SubagentSpawned({
-      subagentId: 'worker', subagentName: 'coder', parentToolCallId: 'parent-call', description: 'Inspect docs', runInBackground: true,
-    }));
+    session.accessor.get(ISessionEventBus).publish(new AgentOpened({
+      agentId: 'worker', source: 'subagent', reopened: false, parentAgentId: 'main', profile: 'coder', parentToolCallId: 'parent-call', description: 'Inspect docs', runInBackground: true,
+    }), workerContext);
     expect((await call(worker.agent, 7)).isError).not.toBe(true);
     const directContext = await lifecycle.create({ agentId: 'direct' });
     const direct = await prepare('direct', false, 8);
