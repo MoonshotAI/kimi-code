@@ -138,14 +138,15 @@ timeout = 5
 | `type` | `string` | 是 | 供应商类型：`kimi`、`anthropic`、`openai`、`openai_responses`、`bedrock`、`google-genai`、`vertexai` |
 | `display_name` | `string` | 否 | 在桌面端、Web、TUI 和 VS Code 中显示的名称，未设时显示 key。在桌面端设置里给供应商改名只会修改它，key 和模型别名保持不变 |
 | `api_key` | `string` | 否 | API 密钥，明文写在配置文件里 |
-| `api_key_env` | `string` | 否 | 指定一个 shell 环境变量名，从该变量读取 API 密钥，密钥不写入配置文件；每次请求时读取。与 `api_key`、`oauth` 互斥；变量未设置或为空时请求报错并指明变量名 |
+| `api_key_env` | `string` | 否 | 指定一个 shell 环境变量名，从该变量读取 API 密钥，密钥不写入配置文件；每次请求时读取。与 `api_key`、`api_key_command`、`oauth` 互斥；变量未设置或为空时请求报错并指明变量名 |
+| `api_key_command` | `string` | 否 | 从命令标准输出读取 API 密钥（单行，或含 `api_key` 与可选 `expires_at` 的 JSON）。首次使用时按需运行，临近过期刷新，HTTP 401 时重跑一次。与 `api_key`、`api_key_env`、`oauth` 互斥，详见[从命令读取 API 密钥](./providers.md#从命令读取-api-密钥) |
 | `base_url` | `string` | 否 | API 基础 URL |
 | `search_url` | `string` | 否 | 该供应商下模型使用的可选 `WebSearch` 端点 URL（携带该供应商的凭证鉴权） |
 | `feedback_url` | `string` | 否 | 该供应商下模型使用的可选 `/feedback` 端点 URL（携带该供应商的凭证鉴权） |
 | `oauth` | `table` | 否 | OAuth 凭据引用（`storage`、`key` 两个字段），由登录流程自动注入，通常无需手写 |
 | `env` | `table<string, string>` | 否 | 供应商凭证的备用来源，见 `env` 子表 |
 | `custom_headers` | `table<string, string>` | 否 | 每次请求附加的自定义 HTTP 头 |
-| `registry` | `string` | 否 | 该供应商导入自哪个 [`provider_registries`](#provider-registries) 条目，由 api.json 导入写入。设置后供应商从这个源读取凭证，自身的 `api_key`、`api_key_env` 只是供旧版本读取的副本，会被忽略；不能设置 `oauth` |
+| `registry` | `string` | 否 | 该供应商导入自哪个 [`provider_registries`](#provider-registries) 条目，由 api.json 导入写入。设置后供应商从这个源读取凭证，自身的 `api_key`、`api_key_env` 只是供旧版本读取的副本，会被忽略；不能设置 `oauth` 或 `api_key_command` |
 
 **`env` 子表**：可以把供应商惯用的键名（如 `KIMI_API_KEY`）写在 `[providers.<name>.env]` 里，作为 `api_key` / `base_url` 的备用来源。这个子表**只在配置文件里读取**，不会修改 shell 环境：
 
@@ -155,7 +156,7 @@ KIMI_API_KEY = "sk-xxx"
 KIMI_BASE_URL = "https://api.moonshot.ai/v1"
 ```
 
-优先级：`api_key` 或 `api_key_env`（互斥替代项，只能设置其中一个）> `env` 子表键（两者都不存在时才读）> 全部缺失时启动报错。刷新 `/models` 时，声明的变量未设置或为空的供应商会被记为失败，不影响其他供应商。
+优先级：`api_key`、`api_key_env` 或 `api_key_command`（互斥替代项，只能设置其中一个）> `env` 子表键（三者都不存在时才读）> 全部缺失时启动报错。刷新 `/models` 时，声明的变量或命令未能提供密钥的供应商会被记为失败，不影响其他供应商。
 
 ## `provider_registries`
 

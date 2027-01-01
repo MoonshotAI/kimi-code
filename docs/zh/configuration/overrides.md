@@ -41,12 +41,15 @@ Kimi Code CLI 有三个地方可以影响运行参数：配置文件、命令行
 
 1. `[providers.<name>].api_key`：配置文件里直接写的密钥
 2. `[providers.<name>].api_key_env`：指定一个 shell 环境变量名，从该变量读取密钥
-3. `[providers.<name>.env]` 子表里的对应键（`KIMI_API_KEY`、`ANTHROPIC_API_KEY` 等）：上面两个字段都不存在时才读这里
-4. 三者都缺 → 启动报错，提示该供应商缺少凭证
+3. `[providers.<name>].api_key_command`：从命令标准输出读取密钥
+4. `[providers.<name>.env]` 子表里的对应键（`KIMI_API_KEY`、`ANTHROPIC_API_KEY` 等）：上面三个字段都不存在时才读这里
+5. 四者都缺 → 启动报错，提示该供应商缺少凭证
 
-`api_key` 和 `api_key_env` 是互斥的替代项，不是优先级回退链：只能设置其中一个——同时设置会被判为配置冲突，`api_key_env` 与 `oauth` 同设同样会被拒绝。
+`api_key`、`api_key_env` 与 `api_key_command` 是互斥的替代项，不是优先级回退链：最多设置一个——同时设置多个会被判为配置冲突，它们与 `oauth` 同设同样会被拒绝。
 
-`api_key_env` 是“不从 shell 环境变量取凭证”唯一有意开放的例外。密钥在每次请求时从进程自身的环境中重新读取，不会被缓存到进程生命周期之外，也不写进 `config.toml`。
+`api_key_env` 是“不从 shell 环境变量取凭证”有意开放的例外之一。密钥在每次请求时从进程自身的环境中重新读取，不会被缓存到进程生命周期之外，也不写进 `config.toml`。
+
+设置 `api_key_command` 时，Kimi Code 会按需运行该命令，把取到的密钥留在进程内存中（或在 `expires_at` 临近时刷新），HTTP 401 时重跑一次命令并重试一次请求，密钥不写入磁盘。详见[从命令读取 API 密钥](./providers.md#从命令读取-api-密钥)。
 
 运行中的进程只能看到它启动时的环境。轮换变量需要重启 kimi / TUI 或 kap-server 进程；在父 shell 里重新 `export` 只影响新启动的进程。
 

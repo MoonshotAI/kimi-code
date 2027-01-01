@@ -41,12 +41,15 @@ For a single provider, credentials are resolved in this order:
 
 1. `[providers.<name>].api_key`: key written directly in the config file
 2. `[providers.<name>].api_key_env`: name of a shell environment variable to read the key from
-3. The matching key inside the `[providers.<name>.env]` sub-table (`KIMI_API_KEY`, `ANTHROPIC_API_KEY`, etc.): consulted only when neither field above is present
-4. If all are absent, startup fails with an error indicating the provider is missing credentials
+3. `[providers.<name>].api_key_command`: shell command whose stdout provides the key
+4. The matching key inside the `[providers.<name>.env]` sub-table (`KIMI_API_KEY`, `ANTHROPIC_API_KEY`, etc.): consulted only when none of the fields above is present
+5. If all are absent, startup fails with an error indicating the provider is missing credentials
 
-`api_key` and `api_key_env` are alternatives, not a priority chain: set exactly one — setting both is rejected as a configuration conflict, as is setting `api_key_env` together with `oauth`.
+`api_key`, `api_key_env`, and `api_key_command` are alternatives, not a priority chain: set at most one — setting more than one is rejected as a configuration conflict, as is combining any of them with `oauth`.
 
-`api_key_env` is the one deliberate exception to "no shell environment variables for credentials". Its value is re-read from the process's own environment on every request, so it is never cached beyond the process lifetime and no secret lands in `config.toml`.
+`api_key_env` is one deliberate exception to "no shell environment variables for credentials". Its value is re-read from the process's own environment on every request, so it is never cached beyond the process lifetime and no secret lands in `config.toml`.
+
+With `api_key_command`, Kimi Code runs the declared command on demand and keeps the resulting key in process memory (or until its `expires_at` nears). It re-runs the command once and retries a request once on HTTP 401, and never writes the key to disk. See [Read API keys from a command](./providers.md#read-api-keys-from-a-command).
 
 A running process only sees the environment it started with. Rotate the variable by restarting the `kimi` / TUI or kap-server process; a fresh `export` in the parent shell only affects newly spawned processes.
 

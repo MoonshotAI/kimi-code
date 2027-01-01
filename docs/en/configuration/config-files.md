@@ -138,14 +138,15 @@ Each entry in the `providers` table defines an API provider, keyed by a unique n
 | `type` | `string` | Yes | Provider type: `kimi`, `anthropic`, `openai`, `openai_responses`, `bedrock`, `google-genai`, `vertexai` |
 | `display_name` | `string` | No | Name shown in the desktop app, Web, TUI and VS Code; the key is shown when unset. Renaming a provider in the desktop settings changes only this name, so the key and the model aliases stay the same |
 | `api_key` | `string` | No | API key, written in plain text in the config file |
-| `api_key_env` | `string` | No | Name of a shell environment variable to read the API key from instead of storing it in the config file; re-read on every request. Mutually exclusive with `api_key` and `oauth`; an unset or empty variable fails the request with an error naming the variable |
+| `api_key_env` | `string` | No | Name of a shell environment variable to read the API key from instead of storing it in the config file; re-read on every request. Mutually exclusive with `api_key`, `api_key_command`, and `oauth`; an unset or empty variable fails the request with an error naming the variable |
+| `api_key_command` | `string` | No | Shell command whose stdout provides the API key (single line, or JSON with `api_key` and optional `expires_at`). Runs lazily on first use, refreshes before expiry, and re-runs once on HTTP 401. Mutually exclusive with `api_key`, `api_key_env`, and `oauth`; see [Read API keys from a command](./providers.md#read-api-keys-from-a-command) |
 | `base_url` | `string` | No | API base URL |
 | `search_url` | `string` | No | Optional `WebSearch` endpoint URL for models under this provider (authenticated with this provider's credential) |
 | `feedback_url` | `string` | No | Optional `/feedback` endpoint URL for models under this provider (authenticated with this provider's credential) |
 | `oauth` | `table` | No | OAuth credential reference (`storage` and `key` fields); injected automatically by the login flow, so you normally never write this by hand |
 | `env` | `table<string, string>` | No | Fallback source for provider credentials; see the `env` sub-table |
 | `custom_headers` | `table<string, string>` | No | Custom HTTP headers attached to each request |
-| `registry` | `string` | No | Id of the [`provider_registries`](#provider-registries) entry this provider was imported from. Written by the api.json import; the provider then reads its credential from that registry. Its own `api_key` and `api_key_env` are only a copy for older versions and are ignored; it must not set `oauth` |
+| `registry` | `string` | No | Id of the [`provider_registries`](#provider-registries) entry this provider was imported from. Written by the api.json import; the provider then reads its credential from that registry. Its own `api_key` and `api_key_env` are only a copy for older versions and are ignored; it must not set `oauth` or `api_key_command` |
 
 **`env` sub-table**: You can write provider-conventional key names (such as `KIMI_API_KEY`) inside `[providers.<name>.env]` as a fallback source for `api_key` / `base_url`. This sub-table is **read only from the config file** and does not modify the shell environment:
 
@@ -155,7 +156,7 @@ KIMI_API_KEY = "sk-xxx"
 KIMI_BASE_URL = "https://api.moonshot.ai/v1"
 ```
 
-Priority: `api_key` or `api_key_env` (mutually exclusive alternatives — set exactly one) > `env` sub-table key (only when neither is present) > if all are absent, startup fails with an error. During a `/models` refresh, a provider whose declared variable is unset or empty is reported as failed without affecting other providers.
+Priority: `api_key`, `api_key_env`, or `api_key_command` (mutually exclusive alternatives — set exactly one) > `env` sub-table key (only when none of them is present) > if all are absent, startup fails with an error. During a `/models` refresh, a provider whose declared variable or command cannot supply a key is reported as failed without affecting other providers.
 
 ## `provider_registries`
 

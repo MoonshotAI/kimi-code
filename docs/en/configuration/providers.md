@@ -18,7 +18,7 @@ The `type` field in the `providers` table determines which protocol implementati
 
 All providers communicate with models in streaming mode by default. Capabilities such as thinking, vision, and tool use are matched automatically by model name prefix, so you typically do not need to declare them manually.
 
-**Credential priority**: `api_key` or `api_key_env` (mutually exclusive alternatives — set exactly one) > `[providers.<name>.env]` sub-table key (only when neither is present) > if all are absent, startup fails with an error. Except for the explicitly declared `api_key_env`, the CLI does not fall back to shell environment variables for credentials. See [Config overrides: provider credentials](./overrides.md#provider-credentials).
+**Credential priority**: `api_key`, `api_key_env`, or `api_key_command` (mutually exclusive alternatives — set exactly one) > `[providers.<name>.env]` sub-table key (only when none of them is present) > if all are absent, startup fails with an error. Except for the explicitly declared `api_key_env` and `api_key_command`, the CLI does not fall back to shell environment variables for credentials. See [Read API keys from a command](#read-api-keys-from-a-command) and [Config overrides: provider credentials](./overrides.md#provider-credentials).
 
 ## `/provider` — interactive provider management
 
@@ -244,6 +244,50 @@ kimi
 ```
 
 To route Vertex requests through a custom (e.g. proxied) endpoint, set `base_url` (or the `GOOGLE_VERTEX_BASE_URL` env var); when omitted, the SDK default regional `*-aiplatform.googleapis.com` host is used. A trailing `/v1beta1` is stripped before the request. The SDK appends `/v1beta1/publishers/google/models/…` itself.
+
+## Read API keys from a command
+
+Set `api_key_command` to run a local command and read its stdout for the API key. Keys stay in your keyring or password manager instead of `config.toml`, and key rotation takes effect through the same command. Write a string to run through a shell (supports pipelines and arguments), or an array of strings to run the executable directly without a shell:
+
+```toml
+api_key_command = ["example-key-helper", "--profile", "dev"]
+```
+
+Configure a provider with a command-supplied key:
+
+```toml
+[providers.example-api]
+type = "openai"
+base_url = "https://api.example.com/v1"
+api_key_command = "pass show example-api"
+
+[models."example-api/model-a"]
+provider = "example-api"
+model = "model-a"
+max_context_size = 131072
+```
+
+Common keyring examples:
+
+```toml
+# macOS Keychain
+api_key_command = "security find-generic-password -s example-api -w"
+
+# 1Password CLI
+api_key_command = "op read op://Private/example-api/credential"
+```
+
+Output format and lifecycle:
+
+- **Output**: a single-line API key, or a JSON object `{"api_key": "...", "expires_at": "2026-12-31T12:00:00Z"}` (`expires_at` is an ISO 8601 timestamp or a Unix timestamp and is optional).
+- **Caching**: the command runs lazily on first use (and during `/models` discovery and refresh). Keys without `expires_at` are cached for the process lifetime; keys with `expires_at` are refreshed before expiry. The key is never written to disk or logged.
+- **401 retry**: on an HTTP 401 response, Kimi Code runs the command once more and retries the request once. It does not retry further.
+- **Timeout and errors**: each run has a 15s timeout and is terminated on timeout. Non-zero exit, timeout, or empty output fails the request with an error showing the provider and exit code; stderr content is withheld to avoid leaking credentials.
+- **Mutual exclusion**: set at most one of `api_key`, `api_key_env`, `api_key_command`, or `oauth` on a provider. Providers imported from a custom api.json registry cannot set `api_key_command`, and registries ignore command fields they receive.
+
+::: warning
+Kimi Code runs the command locally (string commands through a shell) with your permissions, so use only commands you wrote in your own `config.toml`. Remote registries cannot inject commands into your configuration.
+:::
 
 ## OAuth and credential injection
 

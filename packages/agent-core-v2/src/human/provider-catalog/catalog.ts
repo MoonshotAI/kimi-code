@@ -55,6 +55,7 @@ export interface CatalogProviderInfo {
   readonly type?: string;
   readonly apiKey?: string;
   readonly apiKeyEnv?: string;
+  readonly apiKeyCommand?: string | string[];
   readonly baseUrl?: string;
   readonly customHeaders?: Readonly<Record<string, string>>;
   readonly defaultModel?: string;

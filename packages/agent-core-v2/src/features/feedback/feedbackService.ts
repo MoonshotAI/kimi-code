@@ -13,6 +13,7 @@ import { fetchCompleteFeedbackUpload, fetchCreateFeedbackUploadUrl } from './fee
 import { fetchSubmitFeedback, kimiCodeFeedbackUrl, type SubmitFeedbackBody } from './feedbackClient';
 import { apiKeyEnvMissingMessage } from '#/features/providerCatalog/config/provider-credential';
 import { ILogService } from '#/_base/log/log';
+import { defaultApiKeyCommandStore } from '#/features/providerCatalog/config/api-key-command';
 import { IOAuthService } from '#/features/auth/auth';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
@@ -365,6 +366,17 @@ export class FeedbackService implements IFeedbackService {
     refresh: boolean,
   ): Promise<{ readonly token: string } | { readonly kind: 'error'; readonly message: string }> {
     if (auth.apiKey !== undefined) return { token: auth.apiKey };
+    if (auth.apiKeyCommand !== undefined) {
+      try {
+        const store = defaultApiKeyCommandStore();
+        const credential = refresh
+          ? await store.refresh(auth.apiKeyCommand, { providerName })
+          : await store.resolve(auth.apiKeyCommand, { providerName });
+        return { token: credential.apiKey };
+      } catch (error) {
+        return { kind: 'error', message: error instanceof Error ? error.message : String(error) };
+      }
+    }
     if (auth.apiKeyEnv !== undefined) {
       const value = nonEmpty(process.env[auth.apiKeyEnv]);
       if (value === undefined) {

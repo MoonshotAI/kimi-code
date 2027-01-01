@@ -1,6 +1,7 @@
 import {
   IConfigService,
   IKosongConfigService,
+  normalizeApiKeyCommand,
   type ModelRecord,
   type ProviderConfig,
   type ProviderRegistriesSection,
@@ -59,6 +60,7 @@ function envOnly(credential: { readonly apiKey?: string; readonly apiKeyEnv?: st
 
 function canShareProvider(provider: ProviderConfig, registry: ProviderRegistryConfig | undefined): boolean {
   if (provider.oauth !== undefined || loopback(provider.baseUrl)) return false;
+  if (normalizeApiKeyCommand(provider.apiKeyCommand) !== undefined) return false;
   // A registry provider takes its credential from [provider_registries.<id>], which has to travel with it.
   if (provider.registry === undefined) return !envOnly(provider);
   return registry !== undefined && !envOnly(registry) && !loopback(registry.url);

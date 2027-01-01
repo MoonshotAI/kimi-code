@@ -68,6 +68,9 @@ export function resolveModelAuthMaterial(args: {
   if (declared.kind === 'env') {
     return { apiKeyEnv: declared.apiKeyEnv };
   }
+  if (declared.kind === 'command') {
+    return { apiKeyCommand: declared.apiKeyCommand };
+  }
   const endpointApiKey = nonEmpty(providerEndpoint.apiKey);
   if (endpointApiKey !== undefined && args.provider?.oauth !== undefined) {
     throw new Error2(

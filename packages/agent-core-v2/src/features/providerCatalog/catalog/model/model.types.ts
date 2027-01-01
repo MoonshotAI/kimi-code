@@ -1,3 +1,4 @@
+import type { ApiKeyCommand } from '#/features/providerCatalog/config/api-key-command';
 import type { OAuthRef } from '../provider/provider';
 
 export interface ModelOverrides {
@@ -11,6 +12,7 @@ export interface ModelOverrides {
 export interface ResolvedModelAuthMaterial {
   readonly apiKey?: string;
   readonly apiKeyEnv?: string;
+  readonly apiKeyCommand?: ApiKeyCommand;
   readonly oauth?: OAuthRef;
   readonly oauthProviderKey?: string;
   readonly aws?: AwsAuthMaterial;

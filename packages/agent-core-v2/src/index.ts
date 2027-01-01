@@ -106,6 +106,11 @@ export * from '#/app/state/appState';
 export * from '#/project/state/projectState';
 export * from '#/session/state/sessionState';
 export * from '#/agent/state/agentState';
+export {
+  defaultApiKeyCommandStore,
+  normalizeApiKeyCommand,
+  type ApiKeyCommand,
+} from '#/features/providerCatalog/config/api-key-command';
 export * from '#/features/providerCatalog/catalog/capability';
 export * from '#/features/providerCatalog/catalog/errors';
 export {

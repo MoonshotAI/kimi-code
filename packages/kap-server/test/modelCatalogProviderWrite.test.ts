@@ -693,6 +693,37 @@ describe('server-v2 /api/v1 provider write endpoints', () => {
     expect(body.data.provider.has_api_key).toBe(false);
   });
 
+  it('keeps a hand-edited api_key_command on a credential-free replace and replaces it when a new credential is sent', async () => {
+    const baseToml = KEEP_DEFAULT_TOML.replace(
+      'api_key = "sk-openai"',
+      'api_key_command = "pass show kimi"',
+    );
+    expect(baseToml).toContain('api_key_command');
+    await boot(baseToml);
+    const kept = await putJson<{ provider: { has_api_key: boolean } }>(
+      '/api/v1/providers/openai',
+      REPLACE_BODY,
+    );
+    expect(kept.status).toBe(200);
+    expect(kept.body.data.provider.has_api_key).toBe(true);
+    let onDisk = await readConfigToml();
+    expect(onDisk['providers']).toMatchObject({
+      openai: { api_key_command: 'pass show kimi' },
+    });
+    expect((onDisk['providers'] as Record<string, Record<string, unknown>>)['openai']).not.toHaveProperty('api_key');
+
+    const replaced = await putJson<{ provider: { has_api_key: boolean } }>(
+      '/api/v1/providers/openai',
+      { ...REPLACE_BODY, api_key_env: 'KIMI_TEST_REPLACE_ROUTE_KEY' },
+    );
+    expect(replaced.status).toBe(200);
+    onDisk = await readConfigToml();
+    expect((onDisk['providers'] as Record<string, Record<string, unknown>>)['openai']).toMatchObject({
+      api_key_env: 'KIMI_TEST_REPLACE_ROUTE_KEY',
+    });
+    expect((onDisk['providers'] as Record<string, Record<string, unknown>>)['openai']).not.toHaveProperty('api_key_command');
+  });
+
   it('rejects a replace that submits api_key and api_key_env together', async () => {
     await boot(KEEP_DEFAULT_TOML);
     const { body } = await putJson<unknown>('/api/v1/providers/openai', {

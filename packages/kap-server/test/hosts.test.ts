@@ -2428,6 +2428,7 @@ describe('host model providers', () => {
           gateway: { type: 'openai', baseUrl: 'https://gateway.example.test/v1', apiKey: 'sk-gateway', customHeaders: { 'x-team': 'core' } },
           taken: { type: 'openai', baseUrl: 'https://taken.example.test/v1', apiKey: 'sk-local' },
           fromEnv: { type: 'openai', baseUrl: 'https://env.example.test/v1', apiKeyEnv: 'GATEWAY_KEY' },
+          fromCommand: { type: 'openai', baseUrl: 'https://command.example.test/v1', apiKeyCommand: 'pass show kimi' },
           ollama: { type: 'openai', baseUrl: 'http://127.0.0.1:11434/v1' },
           signedIn: { type: 'openai', oauth: { storage: 'file', key: 'signed-in' } },
         });
@@ -2450,6 +2451,7 @@ describe('host model providers', () => {
         expect(providers['taken']).toEqual({ type: 'openai', baseUrl: 'https://taken.example.test/v1', apiKey: 'sk-local' });
         expect(providers['kept']).toMatchObject({ apiKey: 'sk-kept' });
         expect(providers).not.toHaveProperty('fromEnv');
+        expect(providers).not.toHaveProperty('fromCommand');
         expect(providers).not.toHaveProperty('ollama');
         expect(providers).not.toHaveProperty('signedIn');
         const models = remoteConfig.inspect<Record<string, Record<string, unknown>>>('models').userValue ?? {};

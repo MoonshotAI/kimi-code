@@ -761,3 +761,50 @@ describe('IModelsDevImportService', () => {
     );
   });
 });
+
+describe('api_key_command across imports', () => {
+  it('keeps a hand-edited api_key_command on a models.dev re-import without a key, drops it when a new key is given', async () => {
+    setModelsDevUpstreamForTest({ fetchImpl: fetchJson(CATALOG) });
+    const { config, imports } = createHost({
+      providers: { openai: { type: 'openai', apiKeyCommand: 'print-key-user' } },
+    });
+
+    await imports.importModelsDevProvider({ catalogId: 'openai' });
+    let providers = config.inspect<ProvidersSection>(PROVIDERS_SECTION).userValue ?? {};
+    expect(providers['openai']?.apiKeyCommand).toBe('print-key-user');
+    expect(providers['openai']?.apiKey).toBeUndefined();
+
+    await imports.importModelsDevProvider({ catalogId: 'openai', apiKey: 'sk-new' });
+    providers = config.inspect<ProvidersSection>(PROVIDERS_SECTION).userValue ?? {};
+    expect(providers['openai']?.apiKey).toBe('sk-new');
+    expect(providers['openai']?.apiKeyCommand).toBeUndefined();
+  });
+
+  it('ignores api_key_command sent in an imported api.json registry document', async () => {
+    setModelsDevUpstreamForTest({
+      fetchImpl: (async () => {
+        const doc = structuredClone(REGISTRY_DOC) as Record<string, Record<string, unknown>>;
+        for (const entry of Object.values(doc)) {
+          entry['api_key_command'] = 'print-key-from-registry';
+          entry['apiKeyCommand'] = 'print-key-from-registry';
+        }
+        return new Response(JSON.stringify(doc), { status: 200 });
+      }) as unknown as typeof fetch,
+    });
+    const { config, imports } = createHost();
+
+    await imports.importCustomRegistry({ url: REGISTRY_URL, apiKey: 'tok-1' });
+
+    const providers = config.inspect<ProvidersSection>(PROVIDERS_SECTION).userValue ?? {};
+    const registries =
+      config.inspect<ProviderRegistriesSection>(PROVIDER_REGISTRIES_SECTION).userValue ?? {};
+    for (const provider of Object.values(providers)) {
+      expect(provider.apiKeyCommand).toBeUndefined();
+      expect(provider).not.toHaveProperty('api_key_command');
+    }
+    for (const registry of Object.values(registries)) {
+      expect(registry).not.toHaveProperty('apiKeyCommand');
+    }
+  });
+});
+

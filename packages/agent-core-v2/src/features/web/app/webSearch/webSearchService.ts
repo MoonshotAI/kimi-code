@@ -5,6 +5,7 @@ import {
 } from '@moonshot-ai/kimi-code-account';
 import { apiKeyEnvMissingMessage } from '#/features/providerCatalog/config/provider-credential';
 import { Error2 } from '#/_base/errors/errors';
+import { defaultApiKeyCommandStore } from '#/features/providerCatalog/config/api-key-command';
 import { IOAuthService } from '#/features/auth/auth';
 import { IAgentIdentity } from '#/features/agentProfile/identity/agentIdentity';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
@@ -105,6 +106,19 @@ export class WebSearchProviderService implements IWebSearchProviderService {
     providerName: string,
     auth: ResolvedModelAuthMaterial,
   ): BearerTokenProvider | undefined {
+    if (auth.apiKeyCommand !== undefined) {
+      const command = auth.apiKeyCommand;
+      const store = defaultApiKeyCommandStore();
+      return {
+        getAccessToken: async (tokenOptions) => {
+          const credential =
+            tokenOptions?.force === true
+              ? await store.refresh(command, { providerName })
+              : await store.resolve(command, { providerName });
+          return credential.apiKey;
+        },
+      };
+    }
     if (auth.apiKeyEnv !== undefined) {
       const envName = auth.apiKeyEnv;
       return {

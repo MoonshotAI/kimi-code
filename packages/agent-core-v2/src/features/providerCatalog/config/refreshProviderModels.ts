@@ -1,3 +1,4 @@
+import { errorStatusCode } from '@moonshot-ai/core/llm/protocol/errors';
 import {
   KIMI_CODE_PROVIDER_NAME,
   resolveKimiCodeRuntimeAuth,
@@ -31,10 +32,16 @@ import {
   isOpenPlatformId,
 } from './open-platform';
 import {
+  defaultApiKeyCommandStore,
+  type ApiKeyCommand,
+  type ApiKeyCommandStore,
+} from '#/features/providerCatalog/config/api-key-command';
+import {
   declaredProviderCredential,
   apiKeyEnvMissingMessage,
   credentialConflictMessage,
   nonEmptyString,
+  type DeclaredProviderCredential,
 } from './provider-credential';
 import { isPlainObject as isRecord } from '#/app/config/configPure';
 
@@ -94,25 +101,39 @@ interface ProviderView {
   readonly baseUrl?: string;
   readonly apiKey?: string;
   readonly apiKeyEnv?: unknown;
+  readonly apiKeyCommand?: unknown;
   readonly oauth?: ManagedKimiOAuthRef;
   readonly registry?: unknown;
   readonly env?: unknown;
 }
 
-function resolveProviderApiKey(provider: ProviderView, providerName: string): string | undefined {
+export interface ProviderCredentialResolution {
+  readonly declared: DeclaredProviderCredential;
+  readonly apiKey: string | undefined;
+}
+
+async function resolveProviderApiKey(
+  provider: ProviderView,
+  providerName: string,
+  commandStore: ApiKeyCommandStore,
+): Promise<ProviderCredentialResolution> {
   const declared = declaredProviderCredential(provider, providerName);
   if (declared.kind === 'conflict') {
     throw new Error(declared.message);
   }
   if (declared.kind === 'inline') {
-    return declared.apiKey;
+    return { declared, apiKey: declared.apiKey };
   }
   if (declared.kind === 'env') {
     const value = nonEmptyString(process.env[declared.apiKeyEnv]);
     if (value === undefined) {
       throw new Error(apiKeyEnvMissingMessage(providerName, declared.apiKeyEnv));
     }
-    return value;
+    return { declared, apiKey: value };
+  }
+  if (declared.kind === 'command') {
+    const credential = await commandStore.resolve(declared.apiKeyCommand, { providerName });
+    return { declared, apiKey: credential.apiKey };
   }
   if (isRecord(provider.env)) {
     const fromEnv = nonEmptyString(provider.env['KIMI_API_KEY']);
@@ -120,10 +141,40 @@ function resolveProviderApiKey(provider: ProviderView, providerName: string): st
       if (provider.oauth !== undefined) {
         throw new Error(credentialConflictMessage('Provider', providerName, 'apiKey', 'oauth'));
       }
-      return fromEnv;
+      return { declared, apiKey: fromEnv };
     }
   }
-  return undefined;
+  return { declared, apiKey: undefined };
+}
+
+async function fetchWithCommandRetry<T>(
+  resolution: ProviderCredentialResolution,
+  providerName: string,
+  commandStore: ApiKeyCommandStore,
+  fetchModels: (apiKey: string) => Promise<T>,
+): Promise<T> {
+  const apiKey = resolution.apiKey;
+  if (apiKey === undefined) {
+    throw new Error(`Provider "${providerName}" has no API key.`);
+  }
+  try {
+    return await fetchModels(apiKey);
+  } catch (error) {
+    const { declared } = resolution;
+    if (declared.kind !== 'command' || errorStatusCode(error) !== 401) throw error;
+    const refreshed = await commandStore.refresh(declared.apiKeyCommand, { providerName });
+    return fetchModels(refreshed.apiKey);
+  }
+}
+
+function credentialForPersist(
+  resolution: ProviderCredentialResolution,
+  apiKey: string,
+): { readonly apiKey: string } | { readonly apiKeyEnv: string } | { readonly apiKeyCommand: ApiKeyCommand } {
+  const { declared } = resolution;
+  if (declared.kind === 'command') return { apiKeyCommand: declared.apiKeyCommand };
+  if (declared.kind === 'env') return { apiKeyEnv: declared.apiKeyEnv };
+  return { apiKey };
 }
 
 function readProvider(
@@ -191,6 +242,7 @@ function pickDefaultModel(
 export async function refreshProviderModels(
   host: RefreshProviderHost,
   options: RefreshProviderOptions = {},
+  commandStore: ApiKeyCommandStore = defaultApiKeyCommandStore(),
 ): Promise<RefreshResult> {
   const changed: ProviderChange[] = [];
   const unchanged: string[] = [];
@@ -278,10 +330,14 @@ export async function refreshProviderModels(
     if (providerConfig === undefined) continue;
 
     try {
-      const declared = declaredProviderCredential(providerConfig, providerId);
-      const apiKey = resolveProviderApiKey(providerConfig, providerId);
-      if (apiKey === undefined) continue;
-      let models = await fetchOpenPlatformModels(platform, apiKey);
+      const resolution = await resolveProviderApiKey(providerConfig, providerId, commandStore);
+      if (resolution.apiKey === undefined) continue;
+      let models = await fetchWithCommandRetry(
+        resolution,
+        providerId,
+        commandStore,
+        (apiKey) => fetchOpenPlatformModels(platform, apiKey),
+      );
       models = filterModelsByPrefix(models, platform);
       if (models.length === 0) continue;
 
@@ -295,7 +351,7 @@ export async function refreshProviderModels(
         models,
         selectedModel,
         thinking: false,
-        credential: declared.kind === 'env' ? { apiKeyEnv: declared.apiKeyEnv } : { apiKey },
+        credential: credentialForPersist(resolution, resolution.apiKey),
       });
       const refreshedAliasKeys = reconcileProviderAliases(config, next, providerId, `${providerId}/`);
       restoreDefaultSelection(next, config.defaultModel, config.thinking?.enabled);
@@ -327,13 +383,16 @@ export async function refreshProviderModels(
     if (!isManagedKimiCodeBaseUrl(provider.baseUrl)) continue;
 
     try {
-      const apiKey = resolveProviderApiKey(provider, providerId);
-      if (apiKey === undefined) continue;
-      const models = await fetchManagedKimiCodeModels({
-        accessToken: apiKey,
-        baseUrl: provider.baseUrl,
-        credentialKind: 'apiKey',
-      });
+      const resolution = await resolveProviderApiKey(provider, providerId, commandStore);
+      if (resolution.apiKey === undefined) continue;
+      const baseUrl = provider.baseUrl;
+      const models = await fetchWithCommandRetry(resolution, providerId, commandStore, (apiKey) =>
+        fetchManagedKimiCodeModels({
+          accessToken: apiKey,
+          baseUrl,
+          credentialKind: 'apiKey',
+        }),
+      );
       if (models.length === 0) continue;
 
       config = await rebaseSelectionAfterFetch(host, config);
