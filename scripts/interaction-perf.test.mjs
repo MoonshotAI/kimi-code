@@ -153,6 +153,40 @@ await test('reads a long conversation every day and compares the installed Deskt
   assert.match(packaged[0].reference, /^kimi-code-desktop@\d+\.\d+\.\d+$/);
 });
 
+await test('accepts the nine Web calibrations exactly once, independent of execution order', () => {
+  // The nightly reporter's Web IDs after the Changes panel calibration split into two cases.
+  const ids = [
+    '335d2ce05dc342c0ce3f5e30871da97c', '340a445a81a215052123a3f036991eca', 'c7cf0ecb808803dc8781110bfb3a93ea',
+    'eb33c398e0d1b18aafa1b3bb300842a3', '98bd363d749b0a17ed3d8a55e0e0a0d4', '431f1df794a342be1c6a0f2a5ea62eb7',
+    'd82fd44488e895f402174e0083649880', '5998e4051f9e455283cd0b3c29e8536f', 'a991ebf5c80672736ece1dd954a1e703',
+  ];
+  const labels = { mode: 'compare', profile: 'web', pairs: '4', surface: 'web', reference: 'base', candidate: 'head' };
+  const documents = ['history', 'agents', 'output', 'command', 'recovery'].map(name => ({
+    source: 'perf', platform: 'linux', commit: 'today',
+    metrics: indicators[name].flatMap(key => ['', '.hits', '.ratio', '.delta', '.stalls'].map(suffix => ({
+      name: `interaction.${name}.${key}${suffix}`, kind: suffix ? 'ratio' : 'wallclock', value: 1, baseline: 1, labels,
+    }))),
+  }));
+  const file = (name, passed) => ({ project: 'interaction-perf-web', file: name + '.perf.ts', passed, failed: 0, skipped: 0 });
+  const verify = (passedIds, extra = {}) => checkMeasurements('web', 'today', {
+    suite: 'perf', platform: 'linux', status: 'passed',
+    files: [file('history', 1), file('background', 3), file('recovery', 1), { ...file('instrument', passedIds.length), passedIds, ...extra }],
+  }, { documents, problems: [] }, 'linux');
+
+  assert.doesNotThrow(() => verify(ids.toReversed()));
+  for (const id of ids) assert.throws(() => verify(ids.filter(other => other !== id)), /instrument/);
+  assert.throws(() => verify([...ids, 'extra']), /instrument/);
+  assert.throws(() => verify(ids, { passed: 8 }), /instrument/);
+  assert.throws(() => verify(ids, { passedIds: undefined }), /instrument/);
+  assert.throws(() => verify(ids.with(4, ids[3])), /instrument/);
+  assert.throws(() => verify(ids.with(4, 'unrelated')), /instrument/);
+  assert.throws(() => verify(ids, { ambiguousIds: [ids[3]] }), /instrument/);
+  assert.throws(() => verify(ids, { skipped: 1 }), /instrument/);
+  assert.throws(() => verify(ids, { failed: 1 }), /instrument/);
+  documents[0].metrics[0].value = 0;
+  assert.throws(() => verify(ids), /history.first/);
+});
+
 await test('notices when any comparison fails or leaves no results', () => {
   const [{ reference }] = interactionJobs(0, 'packaged');
   for (const { name } of interactionJobs(0, 'all')) {

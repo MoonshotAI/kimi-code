@@ -1,3 +1,5 @@
+import { vitestCaseId } from './vitest-ci-evidence.mjs';
+
 const groups = {
   daily: ['stream', 'reading', 'terminal', 'continuation', 'worktree', 'coding', 'first', 'handoff', 'submit'],
   packaged: ['packaged'],
@@ -30,7 +32,27 @@ export const indicators = {
   output: ['panel', 'feedback'],
 };
 
-const casesPerFile = { background: 3, instrument: 8 };
+// The two panels are separate Vitest cases. Keep the expected identities independent of discovery.
+const calibrationIds = [
+  'detects feedback deferred until a later frame even when each key has returned',
+  'includes a late draft when timing the return to a conversation with an already visible transcript',
+  'counts the blocking card and waits for a usable send button even with an editor in the DOM',
+  "requires both changed lines to be readable together in the open panel of the 'current' build",
+  "requires both changed lines to be readable together in the open panel of the 'reference' build",
+  'does not time a hidden first message or a different command as ready for review',
+  'keeps focus delay, key feedback and a late driver acknowledgement separate',
+  'requires the selected file and readable content in the same panel',
+  'requires a decoded, visible thumbnail for the selected screenshot',
+].map(title => vitestCaseId('interaction-perf-web', `instrument.perf.ts > ${title}`));
+
+const casesPerFile = { background: 3, instrument: calibrationIds.length };
+
+function completeCalibration({ passedIds, ambiguousIds = [] }) {
+  if (!Array.isArray(ambiguousIds) || ambiguousIds.length) return false;
+  if (!Array.isArray(passedIds) || passedIds.length !== calibrationIds.length) return false;
+  const ids = new Set(passedIds);
+  return ids.size === calibrationIds.length && calibrationIds.every(id => ids.has(id));
+}
 
 const reference = 'fba05fe11870560d3235453eb4bd5e4d0d66ae06';
 const packagedReference = 'kimi-code-desktop@1.9.0';
@@ -77,7 +99,9 @@ export function checkMeasurements(profile, commit, results, metrics, platform = 
   const problems = [];
   for (const test of expected) {
     const records = results.files.filter(row => row.project === `interaction-perf-${profile}` && row.file === `${test}.perf.ts`);
-    if (records.length !== 1 || records[0].skipped || records[0].failed || records[0].passed !== (casesPerFile[test] ?? 1)) problems.push(test);
+    const [record] = records;
+    if (records.length !== 1 || record.skipped || record.failed || record.passed !== (casesPerFile[test] ?? 1) ||
+        (test === 'instrument' && !completeCalibration(record))) problems.push(test);
   }
   const cases = expected.filter(name => name !== 'instrument').flatMap(name => name === 'background' ? ['agents', 'output', 'command'] : [name]);
   const lines = [];
