@@ -40,6 +40,12 @@ export function useScreenshotCapture({ composer, t }: { composer: () => Screensh
   let lastConsumedScreenshotCaptureId: string | undefined;
   const pendingScreenshotInserts = ref<Array<{ file: File; comment: string; sessionId: string | undefined }>>([]);
 
+  function isSessionMissing(sessionId: string | undefined, knownIds?: ReadonlySet<string>): boolean {
+    if (sessionId === undefined || sessionId === '') return false;
+    if (knownIds !== undefined) return !knownIds.has(sessionId);
+    return !sessions.value.some((session) => session.id === sessionId);
+  }
+
   watch(
     () => [activeSessionId.value, composer()?.hasInsertableComposer() ?? false, sessions.value.map((session) => session.id).join('\n')] as const,
     ([sid, ready, sessionIds]) => {
@@ -47,7 +53,7 @@ export function useScreenshotCapture({ composer, t }: { composer: () => Screensh
       const known = new Set(sessionIds.split('\n').filter(Boolean));
       const remaining: typeof pendingScreenshotInserts.value = [];
       for (const item of pendingScreenshotInserts.value) {
-        if (item.sessionId !== undefined && !known.has(item.sessionId)) {
+        if (isSessionMissing(item.sessionId, known)) {
           warningsStore().pushWarning({ severity: 'warning', title: t('composer.screenshotSessionGone') });
           continue;
         }
@@ -66,6 +72,10 @@ export function useScreenshotCapture({ composer, t }: { composer: () => Screensh
     if (captureId !== undefined && captureId !== '' && captureId === lastConsumedScreenshotCaptureId) return;
     if (captureId !== undefined && captureId !== '') lastConsumedScreenshotCaptureId = captureId;
     if (result.status === 'ok') {
+      if (isSessionMissing(targetSessionId)) {
+        warningsStore().pushWarning({ severity: 'warning', title: t('composer.screenshotSessionGone') });
+        return;
+      }
       const bytes = new Uint8Array(result.pngBytes.byteLength);
       bytes.set(result.pngBytes);
       const file = new File([bytes.buffer], `screenshot-${Date.now()}.png`, { type: 'image/png' });
@@ -98,6 +108,7 @@ export function useScreenshotCapture({ composer, t }: { composer: () => Screensh
   }
 
   function armHotkeyScreenshot(): void {
+    if (screenshotInFlight) return;
     hotkeyScreenshotTargetSessionId = activeSessionId.value;
     awaitingHotkeyScreenshotResult = true;
   }
