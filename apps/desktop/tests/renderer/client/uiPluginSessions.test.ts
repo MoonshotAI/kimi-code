@@ -784,7 +784,6 @@ describe('a plugin starts and opens sessions', () => {
 
 describe('a plugin cleans up a merged worktree', () => {
   const worktree = worktreeAt('/wt/done', 'feat/done');
-  const clean = { inspectWorktrees: async () => ({ items: [{ path: '/wt/done', uncommittedFiles: 0, unpushedCommits: 0 }] }) };
 
   it.each([
     [
@@ -808,9 +807,8 @@ describe('a plugin cleans up a merged worktree', () => {
     [
       'commits that are not merged',
       {
-        ...clean,
         getSession: async () => sessionRow('away', { worktree }),
-        pluginWorktreeCheckMerged: async () => ({ merged: false, dirty: false }),
+        inspectWorktrees: async () => ({ items: [{ path: '/wt/done', uncommittedFiles: 0, unpushedCommits: 1 }] }),
       },
       'unmerged_commits',
     ],
@@ -825,10 +823,9 @@ describe('a plugin cleans up a merged worktree', () => {
   it('removes it when the pull request is merged and reports a failed removal', async () => {
     const removeWorktree = vi.fn(async () => ({ removed: true }));
     bench({
-      ...clean,
+      inspectWorktrees: async () => ({ items: [{ path: '/wt/done', uncommittedFiles: 0, unpushedCommits: 1 }] }),
       removeWorktree,
       getSession: async () => sessionRow('away', { worktree, pullRequest: { ...pullRequest, state: 'merged' } }),
-      pluginWorktreeCheckMerged: async () => ({ merged: false, dirty: false }),
     });
     const ctx = await plugin('workspace:sessions');
     await expect(ctx.workspace.removeMergedWorktree({ sessionId: 'away' })).resolves.toEqual({ removed: true });

@@ -22,7 +22,7 @@ import { IEventDispatcher } from '#/state/eventDispatcher';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 
 import { UI_PLUGINS_FLAG_ID } from '../app/flag';
-import { KIMI_PLUGIN_DIR_PATH, KIMI_PLUGIN_ROOT_PATH, parseManifest } from '../app/manifest';
+import { KIMI_PLUGIN_ROOT_PATH, parseManifest } from '../app/manifest';
 import { IPluginService } from '../app/plugin';
 import { normalizePluginId, PLUGIN_NAME_REGEX } from '../app/types';
 import {
@@ -1041,117 +1041,12 @@ const collectPluginJsFiles = (rootDir: string): Promise<string[]> =>
 const collectPluginFrontendFiles = (rootDir: string): Promise<string[]> =>
   walkPluginSourceFiles(rootDir, /\.(?:[mc]?js|ts|html|css)$/i, 'backend');
 
-interface JsStringSegment {
-  readonly text: string;
-  readonly followedByDynamic: boolean;
-}
-
-function extractJsStringSegments(source: string): JsStringSegment[] {
-  const segments: JsStringSegment[] = [];
-  const len = source.length;
-  let i = 0;
-
-  const scanStringOrTemplate = (delim: "'" | '"' | '`'): void => {
-    const isTemplate = delim === '`';
-    i += 1;
-    let chunk = '';
-    while (i < len) {
-      const ch = source[i]!;
-      if (ch === '\\') {
-        chunk += source.slice(i, i + 2);
-        i += 2;
-        continue;
-      }
-      if (ch === delim) {
-        i += 1;
-        let followedByDynamic = false;
-        if (!isTemplate) {
-          let look = i;
-          while (look < len && /\s/.test(source[look]!)) look += 1;
-          followedByDynamic = source[look] === '+';
-        }
-        segments.push({ text: chunk, followedByDynamic });
-        return;
-      }
-      if (isTemplate && ch === '$' && source[i + 1] === '{') {
-        segments.push({ text: chunk, followedByDynamic: true });
-        chunk = '';
-        i += 2;
-        scanCodeBlock(true);
-        continue;
-      }
-      chunk += ch;
-      i += 1;
-    }
-    if (isTemplate && chunk.length > 0) {
-      segments.push({ text: chunk, followedByDynamic: false });
-    }
-  };
-
-  const scanCodeBlock = (stopAtBrace: boolean): void => {
-    let braceDepth = 1;
-    while (i < len) {
-      const ch = source[i]!;
-      if (ch === '/' && source[i + 1] === '/') {
-        i += 2;
-        while (i < len && source[i] !== '\n') i += 1;
-        continue;
-      }
-      if (ch === '/' && source[i + 1] === '*') {
-        i += 2;
-        while (i < len && !(source[i] === '*' && source[i + 1] === '/')) i += 1;
-        i += 2;
-        continue;
-      }
-      if (ch === "'" || ch === '"' || ch === '`') {
-        scanStringOrTemplate(ch);
-        continue;
-      }
-      if (stopAtBrace) {
-        if (ch === '{') {
-          braceDepth += 1;
-        } else if (ch === '}') {
-          braceDepth -= 1;
-          if (braceDepth === 0) {
-            i += 1;
-            return;
-          }
-        }
-      }
-      i += 1;
-    }
-  };
-
-  scanCodeBlock(false);
-  return segments;
-}
-
-const URL_IN_TEXT_RE = /\b[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s"'`<>)]+/g;
-const NON_CLASS_HTML_ATTR_RE =
-  /\b(?:id|for|name|data-[A-Za-z0-9_-]+|aria-[A-Za-z0-9_-]+)\s*=\s*(?:"[^"]*"|'[^']*')/gi;
+const KC_SCAN_STRIP_RE =
+  /\b[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s"'`<>)]+|\b(?:id|for|name|data-[A-Za-z0-9_-]+|aria-[A-Za-z0-9_-]+)\s*=\s*(?:"[^"]*"|'[^']*')|<!--[\s\S]*?-->|\/\*[\s\S]*?\*\/|\/\/[^\n]*/gi;
+const KC_STYLE_TAG_RE = /<style\b[^>]*>([\s\S]*?)<\/style>/gi;
+const KC_INLINE_CSS_RULE_RE = /(['"`])((?:\\.|(?!\1)[\s\S])*?\{[^}<>]*:[^}<>]*\}[\s\S]*?)\1/g;
 const KC_CLASS_TOKEN_RE =
-  /(?<![A-Za-z0-9_#@/-])(kc-[a-z0-9_-]+)(?![A-Za-z0-9_/-]|\.(?:[mc]?js|ts|json|md|css|html|svg|png|jpe?g|webp|gif|zip)\b)/g;
-
-function collectKcTokensFromSegment(
-  segment: JsStringSegment,
-  out: Set<string>,
-): void {
-  const cleaned = segment.text
-    .replace(URL_IN_TEXT_RE, ' ')
-    .replace(NON_CLASS_HTML_ATTR_RE, ' ');
-  KC_CLASS_TOKEN_RE.lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = KC_CLASS_TOKEN_RE.exec(cleaned)) !== null) {
-    const token = match[1]!;
-    const atSegmentEnd = match.index + token.length === cleaned.trimEnd().length &&
-      cleaned.slice(match.index + token.length).trim().length === 0;
-    if ((token.endsWith('-') || token.endsWith('_')) && segment.followedByDynamic && atSegmentEnd) {
-      out.add(`${token}*`);
-      continue;
-    }
-    out.add(token);
-  }
-}
+  /(?<![-\w./:#@])(kc-[a-z0-9_-]+)(?![-\w/]|\.(?:[mc]?js|ts|json|md|css|html|svg|png|jpe?g|webp|gif|zip)\b)/g;
 
 async function collectUnknownKcClassWarnings(
   pluginDir: string,
@@ -1162,11 +1057,8 @@ async function collectUnknownKcClassWarnings(
 
   const selfDefined = new Set<string>();
   const referencedByFile = new Map<string, Set<string>>();
-
-  const recordDefinedFromCss = (css: string): void => {
-    for (const cls of extractPluginKimiUiClassNames(css)) {
-      selfDefined.add(cls);
-    }
+  const recordCss = (css: string): void => {
+    for (const cls of extractPluginKimiUiClassNames(css)) selfDefined.add(cls);
   };
 
   for (const file of frontendFiles) {
@@ -1176,63 +1068,23 @@ async function collectUnknownKcClassWarnings(
     if (!content) continue;
 
     if (ext === '.css') {
-      recordDefinedFromCss(content);
-      const applyRe = /@apply\s+([^;{}]+)/g;
+      recordCss(content);
       const refs = new Set<string>();
-      let applyMatch: RegExpExecArray | null;
-      while ((applyMatch = applyRe.exec(content)) !== null) {
-        collectKcTokensFromSegment(
-          { text: applyMatch[1] ?? '', followedByDynamic: false },
-          refs,
-        );
+      for (const m of content.matchAll(/@apply\s+([^;{}]+)/g)) {
+        for (const t of (m[1] ?? '').matchAll(KC_CLASS_TOKEN_RE)) refs.add(t[1]!);
       }
       if (refs.size > 0) referencedByFile.set(rel, refs);
       continue;
     }
 
-    if (ext === '.html') {
-      const withoutComments = content.replace(/<!--[\s\S]*?-->/g, ' ');
-      const styleRe = /<style\b[^>]*>([\s\S]*?)<\/style>/gi;
-      let styleMatch: RegExpExecArray | null;
-      while ((styleMatch = styleRe.exec(withoutComments)) !== null) {
-        recordDefinedFromCss(styleMatch[1] ?? '');
-      }
-      const refs = new Set<string>();
-      const scriptRe = /<script\b[^>]*>([\s\S]*?)<\/script>/gi;
-      let scriptMatch: RegExpExecArray | null;
-      while ((scriptMatch = scriptRe.exec(withoutComments)) !== null) {
-        for (const seg of extractJsStringSegments(scriptMatch[1] ?? '')) {
-          if (/\{[^}]*:[^}]*\}/.test(seg.text)) recordDefinedFromCss(seg.text);
-          collectKcTokensFromSegment(seg, refs);
-        }
-      }
-      const markupOnly = withoutComments
-        .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ')
-        .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ');
-      const classAttrRe = /\bclass\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"']+))/gi;
-      let classAttrMatch: RegExpExecArray | null;
-      while ((classAttrMatch = classAttrRe.exec(markupOnly)) !== null) {
-        const attrVal = classAttrMatch[1] ?? classAttrMatch[2] ?? classAttrMatch[3] ?? '';
-        collectKcTokensFromSegment({ text: attrVal, followedByDynamic: false }, refs);
-      }
-      if (refs.size > 0) referencedByFile.set(rel, refs);
-      continue;
-    }
+    for (const m of content.matchAll(KC_STYLE_TAG_RE)) recordCss(m[1] ?? '');
+    for (const m of content.matchAll(KC_INLINE_CSS_RULE_RE)) recordCss(m[2] ?? '');
 
+    const scanTarget = content
+      .replace(KC_STYLE_TAG_RE, ' ')
+      .replace(KC_SCAN_STRIP_RE, ' ');
     const refs = new Set<string>();
-    const segments = extractJsStringSegments(content);
-    const joinedStatic = segments.map((s) => s.text).join('\n');
-    const inlineStyleTagRe = /<style\b[^>]*>([\s\S]*?)<\/style>/gi;
-    let inlineStyleMatch: RegExpExecArray | null;
-    while ((inlineStyleMatch = inlineStyleTagRe.exec(joinedStatic)) !== null) {
-      recordDefinedFromCss(inlineStyleMatch[1] ?? '');
-    }
-    for (const seg of segments) {
-      if (/\{[^}<>]*:[^}<>]*\}/.test(seg.text)) {
-        recordDefinedFromCss(seg.text);
-      }
-      collectKcTokensFromSegment(seg, refs);
-    }
+    for (const m of scanTarget.matchAll(KC_CLASS_TOKEN_RE)) refs.add(m[1]!);
     if (refs.size > 0) referencedByFile.set(rel, refs);
   }
 
@@ -1241,10 +1093,9 @@ async function collectUnknownKcClassWarnings(
 
   for (const [rel, refs] of referencedByFile.entries()) {
     for (const rawToken of refs) {
-      if (rawToken.endsWith('*')) {
-        const prefix = rawToken.slice(0, -1);
-        if (allValidClasses.some((c) => c.startsWith(prefix))) continue;
-        const cleanPrefix = prefix.replace(/[-_]+$/, '');
+      if (rawToken.endsWith('-') || rawToken.endsWith('_')) {
+        if (allValidClasses.some((c) => c.startsWith(rawToken))) continue;
+        const cleanPrefix = rawToken.replace(/[-_]+$/, '');
         if (!cleanPrefix || cleanPrefix === 'kc' || isKnownPluginKimiUiClassName(cleanPrefix) || selfDefined.has(cleanPrefix)) {
           continue;
         }
@@ -1261,16 +1112,14 @@ async function collectUnknownKcClassWarnings(
     }
   }
 
-  const warnings: string[] = [];
-  for (const [cls, files] of [...unknownMap.entries()].toSorted(([a], [b]) => a.localeCompare(b))) {
-    const similar = suggestSimilarPluginKimiUiClassNames(cls, 3)
-      .map((s) => `.${s}`)
-      .join(', ');
-    warnings.push(
-      `Unknown Kimi UI class ".${cls}" in ${files.map((f) => `"${f}"`).join(', ')} is neither in official kimi-ui.css nor defined in plugin <style>/.css. Similar official classes: ${similar} (layout primitives: .kc-page, .kc-workbench, .kc-workbench-rail, .kc-workbench-main, .kc-workbench-header, .kc-page-header, .kc-row-list, .kc-group).`,
-    );
-  }
-  return warnings;
+  return [...unknownMap.entries()]
+    .toSorted(([a], [b]) => a.localeCompare(b))
+    .map(([cls, files]) => {
+      const similar = suggestSimilarPluginKimiUiClassNames(cls, 3)
+        .map((s) => `.${s}`)
+        .join(', ');
+      return `Unknown Kimi UI class ".${cls}" in ${files.map((f) => `"${f}"`).join(', ')} is neither in official kimi-ui.css nor defined in plugin <style>/.css. Similar official classes: ${similar} (layout primitives: .kc-page, .kc-workbench, .kc-workbench-rail, .kc-workbench-main, .kc-workbench-header, .kc-page-header, .kc-row-list, .kc-group).`;
+    });
 }
 
 export async function runStaticPluginValidation(
@@ -1291,10 +1140,7 @@ export async function runStaticPluginValidation(
   const rawManifestPath =
     parsed.manifestPath ??
     path.join(pluginDir, KIMI_PLUGIN_ROOT_PATH);
-  const fallbackManifestPath = path.join(pluginDir, KIMI_PLUGIN_DIR_PATH);
-  const rawJsonText = await readFile(rawManifestPath, 'utf8').catch(() =>
-    readFile(fallbackManifestPath, 'utf8').catch(() => ''),
-  );
+  const rawJsonText = await readFile(rawManifestPath, 'utf8').catch(() => '');
 
   if (rawJsonText) {
     try {

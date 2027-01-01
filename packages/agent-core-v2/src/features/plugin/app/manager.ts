@@ -1722,11 +1722,8 @@ async function checkGitUpdate(record: PluginRecord): Promise<PluginUpdateStatus>
     };
   }
   const latestSha = await resolveRemoteGitBranchSha(git.repoUrl, current.value);
-  let updateAvailable =
+  const updateAvailable =
     git.installedSha === undefined || git.installedSha.toLowerCase() !== latestSha;
-  if (updateAvailable && git.subpath !== undefined) {
-    updateAvailable = await hasGitSubpathChanged(record, git);
-  }
   return {
     id: record.id,
     source: 'git',
@@ -1735,45 +1732,6 @@ async function checkGitUpdate(record: PluginRecord): Promise<PluginUpdateStatus>
     displayVersion: latestSha.slice(0, 12),
     updateAvailable,
   };
-}
-
-async function hasGitSubpathChanged(
-  record: PluginRecord,
-  git: PluginGitMetadata,
-): Promise<boolean> {
-  if (git.subpath === undefined) return true;
-  const tmpCheckout = await mkdtemp(path.join(tmpdir(), 'kimi-plugin-git-check-'));
-  try {
-    const checkedOut = await checkoutGitSource(
-      {
-        kind: 'git',
-        repoUrl: git.repoUrl,
-        ref: git.ref.value,
-        subpath: git.subpath,
-      },
-      tmpCheckout,
-    );
-    const remoteParsed = await parseManifest(checkedOut.pluginRoot);
-    const remoteVersion = remoteParsed.manifest?.version ?? '';
-    const localVersion = record.manifest?.version ?? '';
-    if (remoteVersion !== localVersion && record.locallyModified !== true) {
-      return true;
-    }
-    const [remoteDigest, baselineDigest] = await Promise.all([
-      computePluginDirectoryDigest(checkedOut.pluginRoot),
-      record.installedContentHash !== undefined
-        ? Promise.resolve(record.installedContentHash)
-        : computePluginDirectoryDigest(record.root),
-    ]);
-    if (remoteDigest === baselineDigest) {
-      return false;
-    }
-    return true;
-  } finally {
-    await rm(tmpCheckout, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }).catch(
-      () => undefined,
-    );
-  }
 }
 
 function nextPluginUpdatedAt(previousIso?: string): string {
@@ -2088,7 +2046,6 @@ async function recordFrom(input: {
     interfaceLocales: parsed.interfaceLocales,
     manifestKind: parsed.manifestKind,
     manifestPath: parsed.manifestPath,
-    shadowedManifestPath: parsed.shadowedManifestPath,
     diagnostics: parsed.diagnostics,
     skillInstructions: parsed.manifest?.skillInstructions,
     managed: input.managed,
@@ -2282,7 +2239,6 @@ function recordToInfo(
     mcpServers: pluginMcpServersInfo(record, locale),
     ...(hooks !== undefined ? { hooks } : {}),
     ...(backend !== undefined ? { backend } : {}),
-    shadowedManifestPath: record.shadowedManifestPath,
     diagnostics: record.diagnostics,
   };
 }

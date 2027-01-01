@@ -609,7 +609,7 @@ describe('managed policy service', () => {
     writeManaged(managedDir, 'AGENTS.md', 'Org root rules.');
     writeManaged(
       managedDir,
-      'plugins/zeta/.kimi-plugin/plugin.json',
+      'plugins/zeta/kimi.plugin.json',
       JSON.stringify({
         name: 'Zeta',
         skills: ['./skills'],
@@ -779,7 +779,7 @@ describe('managed policy service', () => {
 
     expect(isError2(error) && error.code).toBe(ErrorCodes.MANAGED_POLICY_INVALID);
     expect(isError2(error) && error.message).toBe(
-      `Invalid managed plugin file ${join(managedDir, 'plugins/empty')}: no manifest at kimi.plugin.json or .kimi-plugin/plugin.json`,
+      `Invalid managed plugin file ${join(managedDir, 'plugins/empty')}: no manifest at kimi.plugin.json`,
     );
   });
 

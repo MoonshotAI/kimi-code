@@ -2,6 +2,7 @@ import { Event } from '#/_base/event';
 import { workspaceRootKey } from '#/_base/utils/workdir-slug';
 import type { IEnvironmentService } from '#/app/environment/environment';
 import type { McpServerConfig } from '#/mcpCore/config-schema';
+import type { McpConnectionView } from '#/mcpCore/connection-manager';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { isHostFsNotDirectory, isHostFsNotFound } from '#/os/interface/hostFsErrors';
 import type { IProjectContext } from '#/project/projectContext/projectContext';
@@ -65,6 +66,10 @@ export class ProgramMcpSets {
 
   servers(): Readonly<Record<string, McpServerConfig>> {
     return this.primary.servers();
+  }
+
+  peekConnectionView(): McpConnectionView | undefined {
+    return this.primary.peekConnectionView();
   }
 
   async dispose(): Promise<void> {

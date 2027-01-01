@@ -542,12 +542,6 @@ describe('a plugin with its own pages', () => {
     })).toMatchObject({ status: 201, statusText: 'Created', bodyText: 'new card', headers: { 'x-method': 'POST' } });
     expect(await api.pluginNetFetch('board-tools', { url: `${site.origin}/cards` })).toMatchObject({ status: 201, headers: { 'x-method': 'GET' } });
     await expect(api.pluginNetFetch('board-tools', { url: 'https://other.example.com/' })).rejects.toMatchObject({ code: expect.any(Number) });
-
-    const branch = await projectFolder('merged-branch', { 'a.txt': 'a' });
-    for (const args of [['init', '-q', '-b', 'fix'], ['add', '-A'], ['commit', '-q', '-m', 'first'], ['branch', 'release']]) await runGit(branch, args);
-    expect(await api.pluginWorktreeCheckMerged('board-tools', { path: branch, baseRef: 'release' })).toEqual({ merged: true, dirty: false });
-    await writeFile(join(branch, 'a.txt'), 'b');
-    expect(await api.pluginWorktreeCheckMerged('board-tools', { path: branch })).toEqual({ merged: false, dirty: true });
   });
 
   it('serves its files, records its errors and picks up changes after a reload', async () => {

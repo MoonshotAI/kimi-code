@@ -1974,7 +1974,7 @@ describe('ExtensionsView', () => {
 
   it('keeps the missing manifest error unchanged in English', async () => {
     const source = 'https://github.com/example/custom-plugin';
-    const error = `Cannot install plugin from ${source}: No manifest at kimi.plugin.json or .kimi-plugin/plugin.json`;
+    const error = `Cannot install plugin from ${source}: No manifest at kimi.plugin.json`;
     rowData.push(row('broken', {
       catalogEntry: entry('broken', 'Broken'),
       displayName: 'Broken',

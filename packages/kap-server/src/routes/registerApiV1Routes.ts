@@ -28,7 +28,6 @@ import { registerModelCatalogRoutes } from './modelCatalog';
 import { registerOAuthRoutes } from './oauth';
 import { registerPluginAssetRoutes } from './pluginAssets';
 import { registerPluginsRoutes } from './plugins';
-import type { PluginMcpDirectCaller } from '../services/plugins/pluginMcpCaller';
 import { registerPromptsRoutes } from './prompts';
 import { registerRemoteControlRoutes, type RemoteControlRouteOptions } from './remoteControl';
 import { registerResourceConfigsRoutes } from './resourceConfigs';
@@ -86,7 +85,6 @@ export interface RegisterApiV1RoutesOptions {
   readonly webTitle?: string;
   readonly feedbackProxy?: FeedbackProxyResolver;
   readonly pluginAssetToken?: string;
-  readonly pluginMcpCaller?: PluginMcpDirectCaller;
   readonly getProtectedLoopbackPorts?: () => ReadonlySet<number>;
 }
 
@@ -219,7 +217,6 @@ export async function registerApiV1Routes(
         {
           serverVersion: opts.serverVersion,
           assetToken: opts.pluginAssetToken,
-          pluginMcpCaller: opts.pluginMcpCaller,
           getProtectedLoopbackPorts: opts.getProtectedLoopbackPorts,
         },
       );

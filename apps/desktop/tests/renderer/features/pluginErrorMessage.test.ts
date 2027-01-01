@@ -10,13 +10,13 @@ describe('describeCustomPluginInstallError', () => {
     {
       label: 'remote missing manifest',
       source: 'https://github.com/example/custom-plugin',
-      raw: 'Cannot install plugin from https://github.com/example/custom-plugin: No manifest at kimi.plugin.json or .kimi-plugin/plugin.json',
+      raw: 'Cannot install plugin from https://github.com/example/custom-plugin: No manifest at kimi.plugin.json',
       expected: '缺少有效的插件配置（kimi.plugin.json）',
     },
     {
       label: 'local missing manifest',
       source: '/tmp/my-scripts',
-      raw: 'Cannot install plugin at /tmp/my-scripts: No manifest at kimi.plugin.json or .kimi-plugin/plugin.json',
+      raw: 'Cannot install plugin at /tmp/my-scripts: No manifest at kimi.plugin.json',
       expected: '缺少有效的插件配置（kimi.plugin.json）',
     },
     {

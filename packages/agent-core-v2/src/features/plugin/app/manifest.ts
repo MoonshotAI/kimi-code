@@ -25,12 +25,10 @@ import {
   isCredentialFreeHttpUrl,
   isKnownPluginActivationEvent,
   normalizeUiPermissions,
-  PluginApiVersionSchema,
   PluginContributedMarketplaceSchema,
   PluginContributedPageSchema,
   PluginContributedPanelSchema,
   PluginContributedSessionCardSchema,
-  PluginMainEntrySchema,
   PluginPermissionsSchema,
   PluginSelectionActionInputSchema,
   PluginTrustLevelSchema,
@@ -48,7 +46,6 @@ import {
 } from './uiContract';
 
 export const KIMI_PLUGIN_ROOT_PATH = 'kimi.plugin.json';
-export const KIMI_PLUGIN_DIR_PATH = '.kimi-plugin/plugin.json';
 
 export const PLUGIN_SYSTEM_PROMPT_MAX_BYTES = 32 * 1024;
 export const PLUGIN_ICON_MAX_BYTES = 256 * 1024;
@@ -69,100 +66,7 @@ const SAFE_INLINE_DATA_IMAGE_ICON_RE =
 
 const BUILTIN_ICON_NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
-const relativePathListSchema = z.union([z.string(), z.array(z.string())]);
-
 const BACKEND_JS_EXT_RE = /\.(?:[mc]?js)$/i;
-
-export const PluginBackendEntrySchema = z
-  .string()
-  .trim()
-  .min(1)
-  .refine(
-    (val) =>
-      !path.isAbsolute(val) &&
-      !/^[A-Za-z][A-Za-z0-9+.-]*:/.test(val) &&
-      !val.includes('\0') &&
-      !val.split(/[\\/]+/).includes('..') &&
-      BACKEND_JS_EXT_RE.test(val),
-    {
-      error:
-        '"backend" entry must be a relative .js, .mjs, or .cjs path inside the plugin root without ".."',
-    },
-  );
-
-export const PluginBackendFieldSchema = z.union([
-  PluginBackendEntrySchema,
-  z.object({
-    entry: PluginBackendEntrySchema,
-    env: z.record(z.string().min(1), z.string()).optional(),
-  }),
-]);
-
-const PluginManifestFileBaseSchema = z.object({
-  id: z.string().trim().min(1).regex(PLUGIN_NAME_REGEX).optional(),
-  name: z.string().optional(),
-  displayName: z.string().trim().min(1).optional(),
-  icon: z.string().trim().min(1).optional(),
-  version: z.string().optional(),
-  apiVersion: PluginApiVersionSchema.optional(),
-  description: z.string().optional(),
-  keywords: z.array(z.string()).optional(),
-  author: z
-    .union([z.string(), z.object({ name: z.string().optional(), email: z.string().optional() })])
-    .optional(),
-  homepage: z.string().optional(),
-  license: z.string().optional(),
-  main: PluginMainEntrySchema.optional(),
-  backend: PluginBackendFieldSchema.optional(),
-  trustLevel: PluginTrustLevelSchema.optional(),
-  activationEvents: z.array(z.string().trim().min(1)).optional(),
-  pages: z.array(PluginContributedPageSchema).optional(),
-  panels: z.array(PluginContributedPanelSchema).optional(),
-  sessionCards: z.array(PluginContributedSessionCardSchema).optional(),
-  selectionActions: z.array(PluginSelectionActionInputSchema).max(4).optional(),
-  marketplaces: z.array(PluginContributedMarketplaceSchema).optional(),
-  settings: PluginUiSettingsArraySchema.optional(),
-  permissions: PluginPermissionsSchema.optional(),
-  skills: relativePathListSchema.optional(),
-  rootSkillFallback: z.boolean().optional(),
-  agents: relativePathListSchema.optional(),
-  sessionStart: z.object({ skill: z.string().trim().min(1) }).optional(),
-  mcpServers: z.record(z.string().trim().min(1), McpServerConfigSchema).optional(),
-  hooks: z.array(HookDefSchema).optional(),
-  commands: relativePathListSchema.optional(),
-  locales: z.string().optional(),
-  interface: z
-    .object({
-      locales: z.string().optional(),
-      iconUrl: z.string().trim().min(1).optional(),
-    })
-    .optional(),
-  skillInstructions: z.string().optional(),
-  systemPrompt: z.string().optional(),
-  systemPromptPath: z.string().optional(),
-});
-
-export const PluginManifestFileSchema = PluginManifestFileBaseSchema.superRefine((val, ctx) => {
-  if (val.id !== undefined) return;
-  const legacyId = val.name?.trim() ?? '';
-  if (legacyId.length === 0) {
-    ctx.addIssue({
-      code: 'custom',
-      path: ['name'],
-      message: '"name" is required',
-    });
-    return;
-  }
-  if (!PLUGIN_NAME_REGEX.test(legacyId)) {
-    ctx.addIssue({
-      code: 'custom',
-      path: ['name'],
-      message: `"name" must match ${PLUGIN_NAME_REGEX} (got "${legacyId}")`,
-    });
-  }
-});
-
-export type PluginManifestFile = z.infer<typeof PluginManifestFileSchema>;
 
 const UNSUPPORTED_RUNTIME_FIELDS = [
   'tools',
@@ -191,7 +95,6 @@ export interface ParsedManifestResult {
   readonly interfaceLocales?: Readonly<Record<string, PluginLocaleEntry>>;
   readonly manifestKind?: PluginManifestKind;
   readonly manifestPath?: string;
-  readonly shadowedManifestPath?: string;
   readonly diagnostics: readonly PluginDiagnostic[];
 }
 
@@ -221,25 +124,19 @@ export function computePluginTrustLevel(
 }
 
 export async function parseManifest(pluginRoot: string): Promise<ParsedManifestResult> {
-  const rootJsonPath = path.join(pluginRoot, KIMI_PLUGIN_ROOT_PATH);
-  const dirJsonPath = path.join(pluginRoot, KIMI_PLUGIN_DIR_PATH);
-  const rootJsonExists = await isFile(rootJsonPath);
-  const dirJsonExists = await isFile(dirJsonPath);
-
-  if (!rootJsonExists && !dirJsonExists) {
+  const manifestPath = path.join(pluginRoot, KIMI_PLUGIN_ROOT_PATH);
+  if (!(await isFile(manifestPath))) {
     return {
       diagnostics: [
         {
           severity: 'error',
-          message: `No manifest at ${KIMI_PLUGIN_ROOT_PATH} or ${KIMI_PLUGIN_DIR_PATH}`,
+          message: `No manifest at ${KIMI_PLUGIN_ROOT_PATH}`,
         },
       ],
     };
   }
 
-  const manifestPath = rootJsonExists ? rootJsonPath : dirJsonPath;
-  const manifestKind: PluginManifestKind = rootJsonExists ? 'kimi-plugin-root' : 'kimi-plugin-dir';
-  const shadowedManifestPath = rootJsonExists && dirJsonExists ? dirJsonPath : undefined;
+  const manifestKind: PluginManifestKind = 'kimi-plugin-root';
 
   let raw: unknown;
   try {
@@ -248,7 +145,6 @@ export async function parseManifest(pluginRoot: string): Promise<ParsedManifestR
     return {
       manifestKind,
       manifestPath,
-      shadowedManifestPath,
       diagnostics: [
         {
           severity: 'error',
@@ -262,7 +158,6 @@ export async function parseManifest(pluginRoot: string): Promise<ParsedManifestR
     return {
       manifestKind,
       manifestPath,
-      shadowedManifestPath,
       diagnostics: [{ severity: 'error', message: 'manifest must be a JSON object' }],
     };
   }
@@ -276,28 +171,28 @@ export async function parseManifest(pluginRoot: string): Promise<ParsedManifestR
     id = typeof raw['id'] === 'string' ? raw['id'].trim() : '';
     if (id.length === 0) {
       diagnostics.push({ severity: 'error', message: '"id" is required' });
-      return { manifestKind, manifestPath, shadowedManifestPath, diagnostics };
+      return { manifestKind, manifestPath, diagnostics };
     }
     if (!PLUGIN_NAME_REGEX.test(id)) {
       diagnostics.push({
         severity: 'error',
         message: `"id" must match ${PLUGIN_NAME_REGEX} (got "${id}")`,
       });
-      return { manifestKind, manifestPath, shadowedManifestPath, diagnostics };
+      return { manifestKind, manifestPath, diagnostics };
     }
     name = stringField(raw, 'name') ?? stringField(raw, 'displayName') ?? id;
   } else {
     name = typeof raw['name'] === 'string' ? raw['name'].trim() : '';
     if (name.length === 0) {
       diagnostics.push({ severity: 'error', message: '"name" is required' });
-      return { manifestKind, manifestPath, shadowedManifestPath, diagnostics };
+      return { manifestKind, manifestPath, diagnostics };
     }
     if (!PLUGIN_NAME_REGEX.test(name)) {
       diagnostics.push({
         severity: 'error',
         message: `"name" must match ${PLUGIN_NAME_REGEX} (got "${name}")`,
       });
-      return { manifestKind, manifestPath, shadowedManifestPath, diagnostics };
+      return { manifestKind, manifestPath, diagnostics };
     }
     id = name;
   }
@@ -439,7 +334,7 @@ export async function parseManifest(pluginRoot: string): Promise<ParsedManifestR
     ui !== undefined
       ? mergeInlineSelectionActionLocales(fileLocales, inlineSelectionActionLocales)
       : fileLocales;
-  return { manifest, interfaceLocales, manifestKind, manifestPath, shadowedManifestPath, diagnostics };
+  return { manifest, interfaceLocales, manifestKind, manifestPath, diagnostics };
 }
 
 function readApiVersionField(

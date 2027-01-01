@@ -439,13 +439,12 @@ describe('DaemonKimiWebApi MCP OAuth', () => {
     });
   });
 
-  it('pluginNetFetch forwards body_base64, caller signal, and maps lossless bodyBase64 and redirected', async () => {
+  it('pluginNetFetch forwards body_base64, caller signal, and maps binary-only bodyBase64 without bodyText', async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       envelope({
         status: 200,
         status_text: 'OK',
         headers: { 'content-type': 'image/png' },
-        body_text: '',
         body_base64: 'iVBORw0KGgo=',
         redirected: true,
       }),
@@ -473,7 +472,6 @@ describe('DaemonKimiWebApi MCP OAuth', () => {
       status: 200,
       statusText: 'OK',
       headers: { 'content-type': 'image/png' },
-      bodyText: '',
       bodyBase64: 'iVBORw0KGgo=',
       redirected: true,
     });

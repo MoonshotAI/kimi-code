@@ -165,7 +165,7 @@ export default {
     dropToInstall: 'Drop to install plugin',
     customInstallPlaceholder: "https://…, git{'@'}…, or /path/to/plugin",
     customInstallHint: 'Supports Git repos (including subdirectories), zip links, or local folders; select or drag a folder',
-    missingManifest: 'Cannot install plugin from {source}: No manifest at kimi.plugin.json or .kimi-plugin/plugin.json',
+    missingManifest: 'Cannot install plugin from {source}: No manifest at kimi.plugin.json',
     webbridgeGuideTitle: 'Connect browser extension',
     webbridgeGuideDescription: 'Select a browser, then install and enable the Kimi browser extension in its extension store',
     webbridgeGuideLater: 'Maybe later',

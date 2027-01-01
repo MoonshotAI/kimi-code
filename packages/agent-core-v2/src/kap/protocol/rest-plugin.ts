@@ -557,18 +557,6 @@ export const pluginFsDeleteRequestSchema = z
   })
   .strict();
 
-export const pluginWorktreeCheckMergedRequestSchema = z
-  .object({
-    path: z.string().min(1),
-    base_ref: z.string().min(1).optional(),
-  })
-  .strict();
-
-export const pluginWorktreeCheckMergedResponseSchema = z.object({
-  merged: z.boolean(),
-  dirty: z.boolean(),
-});
-
 export const pluginDiagnosticReportRequestSchema = z
   .object({
     kind: z.enum([
@@ -642,7 +630,7 @@ export const pluginNetFetchResponseSchema = z.object({
   status: z.number().int(),
   status_text: z.string(),
   headers: z.record(z.string(), z.string()),
-  body_text: z.string(),
+  body_text: z.string().optional(),
   body_base64: z.string().optional(),
   redirected: z.boolean().optional(),
 });

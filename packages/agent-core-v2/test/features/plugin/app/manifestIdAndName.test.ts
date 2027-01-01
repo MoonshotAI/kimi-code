@@ -7,7 +7,6 @@ import { verifyModelOnce } from '@moonshot-ai/testkit/vitest';
 import { afterEach, beforeEach, describe, expect, it, test as base, vi } from 'vitest';
 
 import { loadManagedPlugins } from '#/features/managedPolicy/managedPlugins';
-import { PluginManifestFileSchema } from '#/features/plugin/app/manifest';
 import { parsePluginMarketplace } from '#/features/plugin/app/marketplace';
 import {
   IAgentPermissionModeService,
@@ -35,7 +34,6 @@ async function writePluginDir(
   folderName: string,
   manifest: Record<string, unknown>,
   options: {
-    readonly legacyDirManifest?: boolean;
     readonly files?: Readonly<Record<string, unknown>>;
   } = {},
 ): Promise<string> {
@@ -55,9 +53,7 @@ async function writePluginDir(
       'utf8',
     );
   }
-  const manifestRel = options.legacyDirManifest ? '.kimi-plugin/plugin.json' : 'kimi.plugin.json';
-  const manifestAbs = path.join(pluginDir, manifestRel);
-  await mkdir(path.dirname(manifestAbs), { recursive: true });
+  const manifestAbs = path.join(pluginDir, 'kimi.plugin.json');
   await writeFile(manifestAbs, JSON.stringify(manifest, null, 2), 'utf8');
   return realpath(pluginDir);
 }
@@ -90,12 +86,6 @@ describe('plugin manifest id + display name separation and legacy compatibility'
     expect(parsed.manifest?.name).toBe('Sprint Board（冲刺看板）');
     expect(parsed.manifest?.displayName).toBe('Sprint Board（冲刺看板）');
     expect(parsed.manifest?.interface?.displayName).toBe('Sprint Board（冲刺看板）');
-    expect(
-      PluginManifestFileSchema.safeParse({
-        id: 'kimi-code-sprint-board',
-        name: 'Sprint Board（冲刺看板）',
-      }).success,
-    ).toBe(true);
 
     const manager = new PluginManager({ kimiHomeDir: path.join(tempRoot, 'home') });
     await manager.load();
@@ -160,12 +150,10 @@ describe('plugin manifest id + display name separation and legacy compatibility'
       displayName: 'Legacy',
       version: '1.0.0',
     });
-    const legacyOnly = await writePluginDir(
-      tempRoot,
-      'legacy-only',
-      { name: 'legacy-only', version: '0.9.0' },
-      { legacyDirManifest: true },
-    );
+    const legacyOnly = await writePluginDir(tempRoot, 'legacy-only', {
+      name: 'legacy-only',
+      version: '0.9.0',
+    });
     const invalidLegacy = await writePluginDir(tempRoot, 'invalid-legacy', {
       name: 'Legacy With Spaces',
     });

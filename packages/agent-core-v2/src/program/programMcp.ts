@@ -1,5 +1,6 @@
 import type { IEnvironmentService } from '#/app/environment/environment';
 import type { McpServerConfig } from '#/mcpCore/config-schema';
+import type { McpConnectionView } from '#/mcpCore/connection-manager';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import type { IProjectContext } from '#/project/projectContext/projectContext';
 import type { IProjectMcpService } from '#/project/projectMcp/projectMcp';
@@ -54,6 +55,10 @@ export class ProgramMcp {
 
   servers(): Readonly<Record<string, McpServerConfig>> {
     return this.current?.config.servers() ?? {};
+  }
+
+  peekConnectionView(): McpConnectionView | undefined {
+    return this.current?.service.connectionManager();
   }
 
   async dispose(): Promise<void> {

@@ -105,7 +105,6 @@ const ROUTES = {
   pluginFsWrite: 'local',
   pluginFsList: 'local',
   pluginFsDelete: 'local',
-  pluginWorktreeCheckMerged: 'local',
   pluginWorkspaceGitStatus: 'local',
   pluginWorkspaceListFiles: 'local',
   pluginWorkspaceReadText: 'local',

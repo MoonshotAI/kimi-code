@@ -1,6 +1,8 @@
 import {
   type CallPluginBackendOptions,
+  type CallPluginMcpToolInput,
   hasAsciiControlCharacter,
+  IMcpManagementService,
   IPluginBackendService,
   isCredentialFreeHttpUrl,
   type Scope,
@@ -11,6 +13,14 @@ export function invokePluginBackend(
   input: CallPluginBackendOptions,
 ): Promise<unknown> {
   return core.accessor.get(IPluginBackendService).call(input);
+}
+
+export function invokePluginMcpTool(core: Scope, input: CallPluginMcpToolInput) {
+  const management = core.accessor.get(IMcpManagementService);
+  if (typeof management.callPluginTool !== 'function') {
+    throw new Error('Plugin MCP caller is not configured');
+  }
+  return management.callPluginTool(input);
 }
 
 import type {
