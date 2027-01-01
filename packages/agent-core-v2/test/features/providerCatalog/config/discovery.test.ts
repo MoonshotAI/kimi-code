@@ -597,6 +597,63 @@ describe('refreshProviderModels write behavior', () => {
     }
   });
 
+  it('publishes ModelCatalogChanged when backfilling a registry provider displayName with unchanged models', async () => {
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            acme: {
+              id: 'acme',
+              name: 'Acme Provider',
+              api: 'https://acme.example.test/v1',
+              type: 'openai',
+              models: { m1: { id: 'm1', name: 'M1' } },
+            },
+          }),
+          { headers: { 'Content-Type': 'application/json' } },
+        ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { host, config, discovery, events } = await createHost({
+      providerRegistries: { reg: { url: 'https://registry.example.test/api.json', apiKey: 'sk-registry' } },
+      providers: {
+        acme: {
+          type: 'openai',
+          baseUrl: 'https://acme.example.test/v1',
+          apiKey: 'sk-registry',
+          registry: 'reg',
+        },
+      },
+      models: {
+        'acme/m1': {
+          provider: 'acme',
+          model: 'm1',
+          maxContextSize: 131072,
+          capabilities: ['tool_use'],
+          displayName: 'M1',
+        },
+      },
+    });
+    try {
+      const result = await discovery.refreshProviderModels({ scope: 'all' });
+
+      expect(result).toEqual({
+        changed: [],
+        unchanged: ['acme'],
+        failed: [],
+      });
+      expect(config.inspect<Record<string, { displayName?: string }>>('providers').userValue?.['acme']?.displayName).toBe(
+        'Acme Provider',
+      );
+      expect(events.published).toEqual([
+        expect.objectContaining({ type: 'event.model_catalog.changed' }),
+      ]);
+    } finally {
+      host.dispose();
+    }
+  });
+
   it('migrates legacy api.json sources before refreshing and fetches with the migrated key', async () => {
     const fetchMock = vi.fn(
       async (_input: unknown, init?: { headers?: Record<string, string> }) =>
@@ -641,6 +698,7 @@ describe('refreshProviderModels write behavior', () => {
         baseUrl: 'https://acme.example.test/v1',
         registry: 'registry-example-test',
         apiKey: 'sk-rotated',
+        displayName: 'Acme',
       });
       expect(config.get<Record<string, unknown>>(MODELS_SECTION)?.['acme/m1']).toMatchObject({ model: 'm1' });
     } finally {

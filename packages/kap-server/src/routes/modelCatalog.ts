@@ -1172,7 +1172,7 @@ async function replaceRegistryProvider(
 
   const provider: ProviderConfig = { ...target };
   if (body.display_name !== undefined) {
-    provider.displayName = body.display_name === '' ? undefined : body.display_name;
+    provider.displayName = body.display_name;
   }
   provider.defaultModel =
     body.default_model === undefined

@@ -635,6 +635,7 @@ describe('server-v2 /api/v1 catalog browse + import endpoints', () => {
       base_url: 'https://acme.example/anthropic',
       registry: 'internal-example',
       api_key: 'tok-1',
+      display_name: 'Acme Claude',
     });
     expect(config['provider_registries']).toEqual({
       'internal-example': { url: REGISTRY_URL, api_key: 'tok-1' },
@@ -720,6 +721,7 @@ describe('server-v2 /api/v1 catalog browse + import endpoints', () => {
       base_url: 'https://acme.example/v1',
       registry: 'internal-example',
       api_key: 'tok-2',
+      display_name: 'Acme GPT',
     });
     expect(after['provider_registries']).toEqual({
       'internal-example': { url: REGISTRY_URL, api_key: 'tok-2' },
@@ -734,6 +736,42 @@ describe('server-v2 /api/v1 catalog browse + import endpoints', () => {
       display_name: 'gpt-x',
     });
     expect(after['default_model']).toBe('k2');
+  });
+
+  it('keeps an explicitly cleared registry provider display_name cleared across refreshes', async () => {
+    const slimDoc = { 'acme-gpt': REGISTRY_DOC['acme-gpt'] };
+    const registry = serveRegistry(slimDoc);
+    await boot();
+    const imported = await postJson('/api/v1/providers:import_registry', {
+      url: REGISTRY_URL,
+      api_key: 'tok-1',
+    });
+    expect(imported.status).toBe(201);
+
+    const cleared = await putJson<{ provider: Record<string, unknown> }>('/api/v1/providers/acme-gpt', {
+      type: 'openai',
+      base_url: 'https://acme.example/v1',
+      display_name: '',
+      models: [{ model: 'gpt-x', max_context_size: 128000 }],
+    });
+    expect(cleared.body.code).toBe(0);
+    expect(cleared.body.data.provider).not.toHaveProperty('display_name');
+
+    const realFetch = globalThis.fetch;
+    vi.stubGlobal('fetch', (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+      const url = input instanceof Request ? input.url : String(input);
+      return url === REGISTRY_URL ? registry.fetch(input, init) : realFetch(input, init);
+    });
+    try {
+      const refreshed = await postJson<{ failed: unknown[] }>('/api/v1/providers:refresh');
+      expect(refreshed.body.code).toBe(0);
+      expect(refreshed.body.data.failed).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    const after = await getJson<Record<string, unknown>>('/api/v1/providers/acme-gpt');
+    expect(after.body.data).not.toHaveProperty('display_name');
   });
 
   it('keeps a key rotated in settings across refreshes and fetches the registry with it', async () => {

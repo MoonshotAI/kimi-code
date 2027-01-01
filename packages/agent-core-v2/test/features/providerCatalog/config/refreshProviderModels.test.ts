@@ -514,6 +514,7 @@ describe('refreshProviderModels', () => {
           baseUrl: 'https://a.example.test/v1',
           registry: 'example',
           apiKey: 'sk-test-token',
+          displayName: 'Provider A',
         },
       },
       models: {
@@ -577,6 +578,7 @@ describe('refreshProviderModels', () => {
       baseUrl: 'https://b.example.test/v1',
       registry: 'example',
       apiKey: 'sk-test-token',
+      displayName: 'Provider B',
     });
     expect(host.current().models?.['b/m1']).toEqual({
       provider: 'b',
@@ -724,12 +726,14 @@ describe('refreshProviderModels', () => {
       baseUrl: 'https://a.example.test/v1',
       registry: 'example',
       apiKey: 'sk-new-token',
+      displayName: 'Provider A',
     });
     expect(host.current().providers['b']).toEqual({
       type: 'openai',
       baseUrl: 'https://b.example.test/v1',
       registry: 'example',
       apiKey: 'sk-new-token',
+      displayName: 'Provider B',
     });
     expect(host.current().providerRegistries).toEqual({
       example: { url: registryUrl, apiKey: 'sk-new-token' },
@@ -905,6 +909,7 @@ describe('refreshProviderModels', () => {
           baseUrl: 'https://api.example.test/v1',
           registry: 'example',
           apiKey: 'sk-test-token',
+          displayName: 'Example Chat Completions',
         },
       },
       models: {
@@ -978,6 +983,7 @@ describe('refreshProviderModels', () => {
           apiKey: 'sk-test-token',
           baseUrl: 'https://api.example.test/v1',
           type: 'openai',
+          displayName: 'Example Chat Completions',
         },
       },
       models: {
@@ -1497,6 +1503,7 @@ describe('refreshProviderModels', () => {
           baseUrl,
           registry: 'example',
           apiKey: 'sk-test-token',
+          displayName: 'Custom',
         },
       },
       models: {
@@ -1537,6 +1544,85 @@ describe('refreshProviderModels', () => {
     expect(result.unchanged).toEqual(['custom']);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(host.setConfig).not.toHaveBeenCalled();
+  });
+
+  it('sets configChanged when backfilling a registry provider displayName with unchanged models, and preserves empty cleared displayName', async () => {
+    const registryUrl = 'https://registry.example.test/v1/models/api.json';
+    const host = makeRefreshHost({
+      providerRegistries: { example: { url: registryUrl, apiKey: 'sk-test-token' } },
+      providers: {
+        acme: {
+          type: 'openai',
+          baseUrl: 'https://acme.example.test/v1',
+          registry: 'example',
+          apiKey: 'sk-test-token',
+        },
+        cleared: {
+          type: 'openai',
+          baseUrl: 'https://cleared.example.test/v1',
+          registry: 'example',
+          apiKey: 'sk-test-token',
+          displayName: '',
+        },
+      },
+      models: {
+        'acme/m1': {
+          provider: 'acme',
+          model: 'm1',
+          maxContextSize: 131072,
+          capabilities: ['tool_use'],
+          displayName: 'm1',
+        },
+        'cleared/m2': {
+          provider: 'cleared',
+          model: 'm2',
+          maxContextSize: 131072,
+          capabilities: ['tool_use'],
+          displayName: 'm2',
+        },
+      },
+    } as unknown as ManagedKimiConfigShape);
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<FetchMock>(
+        async () =>
+          new Response(
+            JSON.stringify({
+              acme: {
+                id: 'acme',
+                name: 'Acme Provider',
+                api: 'https://acme.example.test/v1',
+                type: 'openai',
+                models: { m1: { id: 'm1' } },
+              },
+              cleared: {
+                id: 'cleared',
+                name: 'Cleared Provider',
+                api: 'https://cleared.example.test/v1',
+                type: 'openai',
+                models: { m2: { id: 'm2' } },
+              },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+      ),
+    );
+
+    const result = await refreshProviderModels({
+      getConfig: async () => host.current(),
+      removeProvider: host.removeProvider,
+      setConfig: host.setConfig,
+      resolveOAuthToken: vi.fn(),
+    });
+
+    expect(result.failed).toEqual([]);
+    expect(result.changed).toEqual([]);
+    expect(result.unchanged).toEqual(['acme', 'cleared']);
+    expect(result.configChanged).toBe(true);
+    expect(host.setConfig).toHaveBeenCalledTimes(1);
+    expect(host.current().providers['acme']?.['displayName']).toBe('Acme Provider');
+    expect(host.current().providers['cleared']?.['displayName']).toBe('');
   });
 });
 

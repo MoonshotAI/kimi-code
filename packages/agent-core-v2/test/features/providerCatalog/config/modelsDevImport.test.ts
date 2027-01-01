@@ -564,6 +564,7 @@ describe('IModelsDevImportService', () => {
       baseUrl: 'https://acme.example/v1',
       registry: 'internal',
       apiKey: 'tok-2',
+      displayName: 'Acme GPT',
     });
     expect(config.inspect<ProviderRegistriesSection>(PROVIDER_REGISTRIES_SECTION).userValue).toEqual({
       internal: { url: REGISTRY_URL, apiKey: 'tok-2' },
@@ -749,6 +750,7 @@ describe('IModelsDevImportService', () => {
       baseUrl: 'https://acme.example/v1',
       registry: 'internal-example',
       apiKey: 'tok-legacy',
+      displayName: 'Acme GPT',
     });
   });
 
