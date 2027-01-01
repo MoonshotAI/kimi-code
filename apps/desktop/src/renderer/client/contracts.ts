@@ -89,7 +89,7 @@ export interface OpenInService {
   icon(appId: string): string;
 }
 
-export const OpenInServiceKey: InjectionKey<OpenInService> = Symbol('openInService');
+export const OpenInServiceKey: InjectionKey<OpenInService | undefined> = Symbol('openInService');
 
 export interface SessionRatingBinding {
   view(sessionId: string): AppSessionRatingView;

@@ -5,11 +5,13 @@ import { createKimiI18n } from '../../src/renderer/i18n';
 import { OpenInServiceKey } from '../../src/renderer/client/contracts';
 import { panelApiKey } from '../../src/renderer/client/panel';
 import type { AppHost, AppWorkspace } from '../../src/renderer/core/api';
-import { hostsStore, sessionsStore, workspacesStore } from '../../src/renderer/client/stores';
+import type { FileData } from '../../src/renderer/core/client/types';
+import { clientPinia, hostsStore, sessionsStore, workspacesStore } from '../../src/renderer/client/stores';
 import { initClientApi, resetClientApi } from '../../src/renderer/client/client/api';
 import { createFakeKimiWebApi } from '../../src/renderer/client/testing/fakeKimiWebApi';
 import { useWorkspaceViews } from '../../src/renderer/client/composables';
 import { saveDefaultOpenInTarget } from '../../src/renderer/features';
+import FilePreview from '../../src/renderer/features/FilePreview.vue';
 import { createWorkspaceOpenIn } from '../../src/renderer/lib/workspaceOpenIn';
 import ChatHeader from '../../src/renderer/components/chat/ChatHeader.vue';
 import WorkspaceHome from '../../src/renderer/components/chat/WorkspaceHome.vue';
@@ -51,6 +53,7 @@ function setupShell(renderChild: () => VNode) {
     onRemoteOpenFailed,
   });
   app = createApp({ render: renderChild });
+  app.use(clientPinia);
   app.use(createKimiI18n({ locale: 'en' }));
   app.provide(panelApiKey, undefined);
   app.provide(OpenInServiceKey, openInService);
@@ -153,5 +156,52 @@ describe('Workspace-level Open in for SSH workspaces', () => {
       isDirectory: true,
     });
     expect(onRemoteOpenFailed).toHaveBeenCalledExactlyOnceWith('URI handler missing');
+  });
+
+  it('keeps the file preview More actions download menu available when no native bridge is present', async () => {
+    delete (window as unknown as { kimiDesktop?: unknown }).kimiDesktop;
+    workspacesStore().selectWorkspace(LOCAL_WS.id);
+    const csvFile: FileData = {
+      path: 'notes.csv',
+      content: 'col1,col2\n1,2',
+      encoding: 'utf-8',
+      mime: 'text/csv',
+      isBinary: false,
+      size: 13,
+    };
+    const downloadUrl = 'https://code-rc.example.com/devices/dev-1/api/v1/sessions/s1/fs/notes.csv:download';
+    const downloads: string[] = [];
+    const onDownload = (event: Event) => {
+      const target = event.target as HTMLElement | null;
+      if (!target?.matches('a[download]')) return;
+      event.preventDefault();
+      downloads.push((target as HTMLAnchorElement).href);
+    };
+    document.addEventListener('click', onDownload);
+    try {
+      setupShell(() =>
+        h(FilePreview, {
+          file: csvFile,
+          loading: false,
+          displayPath: '/Users/dev/local-repo/notes.csv',
+          downloadUrl,
+          externalActions: false,
+        }),
+      );
+      await nextTick();
+
+      expect(rootEl.querySelector('.open-in')).toBeNull();
+      const moreActions = rootEl.querySelector<HTMLButtonElement>('button[aria-label="More actions"]');
+      expect(moreActions).not.toBeNull();
+      moreActions!.click();
+      await nextTick();
+
+      const items = Array.from(document.querySelectorAll<HTMLButtonElement>('.fp-menu button'));
+      expect(items.map((el) => el.textContent?.trim())).toEqual(['Copy', 'Download']);
+      items[1]!.click();
+      expect(downloads).toEqual([downloadUrl]);
+    } finally {
+      document.removeEventListener('click', onDownload);
+    }
   });
 });
