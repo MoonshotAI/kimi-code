@@ -47,6 +47,36 @@ function conversation(...turns: [string, string][]): string {
   return `${editor}<div role="list">${messages.join('')}</div>`;
 }
 
+const summaryText = 'The user picked cedar.';
+
+function openSummary(style: string): string {
+  return `${conversation(['Pick a tree.', '<button aria-expanded="true">Context compacted</button>'])}
+    <style>${style}</style>
+    <section aria-label="Compaction summary" onscroll="this.dataset.scrolled = 'yes'"><p>${summaryText}</p></section>
+    <output hidden></output>
+    <script>document.onmousedown = e => document.querySelector('output').append(e.target.tagName)</script>`;
+}
+
+test('waits for the compaction summary to enter the window before dragging', async ({ page }) => {
+  await page.setContent(openSummary(`
+    section { position: fixed; left: 100vw; width: 400px; height: 80px; overflow: auto }
+    p { margin-top: 200px }
+  `));
+  // Scrolling reaches the paragraph first. Reveal the panel at the next actionability check.
+  await page.addLocatorHandler(page.locator('section[data-scrolled]'), async () => {
+    await page.addStyleTag({ content: 'section[data-scrolled] { left: 100px }' });
+  }, { times: 1, noWaitAfter: true });
+
+  await renderer(page).selectSummaryText(summaryText);
+  await expect(page.locator('output')).toHaveText('P');
+});
+
+test('never presses the mouse when the start of the compaction summary is clipped', async ({ page }) => {
+  await page.setContent(openSummary('section { clip-path: inset(0 0 0 2em) }'));
+  await expect(renderer(page).selectSummaryText(summaryText)).rejects.toThrow('cannot reach both ends');
+  await expect(page.locator('output')).toBeEmpty();
+});
+
 test('settling the open session cannot settle a missing background unread mark', async ({ page }) => {
   const driver = renderer(page);
   await page.goto('about:blank#/sessions/A');
