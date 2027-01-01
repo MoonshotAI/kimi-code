@@ -12,6 +12,7 @@ export interface SendFlowComposer {
     snapshot?: ComposerDocumentSnapshot,
   ) => boolean;
   isComposerEmpty: () => boolean;
+  draftText?: () => string;
   clearComposerAfterDispatch: (expectedSnapshot?: ComposerDocumentSnapshot) => void;
   notifyUndone: () => void;
 }
@@ -40,4 +41,8 @@ export function registerSendFlowHost(host: SendFlowHost): void {
 export function sendFlowHost(): SendFlowHost {
   if (currentHost === null) throw new Error('send flow host is not registered');
   return currentHost;
+}
+
+export function peekSendFlowComposer(): SendFlowComposer | null {
+  return currentHost?.composer() ?? null;
 }

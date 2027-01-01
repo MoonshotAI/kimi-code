@@ -290,21 +290,28 @@ export class SessionManager implements ISessionManager {
     }
     this.resumeFailures.delete(sessionId);
     const publication = this.pendingPublications.get(sessionId);
-    const promise = this.serializeLifecycle(sessionId, async () => {
-      if (publication && !publication.saved) return undefined;
-      const entry = await this.controllerForSession(sessionId);
-      if (entry === undefined) return undefined;
-      return this.runControllerOperation(entry, (controller) => controller.resume(
-        sessionId,
-        options,
-        this.reclaimed.has(sessionId) ? 'reclaimed' : 'resume',
-      ));
-    }).finally(() => this.pendingResumes.delete(sessionId));
+    const promise = this.serializeLifecycle(sessionId, () => this.resumeInner(sessionId, options, publication))
+      .finally(() => this.pendingResumes.delete(sessionId));
     this.pendingResumes.set(sessionId, promise);
     void promise.catch((error: unknown) => {
       this.resumeFailures.set(sessionId, error instanceof Error ? error : new Error('session resume failed'));
     });
     return promise;
+  }
+
+  private async resumeInner(
+    sessionId: string,
+    options?: ResumeSessionOptions,
+    publication = this.pendingPublications.get(sessionId),
+  ): Promise<ISessionScopeHandle | undefined> {
+    if (publication && !publication.saved) return undefined;
+    const entry = await this.controllerForSession(sessionId);
+    if (entry === undefined) return undefined;
+    return this.runControllerOperation(entry, (controller) => controller.resume(
+      sessionId,
+      options,
+      this.reclaimed.has(sessionId) ? 'reclaimed' : 'resume',
+    ));
   }
 
   get(sessionId: string): ISessionScopeHandle | undefined {
@@ -355,6 +362,7 @@ export class SessionManager implements ISessionManager {
       work({
         archive: () => this.archiveInner(sessionId),
         restore: () => this.restoreInner(sessionId),
+        resume: () => this.resumeInner(sessionId),
         closeForHandoff: () => this.closeForHandoffInner(sessionId),
       }),
     );

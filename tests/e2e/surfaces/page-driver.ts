@@ -6,7 +6,7 @@ import type { BrowserContext, Page } from '@playwright/test';
 
 import type { FirstSendObserver } from '../support/first-send';
 import type { DriverEvidence } from '../support/record-data';
-import type { ApprovalExpectation, ApproveOptions, ChangesBaseAnswer, ChangesCommentLines, ChangesCommentPlace, ChangesFreshness, ChangesScope, ChangesWidth, ClickBeforeTyping, Control, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalControl, GoalState, InstallPluginOptions, KimiAccount, PermissionMode, PictureColor, PlanModeState, ProviderEdit, ReopenState, ReplyFeedback, ReplyRating, SessionBadge, SessionListView, SignInEnding, SubagentConversation, SubagentExpectation, SurfaceDriver, SwarmMemberStatus, SwarmModeState, TakeOverAnswer, TaskExpectation, TaskPanelExpectation, TodoItem, ToolExpectation, TurnChanges, UiExtensionsState, WorktreeRecovery } from '../support/verbs';
+import type { ApprovalExpectation, ApproveOptions, ChangesBaseAnswer, ChangesCommentLines, ChangesCommentPlace, ChangesFreshness, ChangesScope, ChangesWidth, ClickBeforeTyping, Control, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalControl, GoalState, InstallPluginOptions, KimiAccount, PermissionMode, PictureColor, PlanModeState, ProviderEdit, ReopenState, ReplyFeedback, ReplyRating, SessionBadge, SessionListView, SignInEnding, SubagentConversation, SubagentExpectation, SurfaceDriver, SwarmMemberStatus, SwarmModeState, TaskExpectation, TaskPanelExpectation, TodoItem, ToolExpectation, TurnChanges, UiExtensionsState, WorktreeRecovery } from '../support/verbs';
 import { REPLAY_TYPES, TRACE, type Recording } from '../support/replay';
 import type { NoticeWindow } from './notices';
 import type { PageObserver } from './page-observer';
@@ -145,10 +145,6 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   commentOnReply(word: string, comment: string): Promise<void> {
     return this.window().commentOnReply(word, comment);
-  }
-
-  cancelBusySend(): Promise<void> {
-    return this.window().cancelBusySend();
   }
 
   editPastedText(original: string, edited: string, preview: string): Promise<void> {
@@ -813,20 +809,16 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().sendWhileInUse(text, holder);
   }
 
-  retrySend(): Promise<void> {
-    return this.window().retrySend();
+  takeOver(showing?: string): Promise<void> {
+    return this.window().takeOver(showing);
   }
 
-  retryStillInUse(): Promise<void> {
-    return this.window().retryStillInUse();
+  expectTakenOver(owner: string): Promise<void> {
+    return this.window().expectTakenOver(owner);
   }
 
-  takeOver(answer?: TakeOverAnswer): Promise<void> {
-    return this.window().takeOver(answer);
-  }
-
-  expectTakenOver(owner: string, draft: string): Promise<void> {
-    return this.window().expectTakenOver(owner, draft);
+  expectSessionInUse(owner: string): Promise<void> {
+    return this.window().expectSessionInUse(owner);
   }
 
   takeOverHere(): Promise<void> {
@@ -921,8 +913,9 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     const before = page.url();
     const size = await this.window().conversationSize();
     await page.reload({ timeout: TIMEOUTS.server });
+    this.window().noteWindowReloaded();
     await page.getByRole('status', { name: 'Connecting…' }).first().waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
-    await page.getByRole('combobox', { name: 'Message input' }).waitFor({ state: 'visible', timeout: TIMEOUTS.server });
+    await page.getByRole('combobox', { name: 'Message input' }).or(page.locator('.session-access-banner')).first().waitFor({ state: 'visible', timeout: TIMEOUTS.server });
     if (page.url() !== before) throw new Error(`reloadPage() came back at ${page.url()} instead of ${before}.\n${await this.window().describe()}`);
     await this.window().awaitConversation(size);
     if (await page.getByRole('dialog', { name: WELCOME_DIALOG }).isVisible()) {

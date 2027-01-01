@@ -102,6 +102,7 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
   private readonly creating = new Map<string, Promise<AgentContext>>();
   private readonly removing = new Map<ManagedAgent, Promise<void>>();
   private readonly cancelledAgentIds = new Set<string>();
+  private readonly unregisteredMeta = new Map<string, AgentMeta>();
   private nextLifecycleGeneration = 0;
   private readonly onDidCreateEmitter = this._register(new Emitter<AgentContext>());
   private readonly onDidCreateScopeEmitter = this._register(new Emitter<AgentScopeCreatedEvent>());
@@ -147,7 +148,18 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
     );
     this._register(
       this.onDidClose((context) => {
+        this.unregisteredMeta.delete(context.agentId);
         detachInteractionAgent(context.agentId, this.ctx.sessionId);
+      }),
+    );
+    this._register(
+      this.sessionLocks.onDidHold((event) => {
+        if (event.sessionId !== this.ctx.sessionId || this.unregisteredMeta.size === 0) return;
+        for (const [agentId, meta] of this.unregisteredMeta) {
+          this.unregisteredMeta.delete(agentId);
+          if (!this.roster.has(agentId)) continue;
+          void this.sessionMetadata.registerAgent(agentId, meta).catch(onUnexpectedError);
+        }
       }),
     );
     this._register({
@@ -162,7 +174,14 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       const inflight = this.creating.get(opts.agentId);
       if (inflight !== undefined) return inflight;
       const existing = this.roster.get(opts.agentId);
-      if (existing !== undefined && !existing.closing) return existing.context;
+      if (existing !== undefined) {
+        if (!existing.closing) return existing.context;
+        const removing = opts.waitForClosing === true ? this.removing.get(existing) : undefined;
+        if (removing !== undefined) {
+          await removing.catch(() => undefined);
+          return this.create(opts);
+        }
+      }
     }
     const agentId = opts.agentId ?? (await this.nextAvailableAgentId());
     const promise = this.doCreate(agentId, opts);
@@ -337,7 +356,12 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
         throw abortError(`Agent "${agentId}" was closed while starting`);
       }
       stage = 'register';
-      if (lease !== undefined) await this.sessionMetadata.registerAgent(agentId, meta);
+      if (lease !== undefined) {
+        this.unregisteredMeta.delete(agentId);
+        await this.sessionMetadata.registerAgent(agentId, meta);
+      } else {
+        this.unregisteredMeta.set(agentId, meta);
+      }
       if (this.cancelledAgentIds.has(agentId)) {
         await this.sessionMetadata.unregisterAgent(agentId).catch(() => {});
         throw abortError(`Agent "${agentId}" was closed while starting`);

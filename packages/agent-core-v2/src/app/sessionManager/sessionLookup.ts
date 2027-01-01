@@ -76,18 +76,23 @@ function leaseUnlessOccupied(locks: ISessionLockService, sessionId: string): Ses
   }
 }
 
-/** Keeps the session lock from the close to the resume, so no other client can take the session in between. */
 export async function reopenSessionById(
   accessor: ServicesAccessor,
   sessionId: string,
+  options?: { readonly claimLock?: boolean },
 ): Promise<ISessionScopeHandle | undefined> {
   const locks = accessor.get(ISessionLockService);
-  const lease = leaseUnlessOccupied(locks, sessionId);
+  const lease = options?.claimLock === true
+    ? leaseUnlessOccupied(locks, sessionId)
+    : locks.held(sessionId)
+      ? locks.lease(sessionId)
+      : undefined;
   try {
     await accessor.get(ISessionManager).close(sessionId, { keepLeftovers: true });
-    return await resumeSessionById(accessor, sessionId);
+    const session = await resumeSessionById(accessor, sessionId);
+    if (lease !== undefined && session !== undefined) locks.hold(sessionId);
+    return session;
   } finally {
-    if (getLiveSessionById(accessor, sessionId) === undefined) locks.release(sessionId);
     lease?.release();
   }
 }
@@ -107,7 +112,7 @@ export async function reloadOnStale<T>(
     return await run();
   } catch (error) {
     if (!isError2(error) || error.code !== ErrorCodes.SESSION_STALE) throw error;
-    const session = await reopenSessionById(accessor, sessionId);
+    const session = await reopenSessionById(accessor, sessionId, { claimLock: options?.retry !== false });
     if (session === undefined) throw error;
     await options?.onReloaded?.(session);
     if (options?.retry === false) throw error;

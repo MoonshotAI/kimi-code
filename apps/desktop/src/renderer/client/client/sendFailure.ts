@@ -1,7 +1,7 @@
 import { isDaemonApiError, REQUEST_BODY_TOO_LARGE_CODE } from '../../core/api';
 import { AUTH_MODEL_NOT_RESOLVED_CODE, type ChatGateVerdict } from '../lib/chatGate';
 import { t } from './deps';
-import { notifySessionOccupied, notifySessionStale } from './sessionOccupancy';
+import { notifySessionConflict } from './sessionOccupancy';
 
 export interface SendFailureNotifierDeps {
   pushOperationFailure: (
@@ -40,8 +40,7 @@ export function createSendFailureNotifier(
   deps: SendFailureNotifierDeps,
 ): (operation: string, err: unknown, sid: string) => void {
   return (operation, err, sid) => {
-    if (notifySessionOccupied(err)) return;
-    if (notifySessionStale(err, 'send')) return;
+    if (notifySessionConflict(err, sid)) return;
     deps.pushOperationFailure(operation, err, { sessionId: sid, ...failureCopy(err) });
     if (deps.mapSendAuthFailure !== undefined) void deps.mapSendAuthFailure(err, sid);
   };

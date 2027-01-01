@@ -24127,6 +24127,7 @@
                     "enum": [
                       "graceful",
                       "kill_background",
+                      "inspect",
                       "cancel"
                     ],
                     "type": "string"
@@ -24160,6 +24161,18 @@
                         "data": {
                           "additionalProperties": false,
                           "properties": {
+                            "activity": {
+                              "enum": [
+                                "idle",
+                                "busy",
+                                "awaiting_interaction",
+                                "compacting"
+                              ],
+                              "type": "string"
+                            },
+                            "available": {
+                              "type": "boolean"
+                            },
                             "background_tasks": {
                               "items": {
                                 "additionalProperties": false,
@@ -24202,6 +24215,7 @@
                               "enum": [
                                 "accepted",
                                 "already_writable",
+                                "inspected",
                                 "declined",
                                 "timeout",
                                 "cancelled"

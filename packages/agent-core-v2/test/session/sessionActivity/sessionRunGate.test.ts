@@ -110,6 +110,22 @@ describe('SessionRunGateService', () => {
     } as unknown as IAgentLifecycleService;
   }
 
+  function readOnlyAgents(): { agents: IAgentLifecycleService; wire: { readOnly: boolean } } {
+    const wire = {
+      readOnly: true,
+      markWritable: () => {
+        if (serviceA.held(SID)) wire.readOnly = false;
+      },
+      flush: async () => {},
+      externallyModified: () => false,
+    };
+    const agents = {
+      list: () => [{ agentId: 'main' }],
+      handleOf: () => ({ accessor: { get: () => wire } }),
+    } as unknown as IAgentLifecycleService;
+    return { agents, wire };
+  }
+
   function gate(agents: IAgentLifecycleService = agentsOf('main')): SessionRunGateService {
     return disposables.add(
       new SessionRunGateService(sessionContextStub, serviceA, log, agents, activity.view, admission),
@@ -274,23 +290,34 @@ describe('SessionRunGateService', () => {
     serviceB.release(SID);
   });
 
-  it('reports an occupied session without acquiring the lock', async () => {
+  it('does not claim an occupied lock from tryAcquire, and leases a writable session once free', async () => {
     await readAll();
     serviceB.hold(SID);
-    expect(gate().tryAcquire()).toBeUndefined();
+    const runGate = gate();
+    expect(runGate.tryAcquire()).toBeUndefined();
     expect(serviceA.held(SID)).toBe(false);
     serviceB.release(SID);
-    const lease = gate().tryAcquire();
-    lease?.release();
+    const freeLease = runGate.tryAcquire();
+    expect(freeLease).toBeDefined();
     expect(serviceA.held(SID)).toBe(true);
+    freeLease?.release();
+    serviceA.release(SID);
+    expect(serviceA.held(SID)).toBe(false);
+
+    expect(() => runGate.begin()).not.toThrow();
+    expect(serviceA.held(SID)).toBe(true);
+    const lease = runGate.tryAcquire();
+    expect(lease).toBeDefined();
+    lease?.release();
     serviceA.release(SID);
     expect(serviceA.held(SID)).toBe(false);
   });
 
-  it('keeps an occupied-opened gate read-only and throws session.stale once the lock frees', async () => {
+  it('does not latch read-only after an occupied attempt and becomes writable once the lock frees', async () => {
     await readAll();
     serviceB.hold(SID);
-    const runGate = gate();
+    const { agents, wire } = readOnlyAgents();
+    const runGate = gate(agents);
 
     expect(runGate.tryAcquire()).toBeUndefined();
     expect(serviceA.held(SID)).toBe(false);
@@ -298,17 +325,27 @@ describe('SessionRunGateService', () => {
 
     serviceB.release(SID);
     expect(runGate.tryAcquire()).toBeUndefined();
-    expect(serviceA.held(SID)).toBe(false);
+    expect(() => runGate.begin()).not.toThrow();
+    expect(serviceA.held(SID)).toBe(true);
+    expect(wire.readOnly).toBe(false);
+    serviceA.release(SID);
+  });
 
+  it('throws session.occupied with holder details when another client holds the lock over a read-only wire', async () => {
+    await readAll();
+    serviceB.hold(SID);
+    const { agents, wire } = readOnlyAgents();
     let caught: unknown;
     try {
-      runGate.begin();
+      gate(agents).begin();
     } catch (error) {
       caught = error;
     }
     expect(isError2(caught)).toBe(true);
-    expect((caught as { code: string }).code).toBe('session.stale');
-    expect(serviceA.held(SID)).toBe(false);
+    expect((caught as { code: string }).code).toBe('session.occupied');
+    expect((caught as { details?: { holder?: { clientIdentity: string } } }).details?.holder?.clientIdentity).toBe('client_b');
+    expect(wire.readOnly).toBe(true);
+    serviceB.release(SID);
   });
 
   it('releases a direct hold when idle but retains an operation lease until released', async () => {
@@ -348,9 +385,12 @@ describe('SessionRunGateService', () => {
 
     suspension.dispose();
     expect(admission.isLockLeaseSuspended(SID)).toBe(false);
-    const lease = runGate.tryAcquire();
+    const resumed = runGate.tryAcquire();
+    expect(resumed).toBeDefined();
+    resumed?.release();
+    const lease = runGate.acquire();
     expect(lease).toBeDefined();
-    lease?.release();
+    lease.release();
     serviceA.release(SID);
   });
 
@@ -369,8 +409,10 @@ describe('SessionRunGateService', () => {
     await readAll();
     const runGate = gate();
     expect(runGate.inFlightCount()).toBe(0);
+    serviceA.hold(SID);
     const a = runGate.acquire();
     const b = runGate.tryAcquire();
+    expect(b).toBeDefined();
     expect(runGate.inFlightCount()).toBe(2);
     a.release();
     a.release();

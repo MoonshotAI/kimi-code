@@ -6,6 +6,7 @@ import { useMainConversation } from './useMainConversation';
 import { useChatGate, useModelProvider } from './useModelProvider';
 import { useOptimisticPrompts } from './useOptimisticPrompts';
 import { useSessionActivity } from './useSessionActivity';
+import { useSendDrafts } from './useSendDrafts';
 import { useSessionProfile } from './useSessionProfile';
 import { useSessionRoute, useSessionSelection } from './useSessionSelection';
 import { useSideChat } from './useSideChat';
@@ -38,6 +39,9 @@ function createSharedPromptPipeline() {
     selectSession,
     upsertSessionSorted,
     watchDraftEntry,
+    clearRestoredDraftAfterResume: (sessionId, snapshot) => {
+      if (sessionsStore().activeSessionId === sessionId) useSendDrafts().clearAfterDispatch(snapshot);
+    },
   });
 }
 

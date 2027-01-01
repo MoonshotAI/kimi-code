@@ -1,4 +1,6 @@
 
+import type { AppSessionLockHolder } from './types';
+
 export class DaemonApiError extends Error {
   readonly code: number | undefined;
   readonly requestId: string;
@@ -186,6 +188,26 @@ export function isSessionStaleError(error: unknown): boolean {
 
 export function isSessionOccupiedError(error: unknown): boolean {
   return isDaemonApiError(error) && error.code === SESSION_OCCUPIED_CODE;
+}
+
+export function isSessionWriteConflictError(error: unknown): boolean {
+  return isSessionOccupiedError(error) || isSessionStaleError(error);
+}
+
+export function sessionOccupiedHolder(error: unknown): AppSessionLockHolder | undefined {
+  if (!isDaemonApiError(error) || error.code !== SESSION_OCCUPIED_CODE) return undefined;
+  const details = error.details as { holder?: unknown } | null | undefined;
+  const holder = typeof details === 'object' ? details?.holder : undefined;
+  if (typeof holder !== 'object' || holder === null) return undefined;
+  const candidate = holder as Partial<AppSessionLockHolder>;
+  if (typeof candidate.pid !== 'number') return undefined;
+  return {
+    pid: candidate.pid,
+    hostname: typeof candidate.hostname === 'string' ? candidate.hostname : '',
+    clientIdentity: typeof candidate.clientIdentity === 'string' ? candidate.clientIdentity : '',
+    startedAt: typeof candidate.startedAt === 'number' ? candidate.startedAt : 0,
+    ...(typeof candidate.clientDisplayName === 'string' ? { clientDisplayName: candidate.clientDisplayName } : {}),
+  };
 }
 
 export function sessionOccupiedHolderClient(error: unknown): string | undefined {

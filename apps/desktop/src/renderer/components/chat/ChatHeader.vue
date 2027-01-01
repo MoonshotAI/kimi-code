@@ -517,10 +517,10 @@ const isDev = import.meta.env.DEV;
   align-items: center;
   height: 20px;
   padding: 0 7px;
-  border: 1px solid var(--color-warning-bd);
+  border: 1px solid var(--color-line);
   border-radius: var(--radius-full, 999px);
-  background: var(--color-warning-soft);
-  color: var(--color-warning);
+  background: var(--color-fill-1);
+  color: var(--color-text-muted);
   font-size: var(--text-xs);
   white-space: nowrap;
 }

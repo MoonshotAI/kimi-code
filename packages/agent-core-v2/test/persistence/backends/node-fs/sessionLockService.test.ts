@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isError2 } from '#/_base/errors/errors';
 import { currentProcessLiveness } from '#/_base/utils/processLiveness';
 import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import type { SessionLockHolder } from '#/persistence/interface/sessionLock';
+import type { SessionLockChangedEvent, SessionLockHolder } from '#/persistence/interface/sessionLock';
 import {
   SESSION_LOCK_ENV,
   SessionLockService,
@@ -454,6 +454,38 @@ describe('SessionLockService handoff and safe release primitives', () => {
     }
   });
 
+  it('forceClaimLocal evicts a live same-host lock and clears a conflicting handoff reservation', () => {
+    serviceB.hold(SID);
+    writeHandoff({ targetPid: process.ppid });
+    expect(serviceA.tryHold(SID)).toBe(false);
+
+    expect(serviceA.forceClaimLocal(SID)).toBe(true);
+    expect(serviceA.held(SID)).toBe(true);
+    expect(readLockFile(homeDir, SID).clientIdentity).toBe('client_a');
+    expect(existsSync(handoffPath())).toBe(false);
+    expect(serviceB.held(SID)).toBe(false);
+    expect(serviceB.tryHold(SID)).toBe(false);
+  });
+
+  it('forceClaimLocal refuses to evict a lock owned by another host', () => {
+    mkdirSync(join(homeDir, 'locks', 'sessions'), { recursive: true });
+    writeFileSync(
+      lockPath(homeDir, SID),
+      JSON.stringify({
+        version: 1,
+        token: 'remote-token',
+        pid: 12345,
+        hostname: 'other-host',
+        startedAt: Date.now(),
+        clientIdentity: 'remote',
+      }),
+    );
+
+    expect(serviceA.forceClaimLocal(SID)).toBe(false);
+    expect(serviceA.held(SID)).toBe(false);
+    expect(readLockFile(homeDir, SID).token).toBe('remote-token');
+  });
+
   it('sessionOccupiedError strips token and liveness from public holder details', () => {
     serviceB.hold(SID);
     let caught: unknown;
@@ -469,5 +501,92 @@ describe('SessionLockService handoff and safe release primitives', () => {
     expect(holder).toMatchObject({ pid: process.pid, clientIdentity: 'client_b' });
     expect(holder?.['clientDisplayName']).toBeUndefined();
     serviceB.release(SID);
+  });
+
+  describe('onDidChange', () => {
+    it('emits remote acquired and released once per transition without echoing local idle release', async () => {
+      const events: SessionLockChangedEvent[] = [];
+      const sub = serviceA.onDidChange((event) => {
+        if (event.sessionId === SID) events.push(event);
+      });
+      try {
+        serviceB.hold(SID);
+        await vi.waitFor(() => expect(events).toHaveLength(1));
+        expect(events[0]).toMatchObject({
+          sessionId: SID,
+          writable: false,
+          local: false,
+          holder: { clientIdentity: 'client_b' },
+        });
+
+        serviceB.release(SID);
+        await vi.waitFor(() => expect(events).toHaveLength(2));
+        expect(events[1]).toMatchObject({ sessionId: SID, writable: true, local: false });
+        expect(events[1]?.holder).toBeUndefined();
+
+        serviceA.hold(SID);
+        serviceA.release(SID);
+        const third = new SessionLockService(bootstrapStub(homeDir, 'client_c'), noopLogger);
+        try {
+          third.hold(SID);
+          await vi.waitFor(() => expect(events).toHaveLength(3));
+          expect(events[2]).toMatchObject({ sessionId: SID, writable: false, local: false, holder: { clientIdentity: 'client_c' } });
+          third.release(SID);
+          await vi.waitFor(() => expect(events).toHaveLength(4));
+          expect(events[3]).toMatchObject({ sessionId: SID, writable: true, local: false });
+        } finally {
+          third.dispose();
+        }
+      } finally {
+        sub.dispose();
+      }
+    });
+
+    it('emits local acquired when claiming a remote-held lock and remote released to the evicted holder', async () => {
+      serviceB.hold(SID);
+      const eventsA: SessionLockChangedEvent[] = [];
+      const eventsB: SessionLockChangedEvent[] = [];
+      const subA = serviceA.onDidChange((event) => {
+        if (event.sessionId === SID) eventsA.push(event);
+      });
+      const subB = serviceB.onDidChange((event) => {
+        if (event.sessionId === SID) eventsB.push(event);
+      });
+      try {
+        await vi.waitFor(() => expect(eventsA).toHaveLength(1));
+        expect(eventsA[0]?.writable).toBe(false);
+        expect(eventsB).toHaveLength(0);
+
+        expect(serviceA.forceClaimLocal(SID)).toBe(true);
+        expect(eventsA.at(-1)).toMatchObject({ writable: true, local: true });
+        await vi.waitFor(() => expect(eventsB.some((event) => !event.local && !event.writable)).toBe(true));
+
+        serviceA.release(SID);
+        await vi.waitFor(() => expect(eventsB.some((event) => !event.local && event.writable)).toBe(true));
+      } finally {
+        subA.dispose();
+        subB.dispose();
+      }
+    });
+
+    it('emits released when a remote holder process dies without unlinking', async () => {
+      serviceB.hold(SID);
+      const events: SessionLockChangedEvent[] = [];
+      const sub = serviceA.onDidChange((event) => {
+        if (event.sessionId === SID) events.push(event);
+      });
+      try {
+        await vi.waitFor(() => expect(events).toHaveLength(1));
+        expect(events[0]?.writable).toBe(false);
+
+        mocks.execFileSync.mockReturnValue('Z 00:01\n');
+        writeFileSync(lockPath(homeDir, SID), JSON.stringify(readLockFile(homeDir, SID)));
+        await vi.waitFor(() => expect(events).toHaveLength(2), { timeout: 4_000 });
+        expect(events[1]).toMatchObject({ sessionId: SID, writable: true, local: false });
+      } finally {
+        sub.dispose();
+        serviceB.dispose();
+      }
+    });
   });
 });

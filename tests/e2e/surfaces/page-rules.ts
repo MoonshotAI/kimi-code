@@ -565,7 +565,7 @@ export function pictureProblems(events: readonly PictureEvent[], peerArchives?: 
       const answered = [...current.members.values()].some(({ row }) => row.kind !== 'user' && row.position > latest);
       const from = Math.min(...missing.map(({ row }) => row.position));
       const user = missing.find(({ row }) => row.kind === 'user')?.row;
-      const returned = user !== undefined && (sample.composer === user.text || sample.queued.filter((text) => text === user.text).length > (current.last?.queued.filter((text) => text === user.text).length ?? 0));
+      const returned = user !== undefined && (sample.composer === user.text || sample.heldDraft === user.text || sample.queued.filter((text) => text === user.text).length > (current.last?.queued.filter((text) => text === user.text).length ?? 0));
       const takenBack = undone > 0 || (stopped > 0 && from === latest && !answered) || (returned && from === latest);
       if (takenBack) {
         if (undone > 0) undone -= 1;

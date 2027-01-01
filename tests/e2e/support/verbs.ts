@@ -70,7 +70,8 @@ const PROJECTS_ON_THE_WEB = {
   desktop: 'Desktop adds a project through the native folder picker; E2E leaves native dialogs to the main process unit tests.',
 };
 const SESSION_IN_USE_ELSEWHERE = {
-  acp: 'kimi acp has no "Session in use" prompt to retry from: it answers session/prompt with an error that names the other process, and the editor decides how to show it.',
+  acp: 'kimi acp has no "Session in use" prompt to answer: it answers session/prompt with an error that names the other process, and the editor decides how to show it.',
+  desktop: 'Desktop hides the message input as soon as another client acquires the lock and has no server push gate to hold that event back; it takes over from the banner with takeOverHere(), while Web covers sending into the lock before the update arrives.',
 };
 const NO_READ_ONLY_WINDOW = {
   tui: 'The terminal UI does not mark a session another client took over; it asks again when the user sends the next message.',
@@ -235,7 +236,7 @@ export const VERBS = {
   expectWindowsConsoleRestored: { on: ['tui'], ...WINDOWS_CONSOLE, checksInterface: true },
   commentOnReply: { on: ['desktop', 'web'], absentBecause: 'This interaction uses the graphical message input and its controls.', checksInterface: false },
   quoteReply: { on: ['desktop', 'web'], absentBecause: 'This interaction uses the graphical message input and its controls.', checksInterface: false },
-  cancelBusySend: { on: ['desktop', 'web'], absentBecause: 'This interaction uses the graphical message input and its controls.', checksInterface: true },
+  cancelBusySend: { on: ['tui'], absentBecause: 'Windows return the draft and show the read-only banner without a dialog; reloading the page or waiting for release abandons the pending resend.', checksInterface: true },
   editPastedText: { on: ['desktop', 'web'], absentBecause: 'This interaction uses the graphical message input and its controls.', checksInterface: false },
   pasteSessionLink: { on: ['desktop', 'web'], absentBecause: 'This interaction uses the graphical message input and its controls.', checksInterface: false },
   followSessionLink: { on: ['desktop', 'web'], absentBecause: 'This interaction uses the graphical message input and its controls.', checksInterface: false },
@@ -494,11 +495,10 @@ export const VERBS = {
   sendWithoutSignIn: { on: ['desktop', 'web'], absentBecause: SIGN_IN_BEFORE_THE_FIRST_MESSAGE, checksInterface: true },
   sendWithoutProject: { on: ['web'], absentBecause: PROJECTS_ON_THE_WEB, checksInterface: true },
   importCliSession: { on: ['desktop'], absentBecause: 'Only Desktop imports CLI sessions from the sidebar.', checksInterface: true },
-  sendWhileInUse: { on: ['tui', 'web', 'desktop'], absentBecause: SESSION_IN_USE_ELSEWHERE, checksInterface: true },
-  retrySend: { on: ['tui', 'web', 'desktop'], absentBecause: SESSION_IN_USE_ELSEWHERE, checksInterface: false },
-  retryStillInUse: { on: ['tui', 'web', 'desktop'], absentBecause: SESSION_IN_USE_ELSEWHERE, checksInterface: true },
-  takeOver: { on: ['tui', 'web', 'desktop'], absentBecause: SESSION_IN_USE_ELSEWHERE, checksInterface: true },
+  sendWhileInUse: { on: ['tui', 'web'], absentBecause: SESSION_IN_USE_ELSEWHERE, checksInterface: true },
+  takeOver: { on: ['tui', 'web'], absentBecause: SESSION_IN_USE_ELSEWHERE, checksInterface: true },
   expectTakenOver: { on: ['web', 'desktop'], absentBecause: NO_READ_ONLY_WINDOW, checksInterface: true },
+  expectSessionInUse: { on: ['web', 'desktop'], absentBecause: NO_READ_ONLY_WINDOW, checksInterface: true },
   takeOverHere: { on: ['web', 'desktop'], absentBecause: NO_READ_ONLY_WINDOW, checksInterface: true },
   expectStartupFailure: { on: ['desktop'], absentBecause: ONLY_DESKTOP_STARTS_A_LOCAL_SERVER, checksInterface: true },
   retryConnection: { on: ['desktop'], absentBecause: ONLY_DESKTOP_STARTS_A_LOCAL_SERVER, checksInterface: false },
@@ -782,7 +782,6 @@ export type SwarmModeState = 'on' | 'off';
 export type UiExtensionsState = 'on' | 'off';
 export type ReleaseChannel = 'canary' | 'stable';
 
-export type TakeOverAnswer = { readonly refusedBecause: string } | { readonly stopsTasks: readonly string[] } | { readonly keepsTasks: readonly string[] };
 
 export type SessionMode = Exclude<PermissionMode, 'manual'> | 'plan' | 'swarm';
 
@@ -1071,10 +1070,9 @@ interface VerbSignatures {
   sendWithoutProject(text: string): Promise<void>;
   importCliSession(title: string): Promise<void>;
   sendWhileInUse(text: string, holder: string): Promise<void>;
-  retrySend(): Promise<void>;
-  retryStillInUse(): Promise<void>;
-  takeOver(answer?: TakeOverAnswer): Promise<void>;
-  expectTakenOver(owner: string, draft: string): Promise<void>;
+  takeOver(showing?: string): Promise<void>;
+  expectTakenOver(owner: string): Promise<void>;
+  expectSessionInUse(owner: string): Promise<void>;
   takeOverHere(): Promise<void>;
   expectStartupFailure(reason: string): Promise<void>;
   retryConnection(): Promise<void>;
@@ -1122,7 +1120,7 @@ export type SecondClientVerb = (typeof SECOND_CLIENT_VERBS)[number];
 
 export type SecondClient = Pick<Actions, SecondClientVerb>;
 
-export const SECOND_TERMINAL_VERBS = [...SHARED_CLIENT_VERBS, 'exit', 'newSession', 'openSession', 'sendWhileInUse', 'retryStillInUse', 'takeOver'] as const satisfies readonly Verb[];
+export const SECOND_TERMINAL_VERBS = [...SHARED_CLIENT_VERBS, 'exit', 'newSession', 'openSession', 'sendWhileInUse', 'takeOver'] as const satisfies readonly Verb[];
 
 export type SecondTerminalVerb = (typeof SECOND_TERMINAL_VERBS)[number];
 

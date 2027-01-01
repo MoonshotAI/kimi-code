@@ -2,6 +2,7 @@ import { computed } from 'vue';
 import type { PermissionMode } from '../../core/client/types';
 import type { PersistSessionProfilePatch } from '../client/useModelProviderState';
 import { permissionsStore } from '../stores/permissions';
+import { sessionAccessStore } from '../stores/sessionAccess';
 import { sessionsStore } from '../stores/sessions';
 import { useSessionProfile } from './useSessionProfile';
 
@@ -21,6 +22,7 @@ export function createSessionPermission({ persistSessionProfile }: SessionPermis
       permissionsStore().pickInDraft(mode);
       return;
     }
+    if (sessionAccessStore().isReadOnly(sid)) return;
     permissionsStore().pickInSession(sid, mode);
     void persistSessionProfile({ permissionMode: mode });
   }

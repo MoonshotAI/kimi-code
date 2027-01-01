@@ -50,7 +50,7 @@ describe('SessionAccessBanner', () => {
       h(SessionAccessBanner, {
         text: '已被 Kimi Code CLI 接管 · 当前窗口只读',
         reloadLabel: '重新加载',
-        takeOverLabel: '重新接管',
+        takeOverLabel: '强行接管',
         onReload,
         onTakeOver,
       }),
@@ -58,14 +58,35 @@ describe('SessionAccessBanner', () => {
     await nextTick();
     expect(host.textContent).toContain('已被 Kimi Code CLI 接管');
     expect(host.textContent).toContain('重新加载');
-    expect(host.textContent).toContain('重新接管');
-    expect(host.querySelector('[data-icon="shield-question"]')).not.toBeNull();
+    expect(host.textContent).toContain('强行接管');
+    expect(host.querySelector('.session-access-banner__takeover')?.classList).toContain('ui-button--secondary');
+    expect(host.querySelector('.session-access-banner__dot')).not.toBeNull();
+    expect(host.querySelector('.session-access-banner__draft')).toBeNull();
 
     const buttons = [...host.querySelectorAll('button')];
     buttons[0]?.click();
     buttons[1]?.click();
     expect(onReload).toHaveBeenCalledTimes(1);
     expect(onTakeOver).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows a single-line draft preview and pending-send tooltip when a draft is kept', async () => {
+    mountWithProviders(() =>
+      h(SessionAccessBanner, {
+        text: 'In use by Kimi Code CLI (PID 77)',
+        draftText: '  first line\nsecond   line ',
+        reloadLabel: 'Reload',
+        takeOverLabel: 'Force take over',
+        takeOverTitle: 'Your draft will be sent after takeover',
+      }),
+    );
+    await nextTick();
+    expect(host.querySelector('.session-access-banner__draft')?.textContent).toBe('first line second line');
+    expect(host.querySelector('.session-access-banner__draft')?.getAttribute('title')).toBe('first line second line');
+    expect(host.querySelector('.session-access-banner__text')?.getAttribute('title')).toBe('In use by Kimi Code CLI (PID 77)');
+    expect(host.querySelector<HTMLButtonElement>('.session-access-banner__takeover')?.title).toBe(
+      'Your draft will be sent after takeover',
+    );
   });
 
   it('disables actions while busy', async () => {
@@ -75,7 +96,7 @@ describe('SessionAccessBanner', () => {
       h(SessionAccessBanner, {
         text: '只读',
         reloadLabel: '重新加载',
-        takeOverLabel: '重新接管',
+        takeOverLabel: '强行接管',
         busy: true,
         onReload,
         onTakeOver,

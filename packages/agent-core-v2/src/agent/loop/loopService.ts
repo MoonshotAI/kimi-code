@@ -177,6 +177,8 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   private taskReconciliation: Promise<void> | undefined;
   readonly loop: Loop;
   private startupGate: LoopGate | undefined;
+  private writeGate: LoopGate | undefined;
+  private completionsRestored = false;
   private released = false;
   private readonly beforeStartTasks = new Map<string, () => Promise<void> | void>();
   private beforeStartClosed = false;
@@ -353,6 +355,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     loop.policy.addResolver(createBashToolSchemaResolver());
     loop.policy.addResolver(createSubagentRestrictionResolver());
     this.startupGate = loop.acquireGate();
+    this.writeGate = loop.acquireGate();
     loop.subscribe((event) => {
       if (event.type !== 'turn.ended' || !this.turns.commitsTurnEnded(event)) {
         this.publishCoreEvent(event);
@@ -625,13 +628,45 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   }
 
   setModel(alias: string): Promise<ProfileSetModelResult> {
-    this.runGate.begin();
+    this.beginWrite();
     return this.profileAdapter.setModel(alias);
   }
 
   setThinking(level: string): void {
-    this.runGate.begin();
+    this.beginWrite();
     this.profileAdapter.setThinking(level);
+  }
+
+  private beginWrite(): void {
+    this.runGate.begin();
+    if (!this.completionsRestored) {
+      this.completionsRestored = true;
+      const gate = this.loop.acquireGate();
+      void this.restorePendingTaskCompletions()
+        .then((completions) => {
+          if (completions.length > 0) this.loop.remind(...completions);
+        })
+        .catch((error: unknown) => {
+          this.logger.error('deferred task completion restore failed', { error });
+        })
+        .finally(() => {
+          gate?.dispose();
+          if (!this.released || this.disposing || this.writeGate !== undefined || this.startupGate !== undefined) return;
+          if (this.loop.state.status === 'interrupted') this.loop.resume();
+          else if (this.loop.state.inbox.normal.length > 0 || this.loop.state.inbox.notify.length > 0) this.loop.start();
+        });
+    }
+    this.writeGate?.dispose();
+    this.writeGate = undefined;
+  }
+
+  private releaseStartup(): void {
+    if (this.startupGate === undefined) return;
+    this.startupGate.dispose();
+    this.startupGate = undefined;
+    if (!this.released || this.disposing || this.writeGate !== undefined) return;
+    if (this.loop.state.status === 'interrupted') this.loop.resume();
+    else if (this.loop.state.inbox.normal.length > 0 || this.loop.state.inbox.notify.length > 0) this.loop.start();
   }
 
   republishStatus(): void {
@@ -696,6 +731,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     this.beforeStartTasks.clear();
     let completions: readonly UserMessage[] = [];
     if (lease !== undefined) {
+      this.completionsRestored = true;
       tasks.push(async () => {
         completions = await this.restorePendingTaskCompletions();
       });
@@ -723,11 +759,12 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
         systemPrompt: this.getSystemPrompt(),
         tools: [...tools],
       });
-      this.startupGate?.dispose();
-      this.startupGate = undefined;
       for (const completion of completions) loop.recordNotification(completion);
-      if (loop.state.status === 'interrupted') loop.resume();
-      else if (loop.state.inbox.normal.length > 0 || loop.state.inbox.notify.length > 0) loop.start();
+      if (lease !== undefined) {
+        this.writeGate?.dispose();
+        this.writeGate = undefined;
+      }
+      this.releaseStartup();
       if (initialTools !== undefined) this.journal.settleTools(tools);
       await this.taskReconciliation;
     } finally {
@@ -746,6 +783,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
 
   private async reconcileTasks(seededMessages?: readonly Message[]): Promise<void> {
     const loop = this.loop;
+    this.completionsRestored = true;
     let completions: readonly UserMessage[] = [];
     for (let attempt = 0; ; attempt += 1) {
       try {
@@ -839,6 +877,9 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     const baselineTools = loop.state.profile.tools ?? [];
     await this.taskReconciliation;
     const lease = this.runGate.acquire();
+    this.writeGate?.dispose();
+    this.writeGate = undefined;
+    this.releaseStartup();
     try {
       await loop.reset(async () => {
         const snapshot = this.journal.snapshot();
@@ -1020,7 +1061,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     if (this.dispatcher.restorePhase === 'ready') {
       void this.ready().catch(() => this.close().catch(() => undefined));
     }
-    this.runGate.begin();
+    this.beginWrite();
     return this.prompts.admit(input, queued);
   }
 
@@ -1365,7 +1406,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     ) {
       throw new Error2(ErrorCodes.SESSION_BUSY, 'Agent loop is currently busy');
     }
-    this.runGate.begin();
+    this.beginWrite();
     const loop = this.loop;
     if (!this.released) return;
     if (reminders.length > 0) loop.remind(...reminders);

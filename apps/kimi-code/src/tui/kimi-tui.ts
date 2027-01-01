@@ -423,7 +423,6 @@ interface SendMessageOptions {
   readonly mediaSnapshots?: readonly MediaAttachment[];
   readonly hasMedia?: boolean;
   readonly lease?: StagingLease;
-  readonly occupiedRetry?: boolean;
 }
 
 type EnqueueMessageOptions = SendMessageOptions & {
@@ -2134,7 +2133,6 @@ export class KimiTUI {
     text: string,
     activations: readonly InlineSkillActivation[],
     extraction: ReturnType<typeof extractMediaAttachments>,
-    occupiedRetry = false,
   ): void {
     let prepared: PreparedSkillActivations | undefined;
     let input: string | readonly PromptPart[];
@@ -2187,16 +2185,15 @@ export class KimiTUI {
         session,
         error,
         entries: [entry],
-        retried: occupiedRetry,
         retry: () => {
-          this.runInlineSkillActivations(session, text, activations, extraction, true);
+          this.runInlineSkillActivations(session, text, activations, extraction);
         },
-        restore: () => {
+        restore: (displaced = false) => {
           this.staging.releaseRecalled([
             ...extraction.imageAttachmentIds,
             ...extraction.videoAttachmentIds,
           ]);
-          this.restoreInputText(text, activations);
+          this.restoreConflictedInput(text, activations, displaced);
         },
       });
       if (recovered) {
@@ -2524,7 +2521,6 @@ export class KimiTUI {
         parts,
         imageAttachmentIds: item.imageAttachmentIds,
         videoAttachmentIds: item.videoAttachmentIds,
-        occupiedRetry: item.occupiedRetry,
       });
     });
   }
@@ -2635,23 +2631,19 @@ export class KimiTUI {
       );
     const submissionId = stagingLease?.submissionId;
     const resend = (): void => {
-      this.state.queuedMessages.unshift({
-        ...this.toQueuedMessage(input, options),
-        occupiedRetry: true,
-      });
+      this.state.queuedMessages.unshift(this.toQueuedMessage(input, options));
       this.updateQueueDisplay();
       this.drainQueueIfIdle();
     };
-    const restoreInput = (): void => {
+    const restoreInput = (displaced = false): void => {
       this.staging.releaseRecalled(stagingIds);
-      this.restoreInputText(input);
+      this.restoreConflictedInput(input, undefined, displaced);
     };
     const recoverFromConflict = (error: unknown): boolean => {
       const recovered = this.handlePromptConflict({
         session,
         error,
         entries: [entry],
-        retried: options?.occupiedRetry === true,
         retry: resend,
         restore: restoreInput,
       });
@@ -2728,18 +2720,17 @@ export class KimiTUI {
     session: Session;
     error: unknown;
     entries?: readonly TranscriptEntry[];
-    retried: boolean;
     retry: () => void;
-    restore: () => void;
+    restore: (displaced?: boolean) => void;
   }): boolean {
-    const { session, error, entries, retried, retry, restore } = args;
+    const { session, error, entries, retry, restore } = args;
     if (this.session?.id !== session.id || !isSessionOccupiedError(error)) return false;
     this.streamingUI.timeline.turnEnded();
     this.streamingUI.setTurnId(undefined);
     if (entries !== undefined) this.removeTranscriptEntries(entries);
     this.setAppState({ streamingPhase: 'idle' });
     this.resetLivePane();
-    showSessionOccupancyPrompt(this, { session, error, retried, retry, restore });
+    showSessionOccupancyPrompt(this, { session, error, retry, restore });
     return true;
   }
 
@@ -2784,7 +2775,6 @@ export class KimiTUI {
     pluginId: string,
     commandName: string,
     args: string,
-    occupiedRetry = false,
   ): void {
     let rewrite: ReturnType<typeof rewriteMediaPlaceholders>;
     try {
@@ -2815,13 +2805,12 @@ export class KimiTUI {
         const recovered = this.handlePromptConflict({
           session,
           error,
-          retried: occupiedRetry,
           retry: () => {
-            this.activatePluginCommand(session, pluginId, commandName, args, true);
+            this.activatePluginCommand(session, pluginId, commandName, args);
           },
-          restore: () => {
+          restore: (displaced = false) => {
             this.staging.releaseRecalled(rewrite.imageAttachmentIds);
-            this.restoreInputText(`/${pluginId}:${commandName}${args.length > 0 ? ` ${args}` : ''}`);
+            this.restoreConflictedInput(`/${pluginId}:${commandName}${args.length > 0 ? ` ${args}` : ''}`, undefined, displaced);
           },
         });
         if (recovered) {
@@ -2989,7 +2978,7 @@ export class KimiTUI {
         this.updateQueueDisplay();
         if (steered || manual) sendNext();
         else this.drainQueueIfIdle();
-      }, manual, false, queuedRequest);
+      }, manual, queuedRequest);
     };
     sendNext();
   }
@@ -3203,7 +3192,6 @@ export class KimiTUI {
     input: readonly SteerInputItem[],
     onSettled?: (outcome: SteerOutcome) => void,
     manual = false,
-    occupiedRetry = false,
     queuedRequest?: QueuedSteerRequest,
   ): void {
     if (this.deferUserMessages || this.state.appState.isCompacting) {
@@ -3317,11 +3305,10 @@ export class KimiTUI {
         session,
         error,
         entries: manual ? undefined : steeredEntries,
-        retried: occupiedRetry,
         retry: () => {
-          this.steerMessage(session, input, onSettled, manual, true, queuedRequest);
+          this.steerMessage(session, input, onSettled, manual, queuedRequest);
         },
-        restore: () => {
+        restore: (displaced = false) => {
           this.staging.releaseRecalled(mediaAttachmentIds);
           const activations: InlineSkillActivation[] = [];
           let offset = 0;
@@ -3329,9 +3316,10 @@ export class KimiTUI {
             activations.push(...rebaseInlineSkillActivations(item.inlineSkillActivations ?? [], offset));
             offset += item.text.length + 1;
           }
-          this.restoreInputText(
+          this.restoreConflictedInput(
             input.map((item) => item.text).join('\n'),
             activations.length === 0 ? undefined : activations,
+            displaced,
           );
           onSettled?.('restored');
         },
@@ -5634,15 +5622,37 @@ export class KimiTUI {
     if (panel !== undefined && hasDispose(panel)) panel.dispose();
   }
 
-  restoreInputText(text: string, inlineSkillActivations?: readonly InlineSkillActivation[]): void {
+  restoreInputText(
+    text: string,
+    inlineSkillActivations?: readonly InlineSkillActivation[],
+    keepEditorReplacement = false,
+  ): void {
     this.skillVariantPaths.clear();
-    this.restoreEditor();
+    if (!keepEditorReplacement) this.restoreEditor();
     for (const { commandName, path, start } of skillVariantPathsForInput(text, inlineSkillActivations ?? [], this.skillCommandMap)) {
       this.skillVariantPaths.set(start, { commandName, path });
     }
     this.state.editor.setText(text);
     this.updateEditorBorderHighlight(text);
     this.state.ui.requestRender();
+  }
+
+  private restoreConflictedInput(
+    text: string,
+    inlineSkillActivations: readonly InlineSkillActivation[] | undefined,
+    displaced: boolean,
+  ): void {
+    const existing = this.state.editor.getText();
+    if (existing.trim().length === 0) {
+      this.restoreInputText(text, inlineSkillActivations, displaced);
+      return;
+    }
+    const prefix = `${existing}\n`;
+    this.restoreInputText(
+      `${prefix}${text}`,
+      inlineSkillActivations === undefined ? undefined : rebaseInlineSkillActivations(inlineSkillActivations, prefix.length),
+      displaced,
+    );
   }
 
   recordSessionActivity(): void {

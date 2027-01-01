@@ -504,7 +504,7 @@ export const sessionTakeoverReasonSchema = z.enum([
 export type SessionTakeoverReasonWire = z.infer<typeof sessionTakeoverReasonSchema>;
 
 export const takeoverSessionBodySchema = z.object({
-  mode: z.enum(['graceful', 'kill_background', 'cancel']).optional(),
+  mode: z.enum(['graceful', 'kill_background', 'inspect', 'cancel']).optional(),
   request_id: z.string().min(1).optional(),
 });
 export const takeoverSessionRequestSchema = z.preprocess(
@@ -515,8 +515,10 @@ export type TakeoverSessionRequest = z.infer<typeof takeoverSessionRequestSchema
 
 export const takeoverSessionResponseSchema = z.object({
   taken_over: z.boolean(),
-  status: z.enum(['accepted', 'already_writable', 'declined', 'timeout', 'cancelled']),
+  status: z.enum(['accepted', 'already_writable', 'inspected', 'declined', 'timeout', 'cancelled']),
   reason: sessionTakeoverReasonSchema.optional(),
+  available: z.boolean().optional(),
+  activity: z.enum(['idle', 'busy', 'awaiting_interaction', 'compacting']).optional(),
   background_tasks: z
     .array(
       z.object({

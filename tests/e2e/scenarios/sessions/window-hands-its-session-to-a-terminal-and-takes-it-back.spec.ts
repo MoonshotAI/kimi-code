@@ -9,7 +9,7 @@ const DINNER = 'Reserve a table for dinner.';
 const WATCH = 'watch the train times';
 
 scenario(
-  'hands a session with a background command to a terminal, shows it read-only with the draft kept, and takes it back with what the terminal wrote',
+  'hands a session with a background command to a terminal, hides the composer in the read-only window, and takes it back with what the terminal wrote',
   {
     onlyOn: ['web'],
     reason:
@@ -37,22 +37,21 @@ scenario(
     await product.waitIdle();
 
     await terminal.sendWhileInUse(HOTEL, 'Kimi Code Web');
-    await terminal.retryStillInUse();
-    await terminal.takeOver({ stopsTasks: [WATCH] });
+    await terminal.takeOver(WATCH);
     await model.hold('hotel').reached();
-    await product.expectTakenOver('Kimi Code CLI', DINNER);
+    await product.expectTakenOver('Kimi Code CLI');
 
     model.hold('hotel').release();
     await terminal.waitIdle();
     await product.takeOverHere();
-    await product.submit(DINNER);
+    await product.send(DINNER);
     await product.waitIdle();
     await product.expectReply('Table reserved.');
     await product.expectTranscript('Hotel added.');
 
     await workspace.write('train.go', '');
     const requests = model.requests('main');
-    expect(requests, '两边的消息各发一次，只读窗口里按回车没有发出请求').toHaveLength(6);
+    expect(requests, '两边的消息各发一次，只读窗口隐藏输入框且没有发出请求').toHaveLength(6);
     expect(requests[5]?.texts('user').filter((text) => [PLAN, TRAIN, HOTEL, DINNER].includes(text)), '接管回来后的历史按顺序带着两边的消息').toEqual([PLAN, TRAIN, HOTEL, DINNER]);
     expect(requests[5]?.texts('assistant'), '接管回来后带着终端写下的回答').toContain('Hotel added.');
     await workspace.expectMissing('train.txt');

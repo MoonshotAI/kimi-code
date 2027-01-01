@@ -10,6 +10,7 @@ export async function ensureMainAgent(
   return session.accessor.get(IAgentLifecycleService).create({
     ...opts,
     agentId: MAIN_AGENT_ID,
+    waitForClosing: true,
   });
 }
 

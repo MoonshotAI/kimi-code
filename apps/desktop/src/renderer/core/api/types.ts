@@ -114,8 +114,10 @@ export interface AppTakeoverBackgroundTask {
 
 export interface AppTakeoverSessionResponse {
   takenOver: boolean;
-  status: 'accepted' | 'already_writable' | 'declined' | 'timeout' | 'cancelled';
+  status: 'accepted' | 'already_writable' | 'inspected' | 'declined' | 'timeout' | 'cancelled';
   reason?: 'busy' | 'background_tasks' | 'compacting' | 'awaiting_interaction' | 'flush_failed' | 'quiescence_timeout';
+  available?: boolean;
+  activity?: 'idle' | 'busy' | 'awaiting_interaction' | 'compacting';
   backgroundTasks?: AppTakeoverBackgroundTask[];
   holder?: AppSessionLockHolder;
 }
@@ -2330,7 +2332,7 @@ export interface KimiWebApi {
   reloadSession(sessionId: string): Promise<AppSession>;
   takeoverSessionLock(
     sessionId: string,
-    options?: { mode?: 'graceful' | 'kill_background' | 'cancel' },
+    options?: { mode?: 'graceful' | 'kill_background' | 'inspect' | 'cancel' },
   ): Promise<AppTakeoverSessionResponse>;
   deleteSession(sessionId: string, input?: DeleteSessionInput): Promise<DeleteSessionResult>;
   sessionWorktreeAction(sessionId: string, action: SessionWorktreeAction, input?: SessionWorktreeRetryInput): Promise<AppSession>;

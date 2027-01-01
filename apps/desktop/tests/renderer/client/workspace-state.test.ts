@@ -1,5 +1,5 @@
 
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppApprovalRequest, AppQueuedInput, AppQuestionRequest, AppSession, InteractionRespondResult, PromptSubmission, PromptSubmitResult } from '../../../src/renderer/core/api';
 import { DaemonApiError, DaemonKimiWebApi } from '../../../src/renderer/core/api';
@@ -38,6 +38,8 @@ import { useSessionActivity } from '../../../src/renderer/client/composables/use
 import { useWorkspaceFiles } from '../../../src/renderer/client/composables/useWorkspaceFiles';
 import { createWorkspaceActions } from '../../../src/renderer/client/composables/useWorkspaceActions';
 import { createWorkspaceNavigationStub } from '../../../src/renderer/client/testing/workspaceNavigation';
+import { resetSessionOccupancyState, takeOverReadOnlySession } from '../../../src/renderer/client/client/sessionOccupancy';
+import { sessionAccessStore } from '../../../src/renderer/client/stores/sessionAccess';
 
 const { resetFilesSearch, searchFiles } = useWorkspaceFiles();
 const apiMock = {
@@ -68,6 +70,10 @@ const apiMock = {
   getHealth: vi.fn(),
   getMeta: vi.fn(),
   getSession: vi.fn(),
+  takeoverSessionLock: vi.fn(async (_sid: string, opts?: { mode?: string }) => opts?.mode === 'inspect'
+    ? { takenOver: false, status: 'inspected' as const, available: true, activity: 'busy' as const, backgroundTasks: [] }
+    : { takenOver: true, status: 'accepted' as const }),
+  reloadSession: vi.fn(async (sid: string) => ({ ...createSession(sid), sessionAccess: { writable: true } })),
   listSessions: vi.fn(),
   listSessionGroups: vi.fn(),
   listWorkspaces: vi.fn(),
@@ -267,6 +273,7 @@ function resetClientState(): void {
   modeStore().thinking = 'high';
   sessionsStore().setActiveSessionId('sess_1');
   sessionsStore().setSessions([createSession()]);
+  resetSessionOccupancyState();
 }
 
 function expectSessionReady(id: string): void {
@@ -2431,79 +2438,78 @@ describe('useWorkspaceState — snapshot prompt recovery', () => {
     expect(await send).toBe('queued');
   });
 
-  it('keeps an occupied send bubble visible until the user cancels', async () => {
-    let rejectSubmit!: (err: unknown) => void;
-    apiMock.submitPrompt.mockImplementationOnce(
-      () => new Promise((_, reject) => { rejectSubmit = reject; }),
+  it('rolls back an occupied send immediately without dialogs and marks the session read-only', async () => {
+    apiMock.submitPrompt.mockRejectedValueOnce(
+      new DaemonApiError({ code: 40931, msg: 'session occupied', requestId: 'occupied-1' }),
     );
     resetClientState();
     const ws = createWorkspaceRig(promptDeps({ activity: computed(() => 'idle') }));
-    let settled = false;
-    const send = ws.sendPrompt(
+
+    const outcome = await ws.sendPrompt(
       ws.createPromptEnvelope({ text: 'hello' }),
       undefined,
       { recoverConflicts: true },
     );
-    void send.then(() => { settled = true; });
-    await vi.waitFor(() => expect(apiMock.submitPrompt).toHaveBeenCalledOnce());
-    expect(promptStore().optimisticMessagesBySession.sess_1 ?? []).toHaveLength(1);
 
-    rejectSubmit(new DaemonApiError({ code: 40931, msg: 'session occupied', requestId: 'occupied-1' }));
-    await vi.waitFor(() => expect(useConfirmDialog().current.value).not.toBeNull());
-
-    expect(promptStore().optimisticMessagesBySession.sess_1 ?? []).toHaveLength(1);
-    expect(settled).toBe(false);
-    useConfirmDialog().settle(false);
-    expect(await send).toBe('rejected');
+    expect(outcome).toBe('rejected');
+    expect(useConfirmDialog().current.value).toBeNull();
     expect(promptStore().optimisticMessagesBySession.sess_1 ?? []).toHaveLength(0);
+    expect(sessionAccessStore().isReadOnly('sess_1')).toBe(true);
+    expect(promptStore().inFlightBySession.sess_1 ?? false).toBe(false);
   });
 
-  it('retries an occupied send with the frozen request and no blank bubble or idle frame', async () => {
-    let resolveRetry!: (value: unknown) => void;
+  it('replays an occupied send once after takeover with the same promptId and without duplicate plan writes', async () => {
     apiMock.updateSession.mockReset();
     apiMock.updateSession.mockResolvedValue(undefined);
     apiMock.submitPrompt
       .mockRejectedValueOnce(new DaemonApiError({ code: 40931, msg: 'session occupied', requestId: 'occupied-2' }))
-      .mockImplementationOnce(() => new Promise((resolve) => { resolveRetry = resolve; }));
+      .mockImplementationOnce(echoPromptSubmit());
     resetClientState();
     const ws = createWorkspaceRig(promptDeps({ activity: computed(() => 'idle') }));
     ws.setPlanMode(true);
-    const renderedBubbleCounts: number[] = [];
-    const renderedInFlight: boolean[] = [];
-    const stopBubble = watch(
-      () => (promptStore().optimisticMessagesBySession.sess_1 ?? []).length,
-      (count) => { renderedBubbleCounts.push(count); },
-      { flush: 'post' },
-    );
-    const stopInFlight = watch(
-      () => promptStore().inFlightBySession.sess_1 ?? false,
-      (value) => { renderedInFlight.push(value); },
-      { flush: 'post' },
-    );
-    try {
-      const send = ws.sendPrompt(
-        ws.createPromptEnvelope({ text: 'hello' }),
-        undefined,
-        { recoverConflicts: true },
-      );
-      await vi.waitFor(() => expect(useConfirmDialog().current.value).not.toBeNull());
 
-      useConfirmDialog().settle(true);
-      await vi.waitFor(() => expect(apiMock.submitPrompt).toHaveBeenCalledTimes(2));
+    expect(await ws.sendPrompt(
+      ws.createPromptEnvelope({ text: 'hello' }),
+      undefined,
+      { recoverConflicts: true },
+    )).toBe('rejected');
+    expect(promptStore().optimisticMessagesBySession.sess_1 ?? []).toHaveLength(0);
+    expect(sessionAccessStore().isReadOnly('sess_1')).toBe(true);
 
-      expect(promptStore().optimisticMessagesBySession.sess_1 ?? []).toHaveLength(1);
-      await nextTick();
-      expect(renderedInFlight).toEqual([true]);
-      resolveRetry({ promptId: sentPromptId(1), userMessageId: sentPromptId(1) });
-      expect(await send).toBe('ok');
-      expect(promptStore().optimisticMessagesBySession.sess_1 ?? []).toHaveLength(1);
-      expect(renderedBubbleCounts).toEqual([1]);
-      expect(apiMock.submitPrompt.mock.calls[1]).toEqual(apiMock.submitPrompt.mock.calls[0]);
-      expect(apiMock.updateSession.mock.calls.filter(([, patch]) => patch?.planMode === true)).toHaveLength(1);
-    } finally {
-      stopBubble();
-      stopInFlight();
-    }
+    await expect(takeOverReadOnlySession('sess_1')).resolves.toBe(true);
+    await vi.waitFor(() => expect(apiMock.submitPrompt).toHaveBeenCalledTimes(2));
+
+    expect(sessionAccessStore().isReadOnly('sess_1')).toBe(false);
+    expect(promptStore().optimisticMessagesBySession.sess_1 ?? []).toHaveLength(1);
+    expect(apiMock.submitPrompt.mock.calls[1]).toEqual(apiMock.submitPrompt.mock.calls[0]);
+    expect(apiMock.updateSession.mock.calls.filter(([, patch]) => patch?.planMode === true)).toHaveLength(1);
+
+    await expect(takeOverReadOnlySession('sess_1')).resolves.toBe(true);
+    await nextTick();
+    expect(apiMock.submitPrompt).toHaveBeenCalledTimes(2);
+  });
+
+  it('clears a pending auto-resume when the user manually sends a new prompt', async () => {
+    apiMock.submitPrompt
+      .mockRejectedValueOnce(new DaemonApiError({ code: 40931, msg: 'session occupied', requestId: 'occupied-3' }))
+      .mockImplementation(echoPromptSubmit());
+    resetClientState();
+    const ws = createWorkspaceRig(promptDeps({ activity: computed(() => 'idle') }));
+
+    expect(await ws.sendPrompt(
+      ws.createPromptEnvelope({ text: 'first' }),
+      undefined,
+      { recoverConflicts: true },
+    )).toBe('rejected');
+    expect(sessionAccessStore().isReadOnly('sess_1')).toBe(true);
+
+    sessionAccessStore().clearReadOnly('sess_1');
+    expect(await ws.sendPrompt(ws.createPromptEnvelope({ text: 'manual second' }))).toBe('ok');
+    expect(apiMock.submitPrompt).toHaveBeenCalledTimes(2);
+
+    await expect(takeOverReadOnlySession('sess_1')).resolves.toBe(true);
+    await nextTick();
+    expect(apiMock.submitPrompt).toHaveBeenCalledTimes(2);
   });
 
   it('wouldEnqueuePrompt tracks the busy, in-flight, and server-queue states', () => {
@@ -2527,8 +2533,8 @@ describe('useWorkspaceState — snapshot prompt recovery', () => {
     expect(queued.wouldEnqueuePrompt()).toBe(true);
   });
 
-  it('does not resend a composer prompt rejected as stale', async () => {
-    apiMock.submitPrompt.mockRejectedValue(
+  it('enters the read-only banner without an isolated toast when a composer prompt is rejected as stale', async () => {
+    apiMock.submitPrompt.mockRejectedValueOnce(
       new DaemonApiError({ code: 40932, msg: 'session stale', requestId: 'stale-1' }),
     );
     resetClientState();
@@ -2543,14 +2549,14 @@ describe('useWorkspaceState — snapshot prompt recovery', () => {
     expect(outcome).toBe('rejected');
     expect(apiMock.submitPrompt).toHaveBeenCalledOnce();
     expect(promptStore().optimisticMessagesBySession['sess_1'] ?? []).toHaveLength(0);
-    expect(warningsStore().warnings).toEqual([
-      expect.objectContaining({ severity: 'warning', title: 'Session updated' }),
-    ]);
+    expect(sessionAccessStore().isReadOnly('sess_1')).toBe(true);
+    expect(warningsStore().warnings).toEqual([]);
   });
 
-  it('does not resend after the session is torn down while the occupied dialog is open', async () => {
-    apiMock.submitPrompt.mockRejectedValueOnce(
-      new DaemonApiError({ code: 40931, msg: 'session occupied', requestId: 'occupied-4' }),
+  it('does not register an auto-resume when the session was torn down before the conflict settled', async () => {
+    let rejectSubmit!: (err: unknown) => void;
+    apiMock.submitPrompt.mockImplementationOnce(
+      () => new Promise((_, reject) => { rejectSubmit = reject; }),
     );
     resetClientState();
     const ws = createWorkspaceRig(promptDeps({ activity: computed(() => 'idle') }));
@@ -2560,13 +2566,16 @@ describe('useWorkspaceState — snapshot prompt recovery', () => {
       undefined,
       { recoverConflicts: true },
     );
-    await vi.waitFor(() => expect(useConfirmDialog().current.value).not.toBeNull());
+    await vi.waitFor(() => expect(apiMock.submitPrompt).toHaveBeenCalledOnce());
     permissionsStore().clearSession('sess_1');
-    useConfirmDialog().settle(true);
+    rejectSubmit(new DaemonApiError({ code: 40931, msg: 'session occupied', requestId: 'occupied-4' }));
 
     expect(await send).toBe('rejected');
-    expect(apiMock.submitPrompt).toHaveBeenCalledOnce();
     expect(promptStore().inFlightBySession.sess_1 ?? false).toBe(false);
+
+    await expect(takeOverReadOnlySession('sess_1')).resolves.toBe(true);
+    await nextTick();
+    expect(apiMock.submitPrompt).toHaveBeenCalledOnce();
   });
 
   it('rolls the bubble back when a pre-POST step fails (plan cash write offline)', async () => {

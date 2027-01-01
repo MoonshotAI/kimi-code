@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdtempSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -73,6 +73,7 @@ import {
   ISessionMetadata,
   ISessionPromptPredictionService,
   ISessionTitleService,
+  ISessionTakeoverService,
   ISessionWorkdir,
   ITelemetryService,
   IWireService,
@@ -88,7 +89,6 @@ import {
   type ScopeSeed,
 } from '@moonshot-ai/agent-core-v2';
 import { ISessionLockService } from '@moonshot-ai/agent-core-v2/persistence/interface/sessionLock';
-import { ISessionTakeoverService } from '@moonshot-ai/agent-core-v2/app/sessionTakeover/sessionTakeover';
 import { SessionLockService } from '@moonshot-ai/agent-core-v2/persistence/backends/node-fs/sessionLockService';
 import { IAtomicDocumentStore } from '@moonshot-ai/agent-core-v2/persistence/interface/atomicDocumentStore';
 import { drainSessionMetadataWrites } from '@moonshot-ai/agent-core-v2/session/sessionMetadata/sessionMetadataService';
@@ -137,6 +137,7 @@ interface SessionWire {
   last_turn_outcome?: 'completed' | 'interrupted' | 'failed';
   archived?: boolean;
   metadata: Record<string, unknown>;
+  session_access?: { writable: boolean; holder?: { client_identity: string; client_display_name?: string } };
 }
 
 interface ProfileWire {
@@ -5868,29 +5869,130 @@ kapTest('reports the project root and where the agent works on every view of a s
   expect((await sessionFrame('updated'))['session']).toMatchObject(location);
 });
 
-kapTest('keeps the session lock while :reload reads the session again, and frees it when that fails', { timeout: 30_000 }, async ({ kap }) => {
+kapTest(':reload never claims an unheld session lock and preserves an already-held lock', { timeout: 30_000 }, async ({ kap }) => {
   const { id } = await kap.createSession();
   const locks = kap.server.core.accessor.get(ISessionLockService);
   const manager = kap.server.core.accessor.get(ISessionManager);
+  locks.release(id);
+  expect(locks.held(id)).toBe(false);
   const resume = manager.resume.bind(manager);
   const held: boolean[] = [];
-  let fails = false;
   const spy = vi.spyOn(manager, 'resume').mockImplementation(async (sessionId, options) => {
     held.push(locks.held(sessionId));
-    if (fails) throw new Error('unreadable');
     return resume(sessionId, options);
   });
   try {
+    await kap.rest.post(`/api/v1/sessions/${id}:reload`, {});
+    expect(held).toEqual([false]);
+    expect(locks.held(id)).toBe(false);
+
     locks.hold(id);
     await kap.rest.post(`/api/v1/sessions/${id}:reload`, {});
-    expect(held).toEqual([true]);
-    fails = true;
-    locks.hold(id);
-    await expect(kap.rest.post(`/api/v1/sessions/${id}:reload`, {})).rejects.toThrow();
-    expect(held).toEqual([true, true]);
-    expect(locks.held(id)).toBe(false);
+    expect(held).toEqual([false, true]);
+    expect(locks.held(id)).toBe(true);
   } finally {
+    locks.release(id);
     spy.mockRestore();
+  }
+});
+
+kapTest('pushes access_changed on external hold and release, exposes session_access in list, and keeps passive subscribe lock-free', { timeout: 30_000 }, async ({ kap }) => {
+  const { id } = await kap.createSession();
+  const core = kap.server.core;
+  const locks = core.accessor.get(ISessionLockService);
+  locks.release(id);
+  const socket = await kap.connect();
+  await socket.subscribe(id);
+  const mark = socket.mark();
+
+  const externalLocks = new SessionLockService(
+    {
+      homeDir: core.accessor.get(IBootstrapService).homeDir,
+      clientIdentity: { platform: 'kimi_code_cli', productName: 'kimi-code-cli', version: '0.0.0' },
+      getEnv: () => undefined,
+    } as unknown as ConstructorParameters<typeof SessionLockService>[0],
+    { warn: () => {}, info: () => {}, error: () => {}, debug: () => {} } as unknown as ConstructorParameters<typeof SessionLockService>[1],
+  );
+  try {
+    externalLocks.hold(id);
+    const acquired = await socket.waitFor(
+      (frame) => frame.type === 'event.session.access_changed' && frame['session_id'] === id && frame['writable'] === false,
+      { after: mark },
+    );
+    expect(acquired).toMatchObject({ reason: 'acquired', writable: false, holder: { client_identity: 'kimi_code_cli' } });
+    expect(JSON.stringify(acquired)).not.toContain('"token"');
+
+    const page = await kap.rest.get<PageWire>('/api/v1/sessions');
+    expect(page.items.find((item) => item.id === id)?.session_access).toMatchObject({
+      writable: false,
+      holder: { client_identity: 'kimi_code_cli' },
+    });
+
+    const observer = await kap.connect();
+    await observer.subscribe(id);
+    expect(locks.held(id)).toBe(false);
+    expect(externalLocks.held(id)).toBe(true);
+
+    externalLocks.release(id);
+    const released = await socket.waitFor(
+      (frame) => frame.type === 'event.session.access_changed' && frame['session_id'] === id && frame['writable'] === true,
+      { after: mark },
+    );
+    expect(released).toMatchObject({ reason: 'released', writable: true });
+  } finally {
+    externalLocks.dispose();
+  }
+});
+
+kapTest(':takeover returns accepted with a writable live session already materialized', { timeout: 30_000 }, async ({ kap }) => {
+  const { id } = await kap.createSession();
+  const core = kap.server.core;
+  await core.accessor.get(ISessionManager).close(id);
+  expect(getLiveSessionById(core.accessor, id)).toBeUndefined();
+
+  const result = await kap.rest.post<{ taken_over: boolean; status: string }>(`/api/v1/sessions/${id}:takeover`, {});
+  expect(result).toEqual({ taken_over: true, status: 'accepted' });
+  const live = getLiveSessionById(core.accessor, id);
+  expect(live).toBeDefined();
+  expect(core.accessor.get(ISessionLockService).held(id)).toBe(true);
+  const main = live!.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
+  expect(main.accessor.get(IWireService).readOnly).toBe(false);
+  const detail = await kap.rest.get<SessionWire>(`/api/v1/sessions/${id}`);
+  expect(detail.session_access?.writable).toBe(true);
+});
+
+kapTest('POST /prompts surfaces session.stale without silently resending and session.occupied while externally held', { timeout: 30_000 }, async ({ kap, model }) => {
+  model.script(say('First reply.'));
+  const { id } = await kap.createSession();
+  await kap.prompt(id, 'First question.');
+  await kap.waitIdle(id);
+  const core = kap.server.core;
+  const locks = core.accessor.get(ISessionLockService);
+  locks.release(id);
+  const live = getLiveSessionById(core.accessor, id)!;
+  const main = live.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
+  const wirePath = main.accessor.get(IWireService).journalPath()!;
+  await appendFile(wirePath, `${JSON.stringify({ type: 'forked', agentId: 'main', time: Date.now() })}\n`);
+
+  await expect(kap.prompt(id, 'Should not be sent silently.')).rejects.toMatchObject({ code: 40932 });
+  expect(model.requests('main')).toHaveLength(1);
+  expect(locks.held(id)).toBe(false);
+
+  const externalLocks = new SessionLockService(
+    {
+      homeDir: core.accessor.get(IBootstrapService).homeDir,
+      clientIdentity: { platform: 'kimi_code_cli', productName: 'kimi-code-cli', version: '0.0.0' },
+      getEnv: () => undefined,
+    } as unknown as ConstructorParameters<typeof SessionLockService>[0],
+    { warn: () => {}, info: () => {}, error: () => {}, debug: () => {} } as unknown as ConstructorParameters<typeof SessionLockService>[1],
+  );
+  try {
+    externalLocks.hold(id);
+    await appendFile(wirePath, `${JSON.stringify({ type: 'forked', agentId: 'main', time: Date.now() })}\n`);
+    await expect(kap.prompt(id, 'Still blocked.')).rejects.toMatchObject({ code: 40931 });
+    expect(model.requests('main')).toHaveLength(1);
+  } finally {
+    externalLocks.dispose();
   }
 });
 

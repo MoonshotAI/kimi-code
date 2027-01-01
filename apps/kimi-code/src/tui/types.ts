@@ -284,7 +284,6 @@ export interface QueuedPromptMessage extends QueuedEntryBase {
   readonly videoAttachmentIds?: readonly number[];
   readonly mediaSnapshots?: readonly MediaAttachment[];
   readonly inlineSkillActivations?: readonly InlineSkillActivation[];
-  readonly occupiedRetry?: boolean;
   readonly holdUntilTurnEnds?: boolean;
 }
 

@@ -25,6 +25,13 @@ export interface SessionLockHeldEvent {
   readonly sessionId: string;
 }
 
+export interface SessionLockChangedEvent {
+  readonly sessionId: string;
+  readonly writable: boolean;
+  readonly local: boolean;
+  readonly holder?: SessionLockHolder;
+}
+
 export type PublicSessionLockHolder = Pick<
   SessionLockHolder,
   'pid' | 'hostname' | 'startedAt' | 'clientIdentity' | 'clientDisplayName'
@@ -45,6 +52,7 @@ export interface ISessionLockService {
   readonly _serviceBrand: undefined;
 
   readonly onDidHold: Event<SessionLockHeldEvent>;
+  readonly onDidChange: Event<SessionLockChangedEvent>;
 
   hold(sessionId: string, options?: { required?: boolean }): void;
   tryHold(sessionId: string): boolean;
@@ -52,7 +60,8 @@ export interface ISessionLockService {
   lease(sessionId: string): SessionLockLease;
   held(sessionId: string): boolean;
   peekHolder(sessionId: string): SessionLockHolder | undefined;
-  releaseForHandoff(sessionId: string): boolean;
+  releaseForHandoff(sessionId: string, targetPid?: number): boolean;
+  forceClaimLocal(sessionId: string): boolean;
   releaseAll(): void;
 }
 
@@ -91,11 +100,25 @@ export abstract class SessionLockHolds extends Disposable implements ISessionLoc
   private readonly heldSessions = new Map<string, HeldState>();
   private readonly holdEmitter = this._register(new Emitter<SessionLockHeldEvent>());
   readonly onDidHold: Event<SessionLockHeldEvent> = this.holdEmitter.event;
+  protected readonly changeEmitter = this._register(new Emitter<SessionLockChangedEvent>());
+  readonly onDidChange: Event<SessionLockChangedEvent> = this.changeEmitter.event;
 
   protected abstract publish(sessionId: string, required?: boolean): string;
   protected isCurrent?(sessionId: string, token: string): boolean;
   protected isTokenOnDisk?(sessionId: string, token: string): boolean;
+  protected markHandoffPublished?(_sessionId: string, _targetPid: number): void;
   protected abstract unpublish(sessionId: string, token: string): void;
+
+  protected notifyLockChanged(sessionId: string): void {
+    const local = this.held(sessionId);
+    const holder = local ? undefined : this.peekHolder(sessionId);
+    this.changeEmitter.fire({
+      sessionId,
+      writable: local || holder === undefined,
+      local,
+      ...(holder === undefined ? {} : { holder }),
+    });
+  }
 
   hold(sessionId: string, options?: { required?: boolean }): void {
     this.stateFor(sessionId, options?.required === true).held = true;
@@ -141,9 +164,10 @@ export abstract class SessionLockHolds extends Disposable implements ISessionLoc
     return undefined;
   }
 
-  releaseForHandoff(sessionId: string): boolean {
+  releaseForHandoff(sessionId: string, targetPid?: number): boolean {
     const state = this.heldSessions.get(sessionId);
     const token = state?.token;
+    if (targetPid !== undefined) this.markHandoffPublished?.(sessionId, targetPid);
     if (state !== undefined) {
       state.held = false;
       state.leases = 0;
@@ -151,6 +175,15 @@ export abstract class SessionLockHolds extends Disposable implements ISessionLoc
       this.unpublish(sessionId, state.token);
     }
     return !(token !== undefined && this.isTokenOnDisk?.(sessionId, token) === true);
+  }
+
+  forceClaimLocal(sessionId: string): boolean {
+    try {
+      this.hold(sessionId, { required: true });
+      return this.held(sessionId);
+    } catch {
+      return false;
+    }
   }
 
   override dispose(): void {
@@ -165,7 +198,10 @@ export abstract class SessionLockHolds extends Disposable implements ISessionLoc
   releaseAll(): void {
     const held = [...this.heldSessions];
     this.heldSessions.clear();
-    for (const [sessionId, state] of held) this.unpublish(sessionId, state.token);
+    for (const [sessionId, state] of held) {
+      this.unpublish(sessionId, state.token);
+      this.notifyLockChanged(sessionId);
+    }
   }
 
   private currentState(sessionId: string): HeldState | undefined {
@@ -173,6 +209,7 @@ export abstract class SessionLockHolds extends Disposable implements ISessionLoc
     if (state === undefined || this.isCurrent?.(sessionId, state.token) !== false) return state;
     this.heldSessions.delete(sessionId);
     this.unpublish(sessionId, state.token);
+    this.notifyLockChanged(sessionId);
     return undefined;
   }
 
@@ -182,6 +219,7 @@ export abstract class SessionLockHolds extends Disposable implements ISessionLoc
       state = { token: this.publish(sessionId, required), held: false, leases: 0 };
       this.heldSessions.set(sessionId, state);
       this.holdEmitter.fire({ sessionId });
+      this.notifyLockChanged(sessionId);
     }
     return state;
   }
@@ -191,5 +229,6 @@ export abstract class SessionLockHolds extends Disposable implements ISessionLoc
     if (this.heldSessions.get(sessionId) !== state) return;
     this.heldSessions.delete(sessionId);
     this.unpublish(sessionId, state.token);
+    this.notifyLockChanged(sessionId);
   }
 }

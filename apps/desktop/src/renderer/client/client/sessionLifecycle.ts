@@ -1,5 +1,7 @@
 import { destroyPanelContext, destroyPanelWorkspace } from '../panel/panelPersistence';
 import { sessionReadScope, workspaceReadScope } from './observationScope';
+import { clearPendingSessionResume } from './sessionOccupancy';
+import { sessionAccessStore } from '../stores/sessionAccess';
 
 export interface SessionLifecycleHandlers {
   onSessionDestroyed?(sessionId: string): void;
@@ -15,6 +17,8 @@ export function setSessionLifecycleHandlers(handlers: SessionLifecycleHandlers |
 }
 
 export function notifySessionDestroyed(sessionId: string): void {
+  clearPendingSessionResume(sessionId);
+  sessionAccessStore().clearReadOnly(sessionId);
   sessionReadScope.forget(sessionId);
   destroyPanelContext(sessionId);
   currentHandlers?.onSessionDestroyed?.(sessionId);

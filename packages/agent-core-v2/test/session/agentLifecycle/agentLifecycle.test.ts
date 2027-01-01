@@ -765,6 +765,41 @@ describe('AgentLifecycleService', () => {
     }
   });
 
+  it('create waits for an in-flight remove of the same agent before recreating it', async () => {
+    const svc = ix.get(IAgentLifecycleService);
+    const main = await svc.create({ agentId: 'main' });
+    const agentScope = ix.children.find((child) => child.debugLabel === 'main');
+    expect(agentScope).toBeDefined();
+    let releaseDrain!: () => void;
+    let gateEntered!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      gateEntered = resolve;
+    });
+    agentScope!.anchorKernelEntry(() => {
+      gateEntered();
+      return new Promise<void>((resolve) => {
+        releaseDrain = resolve;
+      });
+    }, 'test-async-disposer');
+
+    const removal = svc.remove(main);
+    await entered;
+    await expect(svc.create({ agentId: 'main' })).rejects.toThrow('Agent "main" already exists');
+    let recreatedSettled = false;
+    const recreated = svc.create({ agentId: 'main', waitForClosing: true }).then((context) => {
+      recreatedSettled = true;
+      return context;
+    });
+    await Promise.resolve();
+    expect(recreatedSettled).toBe(false);
+    releaseDrain();
+    await removal;
+    const next = await recreated;
+    expect(next.agentId).toBe('main');
+    expect(next).not.toBe(main);
+    expect(svc.get('main')).toBe(next);
+  });
+
   function contributeDisposeBeacon(
     dispose: (eventBus: ISessionEventBus, scope: IAgentScopeContext) => void | Promise<void>,
   ): void {

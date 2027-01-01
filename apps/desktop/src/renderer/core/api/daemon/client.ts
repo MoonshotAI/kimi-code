@@ -877,7 +877,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
 
   async takeoverSessionLock(
     sessionId: string,
-    options?: { mode?: 'graceful' | 'kill_background' | 'cancel' },
+    options?: { mode?: 'graceful' | 'kill_background' | 'inspect' | 'cancel' },
   ): Promise<AppTakeoverSessionResponse> {
     const data = await this.http.post<WireTakeoverSessionResponse>(
       `/sessions/${encodeURIComponent(sessionId)}:takeover`,
@@ -887,6 +887,8 @@ export class DaemonKimiWebApi implements KimiWebApi {
       takenOver: data.taken_over,
       status: data.status,
       ...(data.reason === undefined ? {} : { reason: data.reason }),
+      ...(data.available === undefined ? {} : { available: data.available }),
+      ...(data.activity === undefined ? {} : { activity: data.activity }),
       ...(data.background_tasks === undefined
         ? {}
         : {

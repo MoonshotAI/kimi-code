@@ -6,25 +6,31 @@ import { join } from 'node:path';
 import { deferred } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import type { IEventService } from '#/app/event/event';
-import { SessionAdmissionService } from '#/app/sessionAdmission/sessionAdmissionService';
-import type { ISessionManager } from '#/app/sessionManager/sessionManager';
-import { SessionTakeoverService } from '#/app/sessionTakeover/sessionTakeoverService';
-import type { SessionTakeoverDeclineReason } from '#/app/sessionTakeover/sessionTakeover';
+import { SyncDescriptor } from '#/_base/di/descriptors';
+import { fromFunctionRecipe } from '#/_base/di/functionService';
+import { InstantiationService } from '#/_base/di/instantiationService';
+import { ServiceCollection } from '#/_base/di/serviceCollection';
+import type { ISessionScopeHandle } from '#/_base/di/scope';
+import { ILogService } from '#/_base/log/log';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { IEventService } from '#/app/event/event';
+import { ISessionAdmission } from '#/app/sessionAdmission/sessionAdmission';
+import { SessionAdmissionService } from '#/app/sessionAdmission/sessionAdmissionService';
+import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
+import { ISessionTakeoverService } from '#/features/sessionTakeover/sessionTakeover';
+import { sessionTakeoverService } from '#/features/sessionTakeover/sessionTakeoverService';
 import { IAgentTaskService } from '#/features/task/agent/task';
+import { SessionLockService } from '#/persistence/backends/node-fs/sessionLockService';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
+import { ISessionLockService } from '#/persistence/interface/sessionLock';
+import { SessionAccessChanged } from '#/project/sessionLifecycle/sessionLifecycleEvents';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionActivityView } from '#/session/sessionActivity/sessionActivity';
 import { ISessionRunGate } from '#/session/sessionActivity/sessionRunGate';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
-import { SessionAccessChanged } from '#/project/sessionLifecycle/sessionLifecycleEvents';
 import { IWireService } from '#/wire/wire';
-import { SessionLockService } from '#/persistence/backends/node-fs/sessionLockService';
-import type { ILogService } from '#/_base/log/log';
-import type { ISessionScopeHandle } from '#/_base/di/scope';
 
 vi.mock('node:child_process', async (importOriginal) => {
   const original = await importOriginal<typeof import('node:child_process')>();
@@ -113,6 +119,10 @@ function makeAgentHandle(
 ): { accessor: { get: (key: unknown) => unknown } } {
   const loop = {
     loop: { state: { status: loopStatus } },
+    cancel: () => {
+      spec.onOrder?.('loop.cancel', existsSync(lockFilePath));
+      return loopStatus === 'running';
+    },
     acquireGate: () => {
       spec.onOrder?.('gate', existsSync(lockFilePath));
       return { dispose: () => spec.onOrder?.('ungate', existsSync(lockFilePath)) };
@@ -121,6 +131,10 @@ function makeAgentHandle(
   const compaction = {
     compacting: compacting ? {} : null,
     pendingManual: null,
+    cancel: () => {
+      spec.onOrder?.('compaction.cancel', existsSync(lockFilePath));
+      return compacting;
+    },
   } as unknown as IAgentFullCompactionService;
   const wire = {
     readOnly: spec.wireReadOnly ?? false,
@@ -190,16 +204,24 @@ interface InstanceRig {
   readonly sessions: Map<string, ISessionScopeHandle>;
   readonly closed: string[];
   readonly published: SessionAccessChanged[];
-  readonly service: SessionTakeoverService;
+  readonly service: ISessionTakeoverService;
   readonly sessionManager: ISessionManager;
+  readonly container: InstantiationService;
 }
 
 describe('SessionTakeoverService', () => {
   const disposables: { dispose(): void }[] = [];
   const homeDirs: string[] = [];
 
-  function createInstance(homeDir: string, platform: string, sessions: Map<string, ISessionScopeHandle>, onClose?: (id: string) => void): InstanceRig {
-    const locks = new SessionLockService(bootstrapStub(homeDir, platform), logStub());
+  function createInstance(
+    homeDir: string,
+    platform: string,
+    sessions: Map<string, ISessionScopeHandle>,
+    onClose?: (id: string) => void,
+    options?: { readonly onResume?: (id: string) => void; readonly failResume?: boolean },
+  ): InstanceRig {
+    const bootstrap = bootstrapStub(homeDir, platform);
+    const locks = new SessionLockService(bootstrap, logStub());
     const admission = new SessionAdmissionService();
     const published: SessionAccessChanged[] = [];
     const closed: string[] = [];
@@ -213,11 +235,25 @@ describe('SessionTakeoverService', () => {
         if (event instanceof SessionAccessChanged) published.push(event);
       },
     } as unknown as IEventService;
+    const resume = async (id: string): Promise<ISessionScopeHandle> => {
+      options?.onResume?.(id);
+      if (options?.failResume === true) throw new Error('resume failed');
+      const existing = sessions.get(id);
+      if (existing !== undefined) return existing;
+      const created = makeLiveWithLockRef(id, { wireReadOnly: false }, homeDir);
+      sessions.set(id, created);
+      return created;
+    };
     const sessionManager = {
       status: async (id: string) => ({ id }) as never,
       get: (id: string) => sessions.get(id),
-      withLifecycleSerialization: async (id: string, work: (unguarded: { closeForHandoff(): Promise<void> }) => Promise<unknown>) =>
+      resume,
+      withLifecycleSerialization: async (
+        id: string,
+        work: (unguarded: { closeForHandoff(): Promise<void>; resume(): Promise<ISessionScopeHandle> }) => Promise<unknown>,
+      ) =>
         work({
+          resume: () => resume(id),
           closeForHandoff: async () => {
             closed.push(id);
             sessions.delete(id);
@@ -225,17 +261,23 @@ describe('SessionTakeoverService', () => {
           },
         }),
     } as unknown as ISessionManager;
-    const service = new SessionTakeoverService(
-      bootstrapStub(homeDir, platform),
-      locks,
-      admission,
-      sessionManager,
-      appendLogStore,
-      eventService,
-      logStub(),
+    const container = new InstantiationService(new ServiceCollection());
+    container.provide(IBootstrapService, bootstrap);
+    container.provide(ISessionLockService, locks);
+    container.provide(ISessionAdmission, admission);
+    container.provide(ISessionManager, sessionManager);
+    container.provide(IAppendLogStore, appendLogStore);
+    container.provide(IEventService, eventService);
+    container.provide(ILogService, logStub());
+    container.provide(
+      ISessionTakeoverService,
+      new SyncDescriptor(
+        fromFunctionRecipe(sessionTakeoverService) as new (...args: any[]) => ISessionTakeoverService,
+      ),
     );
-    disposables.push(locks, service);
-    return { locks, admission, sessions, closed, published, service, sessionManager };
+    const service = container.invokeFunction((accessor) => accessor.get(ISessionTakeoverService));
+    disposables.push(locks, container);
+    return { locks, admission, sessions, closed, published, service, sessionManager, container };
   }
 
   function lockFilePath(homeDir: string, sessionId = SID): string {
@@ -301,7 +343,7 @@ describe('SessionTakeoverService', () => {
     { reason: 'busy' as const, spec: { loopStatus: 'running' as const } },
     { reason: 'compacting' as const, spec: { compacting: true } },
     { reason: 'awaiting_interaction' as const, spec: { pendingInteraction: 'approval' as const } },
-  ])('declines graceful with $reason and keeps the holder lock and session intact', async ({ reason, spec }) => {
+  ])('accepts graceful during $reason, closes the holder session, and transfers the lock', async ({ spec }) => {
     const home = tempHome();
     const sessionsA = new Map<string, ISessionScopeHandle>([[SID, makeLiveWithLockRef(SID, spec, home)]]);
     const a = createInstance(home, 'kimi_code_desktop', sessionsA);
@@ -309,16 +351,16 @@ describe('SessionTakeoverService', () => {
     const b = createInstance(home, 'kimi_code_cli', new Map());
 
     const result = await b.service.takeover(SID, { mode: 'graceful' });
-    expect(result).toMatchObject({ status: 'declined', reason });
-    expect(a.locks.held(SID)).toBe(true);
-    expect(b.locks.held(SID)).toBe(false);
-    expect(sessionsA.has(SID)).toBe(true);
-    expect(a.closed).toEqual([]);
+    expect(result).toEqual({ status: 'accepted', sessionId: SID });
+    expect(a.locks.held(SID)).toBe(false);
+    expect(b.locks.held(SID)).toBe(true);
+    expect(sessionsA.has(SID)).toBe(false);
+    expect(a.closed).toEqual([SID]);
     expect(a.admission.isLockLeaseSuspended(SID)).toBe(false);
     expect(mailboxFiles(home)).toEqual([]);
   });
 
-  it('declines graceful with background_tasks and returns the running task list', async () => {
+  it('accepts graceful with background_tasks without a second confirmation and stops the running tasks', async () => {
     const home = tempHome();
     const spec: FakeSessionSpec = {
       tasks: [{ taskId: 'task-1', kind: 'process', description: 'pnpm test', status: 'running', startedAt: Date.now() - 5000 }],
@@ -329,58 +371,79 @@ describe('SessionTakeoverService', () => {
     const b = createInstance(home, 'kimi_code_cli', new Map());
 
     const result = await b.service.takeover(SID);
-    expect(result).toMatchObject({
-      status: 'declined',
-      reason: 'background_tasks',
-      backgroundTasks: [{ taskId: 'task-1', toolName: 'Bash' }],
-    });
-    expect(a.locks.held(SID)).toBe(true);
-    expect(spec.tasks?.[0]?.status).toBe('running');
+    expect(result).toEqual({ status: 'accepted', sessionId: SID });
+    expect(a.locks.held(SID)).toBe(false);
+    expect(b.locks.held(SID)).toBe(true);
+    expect(spec.tasks?.[0]?.status).toBe('killed');
+    expect(a.closed).toEqual([SID]);
   });
 
-  it.each([
-    { reason: 'busy' as SessionTakeoverDeclineReason, spec: { loopStatus: 'running' as const } },
-    { reason: 'compacting' as SessionTakeoverDeclineReason, spec: { compacting: true } },
-    { reason: 'awaiting_interaction' as SessionTakeoverDeclineReason, spec: { pendingInteraction: 'question' as const } },
-  ])('kill_background does NOT exempt $reason and does not stop background tasks', async ({ reason, spec }) => {
+  it('inspect returns holder activity and background tasks without interrupting work or releasing the lock', async () => {
     const home = tempHome();
-    const fullSpec: FakeSessionSpec = {
-      ...spec,
-      tasks: [{ taskId: 'task-keep', kind: 'process', description: 'keep me', status: 'running', startedAt: Date.now() }],
+    const ops: string[] = [];
+    const spec: FakeSessionSpec = {
+      pendingInteraction: 'approval',
+      tasks: [{ taskId: 'task-1', kind: 'process', description: 'pnpm dev', status: 'running', startedAt: 1234 }],
+      onOrder: (op) => ops.push(op),
     };
-    const sessionsA = new Map<string, ISessionScopeHandle>([[SID, makeLiveWithLockRef(SID, fullSpec, home)]]);
+    const sessionsA = new Map<string, ISessionScopeHandle>([[SID, makeLiveWithLockRef(SID, spec, home)]]);
     const a = createInstance(home, 'kimi_code_desktop', sessionsA);
     a.locks.hold(SID);
     const b = createInstance(home, 'kimi_code_cli', new Map());
 
-    const result = await b.service.takeover(SID, { mode: 'kill_background' });
-    expect(result).toMatchObject({ status: 'declined', reason });
-    expect(fullSpec.tasks?.[0]?.status).toBe('running');
+    const result = await b.service.takeover(SID, { mode: 'inspect' });
+    expect(result).toEqual({
+      status: 'inspected',
+      sessionId: SID,
+      available: true,
+      activity: 'awaiting_interaction',
+      backgroundTasks: [{ taskId: 'task-1', toolName: 'Bash', description: 'pnpm dev', startedAt: 1234 }],
+    });
+    expect(ops).toEqual([]);
+    expect(spec.tasks?.[0]?.status).toBe('running');
     expect(a.locks.held(SID)).toBe(true);
+    expect(b.locks.held(SID)).toBe(false);
     expect(a.closed).toEqual([]);
+    expect(a.published).toEqual([]);
+    expect(mailboxFiles(home)).toEqual([]);
   });
 
   it.each([
-    {
-      mode: 'graceful' as const,
-      reason: 'awaiting_interaction' as const,
-      spec: { loopStatus: 'running' as const, pendingInteraction: 'approval' as const },
-    },
-    {
-      mode: 'kill_background' as const,
-      reason: 'awaiting_interaction' as const,
-      spec: { loopStatus: 'running' as const, pendingInteraction: 'approval' as const },
-    },
-    {
-      mode: 'graceful' as const,
-      reason: 'compacting' as const,
-      spec: { loopStatus: 'running' as const, compacting: true },
-    },
-  ])('$mode reports specific reason $reason instead of busy when loop status is running during parked/compacting work', async ({ mode, reason, spec }) => {
+    { spec: { loopStatus: 'running' as const }, expected: 'busy' as const },
+    { spec: { compacting: true }, expected: 'compacting' as const },
+  ])('inspect classifies $expected without cancelling active work', async ({ spec, expected }) => {
+    const home = tempHome();
+    const ops: string[] = [];
+    const sessionsA = new Map<string, ISessionScopeHandle>([[SID, makeLiveWithLockRef(SID, { ...spec, onOrder: (op) => ops.push(op) }, home)]]);
+    const a = createInstance(home, 'kimi_code_desktop', sessionsA);
+    a.locks.hold(SID);
+    const b = createInstance(home, 'kimi_code_cli', new Map());
+
+    const result = await b.service.takeover(SID, { mode: 'inspect' });
+    expect(result).toMatchObject({ status: 'inspected', available: true, activity: expected, backgroundTasks: [] });
+    expect(ops).toEqual([]);
+    expect(a.locks.held(SID)).toBe(true);
+  });
+
+  it('inspect returns available: false when the holder does not answer', async () => {
+    const home = tempHome();
+    const a = createInstance(home, 'kimi_code_desktop', new Map());
+    a.locks.hold(SID);
+    a.container.dispose();
+    const b = createInstance(home, 'kimi_code_cli', new Map());
+
+    const result = await b.service.takeover(SID, { mode: 'inspect' });
+    expect(result).toEqual({ status: 'inspected', sessionId: SID, available: false, activity: 'idle', backgroundTasks: [] });
+    expect(a.locks.held(SID)).toBe(true);
+    expect(mailboxFiles(home)).toEqual([]);
+  });
+
+  it.each(['graceful', 'kill_background'] as const)('$mode takes over during active foreground work and stops background tasks', async (mode) => {
     const home = tempHome();
     const fullSpec: FakeSessionSpec = {
-      ...spec,
-      tasks: [{ taskId: 'task-parked-bg', kind: 'process', description: 'bg while parked', status: 'running', startedAt: Date.now() }],
+      loopStatus: 'running',
+      pendingInteraction: 'approval',
+      tasks: [{ taskId: 'task-bg', kind: 'process', description: 'bg job', status: 'running', startedAt: Date.now() }],
     };
     const sessionsA = new Map<string, ISessionScopeHandle>([[SID, makeLiveWithLockRef(SID, fullSpec, home)]]);
     const a = createInstance(home, 'kimi_code_desktop', sessionsA);
@@ -388,13 +451,13 @@ describe('SessionTakeoverService', () => {
     const b = createInstance(home, 'kimi_code_cli', new Map());
 
     const result = await b.service.takeover(SID, { mode });
-    expect(result).toMatchObject({ status: 'declined', reason });
-    expect(fullSpec.tasks?.[0]?.status).toBe('running');
-    expect(a.locks.held(SID)).toBe(true);
-    expect(a.closed).toEqual([]);
+    expect(result).toEqual({ status: 'accepted', sessionId: SID });
+    expect(fullSpec.tasks?.[0]?.status).toBe('killed');
+    expect(a.locks.held(SID)).toBe(false);
+    expect(a.closed).toEqual([SID]);
   });
 
-  it('kill_background flushes reversibly, stops tasks, closes local live scope before releasing lock and notifies', async () => {
+  it.each(['graceful', 'kill_background'] as const)('$mode flushes, stops tasks, closes local live scope before releasing lock and notifies', async (mode) => {
     const home = tempHome();
     const order: { op: string; lockExists: boolean }[] = [];
     const spec: FakeSessionSpec = {
@@ -411,11 +474,11 @@ describe('SessionTakeoverService', () => {
     a.locks.hold(SID);
     const b = createInstance(home, 'kimi_code_cli', new Map());
 
-    const result = await b.service.takeover(SID, { mode: 'kill_background' });
+    const result = await b.service.takeover(SID, { mode });
     expect(result).toEqual({ status: 'accepted', sessionId: SID });
 
-    expect(order.map((entry) => entry.op)).toEqual(['wire.flush', 'gate', 'stop', 'close', 'ungate']);
-    for (const entry of order.slice(0, 4)) expect(entry.lockExists).toBe(true);
+    expect(order.map((entry) => entry.op)).toEqual(['compaction.cancel', 'loop.cancel', 'wire.flush', 'gate', 'stop', 'close', 'ungate']);
+    for (const entry of order.slice(0, 6)) expect(entry.lockExists).toBe(true);
     expect(spec.tasks?.[0]?.status).toBe('killed');
 
     expect(a.locks.held(SID)).toBe(false);
@@ -506,31 +569,88 @@ describe('SessionTakeoverService', () => {
     expect(peek).not.toHaveBeenCalled();
   });
 
-  it('tracks locally taken-over sessions until the lock is reacquired', async () => {
+  it('materializes a writable live scope before returning accepted and emits a single takeover then released', async () => {
     const home = tempHome();
     const sessionsA = new Map<string, ISessionScopeHandle>([[SID, makeLiveWithLockRef(SID, {}, home)]]);
     const a = createInstance(home, 'kimi_code_desktop', sessionsA);
     a.locks.hold(SID);
-    const b = createInstance(home, 'kimi_code_cli', new Map());
+    const staleReadOnly = makeLiveWithLockRef(SID, { wireReadOnly: true }, home);
+    const sessionsB = new Map<string, ISessionScopeHandle>([[SID, staleReadOnly]]);
+    const resumed: string[] = [];
+    const b = createInstance(home, 'kimi_code_cli', sessionsB, undefined, { onResume: (id) => resumed.push(id) });
 
-    expect(a.service.wasTakenOverLocally(SID)).toBe(false);
     const result = await b.service.takeover(SID);
     expect(result).toEqual({ status: 'accepted', sessionId: SID });
-    expect(a.service.wasTakenOverLocally(SID)).toBe(true);
-    expect(b.service.wasTakenOverLocally(SID)).toBe(false);
-    expect(a.service.wasTakenOverLocally('other-session')).toBe(false);
+    const live = b.sessions.get(SID);
+    expect(live).toBeDefined();
+    expect(live).not.toBe(staleReadOnly);
+    expect(b.closed).toEqual([SID]);
+    expect(resumed).toEqual([SID]);
+    const main = live!.accessor.get(IAgentLifecycleService).handleOf('main')!;
+    expect(main.accessor.get(IWireService).readOnly).toBe(false);
+    expect(b.locks.held(SID)).toBe(true);
+
+    expect(b.published).toHaveLength(1);
+    expect(b.published[0]?.payload).toMatchObject({ sessionId: SID, workspaceId: 'ws-1', writable: true, reason: 'acquired' });
+    expect(a.published).toHaveLength(1);
+    expect(a.published[0]?.payload).toMatchObject({ sessionId: SID, writable: false, reason: 'takeover' });
 
     b.locks.release(SID);
-    a.locks.hold(SID);
-    expect(a.service.wasTakenOverLocally(SID)).toBe(false);
+    await vi.waitFor(() => expect(a.published).toHaveLength(2));
+    expect(a.published.map((entry) => (entry.payload as { reason: string }).reason)).toEqual(['takeover', 'released']);
+    expect(a.published[1]?.payload).toMatchObject({ sessionId: SID, workspaceId: 'ws-1', writable: true, reason: 'released' });
   });
 
-  it('returns declined(flush_failed) on flush reject without releasing lock or leaving suspension behind, and can succeed after recovery', async () => {
+  it('releases the claimed lock when materializing the taken-over session fails', async () => {
     const home = tempHome();
-    let failFlush = true;
+    const a = createInstance(home, 'kimi_code_desktop', new Map());
+    const b = createInstance(home, 'kimi_code_cli', new Map(), undefined, { failResume: true });
+
+    await expect(b.service.takeover(SID)).rejects.toThrow('resume failed');
+    expect(b.locks.held(SID)).toBe(false);
+    expect(a.locks.tryHold(SID)).toBe(true);
+    a.locks.release(SID);
+  });
+
+  it('publishes acquired and released when another instance normally holds and frees the lock', async () => {
+    const home = tempHome();
+    const a = createInstance(home, 'kimi_code_desktop', new Map());
+    const sessionsB = new Map<string, ISessionScopeHandle>([[SID, makeLiveWithLockRef(SID, { wireReadOnly: true }, home)]]);
+    const b = createInstance(home, 'kimi_code_cli', sessionsB);
+
+    a.locks.hold(SID);
+    await vi.waitFor(() => expect(b.published).toHaveLength(1));
+    expect(b.published[0]?.payload).toMatchObject({
+      sessionId: SID,
+      workspaceId: 'ws-1',
+      writable: false,
+      reason: 'acquired',
+      holder: { clientIdentity: 'kimi_code_desktop' },
+    });
+    expect(JSON.stringify(b.published[0]?.payload.holder)).not.toContain('token');
+
+    a.locks.release(SID);
+    await vi.waitFor(() => expect(b.published).toHaveLength(2));
+    expect(b.published[1]?.payload).toMatchObject({ sessionId: SID, workspaceId: 'ws-1', writable: true, reason: 'released' });
+  });
+
+  it('materializes a live scope when already holding the lock locally without a live session', async () => {
+    const home = tempHome();
+    const sessionsB = new Map<string, ISessionScopeHandle>();
+    const b = createInstance(home, 'kimi_code_cli', sessionsB);
+    b.locks.hold(SID);
+
+    await expect(b.service.takeover(SID)).resolves.toEqual({ status: 'already_writable', sessionId: SID });
+    expect(b.sessions.get(SID)).toBeDefined();
+    expect(b.locks.held(SID)).toBe(true);
+    expect(b.published.at(-1)?.payload).toMatchObject({ writable: true, reason: 'acquired' });
+  });
+
+  it('accepts and transfers the lock even when flush rejects, without leaving suspension behind', async () => {
+    const home = tempHome();
     const spec: FakeSessionSpec = {
       wireFlush: async () => {
-        if (failFlush) throw new Error('disk full');
+        throw new Error('disk full');
       },
     };
     const sessionsA = new Map<string, ISessionScopeHandle>([[SID, makeLiveWithLockRef(SID, spec, home)]]);
@@ -538,21 +658,17 @@ describe('SessionTakeoverService', () => {
     a.locks.hold(SID);
     const b = createInstance(home, 'kimi_code_cli', new Map());
 
-    const failed = await b.service.takeover(SID);
-    expect(failed).toEqual({ status: 'declined', sessionId: SID, reason: 'flush_failed' });
-    expect(a.locks.held(SID)).toBe(true);
-    expect(sessionsA.has(SID)).toBe(true);
-    expect(a.closed).toEqual([]);
+    const result = await b.service.takeover(SID);
+    expect(result).toEqual({ status: 'accepted', sessionId: SID });
+    expect(a.locks.held(SID)).toBe(false);
+    expect(sessionsA.has(SID)).toBe(false);
+    expect(a.closed).toEqual([SID]);
     expect(a.admission.isLockLeaseSuspended(SID)).toBe(false);
-    expect(a.published).toHaveLength(0);
-
-    failFlush = false;
-    const recovered = await b.service.takeover(SID);
-    expect(recovered).toEqual({ status: 'accepted', sessionId: SID });
+    expect(a.published).toHaveLength(1);
     expect(b.locks.held(SID)).toBe(true);
   });
 
-  it('returns declined(flush_failed) when wire guard rejects writes despite flush resolving', async () => {
+  it('accepts even when wire guard rejects writes despite flush resolving', async () => {
     const home = tempHome();
     const spec: FakeSessionSpec = { wireExternallyModified: true };
     const sessionsA = new Map<string, ISessionScopeHandle>([[SID, makeLiveWithLockRef(SID, spec, home)]]);
@@ -561,8 +677,23 @@ describe('SessionTakeoverService', () => {
     const b = createInstance(home, 'kimi_code_cli', new Map());
 
     const result = await b.service.takeover(SID);
-    expect(result).toMatchObject({ status: 'declined', reason: 'flush_failed' });
-    expect(a.locks.held(SID)).toBe(true);
+    expect(result).toEqual({ status: 'accepted', sessionId: SID });
+    expect(a.locks.held(SID)).toBe(false);
+    expect(b.locks.held(SID)).toBe(true);
+  });
+
+  it('accepts and releases the holder lock even when local handoff close rejects or hangs', async () => {
+    const home = tempHome();
+    const sessionsA = new Map<string, ISessionScopeHandle>([[SID, makeLiveWithLockRef(SID, {}, home)]]);
+    const a = createInstance(home, 'kimi_code_desktop', sessionsA);
+    vi.spyOn(a.sessionManager, 'withLifecycleSerialization').mockRejectedValue(new Error('close failed'));
+    a.locks.hold(SID);
+    const b = createInstance(home, 'kimi_code_cli', new Map());
+
+    const result = await b.service.takeover(SID);
+    expect(result).toEqual({ status: 'accepted', sessionId: SID });
+    expect(a.locks.held(SID)).toBe(false);
+    expect(b.locks.held(SID)).toBe(true);
   });
 
   it('retries leasing after accepted reply when holder lock release takes a short delay', async () => {
@@ -612,14 +743,31 @@ describe('SessionTakeoverService', () => {
     expect(b.service.sessionAccess(SID).writable).toBe(true);
   });
 
+  it('hands over the lock when local handoff close hangs past the 4s close budget', async () => {
+    vi.useFakeTimers();
+    const home = tempHome();
+    const neverCloses = deferred();
+    const owner = createInstance(home, 'kimi_code_cli', new Map([[SID, makeLiveWithLockRef(SID, {}, home)]]));
+    vi.spyOn(owner.sessionManager, 'withLifecycleSerialization').mockImplementation(() => neverCloses.promise);
+    owner.locks.hold(SID);
+    const requester = createInstance(home, 'kimi_code_desktop', new Map());
+
+    const pending = requester.service.takeover(SID);
+    await vi.advanceTimersByTimeAsync(6_500);
+    await expect(pending).resolves.toEqual({ status: 'accepted', sessionId: SID });
+    expect(requester.locks.held(SID)).toBe(true);
+    expect(owner.locks.held(SID)).toBe(false);
+    expect(mailboxFiles(home)).toEqual([]);
+  });
+
   it.each([
     ['available', 'accepted'],
-    ['expired', 'timeout'],
-    ['occupied', 'timeout'],
-    ['late', 'timeout'],
-    ['replaced', 'timeout'],
+    ['expired', 'accepted'],
+    ['occupied', 'accepted'],
+    ['late', 'accepted'],
+    ['replaced', 'accepted'],
     ['cancelled', 'cancelled'],
-  ] as const)('checks an acceptance between the final poll and the deadline when the handoff is %s', async (condition, status) => {
+  ] as const)('claims the lock between the final poll and the deadline when the handoff is %s', async (condition, status) => {
     vi.useFakeTimers();
     const home = tempHome();
     const finishFlush = deferred();
@@ -630,22 +778,32 @@ describe('SessionTakeoverService', () => {
     };
     const owner = createInstance(home, 'kimi_code_cli', new Map([[SID, makeLiveWithLockRef(SID, spec, home)]]));
     const requester = createInstance(home, 'kimi_code_desktop', new Map());
+    const placeholderLocks = new SessionLockService(bootstrapStub(home, 'kimi_code_desktop'), logStub());
+    disposables.push(placeholderLocks);
+    placeholderLocks.hold(SID);
     const close = owner.sessionManager.withLifecycleSerialization.bind(owner.sessionManager);
     vi.spyOn(owner.sessionManager, 'withLifecycleSerialization').mockImplementation(async (id, work) => {
       await finishClose.promise;
       return close(id, work);
     });
-    owner.locks.hold(SID);
     vi.mocked(execFileSync).mockImplementation(((program: string, args: string[], options: object) =>
       program === 'ps' ? 'S 01:00' : originalExecFileSync(program, args, options)) as typeof execFileSync);
     try {
       const pending = requester.service.takeover(SID, { signal: abort.signal });
-      const reserveAt = condition === 'expired' ? 1900 : 2400;
-      await vi.advanceTimersByTimeAsync(reserveAt);
+      await vi.advanceTimersByTimeAsync(8_000);
+      placeholderLocks.release(SID);
+      owner.locks.hold(SID);
+      await vi.advanceTimersByTimeAsync(1_050);
       finishFlush.resolve();
-      await vi.advanceTimersByTimeAsync(11_950 - reserveAt);
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(11_940 - 9_050);
       expect(owner.locks.held(SID)).toBe(true);
-      if (condition === 'late') vi.setSystemTime(Date.now() + 100);
+      if (condition === 'expired') {
+        const handoff = JSON.parse(readFileSync(handoffFilePath(home), 'utf8')) as Record<string, unknown>;
+        writeFileSync(handoffFilePath(home), JSON.stringify({ ...handoff, expiresAt: Date.now() + 5 }));
+      }
+      if (condition === 'late') vi.setSystemTime(Date.now() + 110);
+      await vi.advanceTimersByTimeAsync(10);
       finishClose.resolve();
       await vi.advanceTimersByTimeAsync(0);
       expect(owner.closed).toEqual([SID]);
@@ -665,18 +823,16 @@ describe('SessionTakeoverService', () => {
       await expect(pending).resolves.toEqual({ status, sessionId: SID });
       expect(mailboxFiles(home)).toEqual([]);
       const accepted = status === 'accepted';
-      const holder = accepted ? 'kimi_code_desktop' : condition === 'occupied' ? 'kimi_code_cli' : undefined;
       expect(requester.locks.held(SID)).toBe(accepted);
-      expect(owner.locks.peekHolder(SID)?.clientIdentity).toBe(holder);
-      expect(existsSync(handoffFilePath(home))).toBe(!accepted);
-      const ownerHasLock = accepted ? owner.locks.tryHold(SID) : owner.locks.held(SID);
-      expect(ownerHasLock).toBe(condition === 'occupied');
+      expect(owner.locks.peekHolder(SID)?.clientIdentity).toBe(accepted ? 'kimi_code_desktop' : undefined);
+      expect(existsSync(handoffFilePath(home))).toBe(condition === 'replaced' || condition === 'cancelled');
+      expect(accepted ? owner.locks.tryHold(SID) : owner.locks.held(SID)).toBe(false);
     } finally {
       vi.mocked(execFileSync).mockImplementation(originalExecFileSync);
     }
   });
 
-  it('times out after 12s without forcing lock and cleans own request files', async () => {
+  it('forces a same-host lock claim after 12s without a reply and cleans own request files', async () => {
     vi.useFakeTimers();
     const home = tempHome();
     const holderLocks = new SessionLockService(bootstrapStub(home, 'kimi_code_desktop'), logStub());
@@ -689,9 +845,11 @@ describe('SessionTakeoverService', () => {
     expect(mailboxFiles(home).length).toBe(1);
     await vi.advanceTimersByTimeAsync(12_500);
     const result = await pending;
-    expect(result).toEqual({ status: 'timeout', sessionId: SID });
+    expect(result).toEqual({ status: 'accepted', sessionId: SID });
     expect(mailboxFiles(home)).toEqual([]);
-    expect(holderLocks.held(SID)).toBe(true);
+    expect(b.locks.held(SID)).toBe(true);
+    expect(holderLocks.held(SID)).toBe(false);
+    expect(holderLocks.tryHold(SID)).toBe(false);
     vi.useRealTimers();
   });
 
@@ -714,7 +872,7 @@ describe('SessionTakeoverService', () => {
     vi.useRealTimers();
   });
 
-  it('two concurrent takeover requests from different instances never share lock and close holder once', async () => {
+  it('two concurrent takeover requests from different instances serialize handoffs and end with a single holder', async () => {
     const home = tempHome();
     const sessionsA = new Map<string, ISessionScopeHandle>([[SID, makeLiveWithLockRef(SID, {}, home)]]);
     const a = createInstance(home, 'kimi_code_desktop', sessionsA);
@@ -726,9 +884,11 @@ describe('SessionTakeoverService', () => {
       b.service.takeover(SID),
       c.service.takeover(SID),
     ]);
-    const outcomes = [r1, r2];
-    const acceptedCount = outcomes.filter((r) => r.status === 'fulfilled' && (r.value.status === 'accepted' || r.value.status === 'already_writable')).length;
-    expect(acceptedCount).toBe(1);
+    const statuses = [r1, r2].map((outcome) => {
+      if (outcome.status === 'rejected') throw outcome.reason;
+      return outcome.value.status;
+    });
+    expect(statuses).toEqual(['accepted', 'accepted']);
 
     const bHeld = b.locks.held(SID);
     const cHeld = c.locks.held(SID);
@@ -738,7 +898,7 @@ describe('SessionTakeoverService', () => {
     expect(mailboxFiles(home)).toEqual([]);
   }, 20_000);
 
-  it('background SubAgent running its Loop declines graceful with background_tasks (Agent) and is stopped by kill_background', async () => {
+  it('background SubAgent running its Loop is stopped directly by graceful takeover without confirmation', async () => {
     const home = tempHome();
     const spec: FakeSessionSpec = {
       loopStatus: 'idle',
@@ -760,22 +920,13 @@ describe('SessionTakeoverService', () => {
     const b = createInstance(home, 'kimi_code_cli', new Map());
 
     const graceful = await b.service.takeover(SID, { mode: 'graceful' });
-    expect(graceful).toMatchObject({
-      status: 'declined',
-      reason: 'background_tasks',
-      backgroundTasks: [{ taskId: 'agent-task-1', toolName: 'Agent' }],
-    });
-    expect(spec.tasks?.[0]?.status).toBe('running');
-    expect(a.locks.held(SID)).toBe(true);
-
-    const killed = await b.service.takeover(SID, { mode: 'kill_background' });
-    expect(killed).toEqual({ status: 'accepted', sessionId: SID });
+    expect(graceful).toEqual({ status: 'accepted', sessionId: SID });
     expect(spec.tasks?.[0]?.status).toBe('killed');
     expect(a.closed).toEqual([SID]);
     expect(b.locks.held(SID)).toBe(true);
   });
 
-  it('foreground synchronous SubAgent with running main Loop stays busy and kill_background does not stop it', async () => {
+  it.each(['graceful', 'kill_background'] as const)('foreground synchronous SubAgent with running main Loop is closed by %s takeover', async (mode) => {
     const home = tempHome();
     const spec: FakeSessionSpec = {
       loopStatus: 'running',
@@ -796,16 +947,14 @@ describe('SessionTakeoverService', () => {
     a.locks.hold(SID);
     const b = createInstance(home, 'kimi_code_cli', new Map());
 
-    for (const mode of ['graceful', 'kill_background'] as const) {
-      const result = await b.service.takeover(SID, { mode });
-      expect(result).toMatchObject({ status: 'declined', reason: 'busy' });
-    }
-    expect(spec.tasks?.[0]?.status).toBe('running');
-    expect(a.closed).toEqual([]);
-    expect(a.locks.held(SID)).toBe(true);
+    const result = await b.service.takeover(SID, { mode });
+    expect(result).toEqual({ status: 'accepted', sessionId: SID });
+    expect(a.closed).toEqual([SID]);
+    expect(a.locks.held(SID)).toBe(false);
+    expect(b.locks.held(SID)).toBe(true);
   });
 
-  it('orphan running subagent Loop without a background task record counts as busy and is not exempted', async () => {
+  it('orphan running subagent Loop without a background task record is closed on takeover', async () => {
     const home = tempHome();
     const spec: FakeSessionSpec = {
       loopStatus: 'idle',
@@ -817,18 +966,19 @@ describe('SessionTakeoverService', () => {
     a.locks.hold(SID);
     const b = createInstance(home, 'kimi_code_cli', new Map());
 
-    const result = await b.service.takeover(SID, { mode: 'kill_background' });
-    expect(result).toMatchObject({ status: 'declined', reason: 'busy' });
-    expect(spec.tasks?.[0]?.status).toBe('running');
-    expect(a.closed).toEqual([]);
-    expect(a.locks.held(SID)).toBe(true);
+    const result = await b.service.takeover(SID);
+    expect(result).toEqual({ status: 'accepted', sessionId: SID });
+    expect(spec.tasks?.[0]?.status).toBe('killed');
+    expect(a.closed).toEqual([SID]);
+    expect(a.locks.held(SID)).toBe(false);
+    expect(b.locks.held(SID)).toBe(true);
   });
 
-  it('background question task is classified as awaiting_interaction and never stopped by kill_background', async () => {
+  it.each(['graceful', 'kill_background'] as const)('background question task is closed with the session scope by %s takeover', async (mode) => {
     const home = tempHome();
     const spec: FakeSessionSpec = {
       loopStatus: 'idle',
-      pendingInteraction: 'none',
+      pendingInteraction: 'question',
       tasks: [{ taskId: 'q-bg', kind: 'question', description: 'Pick approach', status: 'running', startedAt: Date.now() }],
     };
     const sessionsA = new Map<string, ISessionScopeHandle>([[SID, makeLiveWithLockRef(SID, spec, home)]]);
@@ -836,16 +986,14 @@ describe('SessionTakeoverService', () => {
     a.locks.hold(SID);
     const b = createInstance(home, 'kimi_code_cli', new Map());
 
-    for (const mode of ['graceful', 'kill_background'] as const) {
-      const result = await b.service.takeover(SID, { mode });
-      expect(result).toEqual({ status: 'declined', sessionId: SID, reason: 'awaiting_interaction' });
-    }
-    expect(spec.tasks?.[0]?.status).toBe('running');
-    expect(a.closed).toEqual([]);
-    expect(a.locks.held(SID)).toBe(true);
+    const result = await b.service.takeover(SID, { mode });
+    expect(result).toEqual({ status: 'accepted', sessionId: SID });
+    expect(a.closed).toEqual([SID]);
+    expect(a.locks.held(SID)).toBe(false);
+    expect(b.locks.held(SID)).toBe(true);
   });
 
-  it('kill_background flushes BEFORE stopping tasks so flush failure leaves background tasks completely untouched', async () => {
+  it('flushes BEFORE stopping tasks and still completes the takeover when flush fails', async () => {
     const home = tempHome();
     const ops: string[] = [];
     const spec: FakeSessionSpec = {
@@ -861,19 +1009,19 @@ describe('SessionTakeoverService', () => {
     a.locks.hold(SID);
     const b = createInstance(home, 'kimi_code_cli', new Map());
 
-    const result = await b.service.takeover(SID, { mode: 'kill_background' });
-    expect(result).toEqual({ status: 'declined', sessionId: SID, reason: 'flush_failed' });
-    expect(ops).toEqual(['wire.flush']);
-    expect(spec.tasks?.[0]?.status).toBe('running');
-    expect(a.locks.held(SID)).toBe(true);
-    expect(a.closed).toEqual([]);
+    const result = await b.service.takeover(SID);
+    expect(result).toEqual({ status: 'accepted', sessionId: SID });
+    expect(ops).toEqual(['compaction.cancel', 'loop.cancel', 'wire.flush', 'gate', 'stop', 'ungate']);
+    expect(spec.tasks?.[0]?.status).toBe('killed');
+    expect(a.locks.held(SID)).toBe(false);
+    expect(a.closed).toEqual([SID]);
     expect(a.admission.isLockLeaseSuspended(SID)).toBe(false);
-    expect(a.published).toHaveLength(0);
+    expect(a.published).toHaveLength(1);
     expect(existsSync(handoffFilePath(home))).toBe(false);
     expect(mailboxFiles(home)).toEqual([]);
   });
 
-  it('kill_background aborts reversibly when a non-background blocker appears after admission suspension', async () => {
+  it('still takes over when a pending interaction appears after admission suspension', async () => {
     const home = tempHome();
     const spec: FakeSessionSpec = {
       loopStatus: 'idle',
@@ -890,11 +1038,11 @@ describe('SessionTakeoverService', () => {
     }) as typeof a.admission.suspend);
     const b = createInstance(home, 'kimi_code_cli', new Map());
 
-    const result = await b.service.takeover(SID, { mode: 'kill_background' });
-    expect(result).toEqual({ status: 'declined', sessionId: SID, reason: 'awaiting_interaction' });
-    expect(spec.tasks?.[0]?.status).toBe('running');
-    expect(a.locks.held(SID)).toBe(true);
-    expect(a.closed).toEqual([]);
+    const result = await b.service.takeover(SID);
+    expect(result).toEqual({ status: 'accepted', sessionId: SID });
+    expect(spec.tasks?.[0]?.status).toBe('killed');
+    expect(a.locks.held(SID)).toBe(false);
+    expect(a.closed).toEqual([SID]);
     expect(a.admission.isLockLeaseSuspended(SID)).toBe(false);
     expect(mailboxFiles(home)).toEqual([]);
   });

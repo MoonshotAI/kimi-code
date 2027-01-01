@@ -1,6 +1,6 @@
 import type { PromptPredictionCancelReason } from '@moonshot-ai/agent-core-v2/features/promptPrediction/promptPrediction';
-import type { SessionTakeoverMode, SessionTakeoverResult } from '@moonshot-ai/agent-core-v2/app/sessionTakeover/sessionTakeover';
-export type { SessionTakeoverMode, SessionTakeoverResult } from '@moonshot-ai/agent-core-v2/app/sessionTakeover/sessionTakeover';
+import type { SessionTakeoverMode, SessionTakeoverResult } from '@moonshot-ai/agent-core-v2';
+export type { SessionTakeoverMode, SessionTakeoverResult } from '@moonshot-ai/agent-core-v2';
 import type { SwarmModeTrigger } from '@moonshot-ai/agent-core-v2/features/swarm/agent/swarm';
 
 import type { AgentContextData } from '#/context';
@@ -495,10 +495,13 @@ export class Session {
   }
 
   /**
-   * Requests a cooperative handoff of this session's write lock from another
-   * live instance. `mode` defaults to `'graceful'`; `'kill_background'` also stops
-   * background tasks when that is the only blocker; `'cancel'` aborts this
-   * process's pending takeover request for the session.
+   * Requests a handoff of this session's write lock from another live instance.
+   * `mode` defaults to `'graceful'`, which interrupts the holder's active turn,
+   * compaction, pending approvals, and background tasks before closing its local
+   * scope, and falls back to claiming an unresponsive same-host lock after the
+   * reply timeout. `'inspect'` takes a read-only snapshot of the holder's current
+   * activity and background tasks without interrupting anything; `'cancel'` aborts
+   * this process's pending takeover request for the session.
    */
   async takeOverLock(
     options?: { mode?: SessionTakeoverMode },

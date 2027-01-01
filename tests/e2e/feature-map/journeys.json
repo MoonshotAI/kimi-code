@@ -226,8 +226,8 @@
         {
           "dimension": "two-clients",
           "scenarios": [
-            "sessions/desktop-imports-a-busy-cli-session-and-retries-once.spec.ts",
-            "sessions/cancelling-an-imported-session-send-restores-the-draft.spec.ts",
+            "sessions/desktop-imports-an-occupied-cli-session-and-sends-once-it-exits.spec.ts",
+            "sessions/occupied-imported-session-hides-composer-across-switches-and-takes-over.spec.ts",
             "sessions/session-in-use-by-a-terminal-sends-once-the-terminal-exits.spec.ts"
           ]
         },

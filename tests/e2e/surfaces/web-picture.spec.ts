@@ -16,7 +16,7 @@ let clock = 0;
 function frame(more: Partial<PageSample> = {}): PageSample {
   clock += 16;
   return {
-    document: 1, at: clock, settled: true, placed: true, restless: false, path: '/sessions/a', composer: '', composerTop: 700, room: 200, covered: false, cover: '', conversation: true,
+    document: 1, at: clock, settled: true, placed: true, restless: false, path: '/sessions/a', composer: '', heldDraft: more.composer ?? '', composerTop: 700, room: 200, covered: false, cover: '', conversation: true,
     width: 900, outer: 900, height: 800, window: '1280 900', frames: Math.round(clock / 16), acted: 0, commands: 0, inputs: 0, following: (more.scrollRange ?? 0) - (more.scrollTop ?? 0) <= 2, scrollTop: 0, scrollRange: 0, size: more.rows?.at(-1)?.position ?? 0,
     working: '', waiting: '', queued: [], wheeled: 0, searches: 0, sends: 0, answering: false, failed: false, rows: [], areas: [], ...more,
   };
@@ -273,6 +273,7 @@ const steady: Record<string, readonly PictureEvent[]> = {
   'a smooth scroll to the end with a slow frame in it': [...later([scrolledUp(1400)], 0), scrolledUp(1000, { inputs: 1, commands: 1 }), { ...scrolledUp(80, { inputs: 1, commands: 1 }), at: clock + 200 }, { ...scrolledUp(0, { inputs: 1, commands: 1 }), at: clock + 220 }],
   'a first message that is only shown in frames that keep changing for more than a second': shownWhileChanging([asked[0]!]),
   'another conversation opened while an approval card covers the message just sent': [...sentUnderACard(followed), frame({ path: '/sessions/b', rows: asked, sends: 1 })],
+  'an unsent message returned to the draft while the read-only banner hides the composer': [frame({ rows: followed, sends: 1 }), frame({ rows: asked, composer: undefined, heldDraft: 'text 3', sends: 1 })],
 };
 
 function problemsOf(events: readonly PictureEvent[]): readonly { readonly rule: string }[] {
@@ -367,6 +368,8 @@ const broken: Record<string, readonly [rule: string, events: readonly PictureEve
   'an answered turn that leaves after the user stopped it': ['message-gone', [frame({ rows: [...followed, row(4, 'assistant', 360, 100)], working: 'Working…' }), { withdrawn: 'stop' }, frame({ rows: asked })]],
   'a user message whose place is taken by the reply': ['message-gone', [frame({ rows: followed, working: 'Requesting…' }), frame({ rows: [...asked, row(3, 'assistant', 280, 80)], working: 'Working…' })]],
   'a message that leaves while the input holds a similar text': ['message-gone', [frame({ rows: followed }), frame({ rows: asked, composer: 'text' })]],
+  'a message lost while the read-only banner hides an empty composer': ['message-gone', [frame({ rows: followed, sends: 1 }), frame({ rows: asked, composer: undefined, heldDraft: '', sends: 1 })]],
+  'a message replaced by a different draft while the read-only banner hides the composer': ['message-gone', [frame({ rows: followed, sends: 1 }), frame({ rows: asked, composer: undefined, heldDraft: 'text', sends: 1 })]],
   'a user message that grows and shrinks by itself': ['flicker', [frame({ rows: asked }), frame({ rows: [row(1, 'user', 0, 240), row(2, 'assistant', 240, 200)] }), frame({ rows: asked })]],
   'history that jumps down in the frame the reply grows': ['jump', [frame({ rows: asked, working: 'Working…' }), frame({ rows: [row(1, 'user', 300, 80), row(2, 'assistant', 380, 220)], working: 'Working…' })]],
   'history that moves while the user reads it': ['jump', [frame({ rows: asked, scrollTop: 100, scrollRange: 500 }), frame({ rows: asked, scrollTop: 100, scrollRange: 510, at: clock + 5000 }), frame({ rows: asked.map((item) => ({ ...item, top: item.top - 90, bottom: item.bottom - 90 })), scrollTop: 190, scrollRange: 510, at: clock + 5016 })]],
@@ -632,6 +635,16 @@ for (const [name, text, input] of [
     expect(problems[0]).toContain('(message-gone)');
   });
 }
+
+test('the page observer accepts a conflicted message returned to the draft of a hidden read-only composer', async ({ page }) => {
+  const script = `const input = document.querySelector('[role=combobox]'); inFrames(
+    () => { list.insertAdjacentHTML('beforeend', '<div role="listitem" aria-posinset="3" aria-setsize="3" data-row-key="c"><div data-row-kind="user"><p class="u-bub" data-turn-id="c">Are you there?</p></div></div>'); input.textContent = ''; },
+    () => {},
+    () => { list.lastElementChild.remove(); list.lastElementChild.setAttribute('aria-setsize', '2'); input.style.display = 'none'; input.innerHTML = '<p>Are you there?</p>'; },
+    () => {},
+  );`;
+  expect(await watch(page, script)).toEqual([]);
+});
 
 test('the page observer ignores a change that is undone before it is painted', async ({ page }) => {
   expect(await watch(page, "inFrames(() => { list.style.visibility = 'hidden'; list.getBoundingClientRect(); list.style.visibility = ''; });")).toEqual([]);

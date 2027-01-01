@@ -1384,7 +1384,7 @@ function registerSessionExportServices(
     withLifecycleSerialization: async <T>(
       _sessionId: string,
       work: (unguarded: UnguardedSessionLifecycle) => Promise<T>,
-    ): Promise<T> => work({ archive: async () => {}, restore: async () => undefined, closeForHandoff: async () => {} }),
+    ): Promise<T> => work({ archive: async () => {}, restore: async () => undefined, closeForHandoff: async () => {}, resume: async () => undefined }),
     list: () => (options.lifecycleHandle === undefined ? [] : [options.lifecycleHandle]),
     close: async () => {},
     closeIfIdle: async () => false,

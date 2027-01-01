@@ -103,6 +103,7 @@ describe('SessionMetadata', () => {
     });
     ix.stub(ISessionIndexMirror, mirror);
     const locks = new InMemorySessionLockService();
+    locks.hold('s1');
     ix.stub(ISessionLockService, locks);
     ix.stub(ISessionAdmission, new SessionAdmissionService());
     ix.set(ISessionStateService, new SyncDescriptor(SessionStateService));

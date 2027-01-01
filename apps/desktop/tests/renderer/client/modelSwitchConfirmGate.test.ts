@@ -199,6 +199,18 @@ describe('model switch confirm gate', () => {
     );
   });
 
+  it('blocks model switch on a read-only session without opening the confirm gate', async () => {
+    const gate = await freshGate();
+    activateSession(gate);
+    gate.stores.sessionAccessStore().setReadOnly('sess-1', { reason: 'in-use' });
+
+    await expect(gate.hooks.useModelSwitching().selectModel('kimi-code/k3-256k')).resolves.toBe(false);
+
+    expect(gate.msc.pending).toBeNull();
+    expect(gate.updateSession).not.toHaveBeenCalled();
+    gate.stores.sessionAccessStore().clearReadOnly('sess-1');
+  });
+
   it('gates a rule-matched switch even while the session is busy', async () => {
     const gate = await freshGate();
     activateSession(gate, { busy: true, mainTurnActive: true });
@@ -821,6 +833,21 @@ describe('effort switch confirm gate', () => {
     continued.effort.settle('continue');
     await expect(continuePending).resolves.toBe(true);
     expect(continued.stores.modeStore().thinking).toBe('max');
+  });
+
+  it('blocks effort switch on a read-only session without opening the confirm gate', async () => {
+    const gate = await freshGate({ effortConfig: EFFORT_CLOUD_CONFIG });
+    activateSession(gate);
+    await setCurrentHigh(gate);
+    gate.updateSession.mockClear();
+    gate.stores.sessionAccessStore().setReadOnly('sess-1', { reason: 'in-use' });
+
+    await expect(gate.hooks.useModelSwitching().setThinking('max')).resolves.toBe(false);
+
+    expect(gate.effort.pending).toBeNull();
+    expect(gate.stores.modeStore().thinking).toBe('high');
+    expect(gate.updateSession).not.toHaveBeenCalled();
+    gate.stores.sessionAccessStore().clearReadOnly('sess-1');
   });
 
   it('switches effort directly for a non-OAuth model', async () => {

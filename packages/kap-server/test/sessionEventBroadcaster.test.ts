@@ -36,6 +36,7 @@ import {
   ISessionLifecycleService,
   ISessionIndex,
   ISessionManager,
+  ISessionTakeoverService,
   ISessionTokenCountingService,
   ISessionUsageService,
   IProjectInstanceManager,
@@ -599,6 +600,9 @@ function makeCore(
       if (token === IProjectSessions) {
         return { listRecent: async () => [], count: async () => 3 };
       }
+      if (token === ISessionTakeoverService) {
+        return { sessionAccess: () => ({ writable: true }) };
+      }
       return undefined;
     },
   };
@@ -853,12 +857,12 @@ describe('SessionEventBroadcaster', () => {
     expect(s1View.envelopes[0]).toMatchObject({
       type: 'session',
       change: 'updated',
-      session: { id: 's1', title: '测试', last_prompt: '测试' },
+      session: { id: 's1', title: '测试', last_prompt: '测试', session_access: { writable: true } },
     });
     expect(s2View.envelopes[0]).toMatchObject({
       type: 'session',
       change: 'updated',
-      session: { id: 's1', title: '测试', last_prompt: '测试' },
+      session: { id: 's1', title: '测试', last_prompt: '测试', session_access: { writable: true } },
     });
   });
 

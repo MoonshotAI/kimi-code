@@ -1,7 +1,9 @@
 import type { ApprovalDecision, ApprovalResponse, QuestionResponse } from '../../core/api';
 import { isDaemonApiError } from '../../core/api';
 import { getClientApi } from '../client/api';
+import { notifySessionConflict } from '../client/sessionOccupancy';
 import { approvalsStore } from '../stores/approvals';
+import { sessionAccessStore } from '../stores/sessionAccess';
 import { sessionsStore } from '../stores/sessions';
 import { useWarningActions } from './useWarningActions';
 
@@ -20,7 +22,7 @@ export function useApprovalActions() {
     response: { decision: ApprovalDecision; scope?: 'session'; feedback?: string; selectedLabel?: string },
   ): Promise<void> {
     const sid = sessionsStore().activeSessionId;
-    if (!sid) return;
+    if (!sid || sessionAccessStore().isReadOnly(sid)) return;
     if (!approvals.beginApprovalAction(sid, approvalId)) return;
     const generation = approvals.actionGeneration(sid);
     approvals.markApprovalAnswered(sid, approvalId);
@@ -40,6 +42,7 @@ export function useApprovalActions() {
         if (approvals.actionGeneration(sid) === generation) {
           approvals.clearApprovalAnswered(sid, approvalId);
         }
+        if (notifySessionConflict(err, sid)) return;
         pushOperationFailure('respondApproval', err, { sessionId: sid });
       }
     } finally {
@@ -54,7 +57,7 @@ export function useApprovalActions() {
     response: QuestionResponse,
   ): Promise<void> {
     const sid = sessionsStore().activeSessionId;
-    if (!sid) return;
+    if (!sid || sessionAccessStore().isReadOnly(sid)) return;
     if (!approvals.beginQuestionAction(sid, questionId, 'answer')) return;
     const generation = approvals.actionGeneration(sid);
     try {
@@ -64,6 +67,7 @@ export function useApprovalActions() {
       if (isAlreadyResolvedError(err)) {
         approvals.removePendingQuestion(sid, questionId);
       } else {
+        if (notifySessionConflict(err, sid)) return;
         pushOperationFailure('respondQuestion', err, { sessionId: sid });
       }
     } finally {
@@ -75,7 +79,7 @@ export function useApprovalActions() {
 
   async function dismissQuestion(questionId: string): Promise<void> {
     const sid = sessionsStore().activeSessionId;
-    if (!sid) return;
+    if (!sid || sessionAccessStore().isReadOnly(sid)) return;
     if (!approvals.beginQuestionAction(sid, questionId, 'dismiss')) return;
     const generation = approvals.actionGeneration(sid);
     try {
@@ -85,6 +89,7 @@ export function useApprovalActions() {
       if (isAlreadyResolvedError(err)) {
         approvals.removePendingQuestion(sid, questionId);
       } else {
+        if (notifySessionConflict(err, sid)) return;
         pushOperationFailure('dismissQuestion', err, { sessionId: sid });
       }
     } finally {

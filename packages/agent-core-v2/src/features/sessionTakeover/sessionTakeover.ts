@@ -1,7 +1,9 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import type { PublicSessionLockHolder } from '#/persistence/interface/sessionLock';
 
-export type SessionTakeoverMode = 'graceful' | 'kill_background' | 'cancel';
+export type SessionTakeoverMode = 'graceful' | 'kill_background' | 'inspect' | 'cancel';
+
+export type SessionTakeoverActivity = 'idle' | 'busy' | 'awaiting_interaction' | 'compacting';
 
 export type SessionTakeoverDeclineReason =
   | 'busy'
@@ -20,6 +22,13 @@ export interface SessionTakeoverBackgroundTask {
 
 export type SessionTakeoverResult =
   | { readonly status: 'accepted' | 'already_writable'; readonly sessionId: string }
+  | {
+      readonly status: 'inspected';
+      readonly sessionId: string;
+      readonly available: boolean;
+      readonly activity: SessionTakeoverActivity;
+      readonly backgroundTasks: readonly SessionTakeoverBackgroundTask[];
+    }
   | {
       readonly status: 'declined';
       readonly sessionId: string;

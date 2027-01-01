@@ -39,6 +39,7 @@ async function start(overrides: Record<string, unknown> = {}) {
     promptWithSkills: vi.fn(async () => {}),
     activatePluginCommand: vi.fn(async () => {}),
     cancel: vi.fn(async () => {}),
+    takeOverLock: vi.fn(async (_opts?: { mode?: string }) => ({ status: 'accepted' as const, sessionId: 'ses-1' })),
     ...overrides,
   };
   const live = await startLiveTui(session);
@@ -127,15 +128,16 @@ describe('a session that another window is using', () => {
   it.each([
     ['a message with a skill', 'promptWithSkills', 'check this /skill:review'],
     ['a plugin command', 'activatePluginCommand', '/demo:release v2'],
-  ] as const)('gets %s again when the user tries again', async (_what, method, text) => {
+  ] as const)('gets %s again when the user takes the session over once', async (_what, method, text) => {
     const call = vi.fn(async (..._args: unknown[]) => {}).mockRejectedValueOnce(occupied);
-    const { live } = await start({ [method]: call });
+    const { live, session } = await start({ [method]: call });
 
     live.tui.handleUserInput(text);
     await vi.waitFor(() => {
       expect(dialog(live)).toContain('Session in use');
     });
-    press(live, ENTER);
+    expect(dialog(live)).not.toContain('Retry');
+    press(live, DOWN, ENTER);
 
     await vi.waitFor(() => {
       expect(call).toHaveBeenCalledTimes(2);
@@ -143,6 +145,22 @@ describe('a session that another window is using', () => {
     const [first, second] = call.mock.calls;
     expect(second?.slice(0, 2)).toEqual(first?.slice(0, 2));
     expect(live.state.editor.getText()).toBe('');
+    expect(session.takeOverLock.mock.calls.filter(([opts]) => opts?.mode === 'graceful')).toEqual([[{ mode: 'graceful' }]]);
+  });
+
+  it('focuses Cancel by default so pressing Enter keeps the draft without taking over', async () => {
+    const promptWithSkills = vi.fn(async () => Promise.reject(occupied));
+    const { live, session } = await start({ promptWithSkills });
+
+    live.tui.handleUserInput('check this /skill:review');
+    await vi.waitFor(() => {
+      expect(dialog(live)).toContain('Session in use');
+    });
+    press(live, ENTER);
+
+    expect(live.state.editor.getText()).toBe('check this /skill:review');
+    expect(promptWithSkills).toHaveBeenCalledOnce();
+    expect(session.takeOverLock).not.toHaveBeenCalledWith({ mode: 'graceful' });
   });
 
   it('gives a message with a skill back to the editor when the user stops trying', async () => {

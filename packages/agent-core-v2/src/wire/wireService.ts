@@ -124,6 +124,8 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     | undefined;
   private opened = false;
   private observing = false;
+  private readonly unpersistedWhileObserving: PreparedAppend[] = [];
+  private deferredRewrite: { readonly records: WireRecord[]; readonly truncation?: AppendLogTruncation } | undefined;
   private openPromise: Promise<void> | undefined;
   private appendsDuringScan: PreparedAppend[] | undefined;
   private readonly reportedDiagnostics = new Set<string>();
@@ -156,6 +158,24 @@ export class WireService extends Service implements IWireService, IAgentJournal 
   openReadOnly(): Promise<void> {
     this.observing = true;
     return this.open();
+  }
+
+  markWritable(): void {
+    if (!this.observing) return;
+    if (!this.sessionLocks.held(this.sessionContext.sessionId) || this.externallyModified()) return;
+    this.observing = false;
+    if (this.deferredRewrite !== undefined) {
+      const rewrite = this.deferredRewrite;
+      this.deferredRewrite = undefined;
+      this.enqueueWrite({
+        kind: 'rewrite',
+        records: rewrite.records,
+        ...(rewrite.truncation === undefined ? {} : { truncation: rewrite.truncation }),
+      });
+    }
+    for (const item of this.unpersistedWhileObserving.splice(0)) {
+      this.enqueueWrite({ kind: 'append', item });
+    }
   }
 
   beginClose(): void {
@@ -212,18 +232,32 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     }
     if (rescan) this.writeBuffer.length = 0;
     this.replica.reset(scan.entries);
+    this.unpersistedWhileObserving.length = 0;
     this.replicaRevision += 1;
     this.lines = scan.lines;
     this.lastClearLine = scan.lastClearLine;
     this.updateTreeSnapshot(scan.entries.map(runtimeLineOf), this.lines);
-    if (scan.rewriteRecords !== undefined && !this.observing) {
-      this.enqueueWrite({
-        kind: 'rewrite',
-        records: scan.rewriteRecords,
-        truncation: scan.truncation,
-      });
+    if (scan.rewriteRecords !== undefined) {
+      if (this.observing) {
+        this.deferredRewrite = {
+          records: scan.rewriteRecords,
+          ...(scan.truncation === undefined ? {} : { truncation: scan.truncation }),
+        };
+      } else {
+        this.deferredRewrite = undefined;
+        this.enqueueWrite({
+          kind: 'rewrite',
+          records: scan.rewriteRecords,
+          truncation: scan.truncation,
+        });
+      }
+    } else {
+      this.deferredRewrite = undefined;
     }
     this.opened = true;
+    if (this.observing && this.lines === 0 && scan.rewriteRecords === undefined) {
+      this.appendRecord(createWireMetadataRecord());
+    }
     for (const item of [...deferred, ...concurrent]) {
       this.appendOpened(item);
     }
@@ -289,7 +323,10 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     this.replica.append(toReplicaEntry(item.persistent, this.lines, item.runtime));
     this.replicaRevision += 1;
     if (item.persistent.type === 'context.clear') this.lastClearLine = this.lines;
-    if (this.observing) return;
+    if (this.observing) {
+      this.unpersistedWhileObserving.push(item);
+      return;
+    }
     if (item.blobs.length === 0 && this.writeBuffer.length === 0) {
       this.log.append(this.wireScope, AGENT_WIRE_RECORD_KEY, item.persistent, {
         onError: onUnexpectedError,

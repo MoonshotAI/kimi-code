@@ -3,11 +3,13 @@ import { GOAL_OBJECTIVE_MAX_LENGTH, isDaemonApiError } from '../../core/api';
 import type { Translator } from '../../core/contracts';
 import { getClientApi } from '../client/api';
 import { t } from '../client/deps';
+import { notifySessionConflict } from '../client/sessionOccupancy';
 import type { PromptEnvelope, PromptEnvelopeContent, SendOutcome } from '../client/types';
 import { composerDisplayText } from '../lib/browserReferenceSubmission';
 import { modeStore } from '../stores/mode';
 import { permissionsStore } from '../stores/permissions';
 import { promptStore } from '../stores/prompt';
+import { sessionAccessStore } from '../stores/sessionAccess';
 import { sessionsStore } from '../stores/sessions';
 import { useConfirmDialog } from './useConfirmDialog';
 import { usePromptPipeline } from './usePromptPipeline';
@@ -65,6 +67,7 @@ export function createGoalActions({ t, promptPipeline }: GoalActionsDeps) {
   const { activeWorkspaceId } = useWorkspaceViews();
 
   async function createGoalObjective(sessionId: string, objective: string): Promise<boolean> {
+    if (sessionAccessStore().isReadOnly(sessionId)) return false;
     try {
       await getClientApi().updateSession(sessionId, {
         goalObjective: objective,
@@ -77,6 +80,7 @@ export function createGoalActions({ t, promptPipeline }: GoalActionsDeps) {
         modeStore().saveTowerModeToStorage();
       }
     } catch (err) {
+      if (notifySessionConflict(err, sessionId)) return false;
       pushOperationFailure('createGoal', err, {
         sessionId,
         message: goalErrorMessage(t, err),
@@ -92,7 +96,7 @@ export function createGoalActions({ t, promptPipeline }: GoalActionsDeps) {
 
   function controlGoal(action: 'pause' | 'resume' | 'cancel'): void {
     const sid = sessionsStore().activeSessionId;
-    if (!sid) return;
+    if (!sid || sessionAccessStore().isReadOnly(sid)) return;
     void Promise.resolve(
       getClientApi().updateSession(sid, {
         goalControl: action,
@@ -106,6 +110,7 @@ export function createGoalActions({ t, promptPipeline }: GoalActionsDeps) {
         }
       })
       .catch((err: unknown) => {
+        if (notifySessionConflict(err, sid)) return;
         pushOperationFailure('controlGoal', err, {
           sessionId: sid,
           message: goalErrorMessage(t, err),
@@ -115,12 +120,13 @@ export function createGoalActions({ t, promptPipeline }: GoalActionsDeps) {
 
   async function editGoalObjective(objective: string): Promise<boolean> {
     const sid = sessionsStore().activeSessionId;
-    if (!sid) return false;
+    if (!sid || sessionAccessStore().isReadOnly(sid)) return false;
     const trimmed = objective.trim();
     if (!trimmed || trimmed.length > GOAL_OBJECTIVE_MAX_LENGTH) return false;
     try {
       await getClientApi().updateSession(sid, { goalControl: 'edit', goalObjective: trimmed });
     } catch (err) {
+      if (notifySessionConflict(err, sid)) return false;
       pushOperationFailure('editGoal', err, {
         sessionId: sid,
         message: goalErrorMessage(t, err, GOAL_EDIT_ERROR_KEYS),

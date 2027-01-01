@@ -38,6 +38,7 @@ export interface PageSample {
   readonly restless: boolean;
   readonly path: string;
   readonly composer: string | undefined;
+  readonly heldDraft: string | undefined;
   readonly composerTop: number;
   readonly room: number;
   readonly covered: boolean;
@@ -358,6 +359,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
       restless: !settled && unsettledFrames >= RESTLESS_FRAMES,
       path: location.pathname,
       composer: composer === null || !visible(composer) ? undefined : squash(composer instanceof HTMLTextAreaElement ? composer.value : composer.textContent),
+      heldDraft: composer === null ? undefined : squash(composer instanceof HTMLTextAreaElement ? composer.value : composer.textContent),
       composerTop: Math.round(composer?.getBoundingClientRect().top ?? 0),
       room: Math.round(Number.parseFloat(getComputedStyle(area?.querySelector('.content-wrap') ?? document.body).paddingBottom) || 0),
       covered,

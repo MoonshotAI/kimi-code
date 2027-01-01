@@ -23,21 +23,19 @@ export function toWireTakeoverResponse(
   if (result.status === 'accepted' || result.status === 'already_writable') {
     return { taken_over: true, status: result.status };
   }
-  if (result.status === 'declined') {
+  if (result.status === 'declined' || result.status === 'inspected') {
     return {
       taken_over: false,
-      status: 'declined',
-      reason: result.reason,
-      ...(result.backgroundTasks === undefined
-        ? {}
-        : {
-            background_tasks: result.backgroundTasks.map((task) => ({
-              task_id: task.taskId,
-              ...(task.toolName === undefined ? {} : { tool_name: task.toolName }),
-              ...(task.description === undefined ? {} : { description: task.description }),
-              ...(task.startedAt === undefined ? {} : { started_at: task.startedAt }),
-            })),
-          }),
+      status: result.status,
+      ...(result.status === 'declined'
+        ? { reason: result.reason }
+        : { available: result.available, activity: result.activity }),
+      background_tasks: (result.backgroundTasks ?? []).map((task) => ({
+        task_id: task.taskId,
+        ...(task.toolName === undefined ? {} : { tool_name: task.toolName }),
+        ...(task.description === undefined ? {} : { description: task.description }),
+        ...(task.startedAt === undefined ? {} : { started_at: task.startedAt }),
+      })),
       ...(baseHolder === undefined ? {} : { holder: baseHolder }),
     };
   }
