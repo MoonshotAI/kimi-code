@@ -13,6 +13,7 @@ import {
   ISessionManager,
   ISessionMcpHandle,
   createPosixTrustChecker,
+  createWindowsTrustChecker,
 } from '@moonshot-ai/agent-core-v2';
 import { startServer } from '@moonshot-ai/kap-server';
 import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
@@ -198,10 +199,7 @@ describe('desktop browser policy wiring', () => {
         [IManagedPolicyOptions, { _serviceBrand: undefined, rootDir: managedDir }],
         [
           IManagedPolicyTrustChecker,
-          {
-            _serviceBrand: undefined,
-            checkPaths: (paths: readonly string[]) => createPosixTrustChecker(process.getuid?.() ?? 0).checkPaths(paths),
-          },
+          process.platform === 'win32' ? createWindowsTrustChecker() : createPosixTrustChecker(process.getuid?.() ?? 0),
         ],
       ],
       features: [HostBrowserFeature],
