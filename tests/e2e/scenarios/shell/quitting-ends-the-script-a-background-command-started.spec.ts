@@ -29,8 +29,13 @@ scenario(
     await expect.poll(() => workspace.read('script.pid').catch(() => ''), { message: '后台命令启动的脚本已经在运行，并记下了自己的进程号' }).toMatch(/^\d+\s*$/);
 
     await product.restart();
-    await workspace.write('next.log', 'New entry after restart.\n');
-    await workspace.expectExited('script.pid');
+    try {
+      await workspace.expectMissing('next.log');
+      await workspace.expectMissing('processed-after-restart.txt');
+      await workspace.write('next.log', 'New entry after restart.\n');
+    } finally {
+      await workspace.expectExited('script.pid');
+    }
     await product.expectReply('The watcher runs in the background.');
 
     await product.send('Is the watcher still running?');
