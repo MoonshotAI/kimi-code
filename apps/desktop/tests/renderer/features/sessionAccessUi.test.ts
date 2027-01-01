@@ -82,6 +82,8 @@ describe('SessionAccessBanner', () => {
     );
     await nextTick();
     expect(host.querySelector('.session-access-banner__draft')?.textContent).toBe('first line second line');
+    expect(host.querySelector('.session-access-banner__draft')?.getAttribute('title')).toBe('first line second line');
+    expect(host.querySelector('.session-access-banner__text')?.getAttribute('title')).toBe('In use by Kimi Code CLI (PID 77)');
     expect(host.querySelector<HTMLButtonElement>('.session-access-banner__takeover')?.title).toBe(
       'Your draft will be sent after takeover',
     );

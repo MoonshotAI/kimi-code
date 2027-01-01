@@ -29,11 +29,11 @@ const draftLine = computed(() => props.draftText.replace(/\s+/g, ' ').trim());
 <template>
   <div class="session-access-slot">
     <div class="session-access-banner" role="status">
-      <div v-if="draftLine !== ''" class="session-access-banner__draft">{{ draftLine }}</div>
+      <div v-if="draftLine !== ''" class="session-access-banner__draft" :title="draftLine">{{ draftLine }}</div>
       <div class="session-access-banner__row">
         <span class="session-access-banner__meta">
           <span class="session-access-banner__dot" aria-hidden="true" />
-          <span class="session-access-banner__text">{{ text }}</span>
+          <span class="session-access-banner__text" :title="text">{{ text }}</span>
         </span>
         <span class="session-access-banner__actions">
           <button
@@ -63,11 +63,12 @@ const draftLine = computed(() => props.draftText.replace(/\s+/g, ' ').trim());
 
 <style scoped>
 .session-access-slot {
-  padding: 7px var(--dock-inline-right, 16px) 14px var(--dock-inline-left, 16px);
+  padding: 7px var(--dock-inline-right, 16px) 12px var(--dock-inline-left, 16px);
 }
 .session-access-banner {
   border: var(--p-hairline, 0.5px) solid color-mix(in srgb, var(--color-composer-line) 75%, transparent);
-  border-radius: 24px;
+  border-radius: var(--radius-composer, 32px);
+  corner-shape: var(--corner-shape-composer);
   background: var(--color-well);
   box-shadow: 0 2px 8px -4px rgba(0, 0, 0, 0.04);
   color: var(--color-text);
@@ -155,10 +156,22 @@ const draftLine = computed(() => props.draftText.replace(/\s+/g, ' ').trim());
 
 @media (max-width: 640px) {
   .session-access-slot {
-    padding: 9px var(--dock-inline-right, 12px) 16px var(--dock-inline-left, 12px);
+    padding-top: 9px;
+    padding-bottom: max(24px, var(--safe-bottom));
+    padding-inline: var(--dock-inline-left, max(12px, var(--safe-left))) var(--dock-inline-right, max(12px, var(--safe-right)));
   }
   .session-access-banner__row {
     flex-wrap: wrap;
+  }
+  .session-access-banner__actions {
+    margin-left: auto;
+  }
+}
+
+@media (max-width: 640px), (hover: none) {
+  .session-access-banner__reload,
+  .session-access-banner__takeover {
+    height: 32px;
   }
 }
 </style>
