@@ -4,7 +4,12 @@ import { expect, scenario } from '../../support/scenario';
 
 const SCRIPT = `if [ -r /proc/$$/winpid ]; then cat /proc/$$/winpid > script.pid; else echo $$ > script.pid; fi
 echo ready
-while :; do sleep 0.1; done
+while :; do
+  if [ -f next.log ] && [ ! -f processed-after-restart.txt ]; then
+    echo processed > processed-after-restart.txt
+  fi
+  sleep 0.1
+done
 `;
 
 scenario(
@@ -24,11 +29,13 @@ scenario(
     await expect.poll(() => workspace.read('script.pid').catch(() => ''), { message: '后台命令启动的脚本已经在运行，并记下了自己的进程号' }).toMatch(/^\d+\s*$/);
 
     await product.restart();
+    await workspace.write('next.log', 'New entry after restart.\n');
     await workspace.expectExited('script.pid');
     await product.expectReply('The watcher runs in the background.');
 
     await product.send('Is the watcher still running?');
     await product.waitIdle();
     await product.expectReply('The watcher stopped when you quit.');
+    await workspace.expectMissing('processed-after-restart.txt');
   },
 );
