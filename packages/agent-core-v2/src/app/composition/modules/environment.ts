@@ -12,6 +12,10 @@ import {
   IAgentEnvironmentSnapshotReminderService,
 } from '#/agent/environmentBinding/environmentSnapshotReminder';
 import {
+  AgentTempDirReminderService,
+  IAgentTempDirReminderService,
+} from '#/agent/environmentBinding/tempDirReminder';
+import {
   AgentWorkspaceDirsReminderService,
   IAgentWorkspaceDirsReminderService,
 } from '#/agent/environmentBinding/workspaceDirsReminder';
@@ -60,6 +64,7 @@ export function environmentModule(): CompositionModule {
       add(IAgentEnvironmentBindingService, AgentEnvironmentBindingService, ScopeActivation.OnScopeCreated, 'agentEnvironmentBinding');
       add(IAgentEnvironmentSnapshotReminderService, AgentEnvironmentSnapshotReminderService, ScopeActivation.OnScopeCreated, 'agentEnvironmentBinding');
       add(IAgentWorkspaceDirsReminderService, AgentWorkspaceDirsReminderService, ScopeActivation.OnScopeCreated, 'agentEnvironmentBinding');
+      add(IAgentTempDirReminderService, AgentTempDirReminderService, ScopeActivation.OnScopeCreated, 'agentEnvironmentBinding');
     },
   };
 }
