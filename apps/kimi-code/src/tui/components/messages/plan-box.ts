@@ -1,21 +1,17 @@
-/**
- * PlanBoxComponent — renders an ExitPlanMode plan inside a full box
- * border, width-aware. The plan text is parsed as Markdown so headings,
- * lists, bold, inline code etc. render the same way assistant messages do.
- */
-
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { Markdown, truncateToWidth, visibleWidth, type Component, type MarkdownTheme } from '@moonshot-ai/pi-tui';
+import { truncateToWidth, visibleWidth, type Component, type MarkdownTheme } from '@moonshot-ai/pi-tui';
 import chalk from 'chalk';
 
+import { Markdown } from '#/tui/components/markdown/markdown';
+import { t, type LocalizedText } from '#/tui/i18n';
 import { createMarkdownOptions } from '#/tui/utils/markdown-options';
 import { toTerminalHyperlink } from '#/utils/terminal-hyperlink';
 
-const LEFT_MARGIN = 2; // two-space indent matching other tool call children
-const SIDE_PADDING = 1; // space between the │ and the content on each side
-const TITLE_PREFIX = ' plan: ';
+const LEFT_MARGIN = 2;
+const SIDE_PADDING = 1;
+const TITLE_PREFIX: LocalizedText = { en: ' plan: ', zh: ' 计划：' };
 const TITLE_SUFFIX = ' ';
 
 export interface PlanBoxOptions {
@@ -38,10 +34,6 @@ export class PlanBoxComponent implements Component {
     private readonly planPath?: string,
     opts?: PlanBoxOptions,
   ) {
-    // Build the Markdown instance once — pi-tui's Markdown caches its own
-    // parse + wrap output keyed on (text, width), so reusing the same
-    // instance means repeated render() calls from the parent Container
-    // hit the cache instead of re-parsing on every frame.
     this.markdown = new Markdown(plan.trim(), 0, 0, markdownTheme, undefined, createMarkdownOptions());
     this.status = opts?.status;
   }
@@ -63,11 +55,6 @@ export class PlanBoxComponent implements Component {
       return this.cachedLines;
     }
 
-    // Box layout: "  ┌──...──┐"
-    //             "  │ <content> │"
-    //             "  └──...──┘"
-    // width = LEFT_MARGIN + 1 + horzLen + 1 ⇒ horzLen = width - 4
-    // content width = horzLen - 2 * SIDE_PADDING = width - 6
     const horzLen = Math.max(2, safeWidth - LEFT_MARGIN - 2);
     const contentWidth = Math.max(1, horzLen - 2 * SIDE_PADDING);
 
@@ -96,9 +83,10 @@ export class PlanBoxComponent implements Component {
   }
 
   private buildTitle(horzLen: number): string {
-    const fallback = ' plan ';
+    const label = t({ en: ' plan', zh: ' 计划' });
+    const fallback = `${label} `;
     const statusSuffix = this.buildStatusSuffix();
-    const fallbackWithStatus = ` plan${statusSuffix} `;
+    const fallbackWithStatus = `${label}${statusSuffix} `;
     const budget = Math.max(0, horzLen - 1);
     const fallbackTitle = truncateToWidth(
       visibleWidth(fallbackWithStatus) <= budget ? fallbackWithStatus : fallback,
@@ -112,7 +100,7 @@ export class PlanBoxComponent implements Component {
     const linked = path.isAbsolute(planPath)
       ? toTerminalHyperlink(basename, pathToFileURL(planPath).href)
       : basename;
-    const title = TITLE_PREFIX + linked + statusSuffix + TITLE_SUFFIX;
+    const title = t(TITLE_PREFIX) + linked + statusSuffix + TITLE_SUFFIX;
     if (visibleWidth(title) > budget) return fallbackTitle;
     return title;
   }

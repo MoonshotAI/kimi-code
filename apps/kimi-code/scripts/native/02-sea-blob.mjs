@@ -17,6 +17,8 @@ import {
   targetTriple,
 } from './paths.mjs';
 import { collectWebAssets, webAssetManifestKey } from './web-assets.mjs';
+import { SEA_EXEC_ARGV, seaCodeCacheEnabled } from './sea-options.mjs';
+import { buildStartupAssets } from './startup-assets.mjs';
 
 async function ensureBundleExists() {
   try {
@@ -40,14 +42,19 @@ async function writeSeaConfig(target) {
   await writeFile(manifestPath, manifestJson);
   await writeFile(webManifestPath, web.manifestJson);
 
+  const startupAssets = seaCodeCacheEnabled(target) ? await buildStartupAssets() : null;
   const seaAssets = {
+    ...startupAssets,
     [nativeAssetManifestKey(target)]: manifestPath,
     [webAssetManifestKey(target)]: webManifestPath,
     ...assets,
     ...web.assets,
   };
   const config = {
-    main: nativeJsBundlePath(),
+    main:
+      startupAssets === null
+        ? nativeJsBundlePath()
+        : resolve(import.meta.dirname, 'startup-loader.cjs'),
     output: nativeBlobPath(),
     assets: Object.fromEntries(
       Object.entries(seaAssets).sort(([a], [b]) => a.localeCompare(b)),
@@ -55,6 +62,7 @@ async function writeSeaConfig(target) {
     disableExperimentalSEAWarning: true,
     useCodeCache: false,
     useSnapshot: false,
+    execArgv: [...SEA_EXEC_ARGV],
   };
   await writeFile(nativeSeaConfigPath(), `${JSON.stringify(config, null, 2)}\n`);
 

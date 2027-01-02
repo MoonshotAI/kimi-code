@@ -1,6 +1,6 @@
 {
   "name": "@moonshot-ai/klient",
-  "version": "0.1.2",
+  "version": "0.5.0",
   "private": true,
   "description": "Kimi client SDK — contract-driven facade over agent-core-v2, routable over ipc or in-memory transports.",
   "license": "MIT",
@@ -36,18 +36,20 @@
     "typecheck:examples": "tsc -p tsconfig.examples.json --noEmit",
     "test": "vitest run",
     "smoke": "tsx --tsconfig ./tsconfig.examples.json --import ../../build/register-raw-text-loader.mjs examples/smoke.ts",
-    "smoke:boundary": "tsx --tsconfig ./tsconfig.examples.json --import ../../build/register-raw-text-loader.mjs examples/model-requester-boundary.ts",
     "smoke:select-tools": "tsx --tsconfig ./tsconfig.examples.json --import ../../build/register-raw-text-loader.mjs examples/kimi-select-tools.ts",
     "stress:kosong-config": "tsx --tsconfig ./tsconfig.examples.json --import ../../build/register-raw-text-loader.mjs examples/kosong-config-stress.ts",
     "clean": "rm -rf dist",
+    "test:v1": "node ../../tests/scenarios/run-v1.mjs",
     "docker:e2e": "bash scripts/run-docker-e2e.sh"
   },
   "dependencies": {
     "@moonshot-ai/agent-core-v2": "workspace:^",
+    "@moonshot-ai/core": "workspace:^",
     "zod": "catalog:"
   },
   "devDependencies": {
-    "@moonshot-ai/protocol": "workspace:^",
+    "@moonshot-ai/kap-server": "workspace:^",
+    "@moonshot-ai/testkit": "workspace:^",
     "@types/ws": "^8.18.0",
     "ulid": "^3.0.1",
     "ws": "^8.18.0"

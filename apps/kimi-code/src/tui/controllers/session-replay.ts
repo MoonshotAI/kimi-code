@@ -1,27 +1,45 @@
-import type {
-  AgentReplayRecord,
-  ContextMessage,
-  GoalChange,
-  PermissionMode,
-  ResumedAgentState,
-  Session,
-  ToolCall,
-} from '@moonshot-ai/kimi-code-sdk';
+import {
+  BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
+  ErrorCodes,
+  isBusinessMembershipRevokedCode,
+  type AgentReplayRecord,
+  type BackgroundTaskInfo,
+  type ContextMessage,
+  type GoalChange,
+  type PermissionMode,
+  type ResumedAgentState,
+  type Session,
+  type ToolCall,
+  type ToolInputDisplay,
+} from '@moonshot-ai/kimi-code-sdk/lite';
 
+import { t, type LocalizedText } from '#/tui/i18n';
+
+import { isAgentSwarmRejection } from '../components/messages/agent-swarm-progress';
 import { ToolCallComponent } from '../components/messages/tool-call';
 import { ShellRunComponent } from '../components/messages/shell-run';
 import { ReplayTurnBoundaryComponent } from '../components/messages/user-message';
-import { currentTheme } from '../theme';
-import type { TodoItem } from '../components/chrome/todo-panel';
+import { errorReportHintLine } from '../constant/feedback';
+import {
+  ERROR_STATUS_PREFIX,
+  OAUTH_LOGIN_REQUIRED_CODE,
+  OAUTH_LOGIN_REQUIRED_STARTUP_NOTICE,
+  PROMPT_HOOK_BLOCKED_TURN_STOPPED_NOTICE,
+  PROVIDER_FILTERED_TURN_STOPPED_NOTICE,
+  TURN_INTERRUPTED_BY_USER_NOTICE,
+} from '../constant/kimi-tui';
+import { currentTheme, type ColorToken } from '../theme';
 import type {
   AppState,
   BackgroundAgentMetadata,
   ToolResultBlockData,
   TranscriptEntry,
 } from '../types';
-import { formatErrorMessage, isTodoItemShape } from '../utils/event-payload';
+import { approvalResultText } from '../utils/approval-result-text';
+import { formatErrorMessage, formatErrorPayload } from '../utils/event-payload';
+import { formatCliBusinessMembershipRevokedMessage } from '../utils/business-membership';
 import { formatBackgroundAgentTranscript } from '../utils/background-agent-status';
-import { formatBackgroundTaskTranscript } from '../utils/background-task-status';
+import { formatBackgroundTaskTranscript, isBackgroundTaskStatus } from '../utils/background-task-status';
 import { modelDisplayName } from '../components/dialogs/model-selector';
 import { buildGoalCompletionMessage } from '../utils/goal-completion';
 import { PERMISSION_MODE_DISPLAY_NAMES } from '../utils/permission-mode';
@@ -37,6 +55,7 @@ import {
   createReplayRenderContext,
   formatHookResultMessageForTranscript,
   isTerminalBackgroundTask,
+  isUserPromptSubmitHookPart,
   limitReplayRecordsByTurn,
   REPLAY_TURN_LIMIT,
   replayBackgroundProjection,
@@ -46,6 +65,8 @@ import {
   pluginCommandFromOrigin,
   toolCallFromReplayMessage,
   toolResultOutput,
+  userSlashSkillPromptText,
+  withoutUserPromptSubmitHookParts,
   type BackgroundTaskNotificationOrigin,
   type ReplayRenderContext,
   type SkillActivationProjection,
@@ -57,6 +78,7 @@ import type { TUIState } from '../tui-state';
 
 type GoalReplayRecord = Extract<AgentReplayRecord, { type: 'goal_updated' }>;
 type CompactionReplayRecord = Extract<AgentReplayRecord, { type: 'compaction' }>;
+type TurnEndedReplayRecord = Extract<AgentReplayRecord, { type: 'turn_ended' }>;
 type GoalReplayLifecycleChange = GoalChange & { readonly kind: 'lifecycle' };
 
 export interface SessionReplayHost {
@@ -65,8 +87,10 @@ export interface SessionReplayHost {
   readonly sessionEventHandler: SessionEventHandler;
   setAppState(patch: Partial<AppState>): void;
   showError(msg: string): void;
+  showStatus?(message: string, color?: 'warning'): void;
   appendTranscriptEntry(entry: TranscriptEntry): void;
   mergeAllTurnSteps(): void;
+  restoreProgramStatusBackground?(tasks: readonly BackgroundTaskInfo[]): void;
 }
 
 function extractBashTag(
@@ -85,13 +109,6 @@ function unescapeBashXml(text: string): string {
     .replaceAll('&amp;', '&');
 }
 
-/**
- * Replay records within the turn limit, but never cut between a bundled
- * prompt and the hook results recorded immediately before it: when the
- * limiter's first retained record is a bundled prompt, the consecutive
- * preceding hook results are pulled back into the window so the oldest
- * visible bundle keeps its hook context.
- */
 function preserveBundleHookResults(
   replay: readonly AgentReplayRecord[],
   maxTurns: number,
@@ -120,61 +137,55 @@ export class SessionReplayRenderer {
     try {
       const main = session.getResumeState()?.agents['main'];
       if (main === undefined) {
-        this.host.showError('Session history is unavailable for this session.');
+        this.host.showError(
+          t({
+            en: 'Session history is unavailable for this session.',
+            zh: '这个会话的历史记录不可用。',
+          }),
+        );
         return false;
+      }
+      if (main.replayError !== undefined) {
+        this.host.showError(
+          t({
+            en: `Failed to replay session history: ${main.replayError}`,
+            zh: `回放会话历史失败：${main.replayError}`,
+          }),
+        );
+        return false;
+      }
+      if (main.replayWarning !== undefined) {
+        this.host.showStatus?.(
+          t({ en: `Warning: ${main.replayWarning}`, zh: `警告：${main.replayWarning}` }),
+          'warning',
+        );
       }
 
       this.hydrateSnapshot(main);
       this.renderRecords(main);
       this.applyTerminalBackgroundAgentStatuses(main);
+      this.host.sessionEventHandler.notifications.restore(session.getResumeState());
       this.host.mergeAllTurnSteps();
       return true;
     } catch (error) {
       const message = formatErrorMessage(error);
-      this.host.showError(`Failed to replay session history: ${message}`);
+      this.host.showError(
+        t({
+          en: `Failed to replay session history: ${message}`,
+          zh: `回放会话历史失败：${message}`,
+        }),
+      );
       return false;
     } finally {
       this.host.setAppState({ isReplaying: false });
     }
   }
 
-  // ---------------------------------------------------------------------------
-  // Snapshot hydration
-  // ---------------------------------------------------------------------------
-
   private hydrateSnapshot(agent: ResumedAgentState): void {
     this.host.setAppState(appStateFromResumeAgent(agent));
-    this.hydrateTodoPanel(agent);
     this.hydrateBackgroundState(agent);
   }
 
-  private hydrateTodoPanel(agent: ResumedAgentState): void {
-    const rawTodos = agent.toolStore?.['todo'];
-    if (!Array.isArray(rawTodos)) {
-      this.host.streamingUI.setTodoList([]);
-      return;
-    }
-
-    const todos = rawTodos
-      .filter((todo): todo is TodoItem => isTodoItemShape(todo))
-      .map((todo) => ({ title: todo.title, status: todo.status }));
-    if (todos.length > 0 && todos.every((todo) => todo.status === 'done')) {
-      this.host.streamingUI.setTodoList([]);
-      return;
-    }
-
-    this.host.streamingUI.setTodoList(todos);
-  }
-
-  /**
-   * Push real terminal status into each replayed `Agent` card whose
-   * backing background task is already in a terminal state. Runs AFTER
-   * `renderRecords` because the tool call components only exist once the
-   * replay has mounted them — `hydrateBackgroundState` runs too early to
-   * reach them. Without this, terminated bg agents (including ones that
-   * reconcile reclassified as `lost`) keep the spawn-success ToolResult's
-   * default of `✓ Completed`.
-   */
   private applyTerminalBackgroundAgentStatuses(agent: ResumedAgentState): void {
     for (const info of agent.background) {
       if (info.kind !== 'agent') continue;
@@ -207,6 +218,7 @@ export class SessionReplayRenderer {
     for (const info of agent.background) {
       sessionEventHandler.backgroundTasks.set(info.taskId, info);
     }
+    this.host.restoreProgramStatusBackground?.(agent.background);
     sessionEventHandler.backgroundTaskTranscriptedTerminal.clear();
     for (const info of agent.background) {
       if (isTerminalBackgroundTask(info)) {
@@ -216,10 +228,6 @@ export class SessionReplayRenderer {
     state.footer.setBackgroundCounts(countActiveBackgroundTasks(sessionEventHandler.backgroundTasks));
     state.ui.requestRender();
   }
-
-  // ---------------------------------------------------------------------------
-  // Record rendering
-  // ---------------------------------------------------------------------------
 
   private renderRecords(agent: ResumedAgentState): void {
     const context = createReplayRenderContext();
@@ -237,10 +245,6 @@ export class SessionReplayRenderer {
     index: number,
   ): number {
     const record = records[index]!;
-    // Hook results recorded ahead of a bundled prompt are projected inside
-    // the bundle's window — after its skill cards, before the prompt —
-    // matching the live event order instead of attaching them to the
-    // previous turn.
     if (record.type === 'message' && record.message.origin?.kind === 'hook_result') {
       let end = index;
       for (;;) {
@@ -284,7 +288,15 @@ export class SessionReplayRenderer {
         }
         context.suppressNextPlanModeOffNotice = false;
         this.host.appendTranscriptEntry(
-          replayEntry(context, 'status', `Plan mode: ${record.enabled ? 'ON' : 'OFF'}`, 'notice'),
+          replayEntry(
+            context,
+            'status',
+            t({
+              en: `Plan mode: ${record.enabled ? 'ON' : 'OFF'}`,
+              zh: `计划模式：${record.enabled ? '开启' : '关闭'}`,
+            }),
+            'notice',
+          ),
         );
         return;
       case 'permission_updated':
@@ -297,7 +309,48 @@ export class SessionReplayRenderer {
         return;
       case 'config_updated':
         return;
+      case 'turn_ended':
+        this.renderTurnEnded(context, record);
+        return;
     }
+  }
+
+  private renderTurnEnded(
+    context: ReplayRenderContext,
+    { reason, error }: TurnEndedReplayRecord,
+  ): void {
+    this.flushAssistant(context);
+    const show = (content: string, color?: ColorToken): void => {
+      this.host.appendTranscriptEntry({
+        ...replayEntry(context, 'status', content, 'plain'),
+        color,
+      });
+    };
+    if (reason === 'cancelled') {
+      show(t(TURN_INTERRUPTED_BY_USER_NOTICE), 'error');
+      return;
+    }
+    if (reason === 'blocked') {
+      show(t(PROMPT_HOOK_BLOCKED_TURN_STOPPED_NOTICE), 'error');
+      return;
+    }
+    if (reason !== 'failed' || error === undefined) return;
+    if (error.code === ErrorCodes.PROVIDER_FILTERED) {
+      show(t(PROVIDER_FILTERED_TURN_STOPPED_NOTICE), 'error');
+    }
+    if (
+      isBusinessMembershipRevokedCode(error.details?.['providerErrorCode']) ||
+      error.message === BUSINESS_MEMBERSHIP_REVOKED_MESSAGE
+    ) {
+      show(`${t(ERROR_STATUS_PREFIX)}${formatCliBusinessMembershipRevokedMessage()}`, 'error');
+      return;
+    }
+    if (error.code === OAUTH_LOGIN_REQUIRED_CODE) {
+      show(`${t(ERROR_STATUS_PREFIX)}${t(OAUTH_LOGIN_REQUIRED_STARTUP_NOTICE)}`, 'error');
+      return;
+    }
+    show(`${t(ERROR_STATUS_PREFIX)}${formatErrorPayload(error)}`, 'error');
+    show(errorReportHintLine());
   }
 
   private renderMessage(context: ReplayRenderContext, message: ContextMessage): void {
@@ -308,12 +361,12 @@ export class SessionReplayRenderer {
       case 'assistant':
         if (message.origin?.kind === 'hook_result') {
           this.renderHookResult(context, message);
-          this.renderToolCalls(context, message.toolCalls);
+          this.renderToolCalls(context, message.toolCalls, message.toolCallDisplays);
           return;
         }
         collectReplayMessageContent(context.assistant, message.content);
         this.flushAssistant(context);
-        this.renderToolCalls(context, message.toolCalls);
+        this.renderToolCalls(context, message.toolCalls, message.toolCallDisplays);
         return;
       case 'tool':
         this.flushAssistant(context);
@@ -341,38 +394,33 @@ export class SessionReplayRenderer {
       return;
     }
     if (message.origin?.kind === 'shell_command') {
-      // A `!` command, replayed from records. Unwrap the XML tags back into the
-      // same `$ cmd` + output view the live editor produced. (Must NOT fall into
-      // the `injection` branch above — that returns without rendering.)
       this.flushAssistant(context);
       const text = contentPartsToText(message.content);
       if (message.origin.phase === 'input') {
         const cmd = (extractBashTag(text, 'bash-input') ?? text).trim();
         this.advanceTurn(context);
-        this.host.appendTranscriptEntry(
-          replayEntry(context, 'user', currentTheme.fg('shellMode', `$ ${cmd}`), 'plain', {
+        this.host.appendTranscriptEntry({
+          ...replayEntry(context, 'user', currentTheme.fg('shellMode', `$ ${cmd}`), 'plain', {
             bullet: '',
           }),
-        );
+          color: 'shellMode',
+          shellCommand: true,
+        });
       } else {
         const stdout = (extractBashTag(text, 'bash-stdout') ?? '').trim();
         const stderr = (extractBashTag(text, 'bash-stderr') ?? '').trim();
-        // Replayed `!` output is a finished card: mount the same component the
-        // live view uses, already finished, so the ctrl+o toggle reaches it.
         const output = new ShellRunComponent(() => this.host.state.ui.requestRender());
         output.finish(stdout, stderr, message.origin.isError);
-        // Inherit the current ctrl+o state, same as the live card — the global
-        // toggle only reaches components that exist when it fires.
-        if (this.host.state.toolOutputExpanded) output.setExpanded(true);
-        markTranscriptComponent(
-          output,
-          replayEntry(
+        if (this.host.state.transcriptContainer.toolOutputExpanded) output.setExpanded(true);
+        markTranscriptComponent(output, {
+          ...replayEntry(
             context,
             'status',
             formatBashOutputForDisplay(stdout, stderr, message.origin.isError),
             'plain',
           ),
-        );
+          shellCommand: true,
+        });
         this.host.state.transcriptContainer.addChild(output);
       }
       return;
@@ -385,15 +433,8 @@ export class SessionReplayRenderer {
       this.renderCronMissed(context, message);
       return;
     }
-    // System-trigger messages (goal continuation prompts, goal outcome
-    // reminders, stop-hook reasons, …) are model-facing only: the live event
-    // stream never renders them, so replay must not leak them either.
     if (message.origin?.kind === 'system_trigger') {
       if (message.origin.name === 'goal_continuation') {
-        // The goal driver's synthetic "continue" prompt starts a new replay
-        // turn even though nothing visible is mounted: advance the turn and
-        // mark an invisible boundary so each goal round groups under its own
-        // turn and step/assistant folding can find the turn edges.
         this.advanceTurn(context);
         const boundary = new ReplayTurnBoundaryComponent();
         markTranscriptComponent(boundary, replayEntry(context, 'user', '', 'plain'));
@@ -405,10 +446,12 @@ export class SessionReplayRenderer {
     this.flushAssistant(context);
     const skill = skillActivationFromOrigin(message.origin);
     if (skill !== undefined) {
-      this.renderSkillActivation(context, skill);
-      if (message.origin?.kind === 'skill_activation' && message.origin.trigger === 'user-slash') {
-        this.advanceTurn(context);
+      if (skill.trigger === 'user-slash') {
+        this.renderUserSlashSkillPrompt(context, message, skill);
+        return;
       }
+      this.renderSkillActivation(context, skill);
+      this.renderHookParts(context, message);
       return;
     }
     const pluginCommand = pluginCommandFromOrigin(message.origin);
@@ -417,6 +460,7 @@ export class SessionReplayRenderer {
       if (message.origin?.kind === 'plugin_command' && message.origin.trigger === 'user-slash') {
         this.advanceTurn(context);
       }
+      this.renderHookParts(context, message);
       return;
     }
 
@@ -425,9 +469,24 @@ export class SessionReplayRenderer {
       return;
     }
     this.advanceTurn(context);
+    this.renderHookParts(context, message);
     this.host.appendTranscriptEntry(
-      replayEntry(context, 'user', contentPartsToText(message.content), 'plain'),
+      replayEntry(
+        context,
+        'user',
+        contentPartsToText(withoutUserPromptSubmitHookParts(message.content)),
+        'plain',
+      ),
     );
+  }
+
+  private renderHookParts(context: ReplayRenderContext, message: ContextMessage): void {
+    for (const part of message.content.filter(isUserPromptSubmitHookPart)) {
+      this.renderHookResultEntry(
+        context,
+        formatHookResultMessageForTranscript(part.text, 'UserPromptSubmit', false),
+      );
+    }
   }
 
   private renderBundledPrompt(
@@ -435,32 +494,50 @@ export class SessionReplayRenderer {
     message: ContextMessage,
     hookResults: readonly ContextMessage[] = [],
   ): void {
-    // The bundle is one message: advance once, rebuild the per-skill cards
-    // from the prompt origin, then show the caller's own parts (the engine
-    // prepends one rendered text part per bundled skill to the content).
     this.advanceTurn(context);
-    this.renderBundledSkillCards(context, message);
+    this.registerBundledSkillActivations(context, message);
     for (const hookResult of hookResults) {
       this.renderHookResult(context, hookResult);
     }
-    this.host.appendTranscriptEntry(
-      replayEntry(context, 'user', contentPartsToText(stripBundledSkillParts(message)), 'plain'),
-    );
+    this.renderHookParts(context, message);
+    const callerMessage = { ...message, content: withoutUserPromptSubmitHookParts(message.content) };
+    this.host.appendTranscriptEntry({
+      ...replayEntry(
+        context,
+        'user',
+        contentPartsToText(stripBundledSkillParts(callerMessage)),
+        'plain',
+      ),
+      skillNames: bundledSkillsFromOrigin(message.origin).map((skill) => skill.skillName),
+      inlineSkillActivations: bundledSkillsFromOrigin(message.origin).map((skill) => ({
+        skillName: skill.skillName,
+        path: skill.skillPath,
+      })),
+    });
   }
 
-  private renderBundledSkillCards(context: ReplayRenderContext, message: ContextMessage): void {
+  private registerBundledSkillActivations(
+    context: ReplayRenderContext,
+    message: ContextMessage,
+  ): void {
+    const { sessionEventHandler } = this.host;
     for (const skill of bundledSkillsFromOrigin(message.origin)) {
-      this.renderSkillActivation(context, skill);
+      context.skillActivationIds.add(skill.activationId);
+      sessionEventHandler.seenSkillActivationIds.add(skill.activationId);
     }
   }
 
-  private renderToolCalls(context: ReplayRenderContext, toolCalls: readonly ToolCall[]): void {
+  private renderToolCalls(
+    context: ReplayRenderContext,
+    toolCalls: readonly ToolCall[],
+    displays?: Record<string, ToolInputDisplay>,
+  ): void {
     if (toolCalls.length === 0) return;
     const { streamingUI } = this.host;
     context.stepIndex += 1;
     this.applyStepContext(context);
     for (const rawToolCall of toolCalls) {
-      const toolCall = toolCallFromReplayMessage(rawToolCall, context);
+      const toolCall = toolCallFromReplayMessage(rawToolCall, context, displays?.[rawToolCall.id]);
       if (toolCall === undefined) continue;
       context.toolCalls.set(toolCall.id, toolCall);
       streamingUI.setActiveToolCall(toolCall.id, toolCall);
@@ -479,6 +556,10 @@ export class SessionReplayRenderer {
       output: toolResultOutput(message.content),
       is_error: message.isError,
     };
+    if (call.name === 'AgentSwarm' && result.is_error === true && isAgentSwarmRejection(result.output)) {
+      this.host.streamingUI.discardToolCall(toolCallId);
+      return;
+    }
     call.result = result;
     this.applyStepContext(context);
     this.host.streamingUI.onToolCallEnd(toolCallId, result);
@@ -522,9 +603,28 @@ export class SessionReplayRenderer {
     this.host.streamingUI.cleanupAfterReplay(context.completedToolCallIds);
   }
 
-  // ---------------------------------------------------------------------------
-  // Special content renderers
-  // ---------------------------------------------------------------------------
+  private renderUserSlashSkillPrompt(
+    context: ReplayRenderContext,
+    message: ContextMessage,
+    skill: SkillActivationProjection,
+  ): void {
+    const { sessionEventHandler } = this.host;
+    if (context.skillActivationIds.has(skill.activationId)) return;
+    if (sessionEventHandler.seenSkillActivationIds.has(skill.activationId)) return;
+    context.skillActivationIds.add(skill.activationId);
+    sessionEventHandler.seenSkillActivationIds.add(skill.activationId);
+    this.advanceTurn(context);
+    this.renderHookParts(context, message);
+    this.host.appendTranscriptEntry({
+      ...replayEntry(context, 'user', userSlashSkillPromptText(message, skill), 'plain'),
+      skillNames: [skill.skillName],
+      inlineSkillActivations: [{ skillName: skill.skillName, path: skill.skillPath }],
+      skillActivationId: skill.activationId,
+      skillName: skill.skillName,
+      skillArgs: skill.skillArgs,
+      skillTrigger: skill.trigger,
+    });
+  }
 
   private renderSkillActivation(
     context: ReplayRenderContext,
@@ -532,11 +632,16 @@ export class SessionReplayRenderer {
   ): void {
     const { sessionEventHandler } = this.host;
     if (context.skillActivationIds.has(skill.activationId)) return;
-    if (sessionEventHandler.renderedSkillActivationIds.has(skill.activationId)) return;
+    if (sessionEventHandler.seenSkillActivationIds.has(skill.activationId)) return;
     context.skillActivationIds.add(skill.activationId);
-    sessionEventHandler.renderedSkillActivationIds.add(skill.activationId);
+    sessionEventHandler.seenSkillActivationIds.add(skill.activationId);
     this.host.appendTranscriptEntry({
-      ...replayEntry(context, 'skill_activation', `Activated skill: ${skill.skillName}`, 'plain'),
+      ...replayEntry(
+        context,
+        'skill_activation',
+        t({ en: `Activated skill: ${skill.skillName}`, zh: `已激活技能：${skill.skillName}` }),
+        'plain',
+      ),
       skillActivationId: skill.activationId,
       skillName: skill.skillName,
       skillArgs: skill.skillArgs,
@@ -576,7 +681,12 @@ export class SessionReplayRenderer {
     if (record.result === undefined) return;
     if (record.result === 'cancelled') {
       this.host.appendTranscriptEntry({
-        ...replayEntry(context, 'status', 'Compaction cancelled', 'plain'),
+        ...replayEntry(
+          context,
+          'status',
+          t({ en: 'Compaction cancelled', zh: '上下文压缩已取消' }),
+          'plain',
+        ),
         compactionData: {
           result: 'cancelled',
           instruction: record.instruction,
@@ -586,7 +696,12 @@ export class SessionReplayRenderer {
     }
 
     this.host.appendTranscriptEntry({
-      ...replayEntry(context, 'status', 'Compaction complete', 'plain'),
+      ...replayEntry(
+        context,
+        'status',
+        t({ en: 'Compaction complete', zh: '上下文压缩完成' }),
+        'plain',
+      ),
       compactionData: {
         summary: record.result.summary,
         tokensBefore: record.result.tokensBefore,
@@ -602,14 +717,20 @@ export class SessionReplayRenderer {
     switch (change.kind) {
       case 'created':
         this.host.appendTranscriptEntry({
-          ...replayEntry(context, 'goal', 'Goal set', 'plain'),
+          ...replayEntry(context, 'goal', t({ en: 'Goal set', zh: '目标已设定' }), 'plain'),
           goalData: { kind: 'created' },
         });
         return;
       case 'completion':
-        this.host.appendTranscriptEntry(
-          replayEntry(context, 'assistant', buildGoalCompletionMessage(record.snapshot), 'markdown'),
-        );
+        this.host.appendTranscriptEntry({
+          ...replayEntry(
+            context,
+            'assistant',
+            buildGoalCompletionMessage(record.snapshot),
+            'markdown',
+          ),
+          goalData: { kind: 'completion' },
+        });
         return;
       case 'lifecycle': {
         const lifecycleChange: GoalReplayLifecycleChange = { ...change, kind: 'lifecycle' };
@@ -635,18 +756,20 @@ export class SessionReplayRenderer {
 
   private renderHookResult(context: ReplayRenderContext, message: ContextMessage): void {
     if (message.origin?.kind !== 'hook_result') return;
+    this.renderHookResultEntry(
+      context,
+      formatHookResultMessageForTranscript(
+        contentPartsToText(message.content),
+        message.origin.event,
+        message.origin.blocked === true,
+      ),
+    );
+  }
+
+  private renderHookResultEntry(context: ReplayRenderContext, formatted: string): void {
     this.flushAssistant(context);
     this.host.appendTranscriptEntry({
-      ...replayEntry(
-        context,
-        'assistant',
-        formatHookResultMessageForTranscript(
-          contentPartsToText(message.content),
-          message.origin.event,
-          message.origin.blocked === true,
-        ),
-        'markdown',
-      ),
+      ...replayEntry(context, 'assistant', formatted, 'markdown'),
       hookResult: true,
     });
   }
@@ -683,11 +806,21 @@ export class SessionReplayRenderer {
   }
 
   private renderPermissionUpdate(context: ReplayRenderContext, mode: PermissionMode): void {
+    if (!Object.hasOwn(PERMISSION_MODE_DISPLAY_NAMES, mode)) return;
     if (mode === 'yolo') {
       this.host.appendTranscriptEntry(
-        replayEntry(context, 'status', 'Ask When Needed mode: ON', 'notice', {
-          detail: 'Routine edits and commands run automatically; risky actions, questions, and plans still ask.',
-        }),
+        replayEntry(
+          context,
+          'status',
+          t({ en: 'Ask When Needed mode: ON', zh: '必要时询问模式：开启' }),
+          'notice',
+          {
+            detail: t({
+              en: 'Routine edits and commands run automatically; risky actions, questions, and plans still ask.',
+              zh: '常规修改和命令自动执行；高危操作、提问和计划仍会等你处理。',
+            }),
+          },
+        ),
       );
       return;
     }
@@ -696,8 +829,11 @@ export class SessionReplayRenderer {
         context,
         'status',
         mode === 'manual'
-          ? 'Ask When Needed mode: OFF'
-          : `Permission mode: ${PERMISSION_MODE_DISPLAY_NAMES[mode]}`,
+          ? t({ en: 'Ask When Needed mode: OFF', zh: '必要时询问模式：关闭' })
+          : t({
+              en: `Permission mode: ${t(PERMISSION_MODE_DISPLAY_NAMES[mode])}`,
+              zh: `权限模式：${t(PERMISSION_MODE_DISPLAY_NAMES[mode])}`,
+            }),
         'notice',
       ),
     );
@@ -712,24 +848,9 @@ export class SessionReplayRenderer {
       return;
     }
 
-    const { result } = record;
-    const parts: string[] = [];
-    switch (result.decision) {
-      case 'approved':
-        parts.push(result.scope === 'session' ? 'Approved for session' : 'Approved');
-        break;
-      case 'rejected':
-        parts.push('Rejected');
-        break;
-      case 'cancelled':
-        parts.push('Cancelled');
-        break;
-    }
-    parts.push(`: ${record.action}`);
-    if (result.feedback !== undefined && result.feedback.length > 0) {
-      parts.push(` — "${result.feedback}"`);
-    }
-    this.host.appendTranscriptEntry(replayEntry(context, 'status', parts.join(''), 'notice'));
+    this.host.appendTranscriptEntry(
+      replayEntry(context, 'status', approvalResultText(record.action, record.result), 'notice'),
+    );
   }
 
   private renderPlanReviewResult(
@@ -747,15 +868,17 @@ export class SessionReplayRenderer {
     switch (result.decision) {
       case 'rejected':
         content =
-          result.selectedLabel === 'Revise' ? 'Plan sent back for revision' : 'Plan review rejected';
+          result.selectedLabel === 'Revise'
+            ? t({ en: 'Plan sent back for revision', zh: '计划已退回修改' })
+            : t({ en: 'Plan review rejected', zh: '已拒绝计划' });
         break;
       case 'cancelled':
-        content = 'Plan review cancelled';
+        content = t({ en: 'Plan review cancelled', zh: '已取消计划审阅' });
         break;
     }
     const detail =
       result.feedback !== undefined && result.feedback.length > 0
-        ? `Feedback: ${result.feedback}`
+        ? t({ en: `Feedback: ${result.feedback}`, zh: `反馈：${result.feedback}` })
         : undefined;
     this.host.appendTranscriptEntry(replayEntry(context, 'status', content, 'notice', { detail }));
   }
@@ -773,9 +896,8 @@ export class SessionReplayRenderer {
       (child) => child instanceof ToolCallComponent && child.toolCallView.id === toolCallId,
     );
     if (childIndex >= 0) {
-      // Structural removal only: the container's ref-checked render cache
-      // detects the child-list change; no tree-wide invalidate needed.
-      children.splice(childIndex, 1);
+      const component = children[childIndex];
+      if (component !== undefined) this.host.state.transcriptContainer.removeChild(component);
     }
   }
 
@@ -786,7 +908,9 @@ export class SessionReplayRenderer {
     const { sessionEventHandler } = this.host;
     const task = sessionEventHandler.backgroundTasks.get(origin.taskId);
     if (task !== undefined && task.kind !== 'agent') {
-      const status = formatBackgroundTaskTranscript({ ...task, status: origin.status });
+      const status = formatBackgroundTaskTranscript(
+        isBackgroundTaskStatus(origin.status) ? { ...task, status: origin.status } : task,
+      );
       this.host.appendTranscriptEntry({
         ...replayEntry(context, 'status', status.headline, 'plain'),
         detail: status.detail,
@@ -814,34 +938,29 @@ export class SessionReplayRenderer {
           ? undefined
           : task.thinkingEffort,
     };
-    let status = formatBackgroundAgentTranscript(
+    const status = formatBackgroundAgentTranscript(
       origin.status === 'completed' ? 'completed' : 'failed',
       meta,
+      origin.status === 'failed' ? { error: task?.stopReason } : undefined,
     );
-    if (origin.status === 'lost') {
-      status = {
-        ...status,
-        headline: status.headline.replace(' failed in background', ' lost in background'),
-      };
-    } else if (origin.status === 'killed') {
-      status = {
-        ...status,
-        headline: status.headline.replace(' failed in background', ' stopped'),
-      };
-    } else if (origin.status === 'timed_out') {
-      status = {
-        ...status,
-        headline: status.headline.replace(' failed in background', ' timed out'),
-      };
-    }
+    const unfinished = UNFINISHED_AGENT_HEADLINES[origin.status];
+    const headline = unfinished === undefined ? status.headline : t(unfinished);
     this.host.appendTranscriptEntry({
-      ...replayEntry(context, 'status', status.headline, 'plain'),
+      ...replayEntry(context, 'status', headline, 'plain'),
       detail: status.detail,
-      backgroundAgentStatus: status,
+      backgroundAgentStatus: { ...status, headline },
     });
     sessionEventHandler.subAgentEventHandler.backgroundAgentMetadata.delete(meta.agentId);
   }
 }
+
+const UNFINISHED_AGENT_HEADLINES: Readonly<
+  Partial<Record<BackgroundTaskNotificationOrigin['status'], LocalizedText>>
+> = {
+  lost: { en: 'agent lost in background', zh: '后台智能体已丢失' },
+  killed: { en: 'agent stopped', zh: '智能体已停止' },
+  timed_out: { en: 'agent timed out', zh: '智能体已超时' },
+};
 
 const RESUME_NORMALIZATION_GOAL_PAUSE_REASONS = new Set([
   'Paused after agent resume',
@@ -859,14 +978,14 @@ function isResumeNormalizationGoalPause(change: GoalReplayLifecycleChange): bool
 function goalLifecycleReplayContent(change: GoalReplayLifecycleChange): string {
   switch (change.status) {
     case 'paused':
-      return 'Goal paused';
+      return t({ en: 'Goal paused', zh: '目标已暂停' });
     case 'active':
-      return 'Goal resumed';
+      return t({ en: 'Goal resumed', zh: '目标已继续' });
     case 'blocked':
-      return 'Goal blocked';
+      return t({ en: 'Goal blocked', zh: '目标已阻塞' });
     case 'complete':
     case undefined:
-      return 'Goal updated';
+      return t({ en: 'Goal updated', zh: '目标已更新' });
   }
 }
 

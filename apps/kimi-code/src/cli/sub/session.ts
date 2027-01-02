@@ -1,15 +1,6 @@
-/**
- * `kimi session` sub-command group.
- *
- * CLI glue only: listing semantics (workspace scoping, recency order,
- * archived filtering) are owned by the SDK/engine; this file parses options
- * and formats rows.
- */
-
-import { setTelemetryContext, track, withTelemetryContext } from '@moonshot-ai/kimi-telemetry';
+import { flushTelemetry, setTelemetryContext, setTelemetryIdentity, track, withTelemetryContext } from '@moonshot-ai/kimi-telemetry';
 import {
   createKimiHarness,
-  createKimiHarnessV2,
   type KimiHarness,
   type ListSessionsOptions,
   type SessionSummary,
@@ -18,9 +9,8 @@ import {
 import type { Command } from 'commander';
 
 import { createCliTelemetryBootstrap } from '#/cli/telemetry';
-import { createKimiCodeHostIdentity } from '#/cli/version';
-
-import { isKimiV2Enabled } from '../experimental-v2';
+import { createKimiCodeHostIdentity } from '#/cli/host-identity';
+import { CLI_CLIENT_KIND } from '#/constant/app';
 
 interface WritableLike {
   write(chunk: string): boolean;
@@ -104,11 +94,14 @@ function createDefaultSessionListDeps(
     track,
     withContext: withTelemetryContext,
     setContext: setTelemetryContext,
+    setIdentity: setTelemetryIdentity,
+    flush: () => flushTelemetry(),
   };
   const getHarness = (): KimiHarness => {
-    harness ??= (isKimiV2Enabled() ? createKimiHarnessV2 : createKimiHarness)({
+    harness ??= createKimiHarness({
       homeDir: createCliTelemetryBootstrap().homeDir,
       identity,
+      clientKind: CLI_CLIENT_KIND,
       telemetry: telemetryClient,
     });
     return harness;
@@ -135,7 +128,7 @@ function formatRow(summary: SessionSummary, showWorkDir: boolean): string {
 }
 
 function sanitizeField(value: string): string {
-  return value.replaceAll(/[\x00-\x1f\x7f]+/g, ' ').trim();
+  return value.replaceAll(/[\u0000-\u001F\u007F]+/g, ' ').trim();
 }
 
 function formatTimestamp(epochMs: number): string {

@@ -1,3 +1,4 @@
+import { v4 as randomUUID } from "uuid";
 import { create } from "zustand";
 import { produce } from "immer";
 import { bridge } from "@/services";
@@ -5,7 +6,7 @@ import { Content } from "@/lib/content";
 import { useApprovalStore } from "./approval.store";
 import { toast } from "@/components/ui/sonner";
 
-import { useSettingsStore } from "./settings.store";
+import { getModelById, useSettingsStore } from "./settings.store";
 import { processEvent } from "./event-handlers";
 import type { StatusUpdate, ContentPart, QuestionRequest, ToolResult } from "shared/legacy-sdk";
 import type { UIStreamEvent } from "shared/types";
@@ -27,7 +28,7 @@ export interface UIStep {
 export interface InlineError {
   code: string;
   message: string;
-  detail?: string; // 服务器原始错误信息
+  detail?: string;
 }
 
 export type UIStepItem =
@@ -51,7 +52,7 @@ export interface ChatMessage {
   steps?: UIStep[];
   status?: StatusUpdate;
   inlineError?: InlineError;
-  /** False for host-only commands that do not create a forkable core turn. */
+  turnIndex?: number;
   forkable?: boolean;
 }
 
@@ -105,6 +106,7 @@ export interface ChatState {
   sendMessage: (text: string) => void;
   retryLastMessage: () => void;
   processEvent: (event: UIStreamEvent) => void;
+  processEvents: (events: UIStreamEvent[]) => void;
   loadSession: (sessionId: string, events: UIStreamEvent[]) => Promise<void>;
   startNewConversation: () => Promise<void>;
   abort: () => void;
@@ -133,6 +135,15 @@ function clearHandshakeTimer() {
   }
 }
 
+function failedPromptInput(messages: readonly ChatMessage[]): PendingInput | null {
+  const failed = messages.at(-1);
+  const prompt = messages.at(-2);
+  if (failed?.role !== "assistant" || failed.inlineError === undefined || prompt?.role !== "user") {
+    return null;
+  }
+  return { content: prompt.content, model: "" };
+}
+
 function clearAllInlineErrors(draft: ChatState): void {
   for (const msg of draft.messages) {
     if (msg.inlineError) {
@@ -141,9 +152,29 @@ function clearAllInlineErrors(draft: ChatState): void {
   }
 }
 
+async function dispatchAfterWorkspaceSwitch(
+  content: string | ContentPart[],
+  initialModel: string,
+  planMode: boolean,
+  sessionId: string | undefined,
+): Promise<{ done: boolean }> {
+  await useSettingsStore.getState().waitForWorkspaceSwitch();
+  const latest = useSettingsStore.getState();
+  const resolvedModel =
+    initialModel && getModelById(latest.models, initialModel) ? initialModel : latest.currentModel;
+  useChatStore.setState(
+    produce((draft: ChatState) => {
+      if (draft.pendingInput !== null) {
+        draft.pendingInput.model = resolvedModel;
+      }
+    }),
+  );
+  return bridge.streamChat(content, resolvedModel, latest.thinkingEffort, planMode, sessionId);
+}
+
 function doSend(state: ChatState, content: string | ContentPart[], model: string) {
   const { sessionId, planMode } = state;
-  const { thinkingEffort } = useSettingsStore.getState();
+  const settings = useSettingsStore.getState();
 
   clearHandshakeTimer();
   handshakeTimer = setTimeout(() => {
@@ -159,18 +190,21 @@ function doSend(state: ChatState, content: string | ContentPart[], model: string
     }
   }, HANDSHAKE_TIMEOUT_MS);
 
-  void bridge
-    .streamChat(content, model, thinkingEffort, planMode, sessionId ?? undefined)
-    .catch((error: unknown) => {
-      const detail = error instanceof Error ? error.message : String(error);
-      useChatStore.getState().processEvent({
-        type: "error",
-        code: "internal",
-        message: "Unable to send the message.",
-        detail,
-        phase: "preflight",
-      });
+  const callPromise =
+    settings.switchingWorkspaceKey !== null
+      ? dispatchAfterWorkspaceSwitch(content, model, planMode, sessionId ?? undefined)
+      : bridge.streamChat(content, model, settings.thinkingEffort, planMode, sessionId ?? undefined);
+
+  void callPromise.catch((error: unknown) => {
+    const detail = error instanceof Error ? error.message : String(error);
+    useChatStore.getState().processEvent({
+      type: "error",
+      code: "internal",
+      message: "Unable to send the message.",
+      detail,
+      phase: "preflight",
     });
+  });
 }
 
 export const useChatStore = create<ChatState>((set, get) => ({
@@ -199,14 +233,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
       return;
     }
 
-    // If streaming, enqueue instead of sending
     if (isStreaming) {
       get().enqueue(content, currentModel);
       set({ draftMedia: [] });
       return;
     }
 
-    // Clear draft and set streaming state
     set(
       produce((draft: ChatState) => {
         clearAllInlineErrors(draft);
@@ -228,7 +260,6 @@ export const useChatStore = create<ChatState>((set, get) => ({
       return;
     }
 
-    // Remove failed assistant message and user message
     set(
       produce((draft: ChatState) => {
         clearAllInlineErrors(draft);
@@ -248,31 +279,35 @@ export const useChatStore = create<ChatState>((set, get) => ({
     doSend(get(), pendingInput.content, pendingInput.model);
   },
 
-  processEvent: (event) => {
-    // Mid-turn warnings (terminal === false) leave the turn, the composer, and
-    // the queued messages untouched — the engine is still streaming, so they
-    // are surfaced as a transient toast only.
-    if (event.type === "error" && "terminal" in event && event.terminal === false) {
-      clearHandshakeTimer();
-      toast.warning(event.message);
-      return;
-    }
-    // Clear handshake timeout on receiving valid response
-    if (event.type === "TurnBegin" || event.type === "StepBegin" || event.type === "ContentPart") {
-      clearHandshakeTimer();
-      set({ handshakeReceived: true });
-    } else if (event.type === "stream_complete" || event.type === "error") {
+  processEvent: (event) => get().processEvents([event]),
+
+  processEvents: (received) => {
+    const events = received.filter((event) => {
+      if (event.type === "error" && "terminal" in event && event.terminal === false) {
+        clearHandshakeTimer();
+        toast.warning(event.message);
+        return false;
+      }
+      return true;
+    });
+    const receivedReply = events.some((event) => event.type === "TurnBegin" || event.type === "StepBegin" || event.type === "ContentPart");
+    const receivedEnd = events.some((event) => event.type === "stream_complete" || event.type === "error");
+    if (receivedReply || receivedEnd) {
       clearHandshakeTimer();
     }
 
     set(
       produce((draft: ChatState) => {
-        processEvent(draft, event);
+        if (receivedReply) {
+          draft.handshakeReceived = true;
+        }
+        for (const event of events) {
+          processEvent(draft, event);
+        }
       }),
     );
 
-    // Auto-send next queued item when streaming ends (complete or error)
-    if (event.type === "stream_complete" || event.type === "error") {
+    if (receivedEnd) {
       const { queue, isStreaming: stillStreaming } = get();
       if (!stillStreaming && queue.length > 0) {
         setTimeout(() => get().sendNextQueued(), 50);
@@ -283,7 +318,6 @@ export const useChatStore = create<ChatState>((set, get) => ({
   loadSession: async (sessionId, events) => {
     clearHandshakeTimer();
 
-    // Abort any ongoing stream when switching sessions
     const { isStreaming: wasStreaming } = get();
     if (wasStreaming) {
       await bridge.abortChat();
@@ -310,7 +344,6 @@ export const useChatStore = create<ChatState>((set, get) => ({
       get().processEvent(event);
     }
 
-    // All steps are finished when loading from history
     set(
       produce((draft: ChatState) => {
         for (const msg of draft.messages) {
@@ -327,6 +360,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
         draft.isStreaming = false;
         draft.isCompacting = false;
         draft.pendingQuestion = null;
+        draft.pendingInput = failedPromptInput(draft.messages);
       }),
     );
     useApprovalStore.getState().clearRequests();
@@ -335,7 +369,6 @@ export const useChatStore = create<ChatState>((set, get) => ({
   startNewConversation: async () => {
     clearHandshakeTimer();
 
-    // Abort any ongoing stream before starting new conversation
     const { isStreaming: wasStreaming } = get();
     if (wasStreaming) {
       await bridge.abortChat();
@@ -436,7 +469,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   enqueue: (content, model) => {
     set((s) => ({
-      queue: [...s.queue, { id: crypto.randomUUID(), content, model }],
+      queue: [...s.queue, { id: randomUUID(), content, model }],
     }));
   },
 

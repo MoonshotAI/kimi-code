@@ -6,9 +6,9 @@
  */
 
 import assert from "node:assert";
-import { beforeEach, describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import { matchesKey } from "../src/keys.ts";
-import { StdinBuffer } from "../src/stdin-buffer.ts";
+import { splitInputSequences, StdinBuffer } from "../src/stdin-buffer.ts";
 
 describe("StdinBuffer", () => {
 	let buffer: StdinBuffer;
@@ -23,6 +23,8 @@ describe("StdinBuffer", () => {
 			emittedSequences.push(sequence);
 		});
 	});
+
+	afterEach(() => buffer.destroy());
 
 	// Helper to process data through the buffer
 	function processInput(data: string | Buffer): void {
@@ -189,6 +191,133 @@ describe("StdinBuffer", () => {
 			delayedBuffer.process("<65;48;39M");
 			assert.deepStrictEqual(delayedSequences, ["\x1b[<65;48;39M"]);
 			delayedBuffer.destroy();
+		});
+	});
+
+	describe("Terminal Reply Strings", () => {
+		const replies = [
+			{ header: "\x1b]4;1;", reply: "\x1b]4;1;rgb:eaea/6c6c/6d6d\x07" }, // Ghostty's Ayu Light palette color 1.
+			{ header: "\x1b]10;", reply: "\x1b]10;rgb:ffff/ffff/ffff\x1b\\" },
+			{ header: "\x1b]11;", reply: "\x1b]11;rgb:0000/0000/0000\x07" },
+			{ header: "\x1b]4;1;", reply: "\x1b]4;1;rgb:6464/6464/4d4d\x07" }, // Another reported color-reply tail.
+			{ header: "\x1bP>|", reply: "\x1bP>|Ghostty 1.3.1\x1b\\" },
+			{ header: "\x1b_Gi=1;", reply: "\x1b_Gi=1;OK\x1b\\" },
+			{ header: "\x1b]7501;?", reply: "\x1b]7501;?\x1b\\" },
+		];
+
+		for (const { header, reply } of replies) {
+			it(`keeps delayed ${JSON.stringify(reply)} intact at every split after its reply header`, (t) => {
+				t.mock.timers.enable({ apis: ["setTimeout"] });
+				for (let split = header.length; split < reply.length; split++) {
+					const delayedBuffer = new StdinBuffer();
+					const sequences: string[] = [];
+					delayedBuffer.on("data", (sequence) => sequences.push(sequence));
+					try {
+						delayedBuffer.process(reply.slice(0, split));
+						t.mock.timers.tick(5000);
+						delayedBuffer.process(`${reply.slice(split)}x`);
+						assert.equal(
+							sequences.some((sequence) => matchesKey(sequence, "ctrl+g")),
+							false,
+						);
+						assert.deepStrictEqual(sequences, [reply, "x"]);
+					} finally {
+						delayedBuffer.destroy();
+					}
+				}
+			});
+		}
+
+		it("keeps an OSC reply buffered across multiple expired sequence timeouts", (t) => {
+			t.mock.timers.enable({ apis: ["setTimeout"] });
+			processInput("\x1b]4;1;rgb:eaea/6c");
+			t.mock.timers.tick(100);
+			assert.deepStrictEqual(emittedSequences, []);
+			processInput("6c/6d6d");
+			t.mock.timers.tick(100);
+			assert.deepStrictEqual(emittedSequences, []);
+			processInput("\x07");
+			assert.deepStrictEqual(emittedSequences, [replies[0].reply]);
+		});
+
+		it("still times out bare string introducers as Alt keys", (t) => {
+			t.mock.timers.enable({ apis: ["setTimeout"] });
+			for (const prefix of ["\x1b]", "\x1bP", "\x1b_"]) {
+				processInput(prefix);
+				t.mock.timers.tick(10);
+			}
+			assert.deepStrictEqual(emittedSequences, ["\x1b]", "\x1bP", "\x1b_"]);
+		});
+
+		for (const ambiguous of [
+			"\x1b]a",
+			"\x1b]1",
+			"\x1b]10",
+			"\x1b]0;title",
+			"\x1b]4;",
+			"\x1b]4;a;",
+			"\x1bPa",
+			"\x1bP>",
+			"\x1b_a",
+			"\x1b_G",
+			"\x1b_Gi=1",
+		]) {
+			it(`recovers batched legacy Alt input ${JSON.stringify(ambiguous)} within the sequence timeout`, (t) => {
+				t.mock.timers.enable({ apis: ["setTimeout"] });
+				const legacyBuffer = new StdinBuffer();
+				const sequences: string[] = [];
+				legacyBuffer.on("data", (sequence) => sequences.push(sequence));
+				try {
+					legacyBuffer.process(ambiguous);
+					t.mock.timers.tick(20);
+					legacyBuffer.process("x\r\x03\x04");
+					t.mock.timers.tick(49);
+					assert.deepStrictEqual(sequences, []);
+					t.mock.timers.tick(1);
+					assert.deepStrictEqual(sequences, [
+						ambiguous.slice(0, 2),
+						...ambiguous.slice(2),
+						"x",
+						"\r",
+						"\x03",
+						"\x04",
+					]);
+					assert.strictEqual(legacyBuffer.getBuffer(), "");
+
+					legacyBuffer.process("y\r\x03\x04");
+					assert.deepStrictEqual(sequences.slice(-4), ["y", "\r", "\x03", "\x04"]);
+				} finally {
+					legacyBuffer.destroy();
+				}
+			});
+		}
+
+		it("recognizes a reply header assembled within the ambiguous-input timeout", (t) => {
+			t.mock.timers.enable({ apis: ["setTimeout"] });
+			processInput("\x1b]1");
+			t.mock.timers.tick(5);
+			processInput("0;");
+			t.mock.timers.tick(5000);
+			assert.deepStrictEqual(emittedSequences, []);
+			processInput("rgb:ffff/ffff/ffff\x1b\\");
+			assert.deepStrictEqual(emittedSequences, [replies[1].reply]);
+		});
+
+		it("recovers from an unterminated reply when a new escape sequence arrives", (t) => {
+			t.mock.timers.enable({ apis: ["setTimeout"] });
+			processInput("\x1b]4;1;rgb:eaea/6c");
+			t.mock.timers.tick(100);
+			processInput("\x1b");
+			t.mock.timers.tick(100);
+			processInput("[Ahello");
+			assert.deepStrictEqual(emittedSequences, ["\x1b[A", "h", "e", "l", "l", "o"]);
+		});
+
+		it("discards a canceled reply without swallowing subsequent input", () => {
+			for (const cancel of ["\x18", "\x1a"]) {
+				processInput(`\x1b]11;rgb:0000${cancel}x`);
+			}
+			assert.deepStrictEqual(emittedSequences, ["x", "x"]);
 		});
 	});
 
@@ -479,6 +608,21 @@ describe("StdinBuffer", () => {
 			assert.deepStrictEqual(emittedSequences, []);
 		});
 
+		it("should find an end marker split across chunks at any position", () => {
+			const input = "\x1b[200~ab\x1b[201~c";
+			for (let chunkSize = 1; chunkSize <= input.length; chunkSize++) {
+				buffer.destroy();
+				buffer = new StdinBuffer({ timeout: 10 });
+				const pastes: string[] = [];
+				const sequences: string[] = [];
+				buffer.on("paste", (data) => pastes.push(data));
+				buffer.on("data", (sequence) => sequences.push(sequence));
+				for (let i = 0; i < input.length; i += chunkSize) buffer.process(input.slice(i, i + chunkSize));
+				assert.deepStrictEqual(pastes, ["ab"], `chunk size ${chunkSize}`);
+				assert.deepStrictEqual(sequences, ["c"], `chunk size ${chunkSize}`);
+			}
+		});
+
 		it("should handle paste with input before and after", () => {
 			processInput("a");
 			processInput("\x1b[200~pasted\x1b[201~");
@@ -522,5 +666,30 @@ describe("StdinBuffer", () => {
 			// Should not have emitted anything
 			assert.deepStrictEqual(emittedSequences, []);
 		});
+	});
+});
+
+describe("splitInputSequences", () => {
+	it("splits a chunk of input into the keys a terminal sends one by one", () => {
+		const chunks: [data: string, keys: string[]][] = [
+			["", []],
+			["a你👩‍💻e\u0301", ["a", "你", "👩‍💻", "e\u0301"]],
+			["ab\x1b[A\x1b[1;2Dc", ["a", "b", "\x1b[A", "\x1b[1;2D", "c"]],
+			["\x1b\x1b[27;1:3u", ["\x1b", "\x1b[27;1:3u"]],
+			["a\x1b", ["a", "\x1b"]],
+			["\x1b[1;", ["\x1b[1;"]],
+			["a\r\nb\rc\nd", ["a", "\r", "b", "\r", "c", "\n", "d"]],
+		];
+		for (const [data, keys] of chunks) assert.deepStrictEqual(splitInputSequences(data), keys, JSON.stringify(data));
+	});
+
+	it("drops a report that was cut off, and keeps the keys after it", () => {
+		const chunks: [data: string, keys: string[]][] = [
+			["\x1b[<0;10;\x1b[A", ["\x1b[A"]],
+			["\x1b[6;10;Xa", ["X", "a"]],
+			["\x1b]10;rgb:0000\x18a", ["a"]],
+			["q\x1b[<0;10;\x1b[Ab", ["q", "\x1b[A", "b"]],
+		];
+		for (const [data, keys] of chunks) assert.deepStrictEqual(splitInputSequences(data), keys, JSON.stringify(data));
 	});
 });

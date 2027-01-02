@@ -1,9 +1,3 @@
-/**
- * Scenario: VS Code discovers and runs legacy kimi-cli migration without touching a real home.
- * Responsibilities: source selection, shared-marker suppression, real migration, retry, and clear reports.
- * Wiring: real temporary files and the public migration package; no stubbed collaborators.
- * Run: pnpm --filter kimi-code test -- legacy-migration.manager.test.ts
- */
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -387,14 +381,24 @@ describe("legacy migration manager (discovery and migration coordination)", () =
 
     expect(discovery.prompt).toBeNull();
     expect(discovery.notices.oauthLoginsRequiringRelogin).toEqual([
-      { sourceHome: rig.sourceHome, name: "kimi-code.json" },
+      { sourceHome: rig.sourceHome, name: "kimi-code" },
     ]);
   });
 
   it("reports legacy MCP OAuth state as requiring reauthorization", async () => {
     const rig = await createRig();
+    await mkdir(rig.sourceHome, { recursive: true });
+    await writeFile(
+      join(rig.sourceHome, "mcp.json"),
+      JSON.stringify({
+        mcpServers: {
+          "example-server": { url: "https://example.test/mcp", auth: "oauth" },
+          plain: { command: "npx" },
+        },
+      }),
+    );
     await mkdir(join(rig.sourceHome, "mcp-oauth"), { recursive: true });
-    await writeFile(join(rig.sourceHome, "mcp-oauth", "example-server"), "{}");
+    await writeFile(join(rig.sourceHome, "mcp-oauth", "mangled-store-entry"), "{}");
 
     const discovery = await rig.manager.discover();
 
@@ -441,6 +445,7 @@ async function createRig(options: RigOptions = {}): Promise<{
     defaultSourceHome: sourceHome,
     workspaceRoot: options.workspaceRoot === undefined ? workspaceRoot : options.workspaceRoot,
     legacyEnvironmentVariables: options.legacyEnvironmentVariables,
+    plansSourceDir: join(root, "plans"),
   });
   return { root, sourceHome, targetHome, workspaceRoot, manager };
 }

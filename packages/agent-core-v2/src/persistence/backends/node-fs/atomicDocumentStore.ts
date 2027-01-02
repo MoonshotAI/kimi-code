@@ -1,10 +1,6 @@
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
 
 import { toDisposable, type IDisposable } from '#/_base/di/lifecycle';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
-import { Event } from '#/_base/event';
-
 import { IFileSystemStorageService, StorageError, StorageErrors } from '#/persistence/interface/storage';
 import {
   IAtomicDocumentStore,
@@ -74,10 +70,6 @@ class AtomicDocumentStoreBase implements IAtomicDocumentStore {
     return this.storage.list(scope, prefix);
   }
 
-  watch(scope: string, key: string): Event<void> {
-    return this.storage.watch?.(scope, key) ?? (Event.None as Event<void>);
-  }
-
   acquire(_scope: string, _key: string): IDisposable {
     return toDisposable(() => {});
   }
@@ -106,19 +98,3 @@ export class TomlAtomicDocumentStore
     await this.storage.write(scope, key, textEncoder.encode(text), { atomic: true });
   }
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  IAtomicDocumentStore,
-  JsonAtomicDocumentStore,
-  ScopeActivation.OnScopeCreated,
-  'storage',
-);
-
-registerScopedService(
-  LifecycleScope.App,
-  IAtomicTomlDocumentStore,
-  TomlAtomicDocumentStore,
-  ScopeActivation.OnScopeCreated,
-  'storage',
-);

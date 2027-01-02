@@ -1,10 +1,14 @@
-import { visibleWidth, type TUI } from '@moonshot-ai/pi-tui';
+import { resetCapabilitiesCache, setCapabilities, Text, visibleWidth, type TUI } from '@moonshot-ai/pi-tui';
 import chalk from 'chalk';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 
+import { setExperimentalFeatures } from '#/tui/commands/experimental-flags';
 import { ToolCallComponent } from '#/tui/components/messages/tool-call';
-import { STATUS_BULLET } from '#/tui/constant/symbols';
+import { TruncatedHeaderLine } from '#/tui/components/messages/truncated-header-line';
+import { NOTIFY_USER_MARK, STATUS_BULLET } from '#/tui/constant/symbols';
+import { setLocale } from '#/tui/i18n';
 import { darkColors } from '#/tui/theme/colors';
+import { setRenderCacheEnabled } from '#/tui/utils/render-cache';
 
 import { captureProcessWrite } from '../../../helpers/process';
 
@@ -17,8 +21,9 @@ function strip(text: string): string {
     .replaceAll(new RegExp(`${ESC}\\]8;;[^${BEL}]*${BEL}`, 'g'), '');
 }
 
-function stubTui(rows: number): TUI {
+function stubTui(rows: number, mode: TUI['mode'] = 'regular'): TUI {
   return {
+    mode,
     terminal: { rows },
     requestRender: () => {},
   } as unknown as TUI;
@@ -27,6 +32,8 @@ function stubTui(rows: number): TUI {
 describe('ToolCallComponent', () => {
   afterEach(() => {
     vi.useRealTimers();
+    setExperimentalFeatures([]);
+    setLocale('en');
   });
 
   it('uses the shared non-emoji tool status bullet', () => {
@@ -50,7 +57,7 @@ describe('ToolCallComponent', () => {
   });
 
   describe('detach hint for long-running foreground Bash/Agent', () => {
-    it('shows the Ctrl+B hint after 10s for a running Bash call', () => {
+    it('shows the Ctrl+B hint 10s after the foreground Bash task starts', () => {
       vi.useFakeTimers();
       const component = new ToolCallComponent(
         { id: 'call_bash_long', name: 'Bash', args: { command: 'sleep 30' } },
@@ -58,11 +65,18 @@ describe('ToolCallComponent', () => {
         stubTui(30),
       );
 
+      vi.advanceTimersByTime(15_000);
       expect(strip(component.render(100).join('\n'))).not.toContain(
         'Press Ctrl+B to run in background',
       );
 
-      vi.advanceTimersByTime(10_000);
+      component.markForegroundTaskRunning();
+      vi.advanceTimersByTime(9_999);
+      expect(strip(component.render(100).join('\n'))).not.toContain(
+        'Press Ctrl+B to run in background',
+      );
+
+      vi.advanceTimersByTime(1);
       expect(strip(component.render(100).join('\n'))).toContain(
         'Press Ctrl+B to run in background',
       );
@@ -78,7 +92,11 @@ describe('ToolCallComponent', () => {
         stubTui(30),
       );
 
-      // No timer advancement — Agents advertise Ctrl+B immediately.
+      expect(strip(component.render(100).join('\n'))).not.toContain(
+        'Press Ctrl+B to run in background',
+      );
+
+      component.markForegroundTaskRunning();
       expect(strip(component.render(100).join('\n'))).toContain(
         'Press Ctrl+B to run in background',
       );
@@ -94,6 +112,28 @@ describe('ToolCallComponent', () => {
         stubTui(30),
       );
 
+      component.markForegroundTaskRunning();
+      vi.advanceTimersByTime(15_000);
+      expect(strip(component.render(100).join('\n'))).not.toContain(
+        'Press Ctrl+B to run in background',
+      );
+
+      component.dispose();
+    });
+
+    it('does not show the hint for background Bash calls', () => {
+      vi.useFakeTimers();
+      const component = new ToolCallComponent(
+        {
+          id: 'call_bash_background',
+          name: 'Bash',
+          args: { command: 'sleep 30', run_in_background: true },
+        },
+        undefined,
+        stubTui(30),
+      );
+
+      component.markForegroundTaskRunning();
       vi.advanceTimersByTime(15_000);
       expect(strip(component.render(100).join('\n'))).not.toContain(
         'Press Ctrl+B to run in background',
@@ -110,14 +150,132 @@ describe('ToolCallComponent', () => {
         stubTui(30),
       );
 
+      component.markForegroundTaskRunning();
       vi.advanceTimersByTime(5_000);
-      component.setResult({ tool_call_id: 'call_bash_short', output: 'hi', is_error: false });
+      component.setResult({ tool_call_id: 'call_bash_short', output: 'hi', is_error: false }, { known: false });
       vi.advanceTimersByTime(10_000);
 
       expect(strip(component.render(100).join('\n'))).not.toContain(
         'Press Ctrl+B to run in background',
       );
 
+      component.dispose();
+    });
+
+    it('hides the hint when the foreground task stops being detachable', () => {
+      vi.useFakeTimers();
+      const component = new ToolCallComponent(
+        { id: 'call_bash_cleared', name: 'Bash', args: { command: 'sleep 30' } },
+        undefined,
+        stubTui(30),
+      );
+
+      component.markForegroundTaskRunning();
+      vi.advanceTimersByTime(10_000);
+      expect(strip(component.render(100).join('\n'))).toContain(
+        'Press Ctrl+B to run in background',
+      );
+
+      component.clearForegroundTaskRunning();
+      expect(strip(component.render(100).join('\n'))).not.toContain(
+        'Press Ctrl+B to run in background',
+      );
+      expect(component.foregroundTaskStartedAtMs).toBeUndefined();
+
+      component.dispose();
+    });
+
+    it('cancels the pending hint when cleared before 10s', () => {
+      vi.useFakeTimers();
+      const component = new ToolCallComponent(
+        { id: 'call_bash_cleared_early', name: 'Bash', args: { command: 'sleep 30' } },
+        undefined,
+        stubTui(30),
+      );
+
+      component.markForegroundTaskRunning();
+      vi.advanceTimersByTime(5_000);
+      component.clearForegroundTaskRunning();
+      vi.advanceTimersByTime(10_000);
+
+      expect(strip(component.render(100).join('\n'))).not.toContain(
+        'Press Ctrl+B to run in background',
+      );
+
+      component.dispose();
+    });
+
+    it('shows the hint immediately when the foreground task started in the past', () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(20_000);
+      const component = new ToolCallComponent(
+        { id: 'call_bash_late_component', name: 'Bash', args: { command: 'sleep 30' } },
+        undefined,
+        stubTui(30),
+      );
+
+      component.markForegroundTaskRunning(5_000);
+      expect(strip(component.render(100).join('\n'))).toContain(
+        'Press Ctrl+B to run in background',
+      );
+
+      component.dispose();
+    });
+
+    it('keeps the original 10s timer when marked repeatedly', () => {
+      vi.useFakeTimers();
+      const component = new ToolCallComponent(
+        { id: 'call_bash_repeated', name: 'Bash', args: { command: 'sleep 30' } },
+        undefined,
+        stubTui(30),
+      );
+
+      component.markForegroundTaskRunning();
+      vi.advanceTimersByTime(5_000);
+      component.markForegroundTaskRunning();
+      vi.advanceTimersByTime(4_999);
+      expect(strip(component.render(100).join('\n'))).not.toContain(
+        'Press Ctrl+B to run in background',
+      );
+      vi.advanceTimersByTime(1);
+      expect(strip(component.render(100).join('\n'))).toContain(
+        'Press Ctrl+B to run in background',
+      );
+
+      component.dispose();
+    });
+
+    it('clears foreground state on dispose and backgrounding', () => {
+      vi.useFakeTimers();
+      const component = new ToolCallComponent(
+        { id: 'call_agent_disposed', name: 'Agent', args: { description: 'explore' } },
+        undefined,
+        stubTui(30),
+      );
+
+      component.markForegroundTaskRunning();
+      expect(component.getSubagentSnapshot().foregroundTaskRunning).toBe(true);
+      component.markBackgrounded();
+      expect(component.foregroundTaskStartedAtMs).toBeUndefined();
+      expect(component.getSubagentSnapshot().foregroundTaskRunning).toBe(false);
+      expect(strip(component.render(100).join('\n'))).not.toContain(
+        'Press Ctrl+B to run in background',
+      );
+
+      component.markForegroundTaskRunning();
+      component.dispose();
+      expect(component.foregroundTaskStartedAtMs).toBeUndefined();
+    });
+
+    it('does not mark a foreground task running without a TUI', () => {
+      const component = new ToolCallComponent(
+        { id: 'call_bash_no_ui', name: 'Bash', args: { command: 'sleep 30' } },
+        undefined,
+      );
+
+      component.markForegroundTaskRunning();
+      expect(component.foregroundTaskStartedAtMs).toBeUndefined();
+      expect(component.getSubagentSnapshot().foregroundTaskRunning).toBe(false);
       component.dispose();
     });
   });
@@ -157,19 +315,116 @@ describe('ToolCallComponent', () => {
       },
     );
 
-    const collapsed = strip(component.render(100).join('\n'));
-    expect(collapsed).toContain('line1');
-    expect(collapsed).toContain('line2');
-    expect(collapsed).toContain('line3');
-    expect(collapsed).not.toContain('line4');
-    expect(collapsed).toContain('… (2 more lines, ctrl+o to expand)');
+    const collapsedLines = component.render(100).map(strip).filter((line) => line.trim().length > 0);
+    expect(collapsedLines).toHaveLength(2);
+    expect(collapsedLines[0]).toContain('Ran a command');
+    expect(collapsedLines[0]).toContain('$ printf output');
+    expect(collapsedLines[0]).toContain('· 4 more lines');
+    expect(collapsedLines[1]).toBe('  … line5');
 
     component.setExpanded(true);
 
     const expanded = strip(component.render(100).join('\n'));
+    expect(expanded).toContain('line1');
     expect(expanded).toContain('line4');
     expect(expanded).toContain('line5');
     expect(expanded).not.toContain('ctrl+o to expand');
+  });
+
+  it('keeps a failing command\'s output visible while collapsed', () => {
+    const component = new ToolCallComponent(
+      {
+        id: 'call_shell_err',
+        name: 'Bash',
+        args: { command: 'false' },
+      },
+      {
+        tool_call_id: 'call_shell_err',
+        output: ['err1', 'err2', 'err3', 'err4', 'err5'].join('\n'),
+        is_error: true,
+      },
+    );
+
+    const collapsed = strip(component.render(100).join('\n'));
+    expect(collapsed).toContain('err1');
+    expect(collapsed).toContain('err3');
+    expect(collapsed).not.toContain('err4');
+    expect(collapsed).toContain('… (2 more lines, ctrl+o to expand)');
+  });
+
+  it('keeps a failing command fully visible when only one row would hide', () => {
+    const component = new ToolCallComponent(
+      {
+        id: 'call_shell_err_edge',
+        name: 'Bash',
+        args: { command: 'false' },
+      },
+      {
+        tool_call_id: 'call_shell_err_edge',
+        output: ['err1', 'err2', 'err3', 'err4'].join('\n'),
+        is_error: true,
+      },
+    );
+
+    const collapsed = strip(component.render(100).join('\n'));
+    expect(collapsed).toContain('err1');
+    expect(collapsed).toContain('err4');
+    expect(collapsed).not.toContain('more lines');
+    expect(component.hasHiddenContent()).toBe(false);
+  });
+
+  it('advertises ctrl+o for a failing command once folding saves a row', () => {
+    const component = new ToolCallComponent(
+      {
+        id: 'call_shell_err_fold',
+        name: 'Bash',
+        args: { command: 'false' },
+      },
+      {
+        tool_call_id: 'call_shell_err_fold',
+        output: ['err1', 'err2', 'err3', 'err4', 'err5'].join('\n'),
+        is_error: true,
+      },
+    );
+
+    component.render(100);
+    expect(component.hasHiddenContent()).toBe(true);
+  });
+
+  it('counts error rows like the preview does, interior blanks included', () => {
+    const component = new ToolCallComponent(
+      {
+        id: 'call_shell_err_blank',
+        name: 'Bash',
+        args: { command: 'false' },
+      },
+      {
+        tool_call_id: 'call_shell_err_blank',
+        output: 'a\n\nb\nc\nd',
+        is_error: true,
+      },
+    );
+
+    component.render(100);
+    expect(component.hasHiddenContent()).toBe(true);
+  });
+
+  it('does not count control-only rows the preview strips from Bash errors', () => {
+    const component = new ToolCallComponent(
+      {
+        id: 'call_shell_err_ansi',
+        name: 'Bash',
+        args: { command: 'false' },
+      },
+      {
+        tool_call_id: 'call_shell_err_ansi',
+        output: 'a\nb\nc\nd\n\u001B[0m',
+        is_error: true,
+      },
+    );
+
+    component.render(100);
+    expect(component.hasHiddenContent()).toBe(false);
   });
 
   it('renders live Bash output while the command is running', () => {
@@ -185,10 +440,16 @@ describe('ToolCallComponent', () => {
     component.appendLiveOutput('line1\n');
     component.appendLiveOutput('line2\n');
 
-    const out = strip(component.render(100).join('\n'));
-    expect(out).toContain('Running a command');
-    expect(out).toContain('line1');
-    expect(out).toContain('line2');
+    const rows = component.render(100).map(strip).filter((line) => line.trim().length > 0);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toContain('Running a command');
+    expect(rows[0]).toContain('$ printf output');
+    expect(rows[1]).toBe('  … line2');
+
+    component.setExpanded(true);
+    const expanded = strip(component.render(100).join('\n'));
+    expect(expanded).toContain('line1');
+    expect(expanded).toContain('line2');
   });
 
   it('clears live Bash output when the final result arrives', () => {
@@ -206,7 +467,8 @@ describe('ToolCallComponent', () => {
       tool_call_id: 'call_shell_live_done',
       output: 'final-only\n',
       is_error: false,
-    });
+    }, { known: false });
+    component.setExpanded(true);
 
     const out = strip(component.render(100).join('\n'));
     expect(out).toContain('Ran a command');
@@ -219,17 +481,17 @@ describe('ToolCallComponent', () => {
       '\n',
     );
 
-    it('shows the truncated command while running and reveals the rest when expanded', () => {
+    it('keeps a running multi-line command to its first line until expanded', () => {
       const component = new ToolCallComponent(
         { id: 'call_bash_running', name: 'Bash', args: { command: longCommand } },
         undefined,
       );
 
-      const collapsed = strip(component.render(100).join('\n'));
-      expect(collapsed).toContain('Running a command');
-      expect(collapsed).toContain('echo step1');
-      expect(collapsed).toContain('echo step10');
-      expect(collapsed).not.toContain('echo step11');
+      const collapsed = component.render(100).map(strip).filter((line) => line.trim().length > 0);
+      expect(collapsed).toHaveLength(1);
+      expect(collapsed[0]).toContain('Running a command');
+      expect(collapsed[0]).toContain('$ echo step1…');
+      expect(collapsed[0]).not.toContain('echo step2');
 
       component.setExpanded(true);
 
@@ -238,48 +500,551 @@ describe('ToolCallComponent', () => {
       expect(expanded).toContain('echo step15');
     });
 
-    it('keeps the command preview after the result lands to avoid a height collapse', () => {
+    it('settles on header plus outcome row after the result lands and shows everything once expanded', () => {
       const component = new ToolCallComponent(
         { id: 'call_bash_done', name: 'Bash', args: { command: longCommand } },
         undefined,
       );
 
-      // Sanity: while running, the in-flight preview shows the command.
-      expect(strip(component.render(100).join('\n'))).toContain('$ echo step1');
+      component.setResult({
+        tool_call_id: 'call_bash_done',
+        output: 'step a\nstep b\nstep c\ndone',
+        is_error: false,
+      }, { known: false });
 
-      component.setResult({ tool_call_id: 'call_bash_done', output: 'done', is_error: false });
-
-      // Collapsed result view still shows the command preview (capped at
-      // COMMAND_PREVIEW_LINES) so a multi-line command with short output does
-      // not collapse the card. The command is owned by buildCallPreview, so it
-      // must appear exactly once — the result renderer no longer renders it.
-      const out = strip(component.render(100).join('\n'));
-      expect(out).toContain('Ran a command');
-      expect(out).toContain('$ echo step1');
-      expect(out).toContain('echo step10');
-      expect(out).not.toContain('echo step11');
-      expect(out).toContain('done');
-      expect(out.split('$ echo step1').length - 1).toBe(1);
+      const collapsed = component.render(100).map(strip).filter((line) => line.trim().length > 0);
+      expect(collapsed).toHaveLength(2);
+      expect(collapsed[0]).toContain('Ran a command');
+      expect(collapsed[0]).toContain('$ echo step1…');
+      expect(collapsed[0]).toContain('· 3 more lines');
+      expect(collapsed[1]).toBe('  … done');
 
       component.setExpanded(true);
       const expanded = strip(component.render(100).join('\n'));
       expect(expanded).toContain('echo step11');
       expect(expanded).toContain('echo step15');
+      expect(expanded).toContain('done');
+      expect(expanded.match(/\$ echo step1(?!…)/g)).toHaveLength(1);
     });
 
-    it('keeps the command preview when the command produces no output', () => {
+    it('carries the command in the header when the command produces no output', () => {
       const component = new ToolCallComponent(
         { id: 'call_bash_empty', name: 'Bash', args: { command: 'mkdir -p a/b/c\necho done' } },
         { tool_call_id: 'call_bash_empty', output: '', is_error: false },
       );
 
-      // buildContent early-returns on empty output, but the command preview
-      // (owned by buildCallPreview) must still render so the card does not
-      // collapse to just the header.
+      const collapsed = component.render(100).map(strip).filter((line) => line.trim().length > 0);
+      expect(collapsed).toHaveLength(1);
+      expect(collapsed[0]).toContain('Ran a command');
+      expect(collapsed[0]).toContain('$ mkdir -p a/b/c…');
+
+      component.setExpanded(true);
+      const expanded = strip(component.render(100).join('\n'));
+      expect(expanded).toContain('echo done');
+    });
+  });
+
+  describe('NotifyUser card', () => {
+    beforeEach(() => {
+      setExperimentalFeatures([{ id: 'notify_user', enabled: true }]);
+    });
+    const message = 'Login module is clean.\n\nThe bug must be in **session expiry**.';
+
+    it('collapses to the Update badge and title, then expands to the full message', () => {
+      const component = new ToolCallComponent(
+        { id: 'call_notify', name: 'NotifyUser', args: { message } },
+        { tool_call_id: 'call_notify', output: 'Update shown to the user.', is_error: false },
+      );
+
+      const collapsed = component.render(100).map(strip).filter((line) => line.trim().length > 0);
+      expect(collapsed).toHaveLength(1);
+      expect(collapsed[0]).toBe(`${NOTIFY_USER_MARK.en} Login module is clean.`);
+      expect(collapsed[0]).not.toContain('Sent you an update');
+      expect(collapsed[0]).not.toContain('session expiry');
+      expect(collapsed[0]).not.toContain('Update shown');
+      expect(component.hasHiddenContent()).toBe(true);
+
+      component.setExpanded(true);
+      const expanded = strip(component.render(100).join('\n'));
+      expect(expanded).toContain(`${NOTIFY_USER_MARK.en} Login module is clean.`);
+      expect(expanded).toContain('  The bug must be in session expiry.');
+      expect(expanded).not.toContain('Update shown');
+      expect(component.hasHiddenContent()).toBe(true);
+    });
+
+    it('renders the Update badge with a primary background and white text in regular mode', () => {
+      const component = new ToolCallComponent(
+        { id: 'call_notify_brand', name: 'NotifyUser', args: { message } },
+        { tool_call_id: 'call_notify_brand', output: 'Update shown to the user.', is_error: false },
+        stubTui(24, 'regular'),
+      );
+
+      const output = component.render(100).join('\n');
+      const expectedMark = chalk.bgHex(darkColors.primary)(
+        chalk.hex('#FFFFFF')(NOTIFY_USER_MARK.en),
+      );
+      expect(output).toContain(expectedMark);
+    });
+
+    it('replaces the Update badge with a primary bullet in fullscreen mode across collapsed and expanded states', () => {
+      const title = 'x'.repeat(114);
+      const component = new ToolCallComponent(
+        { id: 'call_notify_fullscreen', name: 'NotifyUser', args: { title, message } },
+        {
+          tool_call_id: 'call_notify_fullscreen',
+          output: 'Update shown to the user.',
+          is_error: false,
+        },
+        stubTui(24, 'fullscreen'),
+      );
+
+      const collapsedRaw = component.render(100).join('\n');
+      expect(collapsedRaw).toContain(chalk.hex(darkColors.primary)(STATUS_BULLET));
+      expect(collapsedRaw).not.toContain(NOTIFY_USER_MARK.en);
+
+      const collapsed = component.render(60).map(strip).filter((line) => line.trim().length > 0);
+      expect(collapsed).toHaveLength(1);
+      expect(collapsed[0]?.startsWith(STATUS_BULLET)).toBe(true);
+      expect(collapsed[0]).toContain('…');
+      expect(visibleWidth(collapsed[0]!)).toBeLessThanOrEqual(60);
+
+      component.setExpanded(true);
+      const expandedRaw = component.render(60).join('\n');
+      expect(expandedRaw).toContain(chalk.hex(darkColors.primary)(STATUS_BULLET));
+      expect(expandedRaw).not.toContain(NOTIFY_USER_MARK.en);
+
+      const rows = component.render(60).map(strip).filter((line) => line.trim().length > 0);
+      expect(rows[0]).toBe(`${STATUS_BULLET}${'x'.repeat(58)}`);
+      expect(rows[1]).toBe(`  ${'x'.repeat(56)}`);
+      expect(rows[2]).toBe('  Login module is clean.');
+      expect(rows.at(-1)).toBe('  The bug must be in session expiry.');
+      for (const row of rows) expect(visibleWidth(row)).toBeLessThanOrEqual(60);
+    });
+
+    it('uses the title as the header and keeps the message behind ctrl+o', () => {
+      const component = new ToolCallComponent(
+        {
+          id: 'call_notify_titled',
+          name: 'NotifyUser',
+          args: { title: 'Root cause found', message },
+        },
+        { tool_call_id: 'call_notify_titled', output: 'Update shown to the user.', is_error: false },
+      );
+
+      const collapsed = component.render(100).map(strip).filter((line) => line.trim().length > 0);
+      expect(collapsed).toHaveLength(1);
+      expect(collapsed[0]).toBe(`${NOTIFY_USER_MARK.en} Root cause found`);
+      expect(collapsed[0]).not.toContain('Sent you an update');
+      expect(collapsed[0]).not.toContain('Login module is clean.');
+
+      component.setExpanded(true);
+      const expanded = strip(component.render(100).join('\n'));
+      expect(expanded).toContain('Login module is clean.');
+      expect(expanded).toContain('session expiry');
+    });
+
+    it('uses the first non-empty message line as a plain-text title fallback', () => {
+      const component = new ToolCallComponent(
+        {
+          id: 'call_notify_fallback',
+          name: 'NotifyUser',
+          args: { message: '\n- **Root cause found**\n\nDetails' },
+        },
+        {
+          tool_call_id: 'call_notify_fallback',
+          output: 'Update shown to the user.',
+          is_error: false,
+        },
+      );
+
+      const rows = component.render(100).map(strip).filter((line) => line.trim().length > 0);
+      expect(rows).toEqual([`${NOTIFY_USER_MARK.en} Root cause found`]);
+    });
+
+    it('wraps an expanded title using each row\'s own available width', () => {
+      const title = 'x'.repeat(114);
+      const component = new ToolCallComponent(
+        { id: 'call_notify_wrap', name: 'NotifyUser', args: { title, message: 'Body' } },
+        {
+          tool_call_id: 'call_notify_wrap',
+          output: 'Update shown to the user.',
+          is_error: false,
+        },
+      );
+
+      const collapsed = component.render(60).map(strip).filter((line) => line.trim().length > 0);
+      expect(collapsed).toHaveLength(1);
+      expect(collapsed[0]).toContain('…');
+      expect(visibleWidth(collapsed[0]!)).toBeLessThanOrEqual(60);
+
+      component.setExpanded(true);
+      const rows = component.render(60).map(strip).filter((line) => line.trim().length > 0);
+      const titleRows = rows.filter((line) => line.includes('x'));
+      expect(titleRows).toHaveLength(3);
+      expect(titleRows[0]!.replace(`${NOTIFY_USER_MARK.en} `, '')).toHaveLength(51);
+      expect(titleRows[1]).toBe(`  ${'x'.repeat(58)}`);
+      expect(titleRows[2]).toBe(`  ${'x'.repeat(5)}`);
+      expect(rows.at(-1)).toBe('  Body');
+      for (const row of rows) expect(visibleWidth(row)).toBeLessThanOrEqual(60);
+    });
+
+    it('aligns Chinese title continuations and the body with tool output', () => {
+      const title = '找到登录状态在页面刷新后失效的根因，并确认 cookie 写回修复不会影响现有会话';
+      const component = new ToolCallComponent(
+        {
+          id: 'call_notify_cjk',
+          name: 'NotifyUser',
+          args: { title, message: 'refreshSession() 写回 cookie。' },
+        },
+        {
+          tool_call_id: 'call_notify_cjk',
+          output: 'Update shown to the user.',
+          is_error: false,
+        },
+      );
+      component.setExpanded(true);
+
+      const rows = component.render(60).map(strip).filter((line) => line.trim().length > 0);
+      const titleStart = rows.findIndex((line) => line.includes('找到登录状态'));
+      const bodyStart = rows.findIndex((line) => line.includes('refreshSession()'));
+      expect(titleStart).toBeGreaterThanOrEqual(0);
+      expect(bodyStart).toBeGreaterThan(titleStart + 1);
+      for (const row of rows.slice(titleStart + 1, bodyStart + 1)) {
+        expect(row.search(/\S/)).toBe(2);
+      }
+      expect(rows.join('').replaceAll(/\s/g, '')).toContain(title.replaceAll(/\s/g, ''));
+      for (const width of [1, 2, 4, 10, 24, 48]) {
+        for (const row of component.render(width)) {
+          expect(visibleWidth(row)).toBeLessThanOrEqual(width);
+        }
+      }
+    });
+
+    it('renders the whole body in tool-output dim', () => {
+      const previousLevel = chalk.level;
+      chalk.level = 3;
+      try {
+        const component = new ToolCallComponent(
+          {
+            id: 'call_notify_color',
+            name: 'NotifyUser',
+            args: { title: 'Root cause found', message: '`refreshSession()` returns a new token.' },
+          },
+          {
+            tool_call_id: 'call_notify_color',
+            output: 'Update shown to the user.',
+            is_error: false,
+          },
+        );
+
+        component.setExpanded(true);
+        const body = component
+          .render(100)
+          .find((line) => line.includes('refreshSession()'));
+        expect(body).toBe(chalk.dim('  refreshSession() returns a new token.'));
+      } finally {
+        chalk.level = previousLevel;
+      }
+    });
+
+    it('uses tool-output dim for the message while it streams', () => {
+      const previousLevel = chalk.level;
+      chalk.level = 3;
+      try {
+        const component = new ToolCallComponent(
+          {
+            id: 'call_notify_stream_color',
+            name: 'NotifyUser',
+            args: {},
+            streamingArguments:
+              '{"title":"Root cause found","message":"`refreshSession()` returns a new token.',
+          },
+          undefined,
+        );
+        component.setExpanded(true);
+
+        const body = component
+          .render(100)
+          .find((line) => line.includes('refreshSession()'));
+        expect(body).toBe(chalk.dim('  refreshSession() returns a new token.'));
+      } finally {
+        chalk.level = previousLevel;
+      }
+    });
+
+    it.each([false, true])('preserves Markdown link targets while dimming, streaming: %s', (streaming) => {
+      setCapabilities({ images: null, trueColor: true, hyperlinks: true });
+      try {
+        const component = new ToolCallComponent(
+          streaming
+            ? {
+                id: 'call_notify_link_stream',
+                name: 'NotifyUser',
+                args: {},
+                streamingArguments: '{"message":"[logs](https://example.test)"}',
+              }
+            : {
+                id: 'call_notify_link',
+                name: 'NotifyUser',
+                args: { message: '[logs](https://example.test)' },
+              },
+          streaming
+            ? undefined
+            : {
+                tool_call_id: 'call_notify_link',
+                output: 'Update shown to the user.',
+                is_error: false,
+              },
+        );
+        component.setExpanded(true);
+
+        const output = component.render(100).join('\n');
+        expect(output).toContain(`${ESC}]8;;https://example.test${ESC}\\`);
+        expect(output).toContain(`${ESC}]8;;${ESC}\\`);
+      } finally {
+        resetCapabilitiesCache();
+      }
+    });
+
+    it('keeps a failed delivery on the existing error card', () => {
+      const component = new ToolCallComponent(
+        { id: 'call_notify_error', name: 'NotifyUser', args: { title: 'Failed', message } },
+        { tool_call_id: 'call_notify_error', output: 'Delivery failed.', is_error: true },
+      );
+
+      const rendered = strip(component.render(100).join('\n'));
+      expect(rendered).toContain('Could not send you an update');
+      expect(rendered).toContain('Delivery failed.');
+      expect(rendered).not.toContain(`${NOTIFY_USER_MARK.en} `);
+    });
+
+    it('streams the collapsed title and the expanded message before delivery', () => {
+      const component = new ToolCallComponent(
+        {
+          id: 'call_notify_transition',
+          name: 'NotifyUser',
+          args: {},
+          streamingArguments: '{"title":"Root c',
+        },
+        undefined,
+      );
+      let rows = component.render(100).map(strip).filter((line) => line.trim().length > 0);
+      expect(rows).toEqual([`${NOTIFY_USER_MARK.en} Root c`]);
+      expect(component.hasHiddenContent()).toBe(false);
+
+      component.updateToolCall({
+        id: 'call_notify_transition',
+        name: 'NotifyUser',
+        args: { title: 'Root cause' },
+        streamingArguments: '{"title":"Root cause","message":"Login module is cl',
+      });
+      rows = component.render(100).map(strip).filter((line) => line.trim().length > 0);
+      expect(rows).toEqual([`${NOTIFY_USER_MARK.en} Root cause`]);
+      expect(component.hasHiddenContent()).toBe(true);
+
+      component.setExpanded(true);
+      rows = component
+        .render(100)
+        .map(strip)
+        .filter((line) => line.trim().length > 0)
+        .map((line) => line.trimEnd());
+      expect(rows).toEqual([`${NOTIFY_USER_MARK.en} Root cause`, '  Login module is cl']);
+      expect(rows.join('\n')).not.toContain('sending');
+      component.setExpanded(false);
+
+      component.updateToolCall({
+        id: 'call_notify_transition',
+        name: 'NotifyUser',
+        args: { title: 'Root cause', message },
+        streamingArguments: undefined,
+      });
+      expect(component.hasHiddenContent()).toBe(true);
+      component.setResult({
+        tool_call_id: 'call_notify_transition',
+        output: 'Update shown to the user.',
+        is_error: false,
+      }, { known: false });
+      rows = component.render(100).map(strip).filter((line) => line.trim().length > 0);
+      expect(rows).toEqual([`${NOTIFY_USER_MARK.en} Root cause`]);
+      expect(component.hasHiddenContent()).toBe(true);
+    });
+
+    it('keeps the collapsed card to one row while a long title and message stream', () => {
+      const component = new ToolCallComponent(
+        {
+          id: 'call_notify_stream_narrow',
+          name: 'NotifyUser',
+          args: {},
+          streamingArguments: `{"title":"${'x'.repeat(100)}","message":"Streaming body`,
+        },
+        undefined,
+      );
+
+      for (const width of [20, 40, 60]) {
+        const rows = component.render(width).map(strip).filter((line) => line.trim().length > 0);
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toContain(NOTIFY_USER_MARK.en);
+        expect(visibleWidth(rows[0]!)).toBeLessThanOrEqual(width);
+      }
+    });
+
+    it('renders historical calls as ordinary tool records when disabled', () => {
+      setExperimentalFeatures([]);
+      const component = new ToolCallComponent(
+        { id: 'notify-old', name: 'NotifyUser', args: { message: 'Past progress' } },
+        { tool_call_id: 'notify-old', output: 'Update shown to the user.', is_error: false },
+      );
+      const output = strip(component.render(100).join('\n'));
+      expect(output).toContain('Used NotifyUser');
+      expect(output).not.toContain(`${NOTIFY_USER_MARK.en} `);
+      expect(output).not.toContain('Sent you an update');
+      expect(output).toContain('Update shown to the user.');
+    });
+
+    it('shows only the Update badge before streamed content is available', () => {
+      const component = new ToolCallComponent(
+        { id: 'call_notify_live', name: 'NotifyUser', args: {}, streamingArguments: '{"mess' },
+        undefined,
+      );
+      const rows = component
+        .render(100)
+        .map(strip)
+        .filter((line) => line.trim().length > 0)
+        .map((line) => line.trimEnd());
+      expect(rows).toEqual([NOTIFY_USER_MARK.en.trimEnd()]);
+      expect(component.hasHiddenContent()).toBe(false);
+    });
+
+    it.each([true, false])('preserves a suppressed result when rendering history, enabled: %s', (enabled) => {
+      setExperimentalFeatures([{ id: 'notify_user', enabled }]);
+      const output = 'Notifications are disabled; the update was not displayed.';
+      const component = new ToolCallComponent(
+        { id: 'suppressed', name: 'NotifyUser', args: { message } },
+        { tool_call_id: 'suppressed', output, is_error: false },
+      );
+      for (const expanded of [false, true]) {
+        component.setExpanded(expanded);
+        const rendered = strip(component.render(150).join('\n'));
+        expect(rendered).not.toContain('Sent you an update');
+        expect(rendered).not.toContain(`${NOTIFY_USER_MARK.en} `);
+        expect(rendered).toContain(output);
+        if (enabled) expect(rendered).toContain('Update not displayed');
+      }
+    });
+
+    it('does not claim an unknown successful result was displayed', () => {
+      const component = new ToolCallComponent(
+        { id: 'unknown-result', name: 'NotifyUser', args: { message } },
+        { tool_call_id: 'unknown-result', output: 'An unrecognized result.', is_error: false },
+      );
+      const rendered = strip(component.render(150).join('\n'));
+      expect(rendered).not.toContain('Sent you an update');
+      expect(rendered).not.toContain(`${NOTIFY_USER_MARK.en} `);
+      expect(rendered).toContain('An unrecognized result.');
+    });
+
+    it('marks a call whose arguments were cut off by max_tokens', () => {
+      const component = new ToolCallComponent(
+        {
+          id: 'call_notify_cut',
+          name: 'NotifyUser',
+          args: {},
+          streamingArguments: '{"message": "half an upd',
+          truncated: true,
+        },
+        undefined,
+      );
       const out = strip(component.render(100).join('\n'));
-      expect(out).toContain('Ran a command');
-      expect(out).toContain('$ mkdir -p a/b/c');
-      expect(out).toContain('echo done');
+      expect(out).toContain('Update cut off');
+      expect(out).not.toContain('Sending you an update');
+      expect(out).toContain('call never executed');
+      expect(out).not.toContain(`${NOTIFY_USER_MARK.en} `);
+      expect(component.hasHiddenContent()).toBe(false);
+    });
+  });
+
+  describe('collapsed header width', () => {
+    it('truncates a long Bash header to the terminal width instead of wrapping', () => {
+      const command = `pnpm exec vitest run ${'test/very/long/path/'.repeat(6)}spec.test.ts --reporter=verbose`;
+      const component = new ToolCallComponent(
+        { id: 'call_bash_narrow', name: 'Bash', args: { command } },
+        { tool_call_id: 'call_bash_narrow', output: 'ok', is_error: false },
+      );
+      for (const width of [40, 60, 80]) {
+        const rows = component.render(width).map(strip).filter((line) => line.trim().length > 0);
+        expect(rows).toHaveLength(2);
+        expect(visibleWidth(rows[0]!)).toBeLessThanOrEqual(width);
+        expect(rows[0]).toContain('Ran a command');
+        expect(rows[0]).toContain('…');
+      }
+    });
+
+    it('truncates a long NotifyUser preview the same way', () => {
+      setExperimentalFeatures([{ id: 'notify_user', enabled: true }]);
+      const component = new ToolCallComponent(
+        {
+          id: 'call_notify_narrow',
+          name: 'NotifyUser',
+          args: { message: `Plan: ${'inspect the parser, '.repeat(8)}then run the suite.` },
+        },
+        { tool_call_id: 'call_notify_narrow', output: 'Update shown to the user.', is_error: false },
+      );
+      const rows = component.render(50).map(strip).filter((line) => line.trim().length > 0);
+      expect(rows).toHaveLength(1);
+      expect(visibleWidth(rows[0]!)).toBeLessThanOrEqual(50);
+      expect(rows[0]).toContain(NOTIFY_USER_MARK.en);
+      expect(rows[0]).toContain('…');
+      expect(component.hasHiddenContent()).toBe(true);
+    });
+
+    it('hands back the same header array while the header is unchanged', () => {
+      const component = new ToolCallComponent(
+        { id: 'call_bash_cached', name: 'Bash', args: { command: 'ls' } },
+        undefined,
+      );
+      const header = component.children[1]!;
+      const first = header.render(100);
+      expect(header.render(100)).toBe(first);
+      expect(header.render(80)).not.toBe(first);
+
+      component.setResult({ tool_call_id: 'call_bash_cached', output: 'ok', is_error: false }, { known: false });
+      const finished = header.render(100);
+      expect(finished).not.toBe(first);
+      expect(strip(finished[0]!)).toContain('Ran a command');
+      expect(header.render(100)).toBe(finished);
+    });
+
+    it('lets a long Bash command fill a wide terminal and keeps the chip', () => {
+      const command =
+        'git log --oneline -5 origin/main -- apps/kimi-code/test/tui/kimi-tui-message-flow.test.ts';
+      const component = new ToolCallComponent(
+        { id: 'call_bash_wide', name: 'Bash', args: { command } },
+        { tool_call_id: 'call_bash_wide', output: 'ok\nok\nok\nok', is_error: false },
+      );
+      const wide = component.render(160).map(strip).filter((line) => line.trim().length > 0);
+      expect(wide).toHaveLength(2);
+      expect(wide[0]).toContain(`$ ${command}`);
+      expect(wide[0]).not.toContain('…');
+
+      const narrow = component.render(70).map(strip).filter((line) => line.trim().length > 0);
+      expect(narrow).toHaveLength(2);
+      expect(visibleWidth(narrow[0]!)).toBeLessThanOrEqual(70);
+      expect(narrow[0]).toMatch(/\$ git log .*… · 3 more lines$/);
+    });
+
+    it('keeps the file name of a long Read path on a narrow terminal', () => {
+      const path =
+        '/Users/someone/.kimi-code/sessions/session_5b2c/agents/main/tasks/bash-4g77gs5f/output.log';
+      const component = new ToolCallComponent(
+        { id: 'call_read_narrow', name: 'Read', args: { path } },
+        { tool_call_id: 'call_read_narrow', output: '1\ta\n2\tb', is_error: false },
+      );
+      const rows = component.render(60).map(strip).filter((line) => line.trim().length > 0);
+      expect(rows).toHaveLength(1);
+      expect(visibleWidth(rows[0]!)).toBeLessThanOrEqual(60);
+      expect(rows[0]).toContain('(…');
+      expect(rows[0]).toContain('/output.log)');
+      expect(rows[0]).toContain('2 lines');
     });
   });
 
@@ -330,9 +1095,6 @@ describe('ToolCallComponent', () => {
   });
 
   it('renders output that merely starts with a literal <system> tag', () => {
-    // Tool metadata no longer travels inside `output` (it rides the result's
-    // `note` side channel), so real output starting with the literal tag —
-    // a file that contains it, an MCP tool's text — must stay visible.
     const component = new ToolCallComponent(
       {
         id: 'call_literal',
@@ -419,6 +1181,7 @@ describe('ToolCallComponent', () => {
       },
     );
 
+    component.setExpanded(true);
     const out = strip(component.render(100).join('\n'));
     expect(out).toContain('first line');
   });
@@ -458,7 +1221,6 @@ describe('ToolCallComponent', () => {
       undefined,
     );
 
-    // A fresh tool card only shows the 'Current plan' title; no plan box renders yet.
     const before = strip(component.render(100).join('\n'));
     expect(before).toContain('Current plan');
     expect(before).not.toContain('Refactor session');
@@ -469,7 +1231,6 @@ describe('ToolCallComponent', () => {
     expect(after).toContain('Refactor session');
     expect(after).toContain('plan:');
     expect(after).toContain('refactor.md');
-    // Directory portion of the path must not leak into the visible header.
     expect(after).not.toContain('/tmp/refactor.md');
   });
 
@@ -591,11 +1352,29 @@ describe('ToolCallComponent', () => {
     const out = strip(component.render(100).join('\n'));
     const header = out.split('\n')[1] ?? '';
     expect(header).toMatch(/Current plan · Auto-approved\s*$/);
-    // The plan body renders from the auto-approved marker; the engine-side
-    // note above the marker must not leak into the rendered plan box.
     expect(out).toContain('Auto Plan');
     expect(out).toContain('1. Do the thing.');
     expect(out).not.toContain('Note: this plan was auto-approved');
+  });
+
+  it.each([
+    { name: 'the user asked for changes', output: 'User requested revisions. Plan mode remains active.' },
+    { name: 'the user closed the question', output: 'Plan approval dismissed. Plan mode remains active.' },
+  ])('does not call a plan approved when $name', ({ output }) => {
+    const component = new ToolCallComponent(
+      {
+        id: 'call_exit_undecided',
+        name: 'ExitPlanMode',
+        args: { plan: '# Rework Plan\n\n- step 1' },
+      },
+      { tool_call_id: 'call_exit_undecided', output, is_error: false },
+    );
+
+    const out = strip(component.render(100).join('\n'));
+    expect(out).toContain('Current plan');
+    expect(out).toContain('Rework Plan');
+    expect(out).toContain(output);
+    expect(out).not.toMatch(/· (Auto-)?[Aa]pproved/);
   });
 
   it('renders Rejected in the plan box title and keeps revise feedback visible', () => {
@@ -730,10 +1509,16 @@ describe('ToolCallComponent', () => {
       },
     );
 
-    const out = strip(component.render(100).join('\n'));
-    expect(out).toContain('Started background question');
-    expect(out).toContain('question-aaaaaaaa');
-    expect(out).not.toContain('Collected your answers');
+    const collapsed = strip(component.render(100).join('\n'));
+    expect(collapsed).toContain('Started background question');
+    expect(collapsed).toContain('task_id: question-aaaaaaaa');
+    expect(collapsed).toContain('description: Which database?');
+    expect(collapsed).toContain('status: running');
+    expect(collapsed).not.toContain('Collected your answers');
+
+    component.setExpanded(true);
+    const expanded = strip(component.render(100).join('\n'));
+    expect(expanded).toContain('question-aaaaaaaa');
   });
 
   it('renders GetGoal as a goal check without raw JSON', () => {
@@ -1005,8 +1790,6 @@ describe('ToolCallComponent', () => {
     out = strip(component.render(120).join('\n'));
     expect(out).toContain('Explore Agent Running (explore project xxx) · 1 tool · 10s');
     expect(out).toContain('Using Read (apps/kimi-code/src/tui/utils/background-agent-status.ts)');
-    // Thinking and text are mutually exclusive in the active window: the most
-    // recently streamed (text) wins, so thinking is hidden entirely.
     expect(out).not.toContain('think1');
     expect(out).not.toContain('think2');
     expect(out).not.toContain('think3');
@@ -1021,7 +1804,7 @@ describe('ToolCallComponent', () => {
       tool_call_id: 'call_agent',
       output: 'parent duplicate result',
       is_error: false,
-    });
+    }, { known: false });
     vi.setSystemTime(30_000);
 
     out = strip(component.render(120).join('\n'));
@@ -1084,7 +1867,6 @@ describe('ToolCallComponent', () => {
       runInBackground: false,
     });
 
-    // Sanity: running before detach.
     expect(strip(component.render(120).join('\n'))).toContain('Running');
 
     component.markBackgrounded();
@@ -1092,12 +1874,11 @@ describe('ToolCallComponent', () => {
     expect(out).toContain('Backgrounded');
     expect(out).not.toContain('Completed');
 
-    // The spawn-success ToolResult landing must NOT flip the card to Completed.
     component.setResult({
       tool_call_id: 'call_agent_detach',
       output: 'agent_id: sub_detach_1\nactual_subagent_type: explore\n',
       is_error: false,
-    });
+    }, { known: false });
     out = strip(component.render(120).join('\n'));
     expect(out).toContain('Backgrounded');
     expect(out).not.toContain('Completed');
@@ -1135,9 +1916,7 @@ describe('ToolCallComponent', () => {
 
     const out = strip(component.render(120).join('\n'));
     expect(out).toContain('Explore Agent Running (inspect tools) · 5 tools · 0s');
-    // Only the current (most recent ongoing) tool appears in the summary line.
     expect(out).toContain('Using Grep (auth)');
-    // No per-tool activity rows are rendered.
     expect(out).not.toContain('file1.ts');
     expect(out).not.toContain('file2.ts');
     expect(out).not.toContain('file3.ts');
@@ -1181,12 +1960,10 @@ describe('ToolCallComponent', () => {
     });
 
     const out = strip(component.render(120).join('\n'));
-    // The updated/finished older tool must not surface in the summary.
     expect(out).not.toContain('file1-updated.ts');
     expect(out).not.toContain('file2.ts');
     expect(out).not.toContain('file3.ts');
     expect(out).not.toContain('file4.ts');
-    // Only the most recent ongoing tool is shown.
     expect(out).toContain('Using Read (file5.ts)');
   });
 
@@ -1212,9 +1989,7 @@ describe('ToolCallComponent', () => {
     );
 
     const joined = strip(component.render(34).join('\n'));
-    // The two-row window drops the head of the wrapped paragraph.
     expect(joined).not.toContain('output words that should');
-    // Every kept row carries the `│` gutter as a hanging indent.
     expect(joined).toContain('│ wrap with a clean hanging');
     expect(joined).toContain('│ indent');
   });
@@ -1235,8 +2010,6 @@ describe('ToolCallComponent', () => {
       agentName: 'explore',
       runInBackground: false,
     });
-    // A single long logical line (no newlines) wraps to many display rows;
-    // only the last THINKING_PREVIEW_LINES (2) should remain visible.
     const segs = Array.from({ length: 30 }, (_, i) => `seg${String(i).padStart(2, '0')}`);
     component.appendSubagentText(segs.join(' '), 'thinking');
 
@@ -1245,6 +2018,195 @@ describe('ToolCallComponent', () => {
     expect(thinkingRows.length).toBe(2);
     expect(lines.join('\n')).toContain('seg29');
     expect(lines.join('\n')).not.toContain('seg00');
+  });
+
+  it('keeps a leading blank row when the subagent tail starts with a newline', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    const component = new ToolCallComponent(
+      {
+        id: 'call_agent_leading_blank',
+        name: 'Agent',
+        args: { description: 'blank first row' },
+      },
+      undefined,
+    );
+    component.onSubagentSpawned({
+      agentId: 'sub_blank',
+      agentName: 'explore',
+      runInBackground: false,
+    });
+    component.appendSubagentText('\nanswer', 'text');
+
+    const rows = strip(component.render(60).join('\n'))
+      .split('\n')
+      .filter((line) => line.includes('│'));
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).not.toContain('answer');
+    expect(rows[1]).toContain('answer');
+    component.dispose();
+  });
+
+  it('keeps the two-row window identical for multi-line text past the preview cap', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    const component = new ToolCallComponent(
+      {
+        id: 'call_agent_long_multiline',
+        name: 'Agent',
+        args: { description: 'long multi-line output' },
+      },
+      undefined,
+    );
+    component.onSubagentSpawned({
+      agentId: 'sub_long_multiline',
+      agentName: 'explore',
+      runInBackground: false,
+    });
+    const text = Array.from({ length: 900 }, (_, i) => `line ${String(i)} with a few words`).join('\n');
+    component.appendSubagentText(text, 'text');
+
+    const rows = strip(component.render(60).join('\n'))
+      .split('\n')
+      .filter((line) => line.includes('│'));
+    const reference = new Text(text, 0, 0).render(56).slice(-2);
+    expect(rows.map((line) => line.trimEnd())).toEqual(
+      reference.map((line) => strip(`  │ ${line}`).trimEnd()),
+    );
+    component.dispose();
+  });
+
+  it('keeps the newest line visible when the tail is one long line then a short one', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    const component = new ToolCallComponent(
+      {
+        id: 'call_agent_long_line_then_short',
+        name: 'Agent',
+        args: { description: 'long line then done' },
+      },
+      undefined,
+    );
+    component.onSubagentSpawned({
+      agentId: 'sub_long_line_then_short',
+      agentName: 'explore',
+      runInBackground: false,
+    });
+    component.appendSubagentText(`${'x'.repeat(8001)}\ndone`, 'text');
+
+    const rows = strip(component.render(60).join('\n'))
+      .split('\n')
+      .filter((line) => line.includes('│'));
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toContain('x');
+    expect(rows[1]).toContain('done');
+    component.dispose();
+  });
+
+  it('strips control sequences from the retained tail past the preview cap', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    const component = new ToolCallComponent(
+      {
+        id: 'call_agent_ansi_tail',
+        name: 'Agent',
+        args: { description: 'colored tail' },
+      },
+      undefined,
+    );
+    component.onSubagentSpawned({
+      agentId: 'sub_ansi_tail',
+      agentName: 'explore',
+      runInBackground: false,
+    });
+    const text = `${'plain line\n'.repeat(900)}${ESC}[31mfinal answer${ESC}[0m`;
+    component.appendSubagentText(text, 'text');
+
+    const raw = component.render(60).join('\n');
+    expect(raw).toContain('final answer');
+    expect(raw).not.toContain(`${ESC}[31m`);
+    component.dispose();
+  });
+
+  it('keeps the long line in the finished window when the tail ends with a blank', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    const component = new ToolCallComponent(
+      {
+        id: 'call_agent_long_line_trailing_blank',
+        name: 'Agent',
+        args: { description: 'long line then done then blank' },
+      },
+      undefined,
+    );
+    component.onSubagentSpawned({
+      agentId: 'sub_long_line_trailing_blank',
+      agentName: 'explore',
+      runInBackground: false,
+    });
+    component.appendSubagentText(`${'x'.repeat(8001)}\ndone\n`, 'text');
+    component.onSubagentCompleted({ contextTokens: 0, resultSummary: '' } as never);
+
+    const rows = strip(component.render(60).join('\n'))
+      .split('\n')
+      .filter((line) => line.includes('│'));
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toContain('x');
+    expect(rows[1]).toContain('done');
+    component.dispose();
+  });
+
+  it('keeps the first error line for grouped failures', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    const component = new ToolCallComponent(
+      {
+        id: 'call_agent_long_error',
+        name: 'Agent',
+        args: { description: 'fails with a long error' },
+      },
+      undefined,
+    );
+    component.onSubagentSpawned({
+      agentId: 'sub_long_error',
+      agentName: 'explore',
+      runInBackground: false,
+    });
+    const error = `boom: request failed\n${'stack line\n'.repeat(2000)}`;
+    component.onSubagentFailed({ error });
+
+    expect(component.getSubagentSnapshot().errorText?.split('\n').at(0)).toBe(
+      'boom: request failed',
+    );
+    component.dispose();
+  });
+
+  it('bounds a single logical line longer than the two-row window', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    const component = new ToolCallComponent(
+      {
+        id: 'call_agent_long_line',
+        name: 'Agent',
+        args: { description: 'long single line' },
+      },
+      undefined,
+    );
+    component.onSubagentSpawned({
+      agentId: 'sub_long_line',
+      agentName: 'explore',
+      runInBackground: false,
+    });
+    const tokens = Array.from({ length: 20_000 }, (_, i) => `tok${String(i).padStart(5, '0')}`);
+    component.appendSubagentText(tokens.join(' '), 'text');
+
+    const rows = strip(component.render(80).join('\n'))
+      .split('\n')
+      .filter((line) => line.includes('│'));
+    expect(rows).toHaveLength(2);
+    expect(rows.join('\n')).toContain('tok19999');
+    expect(rows.join('\n')).not.toContain('tok00000');
+    component.dispose();
   });
 
   it('shows a two-row tail of an ongoing subagent Bash output', () => {
@@ -1273,14 +2235,11 @@ describe('ToolCallComponent', () => {
 
     let out = strip(component.render(120).join('\n'));
     expect(out).toContain('Using Bash (ls -la)');
-    // The active window keeps only the last two rows of live output.
     expect(out).toContain('bash-line-8');
     expect(out).toContain('bash-line-9');
     expect(out).not.toContain('bash-line-7');
-    // No ctrl+o promise for the subagent window.
     expect(out).not.toContain('ctrl+o');
 
-    // The global ctrl+o expand toggle must NOT expand the window.
     component.setExpanded(true);
     out = strip(component.render(120).join('\n'));
     expect(out).toContain('bash-line-9');
@@ -1303,7 +2262,6 @@ describe('ToolCallComponent', () => {
       agentName: 'explore',
       runInBackground: false,
     });
-    // A finished recognized tool: its output body never reaches the window.
     component.appendSubToolCall({
       id: 'sub_mixed:read',
       name: 'Read',
@@ -1314,7 +2272,6 @@ describe('ToolCallComponent', () => {
       output: 'recognized-read-body\nhidden-read-line',
       is_error: false,
     });
-    // An ongoing generic (MCP) tool: its live output is the active stream.
     component.appendSubToolCall({
       id: 'sub_mixed:mcp',
       name: 'mcp__server__do',
@@ -1324,9 +2281,7 @@ describe('ToolCallComponent', () => {
     component.appendSubToolLiveOutput('sub_mixed:mcp', mcpOut);
 
     const out = strip(component.render(120).join('\n'));
-    // Recognized tool output never appears.
     expect(out).not.toContain('recognized-read-body');
-    // Generic tool output shows as the two-row active window tail.
     expect(out).toContain('mcp-line-3');
     expect(out).toContain('mcp-line-4');
     expect(out).not.toContain('mcp-line-2');
@@ -1382,7 +2337,7 @@ describe('ToolCallComponent', () => {
     const runningLines = strip(component.render(120).join('\n')).split('\n').length;
 
     component.onSubagentCompleted({ resultSummary: 'short answer' });
-    component.setResult({ tool_call_id: 'call_agent_height', output: 'done', is_error: false });
+    component.setResult({ tool_call_id: 'call_agent_height', output: 'done', is_error: false }, { known: false });
 
     const doneLines = strip(component.render(120).join('\n')).split('\n').length;
 
@@ -1390,12 +2345,6 @@ describe('ToolCallComponent', () => {
   });
 
   describe('background agent terminal state vs spawn-success ToolResult', () => {
-    // The Agent tool returns a "task spawned" result the moment a
-    // run_in_background=true call lands. That result is not an error and its
-    // body says `status: running`, so for backgrounded agents `this.result`
-    // alone cannot distinguish a successful completion from a failure / lost
-    // task. The fix is `setBackgroundTaskTerminalStatus`, which overrides the
-    // result-based derivation with the actual BackgroundTaskInfo status.
     const spawnSuccessResult = {
       tool_call_id: 'call_bg_agent',
       output: [
@@ -1429,9 +2378,6 @@ describe('ToolCallComponent', () => {
     }
 
     it('reads as "done" by default after spawn — the existing behavior the fix replaces', () => {
-      // This pins the legacy behavior. Without overrides the snapshot
-      // trusts the spawn-success result and reports phase='done'. The
-      // 'lost' / 'killed' / 'failed' overrides below must beat this.
       const component = makeBackgroundAgentComponent();
       expect(component.getSubagentSnapshot().phase).toBe('done');
     });
@@ -1441,8 +2387,6 @@ describe('ToolCallComponent', () => {
       component.setBackgroundTaskTerminalStatus('lost');
       const snap = component.getSubagentSnapshot();
       expect(snap.phase).toBe('failed');
-      // The agent-group renderer uses snap.errorText for the "Error:" line.
-      // The spawn-success ToolResult must NOT leak as the failure message.
       expect(snap.errorText).toContain('lost');
       expect(snap.errorText).not.toContain('task_id:');
     });
@@ -1474,8 +2418,6 @@ describe('ToolCallComponent', () => {
     });
 
     it('overrides win even when set before the spawn-success result is recorded', () => {
-      // Order-independence guard: reconcile may run before tool result
-      // has been replayed back into the component on some boot paths.
       const component = new ToolCallComponent(
         {
           id: 'call_bg_agent',
@@ -1485,24 +2427,16 @@ describe('ToolCallComponent', () => {
         undefined,
       );
       component.setBackgroundTaskTerminalStatus('lost');
-      // Now the spawn-success result lands.
-      component.setResult({ ...spawnSuccessResult, tool_call_id: 'call_bg_agent' });
+      component.setResult({ ...spawnSuccessResult, tool_call_id: 'call_bg_agent' }, { known: false });
       expect(component.getSubagentSnapshot().phase).toBe('failed');
     });
 
-    // Standalone render path — when only ONE Agent tool call lands in a
-    // step, the card is never upgraded into an `AgentGroupComponent` and is
-    // mounted on its own. The standalone header derives its label from
-    // `getDerivedSubagentPhase()` (separate from `getSubagentSnapshot`).
-    // Without the override threading into that path AND a header rebuild,
-    // a lost bg agent keeps the green "✓ Completed" label.
     it('standalone render: lost bg agent must show Failed/Lost, not Completed', () => {
       const component = makeBackgroundAgentComponent();
       component.setBackgroundTaskTerminalStatus('lost');
       const out = strip(component.render(120).join('\n'));
       expect(out).not.toContain('Completed');
       expect(out).toMatch(/Failed|Lost/);
-      // Friendly failure message must reach the rendered card.
       expect(out).toContain('lost');
       expect(out).not.toContain('task_id:');
     });
@@ -1516,15 +2450,6 @@ describe('ToolCallComponent', () => {
       expect(out).not.toContain('task_id:');
     });
 
-    // Stable id routing — `tc.subagentAgentId` is left undefined for
-    // backgrounded agents both live (`handleSubagentSpawned` early-returns
-    // for `runInBackground`, never calling tc.onSubagentSpawned) and on
-    // resume (the wire format does not carry a `subagent` block back into
-    // `applySubagentReplay`). The AgentTool's spawn-success ToolResult,
-    // however, always carries `agent_id: agent-N` — fall back to parsing
-    // that so callers asking `getSubagentAgentId` always get the right id,
-    // and `applyBackgroundTaskTerminalStatus` can route by id instead of
-    // by description (which collides between unrelated cards).
     it('getSubagentAgentId parses agent_id from the spawn-success ToolResult', () => {
       const component = new ToolCallComponent(
         {
@@ -1534,15 +2459,10 @@ describe('ToolCallComponent', () => {
         },
         spawnSuccessResult,
       );
-      // No spawn metadata was wired in — exactly the resume / backgrounded
-      // case we are guarding against.
       expect(component.getSubagentAgentId()).toBe('agent-0');
     });
 
     it('getSubagentAgentId still prefers in-memory subagent metadata when set', () => {
-      // If `setSubagentMeta` / `onSubagentSpawned` did wire an id, that one
-      // is authoritative — it survived the in-flight phase before any
-      // ToolResult landed and can disambiguate concurrent calls.
       const component = new ToolCallComponent(
         {
           id: 'call_bg_agent',
@@ -1572,11 +2492,6 @@ describe('ToolCallComponent', () => {
     });
 
     it('setBackgroundTaskTerminalStatus errorText overwrites the friendly generic', () => {
-      // Live failures arrive via `subagent.failed` with the real error from
-      // the subagent loop. That string is far more informative than the
-      // generic "Background agent failed" fallback the friendly path emits.
-      // When the caller supplies errorText it must win, regardless of
-      // whether the friendly message was written first.
       const component = makeBackgroundAgentComponent();
       component.setBackgroundTaskTerminalStatus('failed');
       expect(component.getSubagentSnapshot().errorText).toBe('Background agent failed');
@@ -1585,6 +2500,13 @@ describe('ToolCallComponent', () => {
         errorText: 'subagent exceeded max_steps',
       });
       expect(component.getSubagentSnapshot().errorText).toBe('subagent exceeded max_steps');
+    });
+
+    it('gives the friendly generic of a background failure in the language in use', () => {
+      const component = makeBackgroundAgentComponent();
+      component.setBackgroundTaskTerminalStatus('failed');
+      setLocale('zh');
+      expect(component.getSubagentSnapshot().errorText).toBe('后台智能体失败');
     });
 
     it('setBackgroundTaskTerminalStatus errorText is written even on first call', () => {
@@ -1598,8 +2520,6 @@ describe('ToolCallComponent', () => {
     it('setBackgroundTaskTerminalStatus does not overwrite a real onSubagentFailed error with the generic', () => {
       const component = makeBackgroundAgentComponent();
       component.onSubagentFailed({ error: 'real crash from subagent' });
-      // background.task.terminated event arrives later without an errorText
-      // override; the friendly generic must NOT clobber the real message.
       component.setBackgroundTaskTerminalStatus('failed');
       expect(component.getSubagentSnapshot().errorText).toBe('real crash from subagent');
     });
@@ -1621,12 +2541,10 @@ describe('ToolCallComponent', () => {
 
     const out = strip(component.render(100).join('\n'));
     expect(out).toContain('Using Write');
-    // Streaming preview caps at COMMAND_PREVIEW_LINES (10) and shows the tail.
     expect(out).not.toContain('line1');
     expect(out).not.toContain('line20');
     expect(out).toContain('line21');
     expect(out).toContain('line30');
-    // Line numbers should reflect actual file positions.
     expect(out).toContain('  21');
     expect(out).toContain('  30');
     expect(out).not.toContain('ctrl+o to expand');
@@ -1651,9 +2569,6 @@ describe('ToolCallComponent', () => {
     expect(out).toContain('Truncated Write');
     expect(out).not.toContain('Preparing Write');
     expect(out).toContain('Tool call arguments truncated by max_tokens');
-    // The live argument preview must NOT render once the call is
-    // truncated — leaving the half-streamed Write content on screen
-    // was the original "preparing write" bug.
     expect(out).not.toContain('line1');
     expect(out).not.toContain('line10');
   });
@@ -1698,14 +2613,6 @@ describe('ToolCallComponent', () => {
   });
 
   it('caps the Write preview between finalized args and result to keep transcript height stable', () => {
-    // The wire sequence is: tool.call.delta → ... → tool.call (final
-    // args, no streamingArguments) → tool.result. Between tool.call and
-    // tool.result we briefly sit with finalized args and no result yet —
-    // even without an approval panel, at least one render tick can land
-    // in this state. The preview must stay capped so the transcript
-    // height does not balloon and then snap back when the result lands;
-    // a big shrink triggers pi-tui's full-redraw path which wipes the
-    // terminal scrollback (history before TUI start).
     const lines: string[] = [];
     for (let i = 1; i <= 30; i++) lines.push(`line${String(i)}`);
     const component = new ToolCallComponent(
@@ -1713,7 +2620,6 @@ describe('ToolCallComponent', () => {
         id: 'call_write_pending',
         name: 'Write',
         args: { file_path: 'foo.ts', content: lines.join('\n') },
-        // No streamingArguments → finalized args; no result yet.
       },
       undefined,
     );
@@ -1744,7 +2650,7 @@ describe('ToolCallComponent', () => {
       tool_call_id: 'call_write_snap',
       output: 'Wrote big.txt',
       is_error: false,
-    });
+    }, { known: false });
 
     const after = strip(component.render(100).join('\n'));
     expect(after).toContain('line1');
@@ -1752,8 +2658,60 @@ describe('ToolCallComponent', () => {
     expect(after).toContain('ctrl+o to expand');
   });
 
+  it('shows a Write preview one row over the cap instead of swapping it for a same-height hint', () => {
+    const lines: string[] = [];
+    for (let i = 1; i <= 11; i++) lines.push(`line${String(i)}`);
+    const component = new ToolCallComponent(
+      {
+        id: 'call_write_edge',
+        name: 'Write',
+        args: { file_path: 'edge.ts', content: lines.join('\n') },
+      },
+      undefined,
+    );
+    const out = strip(component.render(100).join('\n'));
+    expect(out).toContain('line1');
+    expect(out).toContain('line11');
+    expect(out).not.toContain('more lines');
+    expect(component.hasHiddenContent()).toBe(false);
+  });
+
+  it('caps the Write preview once folding saves at least one row', () => {
+    const lines: string[] = [];
+    for (let i = 1; i <= 12; i++) lines.push(`line${String(i)}`);
+    const component = new ToolCallComponent(
+      {
+        id: 'call_write_edge_cap',
+        name: 'Write',
+        args: { file_path: 'edge2.ts', content: lines.join('\n') },
+      },
+      undefined,
+    );
+    const out = strip(component.render(100).join('\n'));
+    expect(out).toContain('line1');
+    expect(out).toContain('line10');
+    expect(out).not.toContain('line11');
+    expect(out).toContain('… (2 more lines, 12 total, ctrl+o to expand)');
+    expect(component.hasHiddenContent()).toBe(true);
+  });
+
+  it('keeps the Write cap and the expand predicate consistent for a trailing newline', () => {
+    const lines: string[] = [];
+    for (let i = 1; i <= 11; i++) lines.push(`line${String(i)}`);
+    const component = new ToolCallComponent(
+      {
+        id: 'call_write_trailing',
+        name: 'Write',
+        args: { file_path: 'noext', content: lines.join('\n') + '\n' },
+      },
+      undefined,
+    );
+    const out = strip(component.render(100).join('\n'));
+    expect(out).toContain('… (2 more lines, 12 total, ctrl+o to expand)');
+    expect(component.hasHiddenContent()).toBe(true);
+  });
+
   it('refreshes the header when file_path arrives in a later streaming delta', () => {
-    // First delta: only an opening brace, no file_path yet.
     const component = new ToolCallComponent(
       {
         id: 'call_write_path',
@@ -1767,7 +2725,6 @@ describe('ToolCallComponent', () => {
     expect(before).toContain('Using Write');
     expect(before).not.toContain('foo.ts');
 
-    // Later delta: file_path is now parseable from streamingArguments.
     component.updateToolCall({
       id: 'call_write_path',
       name: 'Write',
@@ -1779,7 +2736,6 @@ describe('ToolCallComponent', () => {
   });
 
   it('builds the call preview when finalized args arrive after streaming', () => {
-    // Mimic the wire sequence: tool.call.delta → ... → tool.call (finalized).
     const component = new ToolCallComponent(
       {
         id: 'call_write_seq',
@@ -1789,11 +2745,8 @@ describe('ToolCallComponent', () => {
       },
       undefined,
     );
-    // While streaming, body is rendered live from streamingArguments.
     expect(strip(component.render(100).join('\n'))).toMatch(/^\s*1\s+a\s*$/m);
 
-    // Finalized tool.call: streamingArguments is undefined; the body
-    // re-renders from finalized args, content unchanged.
     component.updateToolCall({
       id: 'call_write_seq',
       name: 'Write',
@@ -1855,7 +2808,7 @@ describe('ToolCallComponent', () => {
       tool_call_id: 'call_edit_timer',
       output: 'Replaced 1 occurrence in foo.ts',
       is_error: false,
-    });
+    }, { known: false });
     vi.advanceTimersByTime(1000);
     expect(ui.requestRender).not.toHaveBeenCalled();
 
@@ -2016,6 +2969,36 @@ describe('ToolCallComponent', () => {
       );
     });
 
+    it('renders a wait ended by new input as interrupted', () => {
+      const component = new ToolCallComponent(
+        {
+          id: 'call_wait_interrupted',
+          name: 'WaitFor',
+          args: { task_id: 'bash-x', timeout: 60 },
+        },
+        {
+          tool_call_id: 'call_wait_interrupted',
+          output: [
+            'wait_status: interrupted',
+            'reason: steer',
+            'task_id: bash-x',
+            'waited_ms: 4000',
+            'timeout_ms: 60000',
+            '',
+            '[still_running]',
+            'active_background_tasks: 1',
+            'task_id: bash-x',
+            'description: slow build',
+          ].join('\n'),
+          is_error: false,
+        },
+      );
+
+      const out = strip(component.render(100).join('\n'));
+      expect(out).toContain('Wait interrupted by new input (bash-x)');
+      expect(out).toContain('1 background task still running: slow build');
+    });
+
     it('renders errors with the failure tense', () => {
       const component = new ToolCallComponent(
         {
@@ -2107,5 +3090,480 @@ describe('ToolCallComponent', () => {
 
       component.dispose();
     });
+  });
+});
+
+describe('ToolCallComponent hasHiddenContent', () => {
+  function card(
+    name: string,
+    args: Record<string, unknown>,
+    output?: string,
+    isError = false,
+  ): ToolCallComponent {
+    return new ToolCallComponent(
+      { id: 'tc', name, args },
+      output === undefined ? undefined : { tool_call_id: 'tc', output, is_error: isError },
+    );
+  }
+
+  it('is false while a short Bash result is shown whole and true once lines are folded', () => {
+    expect(card('Bash', { command: 'ls' }, 'a\nb\nc').hasHiddenContent()).toBe(false);
+    expect(card('Bash', { command: 'ls' }, 'a\nb\nc\nd').hasHiddenContent()).toBe(true);
+  });
+
+  it('counts a multi-line command as hidden because only its first line is in the header', () => {
+    expect(card('Bash', { command: 'echo a\necho b' }, 'ok').hasHiddenContent()).toBe(true);
+  });
+
+  it('treats bodies that only render when expanded as hidden', () => {
+    expect(card('Read', { path: 'a.ts' }, '1\tfoo').hasHiddenContent()).toBe(true);
+    expect(card('Grep', { pattern: 'x' }, 'a.ts').hasHiddenContent()).toBe(true);
+  });
+
+  it('is false for a short failure preview and for suppressed bodies', () => {
+    expect(card('Bash', { command: 'ls' }, 'boom', true).hasHiddenContent()).toBe(false);
+    expect(card('AskUserQuestion', {}, 'a\nb\nc\nd\ne').hasHiddenContent()).toBe(false);
+  });
+
+  it('follows the live output while running and the result once it lands', () => {
+    const component = card('Bash', { command: 'ls' });
+    expect(component.hasHiddenContent()).toBe(false);
+    component.appendLiveOutput('one\ntwo\n');
+    expect(component.hasHiddenContent()).toBe(true);
+    component.setResult({ tool_call_id: 'tc', output: 'one\ntwo', is_error: false }, { known: false });
+    expect(component.hasHiddenContent()).toBe(false);
+    component.dispose();
+  });
+
+  it('counts a width-cut outcome row as hidden at that width', () => {
+    const longLine = 'x'.repeat(120);
+    const component = card('Bash', { command: 'ls' }, `${longLine}\nshort`);
+    expect(component.hasHiddenContent()).toBe(false);
+    component.render(40);
+    expect(component.hasHiddenContent()).toBe(true);
+    component.render(200);
+    expect(component.hasHiddenContent()).toBe(false);
+    component.dispose();
+  });
+
+  it('counts a width-cut Bash command header as hidden, but not a cut key argument', () => {
+    const bash = card('Bash', { command: `echo ${'a'.repeat(150)}` }, 'ok');
+    bash.render(40);
+    expect(bash.hasHiddenContent()).toBe(true);
+    bash.dispose();
+
+    const generic = card('TaskOutput', { task_id: `bg-${'x'.repeat(150)}` }, 'ok');
+    generic.render(40);
+    expect(generic.hasHiddenContent()).toBe(false);
+    generic.dispose();
+  });
+
+  it('is false for an ExitPlanMode outcome card and true for a non-outcome result', () => {
+    const approved = [
+      'Exited plan mode. Selected approach: rebuild the parser',
+      '',
+      '## Approved Plan:',
+      '1. read the grammar',
+      '2. port the tests',
+      '3. run the suite',
+    ].join('\n');
+    expect(card('ExitPlanMode', {}, approved).hasHiddenContent()).toBe(false);
+    expect(card('ExitPlanMode', {}, 'a\nb\nc\nd').hasHiddenContent()).toBe(true);
+  });
+
+  it('counts an Edit with distant hunks as hidden when the clustered preview overflows', () => {
+    const lines = Array.from({ length: 30 }, (_, i) => `line${String(i + 1)}`);
+    const oldStr = lines.join('\n');
+    const distant = [...lines];
+    distant[0] = 'line1 changed';
+    distant[29] = 'line30 changed';
+    expect(
+      card('Edit', { file_path: 'a.ts', old_string: oldStr, new_string: distant.join('\n') }, 'ok').hasHiddenContent(),
+    ).toBe(true);
+
+    const nearby = [...lines];
+    nearby[0] = 'line1 changed';
+    nearby[1] = 'line2 changed';
+    expect(
+      card('Edit', { file_path: 'a.ts', old_string: oldStr, new_string: nearby.join('\n') }, 'ok').hasHiddenContent(),
+    ).toBe(false);
+  });
+});
+
+describe('ToolCallComponent hasHiddenContent for a solo subagent card', () => {
+  it('is false because the fixed subagent window never changes with ctrl+o', () => {
+    const component = new ToolCallComponent(
+      { id: 'call_agent', name: 'Agent', args: { description: 'explore' } },
+      undefined,
+    );
+    component.onSubagentSpawned({ agentId: 'sub_1', agentName: 'explore', runInBackground: false });
+    component.setResult({
+      tool_call_id: 'call_agent',
+      output: 'line 1\nline 2\nline 3\nline 4\nline 5',
+      is_error: false,
+    }, { known: false });
+    expect(component.hasHiddenContent()).toBe(false);
+    component.dispose();
+  });
+});
+
+describe('ToolCallComponent hasHiddenContent for width-cut and background results', () => {
+  function card(
+    name: string,
+    args: Record<string, unknown>,
+    output: string,
+    isError = false,
+  ): ToolCallComponent {
+    return new ToolCallComponent(
+      { id: 'tc', name, args },
+      { tool_call_id: 'tc', output, is_error: isError },
+    );
+  }
+
+  it('follows the line-count rule for a background question', () => {
+    const legacyBlock = [
+      'task_id: question-aaaaaaaa',
+      'description: Which database?',
+      'status: running',
+      'automatic_notification: true',
+      'next_step: Continue your current work.',
+      'next_step: Use TaskOutput for a snapshot.',
+      'next_step: Use TaskStop only to cancel.',
+      'human_shell_hint: The pending question is also visible in /tasks.',
+    ].join('\n');
+    expect(card('AskUserQuestion', { background: true }, legacyBlock).hasHiddenContent()).toBe(true);
+    const shortBlock = 'task_id: question-aaaaaaaa\nstatus: running\nnext_step: Continue your work.';
+    expect(card('AskUserQuestion', { background: true }, shortBlock).hasHiddenContent()).toBe(false);
+    expect(card('AskUserQuestion', {}, legacyBlock).hasHiddenContent()).toBe(false);
+  });
+
+  it('treats a failure whose one long line wraps past the preview as hidden, and keeps that while expanded', () => {
+    const longError = `Error: ${'x'.repeat(200)}`;
+    const bash = card('Bash', { command: 'ls' }, longError, true);
+    expect(bash.hasHiddenContent()).toBe(false);
+    bash.render(40);
+    expect(bash.hasHiddenContent()).toBe(true);
+    bash.setExpanded(true);
+    bash.render(40);
+    expect(bash.hasHiddenContent()).toBe(true);
+    bash.dispose();
+
+    const generic = card('SomethingUnknown', {}, longError, true);
+    generic.render(40);
+    expect(generic.hasHiddenContent()).toBe(true);
+    generic.dispose();
+  });
+});
+
+describe('ToolCallComponent with spilled tool output', () => {
+  it('drops the chip and shows the envelope line for an oversized Read', () => {
+    const envelope = [
+      'Tool output exceeded 50000 characters; the full output was saved to a file.',
+      'tool_name: Read',
+      'tool_call_id: call_read_big',
+      'output_size_chars: 90000',
+      'output_path: /tmp/kimi/tool-output.txt',
+      'next_step: Use Read with output_path to page through the saved output, or Grep to search it.',
+      '',
+      '[preview: chars [0, 10)]',
+      '1\tline one',
+    ].join('\n');
+    const component = new ToolCallComponent(
+      { id: 'call_read_big', name: 'Read', args: { path: 'big.log' } },
+      { tool_call_id: 'call_read_big', output: envelope, is_error: false },
+    );
+    const rows = component.render(120).map(strip).filter((line) => line.trim().length > 0);
+    expect(rows[0]).toContain('Used Read (big.log)');
+    expect(rows[0]).not.toContain('lines');
+    expect(rows[1]).toContain('Tool output exceeded 50000 characters');
+    component.dispose();
+  });
+});
+
+describe('ToolCallComponent hasHiddenContent with a capped call preview', () => {
+  const twelveLines = Array.from({ length: 12 }, (_, i) => `line ${String(i + 1)}`).join('\n');
+
+  it('counts a capped Write preview as hidden even when the call failed with a short error', () => {
+    const failed = new ToolCallComponent(
+      { id: 'call_write', name: 'Write', args: { path: 'a.txt', content: twelveLines } },
+      { tool_call_id: 'call_write', output: 'Permission denied', is_error: true },
+    );
+    expect(failed.hasHiddenContent()).toBe(true);
+    failed.dispose();
+
+    const running = new ToolCallComponent(
+      { id: 'call_write_running', name: 'Write', args: { path: 'a.txt', content: twelveLines } },
+      undefined,
+    );
+    expect(running.hasHiddenContent()).toBe(true);
+    running.dispose();
+
+    const short = new ToolCallComponent(
+      { id: 'call_write_short', name: 'Write', args: { path: 'a.txt', content: 'one\ntwo' } },
+      { tool_call_id: 'call_write_short', output: 'Permission denied', is_error: true },
+    );
+    expect(short.hasHiddenContent()).toBe(false);
+    short.dispose();
+  });
+});
+
+describe('ToolCallComponent hasHiddenContent for a call truncated by max_tokens', () => {
+  it('reports nothing to expand, since the card only shows the never-executed note', () => {
+    const component = new ToolCallComponent(
+      {
+        id: 'call_cut',
+        name: 'Bash',
+        args: { command: 'echo one\necho two\necho three' },
+        truncated: true,
+      },
+      undefined,
+    );
+    expect(component.hasHiddenContent()).toBe(false);
+    component.render(30);
+    expect(component.hasHiddenContent()).toBe(false);
+    component.dispose();
+  });
+});
+
+describe('ToolCallComponent hasHiddenContent for goal cards', () => {
+  it('reports nothing to expand for a parsed goal snapshot or a bodiless goal update', () => {
+    const snapshot = JSON.stringify(
+      {
+        goal: {
+        goalId: 'g1',
+        objective: 'Ship the feature',
+        status: 'active',
+        turnsUsed: 3,
+        tokensUsed: 100,
+        wallClockMs: 1000,
+        budget: { tokenBudget: null, turnBudget: null, wallClockBudgetMs: null },
+        },
+      },
+      null,
+      2,
+    );
+    const getGoal = new ToolCallComponent(
+      { id: 'call_get_goal', name: 'GetGoal', args: {} },
+      { tool_call_id: 'call_get_goal', output: snapshot, is_error: false },
+    );
+    expect(getGoal.hasHiddenContent()).toBe(false);
+    getGoal.dispose();
+
+    const update = new ToolCallComponent(
+      { id: 'call_update_goal', name: 'UpdateGoal', args: { status: 'paused' } },
+      { tool_call_id: 'call_update_goal', output: snapshot, is_error: false },
+    );
+    expect(update.hasHiddenContent()).toBe(false);
+    update.dispose();
+  });
+});
+
+describe('ToolCallComponent hasHiddenContent at the Edit preview cap', () => {
+  function editCard(lineCount: number): ToolCallComponent {
+    const oldStr = Array.from({ length: lineCount }, (_, i) => `old ${String(i + 1)}`).join('\n');
+    const newStr = Array.from({ length: lineCount }, (_, i) => `new ${String(i + 1)}`).join('\n');
+    return new ToolCallComponent(
+      { id: 'call_edit', name: 'Edit', args: { path: 'a.ts', old_string: oldStr, new_string: newStr } },
+      { tool_call_id: 'call_edit', output: 'Edited a.ts', is_error: false },
+    );
+  }
+
+  it('is false when the body fills the cap exactly, since the header row is not capped', () => {
+    const exact = editCard(5);
+    expect(exact.hasHiddenContent()).toBe(false);
+    exact.dispose();
+    const over = editCard(6);
+    expect(over.hasHiddenContent()).toBe(true);
+    over.dispose();
+  });
+});
+
+describe('ToolCallComponent hasHiddenContent for ReadMediaFile', () => {
+  function mediaCard(output: string): ToolCallComponent {
+    return new ToolCallComponent(
+      { id: 'call_media', name: 'ReadMediaFile', args: { path: '/tmp/a.png' } },
+      { tool_call_id: 'call_media', output, is_error: false },
+    );
+  }
+
+  it('is true for a media envelope and follows the line-count rule for anything else', () => {
+    const envelope = JSON.stringify([
+      { type: 'text', text: '<image path="/tmp/a.png">' },
+      { type: 'image_url', imageUrl: { url: 'data:image/png;base64,iVBORw0KGgo=' } },
+      { type: 'text', text: '</image>' },
+    ]);
+    const media = mediaCard(envelope);
+    expect(media.hasHiddenContent()).toBe(true);
+    media.dispose();
+
+    const plain = mediaCard('unsupported format\nfalling back to text');
+    expect(plain.hasHiddenContent()).toBe(false);
+    plain.dispose();
+  });
+});
+
+describe('ToolCallComponent hasHiddenContent for a search cut short before any row', () => {
+  it('is false, since the notice renders the same way in both states', () => {
+    const glob = new ToolCallComponent(
+      { id: 'call_glob', name: 'Glob', args: { pattern: '**/*.ts' } },
+      { tool_call_id: 'call_glob', output: 'Glob timed out after 60s; partial results returned.', is_error: false },
+    );
+    expect(glob.hasHiddenContent()).toBe(false);
+    glob.dispose();
+
+    const grep = new ToolCallComponent(
+      { id: 'call_grep', name: 'Grep', args: { pattern: 'foo' } },
+      { tool_call_id: 'call_grep', output: 'a.ts\nGrep timed out after 30s; partial results returned.', is_error: false },
+    );
+    expect(grep.hasHiddenContent()).toBe(true);
+    grep.dispose();
+  });
+});
+
+describe('ToolCallComponent hasHiddenContent for WaitFor', () => {
+  it('is true for a parsed wait, whose raw result only appears when expanded', () => {
+    const component = new ToolCallComponent(
+      { id: 'call_wait', name: 'WaitFor', args: { timeout: 30 } },
+      {
+        tool_call_id: 'call_wait',
+        output: 'wait_status: no_tasks\nwaited_ms: 0\ntimeout_ms: 30000',
+        is_error: false,
+      },
+    );
+    expect(component.hasHiddenContent()).toBe(true);
+    component.dispose();
+  });
+});
+
+describe('ToolCallComponent hasHiddenContent while arguments stream', () => {
+  it('is false for Write and Edit, whose streaming previews ignore the toggle, and true for a Bash command', () => {
+    const content = Array.from({ length: 12 }, (_, i) => `line ${String(i + 1)}`).join('\\n');
+    const write = new ToolCallComponent(
+      {
+        id: 'call_w',
+        name: 'Write',
+        args: { path: 'a.txt', content: content.replaceAll('\\n', '\n') },
+        streamingArguments: `{"path":"a.txt","content":"${content}`,
+      },
+      undefined,
+    );
+    expect(write.hasHiddenContent()).toBe(false);
+    write.dispose();
+
+    const bash = new ToolCallComponent(
+      { id: 'call_b', name: 'Bash', args: {}, streamingArguments: '{"command":"pnpm te' },
+      undefined,
+    );
+    expect(bash.hasHiddenContent()).toBe(true);
+    bash.dispose();
+  });
+});
+
+describe('ToolCallComponent render cache', () => {
+  const readCall = { id: 'call_cache', name: 'Read', args: { path: 'foo.ts' } };
+  const readResult = { tool_call_id: 'call_cache', output: 'content', is_error: false };
+
+  it('returns the same array when nothing changed between renders', () => {
+    const component = new ToolCallComponent(readCall, readResult);
+    const first = component.render(100);
+    expect(component.render(100)).toBe(first);
+    component.dispose();
+  });
+
+  it('renders the same text as a fresh card after a width change and back', () => {
+    const component = new ToolCallComponent(readCall, readResult);
+    const wide = component.render(100);
+    const narrow = component.render(20);
+    expect(narrow).toEqual(new ToolCallComponent(readCall, readResult).render(20));
+    expect(component.render(100)).toEqual(wide);
+    component.dispose();
+  });
+
+  it('re-renders when the result arrives', () => {
+    const component = new ToolCallComponent(readCall, undefined);
+    const pending = component.render(100);
+    component.setResult(readResult, { known: false });
+    const done = component.render(100);
+    expect(done).not.toBe(pending);
+    expect(done).toEqual(new ToolCallComponent(readCall, readResult).render(100));
+    component.dispose();
+  });
+
+  describe('with the render cache disabled', () => {
+    beforeEach(() => setRenderCacheEnabled(false));
+    afterEach(() => setRenderCacheEnabled(true));
+
+    it('renders the card again with equal text', () => {
+      const component = new ToolCallComponent(readCall, readResult);
+      const first = component.render(100);
+      const second = component.render(100);
+      expect(second).not.toBe(first);
+      expect(second).toEqual(first);
+      component.dispose();
+    });
+
+    it('renders the spacer again with equal text', () => {
+      const component = new ToolCallComponent(readCall, readResult);
+      const spacer = component.children.find((child) => child.constructor.name === 'StableSpacer');
+      if (spacer === undefined) throw new Error('spacer not found');
+      const first = spacer.render(100);
+      const second = spacer.render(100);
+      expect(second).not.toBe(first);
+      expect(second).toEqual(first);
+      component.dispose();
+    });
+  });
+});
+
+describe('ToolCallComponent expanded clip detection', () => {
+  const bashCall = { id: 'call_clip', name: 'Bash', args: { command: 'echo hi' } };
+  const longLine = 'x'.repeat(200);
+  const bashResult = { tool_call_id: 'call_clip', output: longLine, is_error: false };
+
+  it('tracks the render width instead of keeping the first answer', () => {
+    const component = new ToolCallComponent(bashCall, bashResult);
+    component.setExpanded(true);
+    component.render(400);
+    expect(component.hasHiddenContent()).toBe(false);
+    component.render(60);
+    expect(component.hasHiddenContent()).toBe(true);
+    component.dispose();
+  });
+
+  it('forgets the answer when the result changes', () => {
+    const component = new ToolCallComponent(bashCall, { ...bashResult, output: 'short' });
+    component.setExpanded(true);
+    component.render(60);
+    expect(component.hasHiddenContent()).toBe(false);
+    component.setResult(bashResult, { known: false });
+    component.render(60);
+    expect(component.hasHiddenContent()).toBe(true);
+    component.dispose();
+  });
+
+  it('measures the output again on every render when the render cache is disabled', () => {
+    const measure = vi.spyOn(TruncatedHeaderLine.prototype, 'render');
+    const countRenderCalls = (cacheEnabled: boolean): number[] => {
+      setRenderCacheEnabled(cacheEnabled);
+      const component = new ToolCallComponent(bashCall, { ...bashResult, output: 'short' });
+      component.setExpanded(true);
+      const counts: number[] = [];
+      for (let pass = 0; pass < 2; pass += 1) {
+        measure.mockClear();
+        component.render(60);
+        counts.push(measure.mock.calls.length);
+      }
+      component.dispose();
+      return counts;
+    };
+    try {
+      const [first, second] = countRenderCalls(true);
+      expect(first).toBeGreaterThan(0);
+      expect(second).toBeLessThan(first!);
+      expect(countRenderCalls(false)).toEqual([first, first]);
+    } finally {
+      setRenderCacheEnabled(true);
+      measure.mockRestore();
+    }
   });
 });

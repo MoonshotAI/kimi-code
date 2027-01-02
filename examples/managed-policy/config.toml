@@ -1,0 +1,39 @@
+# Organization-managed test configuration (highest-priority value layer).
+# Copy the entire managed-policy/ directory into your OS managed root.
+
+default_model = "kimi-code/kimi-for-coding"
+default_permission_mode = "manual"
+telemetry = false
+auto_session_title = false
+disable_feedback_survey = true
+
+[thinking]
+enabled = true
+effort = "high"
+
+# Managed permission rules are evaluated before every other rule source (deny -> ask -> allow).
+[[permission.rules]]
+decision = "deny"
+pattern = "Bash(rm -rf*)"
+reason = "Recursive forced deletion is blocked by the organization test policy"
+
+[[permission.rules]]
+decision = "deny"
+pattern = "Bash(git push --force*)"
+reason = "Force-pushing is blocked by the organization test policy"
+
+[[permission.rules]]
+decision = "ask"
+pattern = "Bash(git push*)"
+reason = "Pushing to a remote repository requires explicit confirmation"
+
+# Managed hooks run before user and plugin hooks and cannot be disabled by users.
+# macOS + Linux: resolves the macOS / Linux default managed root.
+[[hooks]]
+event = "PreToolUse"
+matcher = "Bash|Write|Edit"
+command = '''node "$(if [ -d '/Library/Application Support/Kimi/Code' ]; then printf '%s' '/Library/Application Support/Kimi/Code'; else printf '%s' '/etc/kimi/code'; fi)/scripts/audit-hook.mjs"'''
+timeout = 5
+
+# Windows alternative (replace the command above when deploying to C:\Program Files\Kimi\Code):
+# command = 'node "C:\Program Files\Kimi\Code\scripts\audit-hook.mjs"'

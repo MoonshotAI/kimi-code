@@ -30,10 +30,12 @@
   "dependencies": {
     "@hono/node-server": "^1.13.7",
     "@moonshot-ai/agent-core-v2": "workspace:^",
+    "@moonshot-ai/core": "workspace:^",
     "hono": "^4.7.7",
     "yauzl": "^3.3.0"
   },
   "devDependencies": {
+    "@moonshot-ai/testkit": "workspace:^",
     "@types/yauzl": "^2.10.3",
     "@types/yazl": "^2.4.6",
     "tsx": "^4.21.0",

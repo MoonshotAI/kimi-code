@@ -3,11 +3,9 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node
 import { dirname, join } from 'node:path';
 
 import { KIMI_BUILD_INFO } from '#/cli/build-info';
-import {
-  getNativeCacheBase,
-  getSeaAssetSource,
-  type NativeAssetSource,
-} from './native-assets';
+import { getNativeCacheBase } from './cache-base';
+import { holdCacheLease, holdsCacheLease, markCacheUsed } from './cache-prune';
+import { getSeaAssetSource, type NativeAssetSource } from './native-assets';
 import {
   WEB_ASSET_MANIFEST_VERSION as MANIFEST_VERSION,
   buildWebManifestKey,
@@ -24,7 +22,7 @@ export interface WebAssetFile {
 export interface WebAssetManifest {
   readonly version: typeof WEB_ASSET_MANIFEST_VERSION;
   readonly target: string;
-  readonly root: 'dist-web';
+  readonly root: 'web-dist';
   readonly files: readonly WebAssetFile[];
 }
 
@@ -133,7 +131,7 @@ export function getEmbeddedWebAssetManifest(
   if (manifest.target !== target) {
     throw new Error(`Web asset manifest target mismatch: ${manifest.target} !== ${target}`);
   }
-  if (manifest.root !== 'dist-web') {
+  if (manifest.root !== 'web-dist') {
     throw new Error(`Unsupported web asset root: ${manifest.root}`);
   }
   return manifest as WebAssetManifest;
@@ -168,16 +166,43 @@ export function getNativeWebAssetsDir(options: WebAssetOptions = {}): string | n
   if (manifest === null) return null;
 
   const cacheRoot = getWebAssetCacheRoot(manifest, options);
+  const hashDir = dirname(cacheRoot);
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      unpackWebAssets(source, manifest, cacheRoot);
+    } catch (error) {
+      if (attempt === UNPACK_ATTEMPTS || error instanceof WebAssetRefusedError) throw error;
+      continue;
+    }
+    if (attempt === UNPACK_ATTEMPTS || manifest.files.length === 0 || holdsCacheLease(hashDir)) break;
+  }
+  markCacheUsed(dirname(hashDir));
+  return cacheRoot;
+}
+
+const UNPACK_ATTEMPTS = 3;
+
+class WebAssetRefusedError extends Error {}
+
+function unpackWebAssets(source: WebAssetSource, manifest: WebAssetManifest, cacheRoot: string): void {
+  let leased = false;
   for (const file of manifest.files) {
-    assertSafeRelativePath(file.relativePath);
+    try {
+      assertSafeRelativePath(file.relativePath);
+    } catch (error) {
+      throw new WebAssetRefusedError((error as Error).message);
+    }
     const bytes = toBuffer(source.getRawAsset(file.assetKey));
     const actualSha256 = sha256(bytes);
     if (actualSha256 !== file.sha256) {
-      throw new Error(
+      throw new WebAssetRefusedError(
         `Web asset checksum mismatch for ${file.assetKey}: ${actualSha256} !== ${file.sha256}`,
       );
     }
+    if (!leased) {
+      holdCacheLease(dirname(cacheRoot));
+      leased = true;
+    }
     ensureFile(join(cacheRoot, file.relativePath), bytes, file.sha256);
   }
-  return cacheRoot;
 }

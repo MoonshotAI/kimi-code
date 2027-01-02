@@ -104,4 +104,48 @@ describe('ScopeUnits — kernel materialization fold (D11/G2)', () => {
     expect(log).toEqual([]);
     app.dispose();
   });
+
+  it('releases the provider-book registration when the target scope dies', () => {
+    const app = appWithPack();
+    const pack = app.accessor.get(IPack) as unknown as FeaturePack;
+    const baseline = pack.unitBook.size;
+    const a1 = app.createChild('agent', 'a1');
+    expect(pack.unitBook.size).toBe(baseline + 1);
+    a1.dispose();
+    expect(pack.unitBook.size).toBe(baseline);
+    app.dispose();
+  });
+
+  it('keeps an explicit scope seed ahead of a contributed default and does not retract it when the provider dies', () => {
+    log.length = 0;
+    const app = Scope.createApp({ id: 'app' });
+    const a1 = app.createChild('agent', 'a1', { seeds: [[IFoo, { tag: 'seed' }]] });
+    app.instantiation.provide(IPack, new SyncDescriptor(FeaturePack));
+    app.accessor.get(IPack);
+    expect(log).toEqual(['feature up']);
+    expect(a1.accessor.get(IFoo).tag).toBe('seed');
+
+    app.instantiation.unprovide(IPack);
+    expect(log).toEqual(['feature up', 'feature down']);
+    expect(a1.accessor.get(IFoo).tag).toBe('seed');
+    app.dispose();
+  });
+
+  it('keeps a descriptor seed ahead of contributed defaults while still allowing explicit provide overrides', () => {
+    class SeededFoo implements IFoo {
+      tag = 'seed-descriptor';
+    }
+    class ExplicitFoo implements IFoo {
+      tag = 'explicit';
+    }
+    const app = appWithPack();
+    const a1 = app.createChild('agent', 'a1', {
+      seeds: [[IFoo, new SyncDescriptor(SeededFoo)]],
+    });
+    expect(a1.accessor.get(IFoo).tag).toBe('seed-descriptor');
+
+    a1.instantiation.provide(IFoo, new SyncDescriptor(ExplicitFoo));
+    expect(a1.accessor.get(IFoo).tag).toBe('explicit');
+    app.dispose();
+  });
 });

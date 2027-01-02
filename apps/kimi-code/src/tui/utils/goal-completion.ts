@@ -1,5 +1,6 @@
 import type { GoalSnapshot } from '@moonshot-ai/kimi-code-sdk';
 
+import { t } from '#/tui/i18n';
 import { formatTokenCount } from '#/utils/usage/usage-format';
 
 interface GoalCompletionStats {
@@ -9,19 +10,25 @@ interface GoalCompletionStats {
   readonly wallClockMs: number;
 }
 
-/**
- * Deterministic goal-completion text rendered by the TUI when the model marks a
- * goal `complete`. It is built from the final snapshot, so the figures
- * (turns / tokens / time) are exact and do not depend on model prose.
- */
 export function buildGoalCompletionMessage(goal: GoalSnapshot): string {
   return buildGoalCompletionMessageFromStats(goal);
 }
 
 export function buildGoalCompletionMessageFromStats(goal: GoalCompletionStats): string {
-  const head = `✓ Goal complete${goal.terminalReason ? ` — ${goal.terminalReason}` : ''}.`;
-  const turns = `${goal.turnsUsed} turn${goal.turnsUsed === 1 ? '' : 's'}`;
-  const stats = `Worked ${turns} over ${formatElapsed(goal.wallClockMs)}, using ${formatTokenCount(goal.tokensUsed)} tokens.`;
+  const head = goal.terminalReason
+    ? t({
+        en: `✓ Goal complete — ${goal.terminalReason}.`,
+        zh: `✓ 目标已完成：${goal.terminalReason}。`,
+      })
+    : t({ en: '✓ Goal complete.', zh: '✓ 目标已完成。' });
+  const turns = t({
+    en: `${goal.turnsUsed} turn${goal.turnsUsed === 1 ? '' : 's'}`,
+    zh: `${goal.turnsUsed} 轮`,
+  });
+  const stats = t({
+    en: `Worked ${turns} over ${formatElapsed(goal.wallClockMs)}, using ${formatTokenCount(goal.tokensUsed)} tokens.`,
+    zh: `用时 ${formatElapsed(goal.wallClockMs)}，运行 ${turns}，消耗 ${formatTokenCount(goal.tokensUsed)} token。`,
+  });
   return `${head}\n${stats}`;
 }
 

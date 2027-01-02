@@ -1,11 +1,4 @@
-/**
- * Scenario: top-level CLI option parsing, validation, and help discovery.
- * Responsibilities: accepted arguments map to CLIOptions and invalid combinations fail early.
- * Wiring: Commander is real; command handlers and output sinks are local test boundaries.
- * Run: pnpm -C apps/kimi-code exec vitest run test/cli/options.test.ts
- */
-
-import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { createProgram } from '#/cli/commands';
 import type { CLIOptions } from '#/cli/options';
@@ -51,6 +44,7 @@ describe('CLI options parsing', () => {
       expect(opts.agent).toBeUndefined();
       expect(opts.agentFiles).toEqual([]);
       expect(opts.addDirs).toEqual([]);
+      expect(opts.environment).toBeUndefined();
     });
   });
 
@@ -292,6 +286,39 @@ describe('CLI options parsing', () => {
       expect(() => validateOptions(opts)).toThrow('Cannot combine --prompt with --plan.');
     });
 
+    it.each([
+      { args: ['--prompt', 'hi', '--auto'], message: 'Cannot combine --prompt with --auto.' },
+      { args: ['--yolo', '--auto'], message: 'Cannot combine --yolo with --auto.' },
+      { args: ['--environment', ' '], message: 'Environment cannot be empty.' },
+      { args: ['--environment', 'box', '--environment-cwd', ' '], message: 'Environment cwd cannot be empty.' },
+    ])('rejects $args', ({ args, message }) => {
+      expect(() => validateOptions(parse(args))).toThrow(new OptionConflictError(message));
+    });
+
+    it('names a mistyped command and points to the help instead of starting a session', () => {
+      const errors: string[] = [];
+      const start = vi.fn();
+      const program = createProgram('0.1.0-test', start, () => {});
+      program.exitOverride();
+      program.configureOutput({ writeErr: (text) => errors.push(text) });
+
+      expect(() => program.parse(['node', 'kimi', 'sesion'])).toThrow();
+      expect(errors.join('')).toBe("unknown command 'sesion'. See 'kimi --help'.\n");
+      expect(start).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { args: [], expected: ['1.2.3', false, 'upgrade', 'latest'] },
+      { args: ['--manual', '--switch-channel', '--channel', 'canary'], expected: ['1.2.3', true, 'switch-channel', 'canary'] },
+    ])('starts the update download with $args as the updater asked for it', ({ args, expected }) => {
+      const download = vi.fn();
+      const program = createProgram('0.1.0-test', () => {}, () => {}, () => {}, () => {}, download);
+
+      program.parse(['node', 'kimi', '__update_download', '1.2.3', ...args]);
+
+      expect(download.mock.calls).toEqual([expected]);
+    });
+
     it('parses --output-format=stream-json in prompt mode', () => {
       const opts = parse(['-p', 'run this', '--output-format=stream-json']);
       expect(opts.outputFormat).toBe('stream-json');
@@ -309,6 +336,93 @@ describe('CLI options parsing', () => {
       expect(() => validateOptions(opts)).toThrow(
         'Output format is only supported in prompt mode.',
       );
+    });
+
+    it('parses stdin and file prompt sources as prompt mode', () => {
+      const stdinOpts = parse(['-p', '--stdin']);
+      expect(stdinOpts).toMatchObject({
+        print: true,
+        prompt: undefined,
+        promptStdin: true,
+        promptFile: undefined,
+      });
+      expect(validateOptions(stdinOpts).uiMode).toBe('print');
+
+      const fileOpts = parse(['--prompt', '--file', 'prompt.txt', '--output-format', 'stream-json']);
+      expect(fileOpts).toMatchObject({
+        print: true,
+        prompt: undefined,
+        promptStdin: false,
+        promptFile: 'prompt.txt',
+        outputFormat: 'stream-json',
+      });
+      expect(validateOptions(fileOpts).uiMode).toBe('print');
+
+      const modelOpts = parse(['-p', '-m', 'kimi-code/k2', '--stdin']);
+      expect(modelOpts).toMatchObject({ print: true, model: 'kimi-code/k2', promptStdin: true });
+      expect(validateOptions(modelOpts).uiMode).toBe('print');
+    });
+
+    it.each([
+      {
+        name: 'bare -p',
+        argv: ['-p'],
+        error: '--prompt requires inline text, --stdin, or --file.',
+      },
+      {
+        name: 'bare --prompt',
+        argv: ['--prompt'],
+        error: '--prompt requires inline text, --stdin, or --file.',
+      },
+      {
+        name: '--stdin without --prompt',
+        argv: ['--stdin'],
+        error: '--stdin and --file are only supported in prompt mode.',
+      },
+      {
+        name: '--file without --prompt',
+        argv: ['--file', 'prompt.txt'],
+        error: '--stdin and --file are only supported in prompt mode.',
+      },
+      {
+        name: 'inline prompt with --stdin',
+        argv: ['-p', 'inline', '--stdin'],
+        error: 'Cannot combine an inline prompt with --stdin or --file.',
+      },
+      {
+        name: 'inline prompt with --file',
+        argv: ['-p', 'inline', '--file', 'prompt.txt'],
+        error: 'Cannot combine an inline prompt with --stdin or --file.',
+      },
+      {
+        name: '--stdin with --file',
+        argv: ['-p', '--stdin', '--file', 'prompt.txt'],
+        error: 'Cannot combine --stdin with --file.',
+      },
+      {
+        name: 'blank --file path',
+        argv: ['-p', '--file', '   '],
+        error: 'Prompt file path cannot be empty.',
+      },
+      {
+        name: '--stdin with --yolo',
+        argv: ['-p', '--stdin', '--yolo'],
+        error: 'Cannot combine --prompt with --yolo.',
+      },
+      {
+        name: '--file with --plan',
+        argv: ['-p', '--file', 'prompt.txt', '--plan'],
+        error: 'Cannot combine --prompt with --plan.',
+      },
+      {
+        name: '--stdin with bare --session',
+        argv: ['-p', '--stdin', '--session'],
+        error: 'Cannot use --session without an id in prompt mode.',
+      },
+    ])('rejects $name', ({ argv, error }) => {
+      const opts = parse(argv);
+      expect(() => validateOptions(opts)).toThrow(OptionConflictError);
+      expect(() => validateOptions(opts)).toThrow(error);
     });
   });
 
@@ -360,6 +474,27 @@ describe('CLI options parsing', () => {
           { [OUTPUT_FORMAT_ENV]: 'stream-json' },
         ),
       ).toBe('text');
+      expect(
+        resolveOutputFormat(
+          { print: false, prompt: undefined, outputFormat: undefined },
+          { [OUTPUT_FORMAT_ENV]: 'stream-json' },
+        ),
+      ).toBe('text');
+    });
+
+    it('applies the env when prompt content comes from stdin or a file', () => {
+      expect(
+        resolveOutputFormat(
+          { print: true, prompt: undefined, outputFormat: undefined },
+          { [OUTPUT_FORMAT_ENV]: 'stream-json' },
+        ),
+      ).toBe('stream-json');
+      expect(() => validateOptions(parse(['-p', '--stdin']), { [OUTPUT_FORMAT_ENV]: 'json' })).toThrow(
+        OptionConflictError,
+      );
+      expect(() =>
+        validateOptions(parse(['-p', '--file', 'prompt.txt']), { [OUTPUT_FORMAT_ENV]: 'json' }),
+      ).toThrow('Invalid KIMI_MODEL_OUTPUT_FORMAT value "json"');
     });
 
     it('rejects an invalid env value', () => {
@@ -501,14 +636,70 @@ describe('CLI options parsing', () => {
       expect(validateOptions(parse(['--agent-file', 'a.md']), {}).uiMode).toBe('shell');
     });
 
-    it('accepts the flags in prompt mode on the default v2 engine', () => {
+    it('accepts the flags in prompt mode', () => {
       const opts = parse(['-p', 'hi', '--agent-file', 'a.md']);
       expect(validateOptions(opts, {}).uiMode).toBe('print');
     });
 
-    it('accepts the flags in prompt mode with the legacy engine flag', () => {
+    it('accepts --agent in prompt mode', () => {
       const opts = parse(['-p', 'hi', '--agent', 'reviewer']);
-      expect(validateOptions(opts, { KIMI_CODE_LEGACY_FLAG: '1' }).uiMode).toBe('print');
+      expect(validateOptions(opts, {}).uiMode).toBe('print');
+    });
+  });
+
+  describe('--environment', () => {
+    it.each([
+      ['--session', 'ses_123'],
+      ['--continue'],
+    ])('rejects --environment with %s', (...resumeArgs: string[]) => {
+      const opts = parse(['--environment', 'dev-box', ...resumeArgs]);
+      expect(() => validateOptions(opts)).toThrow(OptionConflictError);
+      expect(() => validateOptions(opts)).toThrow(
+        'Cannot combine --environment with --session/--continue',
+      );
+    });
+  });
+
+  describe('--environment-cwd', () => {
+    it('requires --environment', () => {
+      const opts = parse(['--environment-cwd', '/remote/work']);
+      expect(() => validateOptions(opts)).toThrow('--environment-cwd requires --environment.');
+    });
+  });
+
+  describe('-w/--worktree', () => {
+    it('parses an optional worktree name and a base', () => {
+      expect(parse(['-w']).worktree).toBe('');
+      expect(parse(['-w', 'fix-login']).worktree).toBe('fix-login');
+      expect(parse(['--worktree=fix-login', '--worktree-base', 'v1.2.0'])).toMatchObject({
+        worktree: 'fix-login',
+        worktreeBase: 'v1.2.0',
+      });
+      expect(parse([]).worktree).toBeUndefined();
+      expect(validateOptions(parse(['-w', 'fix-login']), {}).uiMode).toBe('shell');
+      expect(validateOptions(parse(['-p', 'hi', '-w']), {}).uiMode).toBe('print');
+    });
+
+    it('rejects --worktree-base without -w and an empty base', () => {
+      expect(() => validateOptions(parse(['--worktree-base', 'main']))).toThrow('--worktree-base requires -w/--worktree.');
+      expect(() => validateOptions(parse(['-w', '--worktree-base', ' ']))).toThrow('Worktree base cannot be empty.');
+    });
+
+    it.each([['-c'], ['-r', 'ses_123'], ['-r'], ['--session', 'ses_123']].map(resumeArgs => ({
+      flags: resumeArgs.join(' '), resumeArgs,
+    })))(
+      'rejects -w with $flags',
+      ({ resumeArgs }) => {
+        const opts = parse(['-w', ...resumeArgs]);
+        expect(() => validateOptions(opts)).toThrow(OptionConflictError);
+        expect(() => validateOptions(opts)).toThrow('Cannot combine -w/--worktree with -c/--continue or -S/--session');
+      },
+    );
+
+    it('rejects -w with --environment', () => {
+      expect(() => validateOptions(parse(['-w', '--environment', 'dev-box']))).toThrow(
+        'Cannot combine -w/--worktree with --environment',
+      );
     });
   });
 
@@ -524,7 +715,7 @@ describe('CLI options parsing', () => {
 
   describe('sub-commands', () => {
     it('routes upgrade without calling the main action', () => {
-      let upgradeCalls = 0;
+      const upgradeYes: boolean[] = [];
       const program = createProgram(
         '0.0.0',
         () => {
@@ -532,8 +723,8 @@ describe('CLI options parsing', () => {
         },
         () => {},
         () => {},
-        () => {
-          upgradeCalls += 1;
+        (yes) => {
+          upgradeYes.push(yes);
         },
       );
       program.exitOverride();
@@ -544,11 +735,11 @@ describe('CLI options parsing', () => {
 
       program.parse(['node', 'kimi', 'upgrade']);
 
-      expect(upgradeCalls).toBe(1);
+      expect(upgradeYes).toEqual([false]);
     });
 
     it('routes update alias to the upgrade handler', () => {
-      let upgradeCalls = 0;
+      const upgradeYes: boolean[] = [];
       const program = createProgram(
         '0.0.0',
         () => {
@@ -556,8 +747,8 @@ describe('CLI options parsing', () => {
         },
         () => {},
         () => {},
-        () => {
-          upgradeCalls += 1;
+        (yes) => {
+          upgradeYes.push(yes);
         },
       );
       program.exitOverride();
@@ -566,15 +757,12 @@ describe('CLI options parsing', () => {
         writeErr: () => {},
       });
 
-      program.parse(['node', 'kimi', 'update']);
+      program.parse(['node', 'kimi', 'update', '-y']);
 
-      expect(upgradeCalls).toBe(1);
+      expect(upgradeYes).toEqual([true]);
     });
 
     it('registers the visible sub-commands', () => {
-      vi.stubEnv('KIMI_CODE_EXPERIMENTAL_FLAG', '0');
-      vi.stubEnv('KIMI_CODE_EXPERIMENTAL_REMOTE_CONTROL', '0');
-      onTestFinished(() => { vi.unstubAllEnvs(); });
       const program = createProgram(
         '0.0.0',
         () => {},
@@ -590,11 +778,14 @@ describe('CLI options parsing', () => {
         'session',
         'acp',
         'web',
-        'server',
+        'rc',
         'login',
         'doctor',
         'vis',
+        'install-desktop',
+        'app',
         'migrate',
+        'import-sessions',
         'upgrade',
       ]);
     });

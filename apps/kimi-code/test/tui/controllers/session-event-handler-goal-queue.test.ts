@@ -1,6 +1,7 @@
 import { describe, expect, it, beforeEach, vi } from 'vitest';
 
 import { SessionEventHandler } from '#/tui/controllers/session-event-handler';
+import { TurnTimeline } from '#/tui/utils/turn-timeline';
 import { getBuiltInPalette } from '#/tui/theme';
 import { readGoalQueue, removeGoalQueueItem, restoreGoalQueueItem } from '#/tui/goal-queue-store';
 
@@ -57,7 +58,6 @@ function makeHost(options: { createGoalRejects?: boolean } = {}) {
       queuedMessageDispatchPending: false,
       theme: { palette: getBuiltInPalette('dark') },
       toolOutputExpanded: false,
-      todoPanel: { getTodos: vi.fn(() => []) },
       transcriptContainer: { addChild: vi.fn() },
       ui: { requestRender: vi.fn() },
     },
@@ -65,10 +65,15 @@ function makeHost(options: { createGoalRejects?: boolean } = {}) {
     aborted: false,
     sessionEventUnsubscribe: undefined,
     streamingUI: {
+      timeline: new TurnTimeline(),
       setTurnId: vi.fn(),
       flushNow: vi.fn(),
       resetToolUi: vi.fn(),
+      clearNotifyPanel: vi.fn(),
+      markNotifyPanelEnded: vi.fn(),
       finalizeTurn: vi.fn(),
+      finalizeContinuation: vi.fn(),
+      resumeContinuation: vi.fn(),
       hasActiveTurn: vi.fn(() => false),
       hasThinkingDraft: vi.fn(() => false),
       flushThinkingToTranscript: vi.fn(),
@@ -87,7 +92,6 @@ function makeHost(options: { createGoalRejects?: boolean } = {}) {
     showNotice: vi.fn(),
     track: vi.fn(),
     recordSessionActivity: vi.fn(),
-    noteStepUsage: vi.fn(),
     noteCompactionFinished: vi.fn(),
     mountEditorReplacement: vi.fn(),
     restoreEditor: vi.fn(),
@@ -97,14 +101,27 @@ function makeHost(options: { createGoalRejects?: boolean } = {}) {
     sendQueuedMessage: vi.fn(),
     shiftQueuedMessage: vi.fn(),
     btwPanelController: { routeEvent: vi.fn(() => false) },
+    surveyController: { notifyCompactionFinished: vi.fn() },
     tasksBrowserController: {},
   };
   host.setAppState.mockImplementation((patch: Record<string, unknown>) => {
     Object.assign(host.state.appState, patch);
   });
   host.streamingUI.finalizeTurn.mockImplementation(() => {
-    host.setAppState({ streamingPhase: 'idle' });
+    host.setAppState({ streamingPhase: 'waiting' });
   });
+  const settle = (sendQueued: (item: unknown) => void) => {
+    const next = host.shiftQueuedMessage();
+    host.state.queuedMessageDispatchPending = next !== undefined;
+    host.setAppState({ streamingPhase: 'idle' });
+    if (next === undefined) return;
+    setTimeout(() => {
+      host.state.queuedMessageDispatchPending = false;
+      sendQueued(next);
+    }, 0);
+  };
+  host.streamingUI.finalizeContinuation.mockImplementation(settle);
+  host.streamingUI.resumeContinuation.mockImplementation(settle);
   return { host: host as any, session };
 }
 
@@ -144,6 +161,7 @@ function turnEndedEvent() {
     agentId: 'main',
     turnId: 1,
     reason: 'completed',
+    continuation: 'none',
   } as const;
 }
 
@@ -216,17 +234,6 @@ describe('SessionEventHandler goal queue promotion', () => {
       Object.assign(host.state.appState, patch);
     });
     host.shiftQueuedMessage.mockImplementation(() => host.state.queuedMessages.shift());
-    host.streamingUI.finalizeTurn.mockImplementation((sendQueued: (item: unknown) => void) => {
-      const next = host.shiftQueuedMessage();
-      if (next !== undefined) {
-        host.setAppState({ streamingPhase: 'idle' });
-        setTimeout(() => {
-          sendQueued(next);
-        }, 0);
-        return;
-      }
-      host.setAppState({ streamingPhase: 'idle' });
-    });
     host.sendQueuedMessage.mockImplementation((_session: unknown, item: { text: string }) => {
       if (item.text === 'queued user turn') {
         host.setAppState({ streamingPhase: 'waiting' });
@@ -256,12 +263,30 @@ describe('SessionEventHandler goal queue promotion', () => {
     expect(host.sendQueuedMessage).toHaveBeenLastCalledWith(session, { text: 'Ship queued goal' });
   });
 
+  it('defers queued-goal promotion until compaction finishes while idle', async () => {
+    const { host, session } = makeHost();
+    host.state.appState.streamingPhase = 'idle';
+    host.state.appState.isCompacting = true;
+    const handler = new SessionEventHandler(host);
+
+    handler.requestQueuedGoalPromotion();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(session.createGoal).not.toHaveBeenCalled();
+
+    host.state.appState.isCompacting = false;
+    handler.retryQueuedGoalPromotion();
+    await vi.waitFor(() => {
+      expect(session.createGoal).toHaveBeenCalledWith({
+        objective: 'Ship queued goal',
+        replace: false,
+      });
+    });
+  });
+
   it('defers queued-goal promotion while a queued message is mid-dispatch', async () => {
     const { host, session } = makeHost();
     host.state.appState.streamingPhase = 'idle';
     host.state.queuedMessages = [];
-    // The queue looks empty and the phase is idle, but a shifted queued message
-    // is still awaiting its deferred send. Promotion must not jump ahead of it.
     host.state.queuedMessageDispatchPending = true;
     const handler = new SessionEventHandler(host);
 
@@ -269,8 +294,6 @@ describe('SessionEventHandler goal queue promotion', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(session.createGoal).not.toHaveBeenCalled();
 
-    // Once the queued message has been dispatched, the flag clears and the
-    // promotion proceeds on the next retry.
     host.state.queuedMessageDispatchPending = false;
     handler.retryQueuedGoalPromotion();
     await vi.waitFor(() => {
@@ -435,6 +458,67 @@ describe('SessionEventHandler goal queue promotion', () => {
       });
     });
     expect(session.cancelGoal).toHaveBeenCalledOnce();
+    expect(host.sendQueuedMessage).not.toHaveBeenCalled();
+  });
+
+  it('says that the upcoming goals cannot be read, and starts the next one after a later turn', async () => {
+    vi.mocked(readGoalQueue).mockRejectedValueOnce(new Error('goals.json is locked'));
+    const { host, session } = makeHost();
+    const handler = new SessionEventHandler(host);
+
+    handler.handleEvent(completionEvent(), vi.fn());
+    handler.handleEvent(clearedEvent(), vi.fn());
+    handler.handleEvent(turnEndedEvent(), sendQueuedViaHost(host, session));
+    await vi.waitFor(() => {
+      expect(host.showError.mock.calls).toEqual([['Failed to read upcoming goals: goals.json is locked']]);
+    });
+    expect(session.createGoal).not.toHaveBeenCalled();
+
+    handler.handleEvent(turnEndedEvent(), sendQueuedViaHost(host, session));
+    await vi.waitFor(() => {
+      expect(host.sendQueuedMessage.mock.calls).toEqual([[session, { text: 'Ship queued goal' }]]);
+    });
+  });
+
+  it('says so when a goal it could not start can be neither put back nor cancelled', async () => {
+    const { host, session } = makeHost();
+    vi.mocked(removeGoalQueueItem).mockImplementationOnce(async () => {
+      host.setAppState({ streamingPhase: 'waiting' });
+      return { goals: [] };
+    });
+    vi.mocked(restoreGoalQueueItem).mockRejectedValueOnce(new Error('disk is full'));
+    session.cancelGoal.mockRejectedValueOnce(new Error('session is closed'));
+    const handler = new SessionEventHandler(host);
+
+    handler.handleEvent(completionEvent(), vi.fn());
+    handler.handleEvent(clearedEvent(), vi.fn());
+    handler.handleEvent(turnEndedEvent(), sendQueuedViaHost(host, session));
+
+    await vi.waitFor(() => {
+      expect(host.showError.mock.calls).toEqual([
+        ['Queued goal could not be restored: disk is full'],
+        ['Queued goal could not be cancelled: session is closed'],
+      ]);
+    });
+    expect(host.sendQueuedMessage).not.toHaveBeenCalled();
+  });
+
+  it('keeps the goal in the queue when the user starts something while it is being created', async () => {
+    const { host, session } = makeHost();
+    session.createGoal.mockImplementationOnce(async () => {
+      host.setAppState({ streamingPhase: 'waiting' });
+      return fakeGoalSnapshot('Ship queued goal', 'active');
+    });
+    const handler = new SessionEventHandler(host);
+
+    handler.handleEvent(completionEvent(), vi.fn());
+    handler.handleEvent(clearedEvent(), vi.fn());
+    handler.handleEvent(turnEndedEvent(), sendQueuedViaHost(host, session));
+
+    await vi.waitFor(() => {
+      expect(session.cancelGoal).toHaveBeenCalledOnce();
+    });
+    expect(removeGoalQueueItem).not.toHaveBeenCalled();
     expect(host.sendQueuedMessage).not.toHaveBeenCalled();
   });
 

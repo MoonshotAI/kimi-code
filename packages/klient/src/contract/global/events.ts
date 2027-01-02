@@ -1,28 +1,24 @@
-/**
- * Klient-level global events — the public, typed, namespaced event surface.
- * Each registration binds a public event name to its underlying source (the
- * `IEventService` bus or one service's `onDid*` emitter) plus the zod schema
- * its payload must satisfy. Consumers never see the engine's `onDid`/`onWill`
- * naming; unknown bus event types are not forwarded.
- */
-
 import { z } from 'zod';
 
-import type { ConfigChangedEvent } from '@moonshot-ai/agent-core-v2/app/config/config';
-import type { ModelsChangedEvent } from '@moonshot-ai/agent-core-v2/kosong/model/model';
-import type { ProvidersChangedEvent } from '@moonshot-ai/agent-core-v2/kosong/provider/provider';
-import type { ReloadSummary } from '@moonshot-ai/agent-core-v2/app/plugin/types';
-import type { IOAuthService } from '@moonshot-ai/agent-core-v2/app/auth/auth';
+import type { ConfigChangedEvent, ConfigDiagnostic } from '@moonshot-ai/agent-core-v2/app/config/config';
+import type { ModelsChangedEvent } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/model/model';
+import type { ProvidersChangedEvent } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/provider/provider';
+import type { ReloadSummary } from '@moonshot-ai/agent-core-v2/features/plugin/app/types';
+import type { IProviderDiscoveryService, RetiredModel } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/discovery';
 
-import { stringDeltaSchema } from '../helpers.js';
+import { allowMissing, stringDeltaSchema } from '../helpers.js';
+import { configDiagnosticSchema } from './config.js';
+import { refreshProviderModelsResponseSchema } from './providerDiscovery.js';
 import type { EventRegistration } from '../types.js';
 
-/** Payload of `event.session.archived` on the global bus. */
 export interface SessionArchivedPayload {
   readonly sessionId: string;
 }
 
-/** Payload of `session.meta.updated` on the global bus (`session/sessionMetadata/promptMetadata.ts`). */
+export interface SessionRestoredPayload {
+  readonly sessionId: string;
+}
+
 export interface SessionMetaUpdatedPayload {
   readonly agentId: string;
   readonly sessionId: string;
@@ -34,19 +30,20 @@ export interface SessionMetaUpdatedPayload {
   };
 }
 
-/** Payload of `event.model_catalog.changed` — same shape as an OAuth refresh result. */
 export type CatalogChangedPayload = Awaited<
-  ReturnType<IOAuthService['refreshOAuthProviderModels']>
+  ReturnType<IProviderDiscoveryService['refreshProviderModels']>
 >;
 
-/** Public event name → payload type. Keys must stay in sync with `globalEvents`. */
 export interface KlientEventPayloads {
   'config.changed': ConfigChangedEvent;
   'config.sectionChanged': ConfigChangedEvent;
+  'config.diagnosticsChanged': readonly ConfigDiagnostic[];
   'kosong.providers.changed': ProvidersChangedEvent;
   'kosong.models.changed': ModelsChangedEvent;
+  'kosong.model.retired': RetiredModel;
   'plugins.reloaded': ReloadSummary;
   'session.archived': SessionArchivedPayload;
+  'session.restored': SessionRestoredPayload;
   'session.metaUpdated': SessionMetaUpdatedPayload;
   'kosong.changed': CatalogChangedPayload;
 }
@@ -56,8 +53,8 @@ export type KlientEventName = keyof KlientEventPayloads;
 const configChangedSchema = z.object({
   domain: z.string(),
   source: z.enum(['load', 'reload', 'set']),
-  value: z.unknown(),
-  previousValue: z.unknown(),
+  value: allowMissing(z.unknown()),
+  previousValue: allowMissing(z.unknown()),
 });
 
 const reloadSummarySchema = z.object({
@@ -77,20 +74,8 @@ const sessionMetaUpdatedSchema = z.object({
   }),
 }) satisfies z.ZodType<SessionMetaUpdatedPayload>;
 
-export const catalogChangedSchema = z.object({
-  changed: z.array(
-    z.object({
-      provider_id: z.string(),
-      provider_name: z.string(),
-      added: z.number(),
-      removed: z.number(),
-    }),
-  ),
-  unchanged: z.array(z.string()),
-  failed: z.array(z.object({ provider: z.string(), reason: z.string() })),
-});
+export const catalogChangedSchema = refreshProviderModelsResponseSchema;
 
-/** Public event name → source binding + payload schema. */
 export const globalEvents = {
   'config.changed': {
     kind: 'emitter',
@@ -104,6 +89,12 @@ export const globalEvents = {
     event: 'onDidSectionChange',
     schema: configChangedSchema,
   },
+  'config.diagnosticsChanged': {
+    kind: 'emitter',
+    service: 'configService',
+    event: 'onDidChangeDiagnostics',
+    schema: z.array(configDiagnosticSchema),
+  },
   'kosong.providers.changed': {
     kind: 'emitter',
     service: 'providerService',
@@ -116,6 +107,12 @@ export const globalEvents = {
     event: 'onDidChangeModels',
     schema: stringDeltaSchema,
   },
+  'kosong.model.retired': {
+    kind: 'emitter',
+    service: 'providerDiscovery',
+    event: 'onDidRetireModel',
+    schema: z.object({ from: z.string(), to: z.string(), fromDisplayName: z.string() }),
+  },
   'plugins.reloaded': {
     kind: 'emitter',
     service: 'pluginService',
@@ -125,6 +122,11 @@ export const globalEvents = {
   'session.archived': {
     kind: 'bus',
     type: 'event.session.archived',
+    schema: z.object({ sessionId: z.string() }),
+  },
+  'session.restored': {
+    kind: 'bus',
+    type: 'event.session.restored',
     schema: z.object({ sessionId: z.string() }),
   },
   'session.metaUpdated': {

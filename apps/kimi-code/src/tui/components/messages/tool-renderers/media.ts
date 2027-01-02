@@ -1,25 +1,10 @@
-/**
- * ReadMediaFile renderer.
- *
- * The ReadMediaFile tool `output` is the JSON-serialized array of
- * content parts the tool returned — which includes the full base64 of
- * the image/video. Dumping that string into the transcript blasts a
- * multi-screen blob of base64. This renderer parses the envelope and
- * surfaces just the human-readable bits (kind, path, mime, size) via
- * a header chip + a tiny expanded body. It never emits the base64.
- *
- * On error, or when the output isn't the expected media envelope, we
- * fall back to the truncated renderer so the user still sees the raw
- * message.
- */
-
 import type { Component } from '@moonshot-ai/pi-tui';
-import { Text } from '@moonshot-ai/pi-tui';
-import chalk from 'chalk';
+
+import { t, type LocalizedText } from '#/tui/i18n';
 
 import type { ChipProvider } from './chip';
 import { renderTruncated } from './truncated';
-import type { ResultRenderer } from './types';
+import { formatBytes, indentedDimText, type ResultRenderer } from './types';
 
 export interface ReadMediaSummary {
   kind: 'image' | 'video';
@@ -29,6 +14,10 @@ export interface ReadMediaSummary {
   url?: string;
 }
 
+const KIND_LABEL: Readonly<Record<ReadMediaSummary['kind'], LocalizedText>> = {
+  image: { en: 'image', zh: '图片' },
+  video: { en: 'video', zh: '视频' },
+};
 const PATH_TAG_RE = /^<(image|video)\s+path="([^"]+)">$/;
 const DATA_URL_RE = /^data:([^;]+);base64,(.*)$/s;
 
@@ -99,12 +88,6 @@ export function parseReadMediaOutput(output: string): ReadMediaSummary | null {
   return summary;
 }
 
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${String(bytes)} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-}
-
 function metaSegments(summary: ReadMediaSummary): string[] {
   const segs: string[] = [];
   if (summary.mimeType !== undefined) segs.push(summary.mimeType);
@@ -117,10 +100,13 @@ export const readMediaChip: ChipProvider = (_toolCall, result) => {
   const summary = parseReadMediaOutput(result.output);
   if (summary === null) return '';
   const meta = metaSegments(summary);
+  const kind = t(KIND_LABEL[summary.kind]);
   if (meta.length === 0) {
-    return summary.url !== undefined ? `${summary.kind} · uploaded` : summary.kind;
+    return summary.url !== undefined
+      ? t({ en: `${kind} · uploaded`, zh: `${kind} · 已上传` })
+      : kind;
   }
-  return `${summary.kind} (${meta.join(', ')})`;
+  return t({ en: `${kind} (${meta.join(', ')})`, zh: `${kind}（${meta.join('，')}）` });
 };
 
 export const readMediaSummary: ResultRenderer = (toolCall, result, ctx) => {
@@ -129,15 +115,14 @@ export const readMediaSummary: ResultRenderer = (toolCall, result, ctx) => {
   if (summary === null) return renderTruncated(toolCall, result, ctx);
   if (!ctx.expanded) return [];
 
-  const dim = chalk.dim;
   const out: Component[] = [];
   if (summary.path !== undefined) {
-    out.push(new Text(`  ${dim(summary.path)}`, 0, 0));
+    out.push(indentedDimText(2, summary.path));
   }
   const meta = metaSegments(summary);
-  const tail: string[] = [summary.kind];
+  const tail: string[] = [t(KIND_LABEL[summary.kind])];
   if (meta.length > 0) tail.push(meta.join(', '));
   if (summary.url !== undefined) tail.push(summary.url);
-  out.push(new Text(`  ${dim(tail.join(' · '))}`, 0, 0));
+  out.push(indentedDimText(2, tail.join(' · ')));
   return out;
 };

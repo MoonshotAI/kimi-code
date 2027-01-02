@@ -2,19 +2,18 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   appendRolloutDecisionLog,
-  decidePassiveUpdateTarget,
+  decidePassiveUpdate,
   isRolloutBypassedByExperimentalEnv,
   isRolloutEligible,
-  MAX_ROLLOUT_DELAY_SECONDS,
+  UNCOVERED_ROLLOUT_DELAY_SECONDS,
   rolloutBucket,
   rolloutDelayForBucket,
   rolloutDelaySeconds,
   resolveUpdateDeviceId,
-  selectPassiveUpdateTarget,
 } from '#/cli/update/rollout';
 import type { RolloutBatch, UpdateManifest } from '#/cli/update/types';
 
@@ -73,16 +72,23 @@ describe('rolloutDelayForBucket', () => {
     expect(rolloutDelayForBucket(STANDARD_ROLLOUT, 99)).toBe(86_400);
   });
 
-  it('clamps oversized delays to 24h', () => {
+  it('honors plan delays beyond 24h', () => {
     const rollout: readonly RolloutBatch[] = [{ percent: 100, delaySeconds: 999_999 }];
-    expect(rolloutDelayForBucket(rollout, 50)).toBe(MAX_ROLLOUT_DELAY_SECONDS);
+    expect(rolloutDelayForBucket(rollout, 50)).toBe(999_999);
   });
 
   it('assigns buckets not covered by the plan to the slowest cohort', () => {
     const rollout: readonly RolloutBatch[] = [{ percent: 30, delaySeconds: 0 }];
     expect(rolloutDelayForBucket(rollout, 29)).toBe(0);
-    expect(rolloutDelayForBucket(rollout, 30)).toBe(MAX_ROLLOUT_DELAY_SECONDS);
-    expect(rolloutDelayForBucket(rollout, 99)).toBe(MAX_ROLLOUT_DELAY_SECONDS);
+    expect(rolloutDelayForBucket(rollout, 30)).toBe(UNCOVERED_ROLLOUT_DELAY_SECONDS);
+    expect(rolloutDelayForBucket(rollout, 99)).toBe(UNCOVERED_ROLLOUT_DELAY_SECONDS);
+  });
+
+  it('keeps uncovered buckets behind the longest configured delay', () => {
+    const rollout: readonly RolloutBatch[] = [{ percent: 30, delaySeconds: 172_800 }];
+    expect(rolloutDelayForBucket(rollout, 29)).toBe(172_800);
+    expect(rolloutDelayForBucket(rollout, 30)).toBe(172_800);
+    expect(rolloutDelayForBucket(rollout, 99)).toBe(172_800);
   });
 
   it('tolerates percents summing past 100', () => {
@@ -142,9 +148,10 @@ describe('isRolloutEligible', () => {
     expect(isRolloutEligible(manifest, 'device-a', secondsAfterPublish(-3_600))).toBe(false);
   });
 
-  it('is always eligible 24h after publish regardless of the plan', () => {
+  it('honors eligibility delays beyond 24h', () => {
     const manifest = makeManifest({ rollout: [{ percent: 100, delaySeconds: 999_999 }] });
-    expect(isRolloutEligible(manifest, 'device-a', secondsAfterPublish(86_400))).toBe(true);
+    expect(isRolloutEligible(manifest, 'device-a', secondsAfterPublish(86_400))).toBe(false);
+    expect(isRolloutEligible(manifest, 'device-a', secondsAfterPublish(999_999))).toBe(true);
   });
 
   it('fails open when publishedAt cannot be parsed', () => {
@@ -153,59 +160,30 @@ describe('isRolloutEligible', () => {
   });
 });
 
-describe('selectPassiveUpdateTarget', () => {
-  const now = secondsAfterPublish(60);
-
-  it('falls back to plain latest when manifest is null', () => {
-    expect(selectPassiveUpdateTarget('1.0.0', '2.0.0', null, 'device-a', now)).toEqual({
-      version: '2.0.0',
-    });
-    expect(selectPassiveUpdateTarget('1.0.0', null, null, 'device-a', now)).toBeNull();
-  });
-
-  it('returns null when the manifest version is not newer', () => {
-    const manifest = makeManifest({ rollout: [] });
-    expect(selectPassiveUpdateTarget('2.0.0', '2.0.0', manifest, 'device-a', now)).toBeNull();
-    expect(selectPassiveUpdateTarget('3.0.0', '2.0.0', manifest, 'device-a', now)).toBeNull();
-  });
-
-  it('returns the target once the device batch is eligible', () => {
-    const manifest = makeManifest({ rollout: [{ percent: 100, delaySeconds: 0 }] });
-    expect(selectPassiveUpdateTarget('1.0.0', '2.0.0', manifest, 'device-a', now)).toEqual({
-      version: '2.0.0',
-    });
-  });
-
-  it('hides the target while the device batch is not yet eligible', () => {
-    const manifest = makeManifest({ rollout: [{ percent: 100, delaySeconds: 86_400 }] });
-    expect(selectPassiveUpdateTarget('1.0.0', '2.0.0', manifest, 'device-a', now)).toBeNull();
-  });
-});
-
-describe('decidePassiveUpdateTarget', () => {
+describe('decidePassiveUpdate', () => {
   const now = secondsAfterPublish(60);
 
   it('reports no-latest when nothing is known yet', () => {
-    const decision = decidePassiveUpdateTarget('1.0.0', null, null, 'device-a', now);
-    expect(decision).toMatchObject({ target: null, reason: 'no-latest' });
+    const decision = decidePassiveUpdate('1.0.0', { channel: 'latest', latest: null, manifest: null }, 'device-a', now);
+    expect(decision).toMatchObject({ plan: { kind: 'none' }, reason: 'no-latest' });
   });
 
   it('reports not-newer when the known version is not an upgrade', () => {
-    expect(decidePassiveUpdateTarget('2.0.0', '2.0.0', null, 'device-a', now)).toMatchObject({
-      target: null,
+    expect(decidePassiveUpdate('2.0.0', { channel: 'latest', latest: '2.0.0', manifest: null }, 'device-a', now)).toMatchObject({
+      plan: { kind: 'none' },
       reason: 'not-newer',
     });
     const manifest = makeManifest({ rollout: [] });
-    expect(decidePassiveUpdateTarget('2.0.0', '2.0.0', manifest, 'device-a', now)).toMatchObject({
-      target: null,
+    expect(decidePassiveUpdate('2.0.0', { channel: 'latest', latest: '2.0.0', manifest }, 'device-a', now)).toMatchObject({
+      plan: { kind: 'none' },
       reason: 'not-newer',
     });
   });
 
   it('reports no-manifest legacy visibility when only plain latest is known', () => {
-    const decision = decidePassiveUpdateTarget('1.0.0', '2.0.0', null, 'device-a', now);
+    const decision = decidePassiveUpdate('1.0.0', { channel: 'latest', latest: '2.0.0', manifest: null }, 'device-a', now);
     expect(decision).toMatchObject({
-      target: { version: '2.0.0' },
+      plan: { kind: 'upgrade', target: { channel: 'latest', version: '2.0.0' } },
       reason: 'no-manifest',
       bucket: null,
       delaySeconds: null,
@@ -215,15 +193,14 @@ describe('decidePassiveUpdateTarget', () => {
 
   it('reports held with bucket, delay and eligibleAt while the batch is gated', () => {
     const manifest = makeManifest({ rollout: [{ percent: 100, delaySeconds: 86_400 }] });
-    const decision = decidePassiveUpdateTarget(
+    const decision = decidePassiveUpdate(
       '1.0.0',
-      '2.0.0',
-      manifest,
+      { channel: 'latest', latest: '2.0.0', manifest },
       'device-a',
       secondsAfterPublish(60),
     );
     expect(decision).toMatchObject({
-      target: null,
+      plan: { kind: 'none' },
       reason: 'held',
       bucket: rolloutBucket('device-a', '2.0.0'),
       delaySeconds: 86_400,
@@ -231,19 +208,70 @@ describe('decidePassiveUpdateTarget', () => {
     });
   });
 
+  it('reports held without throwing when the batch delay exceeds the Date range', () => {
+    const manifest = makeManifest({ rollout: [{ percent: 100, delaySeconds: 8_640_000_000_000 }] });
+    const decision = decidePassiveUpdate(
+      '1.0.0',
+      { channel: 'latest', latest: '2.0.0', manifest },
+      'device-a',
+      now,
+    );
+    expect(decision).toMatchObject({
+      plan: { kind: 'none' },
+      reason: 'held',
+      delaySeconds: 8_640_000_000_000,
+      eligibleAt: null,
+    });
+  });
+
   it('reports eligible once the batch delay has passed', () => {
     const manifest = makeManifest({ rollout: [{ percent: 100, delaySeconds: 43_200 }] });
-    const decision = decidePassiveUpdateTarget(
+    const decision = decidePassiveUpdate(
       '1.0.0',
-      '2.0.0',
-      manifest,
+      { channel: 'latest', latest: '2.0.0', manifest },
       'device-a',
       secondsAfterPublish(43_200),
     );
     expect(decision).toMatchObject({
-      target: { version: '2.0.0' },
+      plan: { kind: 'upgrade', target: { channel: 'latest', version: '2.0.0' } },
       reason: 'eligible',
       delaySeconds: 43_200,
+    });
+  });
+
+  it('uses the normal eligible path for an empty canary rollout', () => {
+    const manifest = makeManifest({ version: '2.4.1-canary.20261028012345-0123456', rollout: [] });
+    const decision = decidePassiveUpdate(
+      '2.4.1-canary.20261027012345-89abcde',
+      { channel: 'canary', latest: '2.4.1-canary.20261028012345-0123456', manifest },
+      'device-a',
+      now,
+    );
+    expect(decision).toMatchObject({
+      plan: { kind: 'upgrade', target: { channel: 'canary', version: '2.4.1-canary.20261028012345-0123456' } },
+      reason: 'eligible',
+      delaySeconds: 0,
+    });
+  });
+
+  it('returns a channel switch without applying the latest rollout hold', () => {
+    const manifest = makeManifest({ version: '2.4.1', rollout: [{ percent: 100, delaySeconds: 86_400 }] });
+    const decision = decidePassiveUpdate(
+      '2.4.1-canary.20261028012345-0123456',
+      { channel: 'latest', latest: '2.4.1', manifest },
+      'device-a',
+      now,
+    );
+    expect(decision).toMatchObject({
+      plan: {
+        kind: 'switch-channel',
+        sourceChannel: 'canary',
+        target: { channel: 'latest', version: '2.4.1' },
+      },
+      reason: 'switch-channel',
+      bucket: null,
+      delaySeconds: null,
+      eligibleAt: null,
     });
   });
 });
@@ -288,16 +316,14 @@ describe('appendRolloutDecisionLog', () => {
 });
 
 describe('resolveUpdateDeviceId', () => {
-  const originalEnv = { ...process.env };
   let dir: string;
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'kimi-rollout-device-id-'));
-    process.env['KIMI_CODE_HOME'] = dir;
+    vi.stubEnv('KIMI_CODE_HOME', dir);
   });
 
   afterEach(() => {
-    process.env = { ...originalEnv };
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -321,9 +347,15 @@ describe('experimental flag bypass', () => {
   const heldManifest = makeManifest({ rollout: [{ percent: 100, delaySeconds: 86_400 }] });
 
   it('bypasses a held rollout and reports experimental', () => {
-    const decision = decidePassiveUpdateTarget('1.0.0', '2.0.0', heldManifest, 'device-a', now, true);
+    const decision = decidePassiveUpdate(
+      '1.0.0',
+      { channel: 'latest', latest: '2.0.0', manifest: heldManifest },
+      'device-a',
+      now,
+      true,
+    );
     expect(decision).toMatchObject({
-      target: { version: '2.0.0' },
+      plan: { kind: 'upgrade', target: { channel: 'latest', version: '2.0.0' } },
       reason: 'experimental',
       bucket: null,
       delaySeconds: null,
@@ -331,21 +363,52 @@ describe('experimental flag bypass', () => {
     });
   });
 
-  it('still reports not-newer / no-latest under bypass', () => {
-    expect(decidePassiveUpdateTarget('2.0.0', '2.0.0', heldManifest, 'device-a', now, true)).toMatchObject({
-      target: null,
-      reason: 'not-newer',
-    });
-    expect(decidePassiveUpdateTarget('1.0.0', null, null, 'device-a', now, true)).toMatchObject({
-      target: null,
-      reason: 'no-latest',
-    });
+  it('still reports not-newer and no-latest under bypass', () => {
+    expect(decidePassiveUpdate(
+      '2.0.0',
+      { channel: 'latest', latest: '2.0.0', manifest: heldManifest },
+      'device-a',
+      now,
+      true,
+    )).toMatchObject({ plan: { kind: 'none' }, reason: 'not-newer' });
+    expect(decidePassiveUpdate(
+      '1.0.0',
+      { channel: 'latest', latest: null, manifest: null },
+      'device-a',
+      now,
+      true,
+    )).toMatchObject({ plan: { kind: 'none' }, reason: 'no-latest' });
   });
 
   it('marks plain-latest visibility as experimental when bypassing', () => {
-    expect(decidePassiveUpdateTarget('1.0.0', '2.0.0', null, 'device-a', now, true)).toMatchObject({
-      target: { version: '2.0.0' },
+    const decision = decidePassiveUpdate(
+      '1.0.0',
+      { channel: 'latest', latest: '2.0.0', manifest: null },
+      'device-a',
+      now,
+      true,
+    );
+    expect(decision).toMatchObject({
+      plan: { kind: 'upgrade', target: { channel: 'latest', version: '2.0.0' } },
       reason: 'experimental',
+    });
+  });
+
+  it('does not turn a channel switch into an automatic upgrade', () => {
+    const decision = decidePassiveUpdate(
+      '2.4.1',
+      { channel: 'canary', latest: '2.4.1-canary.20261028012345-0123456', manifest: null },
+      'device-a',
+      now,
+      true,
+    );
+    expect(decision).toMatchObject({
+      plan: {
+        kind: 'switch-channel',
+        sourceChannel: 'latest',
+        target: { channel: 'canary', version: '2.4.1-canary.20261028012345-0123456' },
+      },
+      reason: 'switch-channel',
     });
   });
 });

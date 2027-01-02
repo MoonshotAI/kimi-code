@@ -1,6 +1,6 @@
 import { visibleWidth } from '@moonshot-ai/pi-tui';
 import chalk from 'chalk';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 import {
   buildGoalReportLines,
@@ -10,7 +10,9 @@ import {
   UpcomingGoalAddedMessageComponent,
   goalPanelTitle,
 } from '#/tui/components/messages/goal-panel';
+import { buildGoalToolHeader } from '#/tui/components/messages/tool-renderers/goal';
 import { STATUS_BULLET } from '#/tui/constant/symbols';
+import { setLocale } from '#/tui/i18n';
 import { darkColors } from '#/tui/theme/colors';
 import type { GoalSnapshot } from '@moonshot-ai/kimi-code-sdk';
 
@@ -20,6 +22,9 @@ beforeAll(() => {
 });
 afterAll(() => {
   chalk.level = previousChalkLevel;
+});
+afterEach(() => {
+  setLocale('en');
 });
 
 const ANSI_SGR = /\u001B\[[0-9;]*m/g;
@@ -34,7 +39,7 @@ function goal(overrides: Partial<GoalSnapshot> = {}): GoalSnapshot {
     status: 'active',
     turnsUsed: 7,
     tokensUsed: 128_400,
-    wallClockMs: 252_000, // 4m12s
+    wallClockMs: 252_000,
     budget: {
       turnBudget: null,
       tokenBudget: null,
@@ -55,7 +60,7 @@ describe('buildGoalReportLines', () => {
     expect(out).toContain('Running');
     expect(out).toContain('4m 12s');
     expect(out).toContain('Turns');
-    expect(out).toContain('125k'); // formatTokenCount
+    expect(out).toContain('125k');
   });
 
   it('shows a no-stop-condition note for an unbounded active goal', () => {
@@ -88,6 +93,22 @@ describe('buildGoalReportLines', () => {
     expect(out).toContain('paused — Paused after provider rate limit');
   });
 
+  it('starts every value in the same column when the labels are Chinese', () => {
+    setLocale('zh');
+    const rows = lines(
+      goal({
+        status: 'paused',
+        terminalReason: 'Paused after provider rate limit',
+        budget: { turnBudget: 20, tokenBudget: 500_000, wallClockBudgetMs: 3_600_000 },
+      } as Partial<GoalSnapshot>),
+    ).split('\n');
+
+    for (const value of ['已暂停：Paused', '4m 12s', '125k', '满 20 轮（7/20），或满']) {
+      const row = rows.find((line) => line.includes(value))!;
+      expect(visibleWidth(row.slice(0, row.indexOf(value))), value).toBe(11);
+    }
+  });
+
   it('titles the box with the status', () => {
     expect(goalPanelTitle(goal())).toBe(' Goal · active ');
     expect(goalPanelTitle(goal({ status: 'complete' }))).toBe(' Goal · complete ');
@@ -100,10 +121,39 @@ describe('buildGoalReportLines', () => {
   });
 });
 
+describe('buildGoalToolHeader', () => {
+  const header = (name: string, args: Record<string, unknown>) =>
+    strip([
+      buildGoalToolHeader({
+        toolCall: { id: 'call_goal', name, args },
+        result: { tool_call_id: 'call_goal', output: '', is_error: false },
+        bullet: '',
+        chip: '',
+      })!,
+    ]);
+
+  it('drops the plural of a budget unit only in English', () => {
+    const oneTurn = { value: 1, unit: 'turns' };
+    const halfAnHour = { value: 30, unit: 'minutes' };
+    expect(header('SetGoalBudget', oneTurn)).toBe('Set goal budget (1 turn)');
+    expect(header('SetGoalBudget', halfAnHour)).toBe('Set goal budget (30 minutes)');
+
+    setLocale('zh');
+    expect(header('SetGoalBudget', oneTurn)).toBe('已设置目标预算（1 轮）');
+    expect(header('SetGoalBudget', halfAnHour)).toBe('已设置目标预算（30 分钟）');
+  });
+
+  it('names the reported status in Chinese, and keeps one it does not know', () => {
+    setLocale('zh');
+    expect(header('UpdateGoal', { status: 'blocked' })).toBe('已将目标标为「已阻塞」');
+    expect(header('UpdateGoal', { status: 'archived' })).toBe('已将目标标为「archived」');
+    expect(header('UpdateGoal', {})).toBe('已更新目标状态');
+  });
+});
+
 describe('GoalSetMessageComponent', () => {
   it('renders a marker-style lifecycle line without repeating the objective', () => {
     const rendered = new GoalSetMessageComponent().render(60);
-    // Leading blank line separates it from the line above.
     expect(rendered[0]).toBe('');
     expect(strip(rendered)).toBe('\n● Goal set');
   });

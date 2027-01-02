@@ -1,6 +1,3 @@
-import { LifecycleScope } from '#/app/scopes';
-
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { IBlobStore, type BlobReadRange } from '#/persistence/interface/blobStore';
 
@@ -26,8 +23,7 @@ export class BlobStoreService implements IBlobStore {
   }
 
   async has(scope: string, key: string): Promise<boolean> {
-    const keys = await this.storage.list(scope, key);
-    return keys.includes(key);
+    return (await this.storage.size(scope, key)) !== undefined;
   }
 
   async delete(scope: string, key: string): Promise<void> {
@@ -38,11 +34,3 @@ export class BlobStoreService implements IBlobStore {
     return this.storage.list(scope, prefix);
   }
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  IBlobStore,
-  BlobStoreService,
-  ScopeActivation.OnScopeCreated,
-  'blobStore',
-);

@@ -8,7 +8,7 @@ import {
   ISessionManager,
   ISessionMediaStore,
 } from '@moonshot-ai/agent-core-v2';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { type RunningServer, startServer } from '../src/start';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
@@ -16,11 +16,18 @@ import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 let home: string;
 let server: RunningServer | undefined;
 
-beforeEach(() => {
+beforeAll(async () => {
   home = mkdtempSync(join(tmpdir(), 'kimi-server-v2-files-'));
+  server = await startServer({
+    hostIdentity: TEST_HOST_IDENTITY,
+    host: '127.0.0.1',
+    port: 0,
+    homeDir: home,
+    logLevel: 'silent',
+  });
 });
 
-afterEach(async () => {
+afterAll(async () => {
   try {
     await server?.close();
   } catch {
@@ -30,13 +37,15 @@ afterEach(async () => {
 });
 
 async function boot(): Promise<RunningServer> {
-  server = await startServer({
-    hostIdentity: TEST_HOST_IDENTITY,
-    host: '127.0.0.1',
-    port: 0,
-    homeDir: home,
-    logLevel: 'silent',
-  });
+  if (server === undefined) {
+    server = await startServer({
+      hostIdentity: TEST_HOST_IDENTITY,
+      host: '127.0.0.1',
+      port: 0,
+      homeDir: home,
+      logLevel: 'silent',
+    });
+  }
   return server;
 }
 
@@ -105,6 +114,23 @@ function buildMultipart(parts: {
     body: Buffer.concat(chunks),
     contentType: `multipart/form-data; boundary=${boundary}`,
   };
+}
+
+async function upload(
+  r: RunningServer,
+  data: Buffer,
+  fields?: Array<{ name: string; value: string }>,
+): Promise<{ id: string; expires_at?: string }> {
+  const multipart = buildMultipart({ file: { fieldName: 'file', filename: 'clip.mp4', contentType: 'video/mp4', data }, fields });
+  const res = await appOf(r).inject({
+    method: 'POST',
+    url: '/api/v1/files',
+    payload: multipart.body,
+    headers: { 'content-type': multipart.contentType },
+  });
+  const envelope = res.json() as Envelope<{ id: string; expires_at?: string }>;
+  if (envelope.data === null) throw new Error(`upload failed: ${res.body}`);
+  return envelope.data;
 }
 
 async function createSession(r: RunningServer): Promise<string> {
@@ -367,6 +393,43 @@ describe('POST /api/v1/files (server-v2)', () => {
     expect(tail.rawPayload).toEqual(data.subarray(30));
   });
 
+  it('serves the end of a file to a player that asks for the last bytes', async () => {
+    const r = await boot();
+    const data = Buffer.from('0123456789abcdefghijklmnopqrstuvwxyz');
+    const { id } = await upload(r, data);
+
+    for (const [range, contentRange, expected] of [
+      ['bytes=-6', 'bytes 30-35/36', data.subarray(30)],
+      ['bytes=-999', 'bytes 0-35/36', data],
+    ] as const) {
+      const part = await appOf(r).inject({ method: 'GET', url: `/api/v1/files/${id}`, headers: { range } });
+      expect(part.statusCode, range).toBe(206);
+      expect(part.headers['content-range'], range).toBe(contentRange);
+      expect(part.headers['content-length'], range).toBe(String(expected.length));
+      expect(part.rawPayload, range).toEqual(expected);
+    }
+  });
+
+  it('keeps an upload for as long as the client asked and then forgets it', async () => {
+    const r = await boot();
+    const before = Date.now();
+    const kept = await upload(r, Buffer.from('keep me'), [{ name: 'expires_in_sec', value: '3600.9' }]);
+    const after = Date.now();
+    expect(Date.parse(kept.expires_at!)).toBeGreaterThanOrEqual(before + 3_600_000);
+    expect(Date.parse(kept.expires_at!)).toBeLessThanOrEqual(after + 3_600_000);
+    const forever = await upload(r, Buffer.from('no expiry'));
+    expect(forever.expires_at).toBeUndefined();
+    const expired = await upload(r, Buffer.from('gone at once'), [{ name: 'expires_in_sec', value: '0' }]);
+
+    const status = async (id: string) => {
+      const res = await appOf(r).inject({ method: 'GET', url: `/api/v1/files/${id}` });
+      return [res.statusCode, res.body.includes('40407') ? 40407 : res.body];
+    };
+    expect(await status(expired.id)).toEqual([404, 40407]);
+    expect(await status(kept.id)).toEqual([200, 'keep me']);
+    expect(await status(forever.id)).toEqual([200, 'no expiry']);
+  });
+
   it('missing file part → 40001 validation error', async () => {
     const r = await boot();
     const boundary = '------WebKitFormBoundaryNoFile';
@@ -436,6 +499,83 @@ describe('GET /api/v1/sessions/{session_id}/media/{file_id} (server-v2)', () => 
 
     expect(res.statusCode).toBe(404);
     expect((res.json() as Envelope).code).toBe(40407);
+  });
+
+  it.each([
+    {
+      name: '趋势图 （全角） 😀.png',
+      mediaType: 'image/png',
+      disposition: 'inline',
+      fallback: '___ ____ __.png',
+      bytes: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    },
+    {
+      name: '报告 （终版） 😀.pdf',
+      mediaType: 'application/pdf',
+      disposition: 'attachment',
+      fallback: '__ ____ __.pdf',
+      bytes: Buffer.from([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37, 0x0a]),
+    },
+  ])('preserves Unicode filenames on upload and session-media downloads: $name', async ({ name, mediaType, disposition, fallback, bytes }) => {
+    const r = await boot();
+    const meta = await uploadFile(r, bytes, name, mediaType);
+    const sessionId = await createSession(r);
+    await materializeUploadedFile(r, sessionId, meta);
+
+    for (const url of [`/api/v1/files/${meta.id}`, `/api/v1/sessions/${sessionId}/media/${meta.id}`]) {
+      const res = await appOf(r).inject({ method: 'GET', url });
+      expect(res.statusCode).toBe(200);
+      expect(res.headers['content-type']).toBe(mediaType);
+      expect(String(res.headers['content-disposition'])).toBe(
+        `${disposition}; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(name)}`,
+      );
+      expect(res.rawPayload).toEqual(bytes);
+    }
+  });
+
+  it('bounds Content-Disposition for extremely long Unicode filenames', async () => {
+    const r = await boot();
+    const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+    const meta = await uploadFile(r, bytes, '图'.repeat(2000), 'image/png');
+    const sessionId = await createSession(r);
+    await materializeUploadedFile(r, sessionId, meta);
+
+    for (const url of [`/api/v1/files/${meta.id}`, `/api/v1/sessions/${sessionId}/media/${meta.id}`]) {
+      const res = await appOf(r).inject({ method: 'GET', url });
+      const disposition = String(res.headers['content-disposition']);
+      expect(res.statusCode).toBe(200);
+      expect(disposition).toBe(`inline; filename="${'_'.repeat(256)}"`);
+      expect(disposition).not.toContain('filename*=');
+      expect(res.rawPayload).toEqual(bytes);
+    }
+  });
+
+  it('does not split quoted filename escapes when truncating', async () => {
+    const r = await boot();
+    const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+    const name = `${'a'.repeat(255)}\\${'图'.repeat(300)}`;
+    const mp = buildMultipart({
+      file: { fieldName: 'file', filename: 'upload.png', contentType: 'image/png', data: bytes },
+      fields: [{ name: 'name', value: name }],
+    });
+    const uploaded = await appOf(r).inject({
+      method: 'POST',
+      url: '/api/v1/files',
+      payload: mp.body,
+      headers: { 'content-type': mp.contentType },
+    });
+    const envelope = uploaded.json() as Envelope<{ id: string; name: string; media_type: string; size: number }>;
+    expect(envelope.code).toBe(0);
+    const meta = envelope.data!;
+    const sessionId = await createSession(r);
+    await materializeUploadedFile(r, sessionId, meta);
+
+    for (const url of [`/api/v1/files/${meta.id}`, `/api/v1/sessions/${sessionId}/media/${meta.id}`]) {
+      const res = await appOf(r).inject({ method: 'GET', url });
+      expect(res.statusCode).toBe(200);
+      expect(String(res.headers['content-disposition'])).toBe(`inline; filename="${'a'.repeat(255)}\\\\"`);
+      expect(res.rawPayload).toEqual(bytes);
+    }
   });
 
   it('serves a requested byte range from the session copy', async () => {

@@ -6,24 +6,32 @@ External PRs are accepted for approved bug fixes only: link an issue that a main
 See https://github.com/MoonshotAI/kimi-code/blob/main/CONTRIBUTING.md for more.
 -->
 
-## Related Issue
+<!-- 审阅者一分钟之内要能读完。只有“产品行为变更”和“公开 API 变更”没有内容时写“无”，其他不适用的节可以删掉。 -->
 
-<!-- Link the issue this change came from. External PRs must link an issue approved by a maintainer (an `/approve` comment) — PRs without one may be closed. -->
+## 背景与目标
 
-Resolve #(issue_number)
+<!-- 谁遇到了什么问题，合入之后会怎样。有 issue 就写 Resolve #编号。修 bug 时写清复现步骤和根因。 -->
 
-## Problem
+## 截图与录屏
 
-<!-- What user need or limitation does this address? If the linked issue already covers this, write "See linked issue". -->
+<!-- 改动涉及 Kimi Code 产品时，必须附上前后对比图：左边是改动前，右边是改动后，每个场景一行。有动态效果时用 GIF，需要时在图上标注。 -->
 
-## What changed
+## 主要改动
 
-<!-- What did you implement, and why does this approach fit Kimi Code? -->
+<!-- 用了什么办法，为什么。 -->
 
-## Checklist
+## 产品行为变更
 
-- [ ] I have read the [CONTRIBUTING](https://github.com/MoonshotAI/kimi-code/blob/main/CONTRIBUTING.md) document.
-- [ ] I have linked a related issue (external PRs: the issue must have a maintainer's `/approve`).
-- [ ] I have added tests that prove my feature works.
-- [ ] Ran `gen-changesets` skill, or this PR needs no changeset.
-- [ ] Ran `gen-docs` skill, or this PR needs no doc update.
+<!-- 之前怎样，现在怎样，影响谁，怎样恢复。 -->
+
+## 公开 API 变更
+
+<!-- 按包写，pi-tui 和 kap-server 有变化时必须写。可以用 diff 或 ts 代码块。 -->
+
+## 测试与验证
+
+<!-- 最多 4 行：验证了哪些场景，结果怎样，还有什么没验证。 -->
+
+## 核心设计
+
+<!-- 可选。关键的算法逻辑、流程或结构，用中文的 Mermaid 图说明。 -->

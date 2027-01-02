@@ -1,16 +1,12 @@
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { release as osRelease } from 'node:os';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import {
   capabilityStatusSchema,
   listCapabilitiesResponseSchema,
 } from '../src/protocol/rest-capability';
-import { type RunningServer, startServer } from '../src/start';
-import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
-import { authHeaders } from './helpers/auth';
+import { sharedAuthHeaders, sharedServer } from './helpers/sharedServer';
 
 interface Envelope<T> {
   code: number;
@@ -20,45 +16,18 @@ interface Envelope<T> {
 }
 
 describe('server-v2 /api/v1 capabilities', () => {
-  let server: RunningServer | undefined;
-  let home: string | undefined;
-  let base: string;
-
-  beforeEach(async () => {
-    home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-capabilities-'));
-    server = await startServer({
-      hostIdentity: TEST_HOST_IDENTITY,
-      host: '127.0.0.1',
-      port: 0,
-      homeDir: home,
-      logLevel: 'silent',
-    });
-    base = `http://127.0.0.1:${server.port}`;
-  });
-
-  afterEach(async () => {
-    if (server !== undefined) {
-      await server.close();
-      server = undefined;
-    }
-    if (home !== undefined) {
-      await rm(home, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 } as never);
-      home = undefined;
-    }
-  });
-
   async function getJson<T>(path: string): Promise<{ status: number; body: Envelope<T> }> {
-    const res = await fetch(`${base}${path}`, {
-      headers: authHeaders(server as RunningServer),
+    const res = await fetch(`${sharedServer().base}${path}`, {
+      headers: sharedAuthHeaders(),
     } as never);
     return { status: res.status, body: (await res.json()) as Envelope<T> };
   }
 
-  async function postJson<T>(path: string): Promise<{ status: number; body: Envelope<T> }> {
-    const res = await fetch(`${base}${path}`, {
+  async function postJson<T>(path: string, body?: unknown): Promise<{ status: number; body: Envelope<T> }> {
+    const res = await fetch(`${sharedServer().base}${path}`, {
       method: 'POST',
-      headers: authHeaders(server as RunningServer, { 'content-type': 'application/json' }),
-      body: '{}',
+      headers: sharedAuthHeaders(body === undefined ? {} : { 'content-type': 'application/json' }),
+      body: JSON.stringify(body),
     } as never);
     return { status: res.status, body: (await res.json()) as Envelope<T> };
   }
@@ -74,12 +43,15 @@ describe('server-v2 /api/v1 capabilities', () => {
       expect(capability.install.running).toBe(false);
     }
     const kimiCu = parsed.capabilities.find((c) => c.id === 'kimi-cu');
-    if (process.platform === 'darwin' || (process.platform === 'win32' && process.arch === 'x64')) {
-      expect(kimiCu?.supported).toBe(true);
-    } else {
-      expect(kimiCu?.supported).toBe(false);
-      expect(kimiCu?.state).toBe('unsupported');
-    }
+    const darwinMajor = Number.parseInt(osRelease().split('.')[0] ?? '', 10);
+    const cuSupported =
+      (process.platform === 'darwin' && darwinMajor >= 23) ||
+      (process.platform === 'win32' && process.arch === 'x64');
+    const expectedReason =
+      process.platform === 'darwin' ? 'macos-version' : process.platform === 'win32' ? 'windows-x64' : 'macos';
+    expect(kimiCu?.supported).toBe(cuSupported);
+    expect(kimiCu?.unsupported_reason?.code).toBe(cuSupported ? undefined : expectedReason);
+    expect(cuSupported || kimiCu?.state === 'unsupported').toBe(true);
     const webbridge = parsed.capabilities.find((c) => c.id === 'kimi-webbridge');
     expect(webbridge?.supported).toBe(true);
     expect(webbridge?.steps.find((s) => s.id === 'skill')?.state).toBe('missing');
@@ -96,9 +68,16 @@ describe('server-v2 /api/v1 capabilities', () => {
     expect(missing.body.data).toBeNull();
   });
 
-  it('installs 40418 on an unknown id without side effects', async () => {
-    const { body } = await postJson<unknown>('/api/v1/capabilities/nope:install');
+  it.each([undefined, {}])('accepts install requests with body %j without side effects', async (input) => {
+    const { body } = await postJson<unknown>('/api/v1/capabilities/nope:install', input);
     expect(body.code).toBe(40418);
+  });
+
+  it('validates process termination consent as a boolean', async () => {
+    const invalid = await postJson<unknown>('/api/v1/capabilities/nope:install', { stop_running_processes: 'true' });
+    expect(invalid.body.code).toBe(40001);
+    const valid = await postJson<unknown>('/api/v1/capabilities/nope:install', { stop_running_processes: true });
+    expect(valid.body.code).toBe(40418);
   });
 
   it('rejects bare ids and unknown actions with 40001', async () => {
@@ -113,6 +92,28 @@ describe('server-v2 /api/v1 capabilities', () => {
     async () => {
       const { body } = await postJson<unknown>('/api/v1/capabilities/kimi-cu:install');
       expect(body.code).toBe(40925);
+    },
+  );
+
+  it('routes request-permissions without starting an install', async () => {
+    const missing = await postJson<unknown>('/api/v1/capabilities/nope:request-permissions');
+    expect(missing.body.code).toBe(40418);
+
+    const webbridge = await postJson<unknown>('/api/v1/capabilities/kimi-webbridge:request-permissions');
+    expect(webbridge.body.code).toBe(40925);
+
+    const { body } = await getJson<unknown>('/api/v1/capabilities');
+    const parsed = listCapabilitiesResponseSchema.parse(body.data);
+    for (const capability of parsed.capabilities) {
+      expect(capability.install.running).toBe(false);
+    }
+  });
+
+  it.skipIf(process.platform === 'darwin')(
+    'rejects kimi-cu request-permissions off macOS with 40925',
+    async () => {
+      const cu = await postJson<unknown>('/api/v1/capabilities/kimi-cu:request-permissions');
+      expect(cu.body.code).toBe(40925);
     },
   );
 });

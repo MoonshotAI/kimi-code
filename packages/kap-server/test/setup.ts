@@ -1,10 +1,5 @@
-delete process.env['KIMI_CODE_EXPERIMENTAL_FLAG'];
-for (const key of Object.keys(process.env)) {
-  if (key.startsWith('KIMI_CODE_EXPERIMENTAL_')) {
-    delete process.env[key];
-  }
-}
+import { useIsolatedTestProcess } from '@moonshot-ai/testkit/vitest/preset';
 
-process.env['KIMI_CODE_EXPERIMENTAL_SEARCH_WORKER'] = 'false';
+import { PRODUCT_DEFAULT_READ_MODEL } from './helpers/readModel';
 
-process.env['KIMI_CODE_EXPERIMENTAL_PERSISTENCE_MINIDB_READMODEL'] = 'false';
+useIsolatedTestProcess({ set: PRODUCT_DEFAULT_READ_MODEL });

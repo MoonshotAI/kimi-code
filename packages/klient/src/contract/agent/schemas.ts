@@ -1,15 +1,4 @@
-/**
- * Shared agent-scope wire schemas — the payload/result vocabulary reused by
- * the per-domain contracts in `agent/services.ts` and pinned against the
- * engine types by `test/contract-parity.ts`. `PromptPayload.input` mirrors the
- * `PromptPart` subset of `ContentPart` (text / image_url / video_url) from
- * `agent-core-v2/kosong/contract/message.ts`. Task wire shapes mirror the
- * `TaskInfo` union in `protocol/src/events.ts`.
- */
-
 import { z } from 'zod';
-
-// ── prompt parts ────────────────────────────────────────────────────────────
 
 const textPartSchema = z.object({
   type: z.literal('text'),
@@ -26,59 +15,66 @@ const videoUrlPartSchema = z.object({
   videoUrl: z.object({ url: z.string(), id: z.string().optional() }),
 });
 
-/** `PromptPart = Extract<ContentPart, { type: 'text' | 'image_url' | 'video_url' }>`. */
 export const promptPartSchema = z.discriminatedUnion('type', [
   textPartSchema,
   imageUrlPartSchema,
   videoUrlPartSchema,
 ]);
 
-// ── payloads / results ──────────────────────────────────────────────────────
-
 export const emptyPayloadSchema = z.object({});
 
-export const promptPayloadSchema = z.object({
+const promptInputSchema = z.object({
   input: z.array(promptPartSchema),
-  // Mirrors `PromptPayload.disabledTools` in the engine (client-managed
-  // session denylist, full-replace).
-  disabledTools: z.array(z.string()).optional(),
-  // Mirrors `PromptPayload.promptId` in the engine (client-chosen prompt
-  // record id, echoed on the consuming turn's `turn.started`).
   promptId: z.string().min(1).optional(),
 });
 
-/** Same shape as `PromptSkillActivation` in the engine. */
+export const promptPayloadSchema = promptInputSchema.extend({
+  rejectIfBusy: z.boolean().optional(),
+});
+
 export const promptSkillActivationSchema = z.object({
   name: z.string(),
+  path: z.string().optional(),
   args: z.string().optional(),
 });
 
-/** Same shape as `PromptWithSkillsInput` in the engine. */
-export const promptWithSkillsPayloadSchema = promptPayloadSchema.extend({
+export const promptWithSkillsPayloadSchema = promptInputSchema.extend({
   skills: z.array(promptSkillActivationSchema).min(1),
+  steerIfActive: z.boolean().optional(),
 });
 
-/** Same shape as `PromptWithSkillsResult` in the engine. */
 export const promptWithSkillsResultSchema = z.object({
-  turn_id: z.number().optional(),
   prompt_id: z.string(),
   created_at: z.string(),
-  state: z.enum(['running', 'queued', 'blocked']),
+  state: z.enum(['running', 'queued']),
+  steered: z.boolean(),
 });
 
-/** Same shape as `SteerPayload` in the engine. */
-export const steerPayloadSchema = z.object({
-  input: z.array(promptPartSchema),
+export const steerResultSchema = promptWithSkillsResultSchema;
+
+/** Entry constructed by `AgentFacade.steer` before crossing the wire. */
+export const steerEntrySchema = z.object({
+  role: z.literal('user'),
+  content: z.array(promptPartSchema),
+  attributes: z.object({
+    origin: z.object({ kind: z.literal('user') }),
+    promptId: z.string().min(1).optional(),
+  }),
 });
 
-/** Same shape as `SkillActivationInput`'s wire subset in the engine. */
 export const activateSkillPayloadSchema = z.object({
   name: z.string(),
+  path: z.string().optional(),
   args: z.string().optional(),
+  content: z.array(promptPartSchema).optional(),
+  promptId: z.string().min(1).optional(),
 });
 
 export const promptLaunchResultSchema = z.object({
-  turn_id: z.number(),
+  prompt_id: z.string(),
+  submitted: z.literal(true),
+  accepted_as: z.enum(['turn', 'steer', 'queue']),
+  steered: z.boolean().optional(),
 });
 
 export const cancelPayloadSchema = z.object({
@@ -110,9 +106,9 @@ export const setModelResultSchema = z.object({
   providerName: z.string().optional(),
 });
 
-export const runtimeBindingSchema = z.object({
-  workspaceId: z.string(),
-  runtimeId: z.string(),
+export const environmentBindingSchema = z.object({
+  environmentId: z.string(),
+  cwd: z.string().optional(),
 });
 
 export const permissionModeSchema = z.enum(['manual', 'yolo', 'auto']);
@@ -124,7 +120,7 @@ export const setPermissionPayloadSchema = z.object({
 export const tokenUsageSchema = z.object({
   inputOther: z.number(),
   output: z.number(),
-  inputCacheRead: z.number(),
+  inputCacheRead: z.number().optional(),
   inputCacheCreation: z.number(),
 });
 
@@ -134,35 +130,28 @@ export const usageStatusSchema = z.object({
   total: tokenUsageSchema.optional(),
 });
 
-/**
- * `AgentContextData` — `history` items are full `ContextMessage`s (deep
- * `Message` / `Tool` / `PromptOrigin` unions); mirrored as `unknown` entries.
- */
 export const agentContextDataSchema = z.object({
   history: z.array(z.unknown()),
   tokenCount: z.number(),
 });
 
-/** `AgentCommandInfo` (`agent-core-v2/agent/command/agentCommand.ts`). */
 export const agentCommandInfoSchema = z.object({
   name: z.string(),
   description: z.string().optional(),
   source: z.string(),
 });
 
-/** The facade's `runCommand` input shape. */
 export const runCommandPayloadSchema = z.object({
   name: z.string(),
   args: z.string().optional(),
 });
 
-/** `PlanData = null | { id, content, path }` — null is JSON-representable. */
 export const planDataSchema = z.union([
   z.null(),
   z.object({
     id: z.string(),
     content: z.string(),
-    path: z.string(),
+    path: z.string().nullable(),
   }),
 ]);
 
@@ -196,7 +185,6 @@ const taskInfoBaseFields = {
   timeoutMs: z.number().optional(),
 } as const;
 
-/** Protocol `TaskInfo` union (`protocol/src/events.ts`). */
 export const agentTaskInfoSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('process'),

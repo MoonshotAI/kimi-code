@@ -1,0 +1,11 @@
+@container (min-width: 760px) {
+  .msg :deep(.table-node-wrapper.md-table-wide) {
+    --md-table-wide-full: calc(
+      100cqi - var(--space-5) - var(--space-5) - var(--markdown-code-action-size) - var(--markdown-code-action-gap)
+    );
+    --md-table-wide-width: min(var(--md-table-wide-full), var(--p-table-wide-max));
+    width: max-content;
+    min-width: min(100%, var(--md-table-wide-width));
+    max-width: var(--md-table-wide-width) !important;
+  }
+}

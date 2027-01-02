@@ -264,22 +264,3 @@ export class MemoryLogWriter implements ILogWriter {
     this.entries.push(entry);
   }
 }
-
-export class ConsoleLogWriter implements ILogWriter {
-  write(entry: LogEntry): void {
-    const { text } = formatEntry(entry, { ansi: process.stderr.isTTY === true });
-    switch (entry.level) {
-      case 'error':
-        console.error(text);
-        break;
-      case 'warn':
-        console.warn(text);
-        break;
-      case 'debug':
-        console.debug(text);
-        break;
-      default:
-        console.log(text);
-    }
-  }
-}

@@ -1,18 +1,13 @@
-import { LifecycleScope } from '#/app/scopes';
-
 import {
-  type IAgentScopeHandle,
-  ScopeActivation,
-  registerScopedService,
+  type IAgentScopeHandle
 } from '#/_base/di/scope';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { Error2, ErrorCodes } from '#/errors';
 import { ILogService } from '#/_base/log/log';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
-import { IAgentPromptService } from '#/agent/prompt/prompt';
 import { IAgentLoopService } from '#/agent/loop/loop';
 
-import { IRestGateway, IWSGateway } from './gateway';
+import { IRestGateway, IWSGateway, type PromptSubmissionAck } from './gateway';
 
 export class RestGateway implements IRestGateway {
   declare readonly _serviceBrand: undefined;
@@ -47,33 +42,15 @@ export class RestGateway implements IRestGateway {
     sessionId: string,
     agentId: string,
     input: string,
-  ): Promise<{ readonly turn_id: number } | undefined> {
-    const handle = await this.agent(sessionId, agentId).accessor.get(IAgentPromptService).enqueue({
-      message: {
-        role: 'user',
-        content: [{ type: 'text', text: input }],
-        toolCalls: [],
-        origin: { kind: 'user' },
-      },
-    });
-    const turn = await handle.launched;
-    return turn === undefined ? undefined : { turn_id: turn.id };
-  }
-  async steer(
-    sessionId: string,
-    agentId: string,
-    content: string,
-  ): Promise<{ readonly turn_id: number } | undefined> {
-    const service = this.agent(sessionId, agentId).accessor.get(IAgentPromptService);
-    const queued = await service.enqueue({ message: {
+  ): Promise<PromptSubmissionAck> {
+    const loop = this.agent(sessionId, agentId).accessor.get(IAgentLoopService);
+    await loop.ready();
+    const { id, acceptedAs } = loop.submit({
       role: 'user',
-      content: [{ type: 'text', text: content }],
-      toolCalls: [],
-      origin: { kind: 'user' },
-    } });
-    const [steered] = await service.steer([queued.id]);
-    const turn = await steered?.launched;
-    return turn === undefined ? undefined : { turn_id: turn.id };
+      content: [{ type: 'text', text: input }],
+      attributes: { origin: { kind: 'user' } },
+    });
+    return { promptId: id, submitted: true, acceptedAs, steered: acceptedAs === 'steer' };
   }
   cancel(sessionId: string, agentId: string, reason?: string): Promise<void> {
     this.agent(sessionId, agentId).accessor.get(IAgentLoopService).cancel(undefined, reason);
@@ -104,6 +81,3 @@ export class WSGateway implements IWSGateway {
   broadcast(_sessionId: string, _event: unknown): void {
   }
 }
-
-registerScopedService(LifecycleScope.App, IRestGateway, RestGateway, ScopeActivation.OnScopeCreated, 'gateway');
-registerScopedService(LifecycleScope.App, IWSGateway, WSGateway, ScopeActivation.OnScopeCreated, 'gateway');

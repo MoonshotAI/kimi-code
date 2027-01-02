@@ -1,4 +1,4 @@
-import { DEFAULT_CATALOG_URL, CatalogFetchError } from '@moonshot-ai/kimi-code-sdk';
+import { DEFAULT_CATALOG_URL, CatalogFetchError } from '@moonshot-ai/kimi-code-sdk/lite';
 import { describe, expect, it, vi } from 'vitest';
 
 import { fetchCatalogOrBuiltIn } from '#/utils/catalog-fetch';
@@ -37,6 +37,18 @@ describe('fetchCatalogOrBuiltIn', () => {
 
     const result = await fetchCatalogOrBuiltIn(DEFAULT_CATALOG_URL, {
       fetchImpl: fetchImpl as unknown as typeof fetch,
+      builtInJson: BUILT_IN,
+    });
+
+    expect(result.fromBuiltIn).toBe(true);
+    expect(result.catalog).toEqual(JSON.parse(BUILT_IN));
+  });
+
+  it('falls back to the built-in snapshot when the request fails before receiving a response', async () => {
+    const result = await fetchCatalogOrBuiltIn(DEFAULT_CATALOG_URL, {
+      fetchImpl: async () => {
+        throw new TypeError('fetch failed');
+      },
       builtInJson: BUILT_IN,
     });
 

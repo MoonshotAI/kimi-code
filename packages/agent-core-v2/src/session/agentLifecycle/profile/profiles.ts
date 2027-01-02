@@ -1,13 +1,11 @@
-import { collectGitContext } from './gitContext';
-import { registerAgentProfile } from '#/app/agentProfileCatalog/contribution';
+import { registerAgentProfile } from '#/features/agentProfile/catalog/contribution';
 import {
   renderSystemPromptResult,
-  skillActiveFor,
   TASK_AGENT_ROLE_PREFIX,
-} from '#/app/agentProfileCatalog/profile-shared';
+} from '#/features/agentProfile/catalog/profile-shared';
+import { TOWER_MAIN_EXECUTION_TOOL_NAMES } from '#/features/tower/tower';
 
 import EXPLORE_ROLE from './explore-overlay.md?raw';
-import SUMMARY_CONTINUATION_PROMPT from './summary-continuation.md?raw';
 
 const AGENT_TOOLS = [
   'Read',
@@ -19,7 +17,6 @@ const AGENT_TOOLS = [
   'TaskList',
   'TaskOutput',
   'TaskStop',
-  'WaitFor',
   'CronCreate',
   'CronList',
   'CronDelete',
@@ -31,26 +28,23 @@ const AGENT_TOOLS = [
   'AgentSwarm',
   'FetchURL',
   'AskUserQuestion',
-  'EnterPlanMode',
+  'NotifyUser',
   'ExitPlanMode',
   'CreateGoal',
   'GetGoal',
   'SetGoalBudget',
   'UpdateGoal',
-  'TowerInit',
-  'TowerStatus',
-  'TowerTeardown',
+  ...TOWER_MAIN_EXECUTION_TOOL_NAMES,
   'mcp__*',
 ] as const;
 
 const CODER_TOOLS = [
+  'NotifyUser',
   'Bash',
   'CronCreate',
   'CronDelete',
   'CronList',
   'Edit',
-  'EnterPlanMode',
-  'ExitPlanMode',
   'Glob',
   'Grep',
   'Read',
@@ -60,7 +54,6 @@ const CODER_TOOLS = [
   'TaskOutput',
   'TaskStop',
   'TodoList',
-  'WaitFor',
   'WebSearch',
   'FetchURL',
   'Write',
@@ -68,6 +61,7 @@ const CODER_TOOLS = [
 ] as const;
 
 const EXPLORE_TOOLS = [
+  'NotifyUser',
   'Bash',
   'Read',
   'ReadMediaFile',
@@ -79,17 +73,11 @@ const EXPLORE_TOOLS = [
 
 const CODER_ROLE =
   `${TASK_AGENT_ROLE_PREFIX}\n\n` +
-  'Your final message is the entire handoff — the parent sees nothing else from your run. ' +
+  'Your final message is the entire handoff. ' +
   'Make it technically complete: what you changed and why, the path of every file you touched, ' +
   'how you verified the change (tests or commands run, with results), and anything left undone ' +
-  'or worth follow-up. A final message of only a sentence or two is treated as too brief and ' +
-  'sent back to you for expansion, costing an extra turn.';
-
-const DEFAULT_SUMMARY_POLICY = {
-  minChars: 200,
-  continuationPrompt: SUMMARY_CONTINUATION_PROMPT,
-  retries: 1,
-} as const;
+  'or worth follow-up. If you are stopped before finishing, the parent receives only what ' +
+  'you have written so far, so keep the handoff current.';
 
 registerAgentProfile({
   name: 'agent',
@@ -97,7 +85,7 @@ registerAgentProfile({
   tools: AGENT_TOOLS,
   subagents: ['coder', 'explore', 'plan'],
   renderSystemPrompt: (context) =>
-    renderSystemPromptResult('', context, { skillActive: skillActiveFor(AGENT_TOOLS) }),
+    renderSystemPromptResult('', context, { builtinInstructions: context.builtinInstructions }),
 });
 
 registerAgentProfile({
@@ -108,24 +96,18 @@ registerAgentProfile({
     'Use this agent for non-trivial software engineering work that may require reading files, editing code, running commands, and returning a compact but technically complete summary to the parent agent.',
   tools: CODER_TOOLS,
   renderSystemPrompt: (context) =>
-    renderSystemPromptResult(CODER_ROLE, context, { skillActive: skillActiveFor(CODER_TOOLS) }),
-  summaryPolicy: DEFAULT_SUMMARY_POLICY,
+    renderSystemPromptResult(CODER_ROLE, context, { subagent: true }),
 });
 
 registerAgentProfile({
   name: 'explore',
   description: 'Fast codebase exploration with prompt-enforced read-only behavior.',
   whenToUse:
-    'Fast agent specialized for exploring codebases. Use this when you need to quickly find files by patterns (e.g. "src/**/*.yaml"), search code for keywords (e.g. "database connection"), or answer questions about the codebase (e.g. "how does the auth module work?"). When calling this agent, specify the desired thoroughness level: "quick" for basic searches, "medium" for moderate exploration, or "thorough" for comprehensive analysis across multiple locations and naming conventions. Use this agent for any read-only exploration that will clearly require more than 3 search queries. Prefer launching multiple explore agents concurrently when investigating independent questions.',
+    'Fast agent specialized for exploring codebases: it finds files by patterns (e.g. "src/**/*.yaml"), searches code for keywords (e.g. "database connection"), and answers questions about the codebase (e.g. "how does the auth module work?"). When calling this agent, specify the desired thoroughness level: "quick" for basic searches, "medium" for moderate exploration, or "thorough" for comprehensive analysis across multiple locations and naming conventions.',
   tools: EXPLORE_TOOLS,
   renderSystemPrompt: (context) =>
-    renderSystemPromptResult(EXPLORE_ROLE, context, { skillActive: skillActiveFor(EXPLORE_TOOLS) }),
-  promptPrefix: async ({ cwd, process, log }) => {
-    try {
-      return await collectGitContext(process, cwd, log);
-    } catch {
-      return '';
-    }
-  },
-  summaryPolicy: DEFAULT_SUMMARY_POLICY,
+    renderSystemPromptResult(`${TASK_AGENT_ROLE_PREFIX}\n\n${EXPLORE_ROLE.trim()}`, context, {
+      readOnly: true,
+      subagent: true,
+    }),
 });

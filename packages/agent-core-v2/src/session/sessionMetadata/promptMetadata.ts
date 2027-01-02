@@ -1,44 +1,52 @@
 import type { IEventService } from '#/app/event/event';
+import type { VisibilityClientKind } from '#/app/clientKind/clientKind';
 
-import { titleFromPromptMetadataText } from '#/agent/prompt/promptMetadataText';
-
-import type { ISessionMetadata, SessionTitleKind } from './sessionMetadata';
+import type { ISessionMetadata, SessionMetaPatch } from './sessionMetadata';
 import { SessionMetaUpdated } from './sessionMetaEvents';
 
 export function isUntitled(title: string | undefined): boolean {
   return title === undefined || title.trim().length === 0 || title === 'New Session';
 }
 
-export interface PromptMetadataUpdateTarget {
+export interface PromptVisibilityTarget {
   readonly metadata: ISessionMetadata;
   readonly eventService: IEventService;
   readonly sessionId: string;
+  readonly clientKind: VisibilityClientKind | undefined;
 }
 
-export async function applyPromptMetadataUpdate(
-  target: PromptMetadataUpdateTarget,
-  text: string | undefined,
-): Promise<void> {
-  if (text === undefined) return;
-  const current = await target.metadata.read();
-  const patch: { lastPrompt: string; title?: string; titleKind?: SessionTitleKind } = {
-    lastPrompt: text,
-  };
-  if (current.titleKind !== 'custom' && isUntitled(current.title)) {
-    patch.title = titleFromPromptMetadataText(text);
-    patch.titleKind = 'replaceable';
-  }
-  await target.metadata.update(patch);
+export async function recordPromptVisibility(target: PromptVisibilityTarget): Promise<void> {
+  if (target.clientKind === undefined) return;
+  const visibility = await target.metadata
+    .addVisibleClients([target.clientKind])
+    .catch(() => undefined);
+  if (visibility === undefined) return;
   target.eventService.publish(
     new SessionMetaUpdated({
       payload: {
         agentId: 'main',
         sessionId: target.sessionId,
+        patch: { visibility },
+      },
+    }),
+  );
+}
+
+export function publishPromptMetadata(
+  eventService: IEventService,
+  sessionId: string,
+  patch: SessionMetaPatch,
+): void {
+  eventService.publish(
+    new SessionMetaUpdated({
+      payload: {
+        agentId: 'main',
+        sessionId,
         title: patch.title,
         patch: {
           title: patch.title,
-          isCustomTitle: patch.titleKind === undefined ? undefined : false,
-          lastPrompt: text,
+          isCustomTitle: patch.title === undefined ? undefined : false,
+          lastPrompt: patch.lastPrompt,
         },
       },
     }),

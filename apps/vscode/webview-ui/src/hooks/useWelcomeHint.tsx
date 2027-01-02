@@ -38,11 +38,11 @@ function ShortcutGuide() {
       </div>
       <div>
         <div className="font-medium text-foreground mb-1.5">🚀 Pro Tips</div>
-        <div className="text-muted-foreground space-y-1">
-          <div>• Use YOLO mode to auto-approve tool calls</div>
-          <div>• AGENTS.md helps me understand your codebase</div>
-          <div>• Enable Thinking for complex tasks</div>
-        </div>
+        <ul className="list-disc list-outside pl-4 text-muted-foreground space-y-1">
+          <li>Use YOLO mode to auto-approve tool calls</li>
+          <li>AGENTS.md helps me understand your codebase</li>
+          <li>Enable Thinking for complex tasks</li>
+        </ul>
       </div>
     </div>
   );
@@ -118,11 +118,9 @@ export function useWelcomeHint(): WelcomeHint {
   }, []);
 
   return useMemo(() => {
-    // First time user: show shortcut guide
     if (hasHistory === false) {
       return HINT_FIRST_TIME;
     }
-    // 30% chance to show AGENT.md hint if missing
     if (hasAgentMd === false && withProbability(0.3)) {
       return HINT_AGENT_MD;
     }

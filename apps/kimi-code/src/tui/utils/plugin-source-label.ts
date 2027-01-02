@@ -1,42 +1,62 @@
 import type { PluginSummary } from '@moonshot-ai/kimi-code-sdk';
 
-export const OFFICIAL_BADGE = 'official';
-export const CURATED_BADGE = 'curated';
-export const THIRD_PARTY_BADGE = 'third-party';
+import { t, type LocalizedText } from '#/tui/i18n';
 
-export type PluginTrustLabel = 'official' | 'curated' | 'third-party';
+type PluginSourceSummary = Partial<PluginSummary> &
+  Pick<PluginSummary, 'source' | 'originalSource' | 'github'>;
 
-// Trusted plugin hosts come in .com / .ai region pairs: code.kimi.* is the
-// per-region marketplace CDN (cdnBase), cdn.kimi.* the content CDN. Both
-// families are trusted regardless of the current region — a zip served by
-// either deployment is still an official build.
+export type PluginTrustLabel = 'official' | 'curated' | 'third-party' | 'managed';
+
+export const PLUGIN_TRUST_NAMES: Readonly<Record<PluginTrustLabel, LocalizedText>> = {
+  official: { en: 'official', zh: '官方' },
+  curated: { en: 'curated', zh: '精选' },
+  'third-party': { en: 'third-party', zh: '第三方' },
+  managed: { en: 'managed', zh: '由组织管理' },
+};
+
 const CODE_CDN_HOSTS = new Set(['code.kimi.com', 'code.kimi.ai']);
 const CONTENT_CDN_HOSTS = new Set(['cdn.kimi.com', 'cdn.kimi.ai']);
 
-/**
- * Human-readable provenance label for a plugin, suitable for inline display
- * in `/plugins` overviews and lists.
- *
- * - github source → `github <owner>/<repo>@<ref>`
- * - zip-url with parseable URL → `via <host[:port]>`
- * - everything else → raw source kind (`local-path`, `zip-url`)
- */
-export function formatPluginSourceLabel(plugin: PluginSummary): string {
+export function pluginSourceKindName(source: PluginSummary['source']): string {
+  switch (source) {
+    case 'local-path':
+      return t({ en: 'local-path', zh: '本地路径' });
+    case 'zip-url':
+      return t({ en: 'zip-url', zh: 'ZIP 链接' });
+    case 'github':
+    case 'git':
+      return source;
+  }
+}
+
+export function describePluginSource(plugin: PluginSourceSummary): {
+  readonly name: string;
+  readonly viaHost: boolean;
+} {
+  if (plugin.managed === true) {
+    return { name: t({ en: 'organization-managed', zh: '组织提供' }), viaHost: false };
+  }
   if (plugin.source === 'github' && plugin.github !== undefined) {
-    return `github ${plugin.github.owner}/${plugin.github.repo}@${plugin.github.ref.value}`;
+    const { owner, repo, ref } = plugin.github;
+    return { name: `github ${owner}/${repo}@${ref.value}`, viaHost: false };
+  }
+  if (plugin.source === 'git' && plugin.originalSource !== undefined) {
+    return { name: `git ${formatGitRepoLabel(plugin.originalSource)}`, viaHost: false };
   }
   if (plugin.source === 'zip-url' && plugin.originalSource !== undefined) {
     const host = hostFromUrl(plugin.originalSource);
-    if (host !== undefined) return `via ${host}`;
+    if (host !== undefined) return { name: host, viaHost: true };
   }
-  return plugin.source;
+  return { name: pluginSourceKindName(plugin.source), viaHost: false };
 }
 
-/**
- * Returns one of three trust labels for a plugin. Only Kimi-hosted plugin zip
- * paths receive official or curated badges. Everything else is third-party.
- */
-export function pluginTrustLabel(plugin: PluginSummary): PluginTrustLabel {
+export function formatPluginSourceLabel(plugin: PluginSourceSummary): string {
+  const { name, viaHost } = describePluginSource(plugin);
+  return viaHost ? t({ en: `via ${name}`, zh: `来自 ${name}` }) : name;
+}
+
+export function pluginTrustLabel(plugin: PluginSourceSummary): PluginTrustLabel {
+  if (plugin.managed === true) return 'managed';
   if (plugin.source !== 'zip-url' || plugin.originalSource === undefined) {
     return 'third-party';
   }
@@ -58,12 +78,6 @@ export function pluginTrustLabel(plugin: PluginSummary): PluginTrustLabel {
   }
 }
 
-/**
- * Returns true only for install sources that are unambiguously Kimi-built
- * official plugins — an https URL under the official Kimi CDN plugin path.
- * Everything else (local paths, GitHub repos, curated or third-party URLs)
- * is treated as unofficial and should be confirmed before install.
- */
 export function isOfficialPluginSource(source: string): boolean {
   const trimmed = source.trim();
   if (!trimmed.startsWith('https://')) return false;
@@ -74,13 +88,7 @@ export function isOfficialPluginSource(source: string): boolean {
   }
 }
 
-/**
- * Returns true when an installed plugin provably came from a trusted official
- * source — a zip download under the official CDN plugin path. Local paths,
- * GitHub repos, and third-party URLs do not qualify, even when their manifest
- * id matches an official plugin.
- */
-export function isOfficialPluginInstall(plugin: PluginSummary): boolean {
+export function isOfficialPluginInstall(plugin: PluginSourceSummary): boolean {
   return (
     plugin.source === 'zip-url' &&
     plugin.originalSource !== undefined &&
@@ -106,5 +114,27 @@ function hostFromUrl(raw: string): string | undefined {
     return url.hostname;
   } catch {
     return undefined;
+  }
+}
+
+function formatGitRepoLabel(rawSource: string): string {
+  const withoutHash = rawSource.split('#')[0] ?? rawSource;
+  const scpMatch = /^(?:[A-Za-z0-9._-]+)@([A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\]):(.+)$/.exec(
+    withoutHash,
+  );
+  if (scpMatch !== null) {
+    return `${scpMatch[1]!}/${scpMatch[2]!.replace(/\.git$/i, '')}`;
+  }
+  try {
+    const url = new URL(withoutHash);
+    const host = url.port.length > 0 ? `${url.hostname}:${url.port}` : url.hostname;
+    const cleanPath = url.pathname
+      .replace(/\/-\/tree\/.+$/, '')
+      .replace(/^\/+/, '')
+      .replace(/\/+$/, '')
+      .replace(/\.git$/i, '');
+    return cleanPath.length > 0 ? `${host}/${cleanPath}` : host;
+  } catch {
+    return withoutHash.replace(/\.git$/i, '');
   }
 }

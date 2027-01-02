@@ -1,7 +1,8 @@
-/* oxlint-disable typescript-eslint/no-unsafe-declaration-merging, eslint-plugin-import/namespace -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
+/* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import { original } from 'immer';
 import { z } from 'zod';
 
+import { allowMissing } from '#/_base/utils/allowMissing';
 import { AgentEvent2 } from '#/app/event/event2';
 import { defineState } from '#/state/state';
 
@@ -13,7 +14,7 @@ const toolsRegisterUserToolSchema = z.object({
   agentId: z.string(),
   name: z.string(),
   description: z.string(),
-  parameters: z.custom<UserToolRegistration['parameters']>(),
+  parameters: allowMissing(z.custom<UserToolRegistration['parameters']>()),
   disclosure: z.custom<UserToolRegistration['disclosure']>().optional(),
 });
 

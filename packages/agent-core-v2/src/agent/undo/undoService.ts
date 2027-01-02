@@ -1,39 +1,27 @@
-/* oxlint-disable typescript-eslint/no-unsafe-declaration-merging, eslint-plugin-import/namespace -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
+/* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import { type IDisposable } from '#/_base/di/lifecycle';
 import { Service } from '#/_base/di/service';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
+import { BugIndicatingError } from '#/_base/errors/errors';
 import { ILogService } from '#/_base/log/log';
-import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import { IAgentConversationUndoParticipantRegistry } from '#/agent/contextMemory/conversationUndoParticipants';
-import {
-  computeUndoCut,
-  formatUndoUnavailableMessage,
-  precheckUndo,
-} from '#/agent/contextMemory/contextOps';
-import {
-  isUndoAnchor,
-  isValidUndoCount,
-} from '#/agent/contextMemory/conversationTime';
-import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
+import { formatUndoUnavailableMessage } from '#/agent/contextMemory/contextOps';
+import { cutTurnUndo, isValidUndoCount, projectTurnUndo, type TurnUndoCutResult } from '#/wire/v1x/undo1x';
+import { activeChain, parseTree } from '#/wire/tree/tree';
+import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { turnKey } from '#/agent/loop/turnOps';
-import { IAgentPromptService } from '#/agent/prompt/prompt';
-import { promptMetadataTextFromContentParts } from '#/agent/prompt/promptMetadataText';
+import { AgentLoopService } from '#/agent/loop/loopService';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { IAgentStateService } from '#/agent/state/agentState';
-import { IEventService } from '#/app/event/event';
 import { AgentEvent2 } from '#/app/event/event2';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { ErrorCodes, Error2 } from '#/errors';
-import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
-import { ISessionContext } from '#/session/sessionContext/sessionContext';
-import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
-import { SessionMetaUpdated } from '#/session/sessionMetadata/sessionMetaEvents';
+import { ISessionRunGate } from '#/session/sessionActivity/sessionRunGate';
+import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import { IEventDispatcher } from '#/state/eventDispatcher';
-import { keepsUndoCheckpoints } from '#/state/state';
+import type { WireRecord } from '#/wire/record';
+import type { WireLine } from '#/wire/tree/tree';
+import { ForkLineError, IWireService } from '#/wire/wire';
 
-import { IAgentConversationUndoService, type UndoAvailability } from './undo';
+import { IAgentConversationUndoService, type SentPrompt, type UndoAvailability } from './undo';
 
 export class ContextUndone extends AgentEvent2<{
   readonly agentId: string;
@@ -58,31 +46,31 @@ export class AgentConversationUndoService
   private undoQueue: Promise<void> = Promise.resolve();
 
   constructor(
-    @IAgentLoopService private readonly loop: IAgentLoopService,
+    @IAgentLoopService private readonly loop: AgentLoopService,
     @IAgentFullCompactionService private readonly fullCompaction: IAgentFullCompactionService,
-    @IAgentPromptService private readonly prompt: IAgentPromptService,
-    @IAgentContextMemoryService private readonly context: IAgentContextMemoryService,
     @IAgentConversationUndoParticipantRegistry
     private readonly participants: IAgentConversationUndoParticipantRegistry,
     @IAgentScopeContext private readonly agentCtx: IAgentScopeContext,
-    @ISessionContext private readonly session: ISessionContext,
-    @ISessionMetadata private readonly metadata: ISessionMetadata,
-    @IEventService private readonly eventService: IEventService,
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
-    @IAgentStateService private readonly agentState: IAgentStateService,
+    @IWireService private readonly wire: IWireService,
     @ILogService private readonly log: ILogService,
+    @ISessionRunGate private readonly runGate: ISessionRunGate,
   ) {
     super();
   }
 
   availability(): UndoAvailability {
-    const cut = computeUndoCut(this.context.get(), Number.MAX_SAFE_INTEGER);
-    const maxTurns = Math.min(cut.removedCount, this.checkpointDepth().depth);
+    const result = this.undoResult(Number.MAX_SAFE_INTEGER);
     return {
-      maxTurns,
-      stoppedAtCompaction: cut.stoppedAtCompaction || maxTurns < cut.removedCount,
+      maxTurns: result.anchors.length,
+      stoppedAtCompaction: result.stoppedAtCompaction,
     };
+  }
+
+  sentPrompts(): readonly SentPrompt[] {
+    const { chain, pairedLegacyUndoLines } = this.activeUndoChain();
+    return projectSentPrompts(chain, pairedLegacyUndoLines);
   }
 
   async undo(turns: number): Promise<number> {
@@ -104,20 +92,39 @@ export class AgentConversationUndoService
   private async undoNow(turns: number): Promise<number> {
     let quiescence: IDisposable | undefined;
     try {
-      quiescence = this.loop.tryAcquireQuiescence();
+      quiescence = this.loop.tryAcquireHold('quiescence');
       if (quiescence === undefined) {
         throw this.busyError('loop');
       }
-      if (this.fullCompaction.compacting !== null) {
+      if (this.fullCompaction.compacting !== null || this.fullCompaction.pendingManual !== null) {
         throw this.busyError('compaction');
       }
-      this.assertUndoAvailable(turns);
-      const fromTurnId = this.removedFromTurnId(turns);
-      this.context.undo(turns);
-      await this.flushAfterCommit('context cut');
+      if (this.dispatcher.restorePhase !== 'ready') {
+        throw new BugIndicatingError(
+          `Conversation undo requires a restored dispatcher (phase '${this.dispatcher.restorePhase}')`,
+        );
+      }
+      this.runGate.begin();
+      const fromTurnId = this.assertUndoAvailable(turns);
+      try {
+        await this.wire.switchBranch({ turns, fromTurnId });
+      } catch (error) {
+        throw this.forkError(error, turns);
+      }
+      try {
+        await this.dispatcher.restore();
+      } catch (error) {
+        this.log.warn('undo state restore failed; retrying once', { error });
+        await this.dispatcher.restore();
+      }
+      await this.loop.resetLoop();
+      await this.dispatcher.dispatch(
+        new AgentStatusUpdated({ agentId: this.agentCtx.agentId }),
+      );
       await this.reconcileParticipants();
-      await this.flushAfterCommit('state reconciliation');
-      await this.reconcileLastPromptSafely();
+      await this.flushAfterReconcile();
+      await this.reconcileParticipants('after-flush');
+      this.loop.flushReminders();
       this.telemetry.track2('conversation_undo', { count: turns });
       await this.dispatcher.dispatch(
         new ContextUndone({ agentId: this.agentCtx.agentId, turns, fromTurnId }),
@@ -128,33 +135,38 @@ export class AgentConversationUndoService
     }
   }
 
-  private removedFromTurnId(turns: number): number | undefined {
-    if (!this.agentState.has(turnKey)) return undefined;
-    const anchorTurnIds = this.agentState.get(turnKey).anchorTurnIds;
-    if (anchorTurnIds.length < turns) return undefined;
-    const totalAnchors = computeUndoCut(this.context.get(), Number.MAX_SAFE_INTEGER).removedCount;
-    if (totalAnchors !== anchorTurnIds.length) return undefined;
-    return anchorTurnIds[anchorTurnIds.length - turns];
+  private forkError(error: unknown, turns: number): unknown {
+    if (!(error instanceof ForkLineError)) return error;
+    return new Error2(
+      ErrorCodes.SESSION_UNDO_UNAVAILABLE,
+      formatUndoUnavailableMessage({
+        ok: false,
+        reason: error.reason,
+        requested: turns,
+        undoable: error.available,
+      }),
+      {
+        details: {
+          reason: error.reason,
+          requestedCount: turns,
+          undoableCount: error.available,
+        },
+      },
+    );
   }
 
-  private checkpointDepth(): { depth: number; model: string } {
-    let depth = Number.POSITIVE_INFINITY;
-    let model = '';
-    for (const key of this.agentState.replayableKeys()) {
-      if (!keepsUndoCheckpoints(key)) continue;
-      const stateDepth = this.dispatcher.checkpointDepth(key);
-      if (stateDepth < depth) {
-        depth = stateDepth;
-        model = key.name;
-      }
-    }
-    for (const entry of this.dispatcher.modelCheckpointDepths()) {
-      if (entry.depth < depth) {
-        depth = entry.depth;
-        model = entry.id;
-      }
-    }
-    return { depth, model };
+  private activeUndoChain() {
+    const entries = this.wire.readHumanJournal();
+    const tree = parseTree(entries, entries.at(-1)?.line ?? 0);
+    return {
+      chain: activeChain(entries, tree),
+      pairedLegacyUndoLines: tree.pairedLegacyUndoLines,
+    };
+  }
+
+  private undoResult(turns: number): TurnUndoCutResult {
+    const { chain, pairedLegacyUndoLines } = this.activeUndoChain();
+    return cutTurnUndo(chain, turns, pairedLegacyUndoLines);
   }
 
   private busyError(reason: 'loop' | 'compaction'): Error2 {
@@ -164,46 +176,34 @@ export class AgentConversationUndoService
     return new Error2(ErrorCodes.SESSION_BUSY, message, { details: { reason } });
   }
 
-  private assertUndoAvailable(turns: number): void {
-    const check = precheckUndo(this.context.get(), turns);
-    if (!check.ok) {
-      throw new Error2(
-        ErrorCodes.SESSION_UNDO_UNAVAILABLE,
-        formatUndoUnavailableMessage(check),
-        {
-          details: {
-            reason: check.reason,
-            requestedCount: check.requested,
-            undoableCount: check.undoable,
-          },
-        },
-      );
-    }
-    const { depth, model } = this.checkpointDepth();
-    if (depth >= turns) return;
-    const fullCut = computeUndoCut(this.context.get(), Number.MAX_SAFE_INTEGER);
-    const reason = fullCut.stoppedAtCompaction ? 'compaction_boundary' : 'checkpoint_lost';
+  private assertUndoAvailable(turns: number): number | undefined {
+    const result = this.undoResult(turns);
+    if (result.cut !== undefined) return result.cut.anchor.turnId;
+    const check = {
+      ok: false as const,
+      reason: result.stoppedAtCompaction
+        ? 'compaction_boundary' as const
+        : result.anchors.length === 0
+          ? 'empty' as const
+          : 'insufficient' as const,
+      requested: turns,
+      undoable: result.anchors.length,
+    };
     throw new Error2(
       ErrorCodes.SESSION_UNDO_UNAVAILABLE,
-      formatUndoUnavailableMessage({
-        ok: false,
-        reason,
-        requested: turns,
-        undoable: depth,
-      }),
+      formatUndoUnavailableMessage(check),
       {
         details: {
-          reason,
-          requestedCount: turns,
-          undoableCount: depth,
-          model,
+          reason: check.reason,
+          requestedCount: check.requested,
+          undoableCount: check.undoable,
         },
       },
     );
   }
 
-  private async reconcileParticipants(): Promise<void> {
-    const participants = this.participants.list();
+  private async reconcileParticipants(phase?: 'after-flush'): Promise<void> {
+    const participants = this.participants.list().filter((participant) => participant.phase === phase);
     const results = await Promise.allSettled(
       participants.map((participant) => participant.reconcileAfterUndo()),
     );
@@ -216,55 +216,53 @@ export class AgentConversationUndoService
     });
   }
 
-  private async reconcileLastPromptSafely(): Promise<void> {
-    try {
-      await this.reconcileLastPrompt();
-    } catch (error) {
-      this.log.error('undo lastPrompt reconciliation failed', { error });
-    }
-  }
-
-  private async flushAfterCommit(stage: string): Promise<void> {
+  private async flushAfterReconcile(): Promise<void> {
     try {
       await this.dispatcher.flush();
     } catch (error) {
-      this.log.error('undo wire flush failed after in-memory commit', { stage, error });
+      this.log.error('undo wire flush failed after in-memory commit', {
+        stage: 'state reconciliation',
+        error,
+      });
       throw error;
     }
   }
-
-  private async reconcileLastPrompt(): Promise<void> {
-    if (this.agentCtx.agentId !== MAIN_AGENT_ID) return;
-    const pending = this.prompt.list().pending.at(-1);
-    let lastPrompt = pending === undefined
-      ? undefined
-      : promptMetadataTextFromContentParts(pending.message.content);
-    if (lastPrompt === undefined) {
-      const history = this.context.get();
-      for (let i = history.length - 1; i >= 0; i--) {
-        const message = history[i]!;
-        if (!isUndoAnchor(message)) continue;
-        lastPrompt = promptMetadataTextFromContentParts(message.content);
-        if (lastPrompt !== undefined) break;
-      }
-    }
-    await this.metadata.update({ lastPrompt });
-    this.eventService.publish(
-      new SessionMetaUpdated({
-        payload: {
-          agentId: MAIN_AGENT_ID,
-          sessionId: this.session.sessionId,
-          patch: { lastPrompt },
-        },
-      }),
-    );
-  }
 }
 
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentConversationUndoService,
-  AgentConversationUndoService,
-  ScopeActivation.OnScopeCreated,
-  'undo',
-);
+function projectSentPrompts(
+  records: readonly WireLine[],
+  pairedLegacyUndoLines: ReadonlySet<number> = new Set(),
+): readonly SentPrompt[] {
+  const ended = (record: WireRecord): boolean => record.type === 'turn.ended';
+  const sent = projectTurnUndo(records, pairedLegacyUndoLines).anchors.map(({ index, promptId }) => {
+    const end = records.slice(index).find(({ record }) => ended(record))?.record;
+    const failed = end?.['reason'] === 'failed';
+    const message = asRecord(end?.['error'])?.['message'];
+    const prompt: SentPrompt = {
+      promptId,
+      outcome: end === undefined ? 'open' : failed ? 'failed' : 'ended',
+      error: failed && typeof message === 'string' ? message : undefined,
+    };
+    return { index, prompt };
+  });
+  const started = new Set<unknown>();
+  let boundary = 0;
+  records.forEach(({ record }, index) => {
+    if (record.type === 'context.clear' || record.type === 'context.apply_compaction') boundary = index;
+    if (record.type === 'turn.prompt') started.add(record['promptId']);
+  });
+  records.forEach(({ record }, index) => {
+    if (index < boundary || !ended(record) || record['reason'] !== 'blocked') return;
+    const promptIds = Array.isArray(record['promptIds']) ? record['promptIds'] as readonly unknown[] : [];
+    const promptId = promptIds.find((id): id is string => typeof id === 'string');
+    if (promptId === undefined || started.has(promptId)) return;
+    sent.push({ index, prompt: { promptId, outcome: 'blocked' } });
+  });
+  return sent.toSorted((a, b) => a.index - b.index).map(({ prompt }) => prompt);
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined;
+}

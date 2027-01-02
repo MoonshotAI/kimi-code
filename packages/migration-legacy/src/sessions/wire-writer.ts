@@ -1,12 +1,20 @@
 import { writeFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { TodoItem } from '@moonshot-ai/agent-core-v2/features/todo/todoItem';
 import type { NormalizedMessage } from './translator.js';
+import { buildTurnRecords, splitIntoTurns, type WireRecord } from './turn-structure.js';
 
 export const WIRE_PROTOCOL_VERSION = '1.0';
 
 export interface WireWriteInput {
   readonly createdAtMs: number;
   readonly messages: readonly NormalizedMessage[];
+  readonly lastUsageTokenCount?: number;
+  readonly todoItems?: readonly TodoItem[];
+  readonly subagentTasks?: readonly {
+    readonly started: WireRecord;
+    readonly terminated: WireRecord;
+  }[];
 }
 
 export async function writeMainAgentWire(sessionDir: string, input: WireWriteInput): Promise<void> {
@@ -19,8 +27,79 @@ export async function writeMainAgentWire(sessionDir: string, input: WireWriteInp
     created_at: input.createdAtMs,
   };
   const lines: string[] = [JSON.stringify(metadata)];
-  for (const msg of input.messages) {
-    lines.push(JSON.stringify({ type: 'context.append_message', message: msg }));
+  const turns = splitIntoTurns(input.messages);
+  const turnRecords = buildTurnRecords(turns, { agentId: 'main', time: input.createdAtMs });
+  const withTasks = insertSubagentTaskRecords(turnRecords, input.subagentTasks ?? []);
+  for (const record of withTasks) {
+    lines.push(JSON.stringify(record));
+  }
+  if (input.lastUsageTokenCount !== undefined) {
+    lines.push(
+      JSON.stringify({
+        type: 'token_counting.measured',
+        agentId: 'main',
+        length: input.messages.length,
+        tokens: input.lastUsageTokenCount,
+        time: input.createdAtMs,
+      }),
+    );
+  }
+  if (input.todoItems !== undefined && input.todoItems.length > 0) {
+    lines.push(
+      JSON.stringify({
+        type: 'tools.update_store',
+        agentId: 'main',
+        key: 'todo',
+        value: input.todoItems,
+        time: input.createdAtMs,
+      }),
+    );
   }
   await writeFile(join(wireDir, 'wire.jsonl'), lines.join('\n') + '\n', 'utf-8');
+}
+
+export function insertSubagentTaskRecords(
+  records: readonly WireRecord[],
+  tasks: readonly { readonly started: WireRecord; readonly terminated: WireRecord }[],
+): WireRecord[] {
+  const out = [...records];
+  for (const { started, terminated } of tasks) {
+    const parentToolCallId = (started['info'] as { parentToolCallId?: string } | undefined)
+      ?.parentToolCallId;
+    let callIndex = -1;
+    let resultIndex = -1;
+    if (parentToolCallId !== undefined && parentToolCallId.length > 0) {
+      for (let i = 0; i < out.length; i++) {
+        const record = out[i]!;
+        if (record.type !== 'context.append_message') continue;
+        const message = record['message'] as
+          | { role?: string; toolCallId?: string; toolCalls?: readonly { id?: string }[] }
+          | undefined;
+        if (message === undefined) continue;
+        if (
+          callIndex === -1 &&
+          message.role === 'assistant' &&
+          (message.toolCalls ?? []).some((call) => call.id === parentToolCallId)
+        ) {
+          callIndex = i;
+        }
+        if (resultIndex === -1 && message.role === 'tool' && message.toolCallId === parentToolCallId) {
+          resultIndex = i;
+        }
+      }
+    }
+    if (callIndex !== -1 && resultIndex !== -1) {
+      out.splice(resultIndex + 1, 0, terminated);
+      out.splice(callIndex, 0, started);
+    } else if (callIndex !== -1) {
+      out.splice(callIndex, 0, started);
+      out.push(terminated);
+    } else if (resultIndex !== -1) {
+      out.splice(resultIndex, 0, started);
+      out.splice(resultIndex + 2, 0, terminated);
+    } else {
+      out.push(started, terminated);
+    }
+  }
+  return out;
 }

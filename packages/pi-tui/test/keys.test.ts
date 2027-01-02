@@ -7,6 +7,9 @@ import { describe, it } from "node:test";
 import {
 	decodeKittyPrintable,
 	decodePrintableKey,
+	describeKeyEvent,
+	isKeyRelease,
+	isKeyRepeat,
 	Key,
 	matchesKey,
 	parseKey,
@@ -131,6 +134,16 @@ describe("matchesKey", () => {
 			assert.strictEqual(parseKey("\x1b[57424u"), "end");
 			assert.strictEqual(parseKey("\x1b[57425u"), "insert");
 			assert.strictEqual(parseKey("\x1b[57426u"), "delete");
+			setKittyProtocolActive(false);
+		});
+
+		it("should match shifted symbols by their produced character", () => {
+			setKittyProtocolActive(true);
+			assert.strictEqual(matchesKey("\x1b[61:43;2u", "+"), true);
+			assert.strictEqual(matchesKey("\x1b[61:43;2u", "shift+="), true);
+			assert.strictEqual(parseKey("\x1b[61:43;2u"), "+");
+			assert.strictEqual(matchesKey("\x1b[61:43;6u", "ctrl++"), true);
+			assert.strictEqual(parseKey("\x1b[61:43;6u"), "ctrl++");
 			setKittyProtocolActive(false);
 		});
 
@@ -265,6 +278,8 @@ describe("matchesKey", () => {
 			setKittyProtocolActive(false);
 			assert.strictEqual(matchesKey("\x1b[27;5;47~", "ctrl+/"), true);
 			assert.strictEqual(parseKey("\x1b[27;5;47~"), "ctrl+/");
+			assert.strictEqual(matchesKey("\x1b[27;6;43~", "ctrl++"), true);
+			assert.strictEqual(parseKey("\x1b[27;6;43~"), "ctrl++");
 		});
 
 		it("should match xterm modifyOtherKeys digit combos", () => {
@@ -439,6 +454,11 @@ describe("matchesKey", () => {
 			assert.strictEqual(parseKey("\x1by"), "alt+y");
 			assert.strictEqual(matchesKey("\x1bz", "alt+z"), true);
 			assert.strictEqual(parseKey("\x1bz"), "alt+z");
+			assert.strictEqual(matchesKey("\x1bZ", "alt+shift+z"), true);
+			assert.strictEqual(matchesKey("\x1bZ", "shift+alt+z"), true);
+			assert.strictEqual(parseKey("\x1bZ"), undefined);
+			assert.strictEqual(matchesKey("\x1b[122;4u", "alt+shift+z"), true);
+			assert.strictEqual(matchesKey("\x1b[27;4;90~", "alt+shift+z"), true);
 
 			setKittyProtocolActive(true);
 			assert.strictEqual(matchesKey("\x1b ", "alt+space"), false);
@@ -461,6 +481,8 @@ describe("matchesKey", () => {
 			assert.strictEqual(parseKey("\x1b."), undefined);
 			assert.strictEqual(matchesKey("\x1by", "alt+y"), false);
 			assert.strictEqual(parseKey("\x1by"), undefined);
+			assert.strictEqual(matchesKey("\x1bZ", "alt+shift+z"), false);
+			assert.strictEqual(parseKey("\x1bZ"), undefined);
 			setKittyProtocolActive(false);
 		});
 
@@ -497,6 +519,26 @@ describe("matchesKey", () => {
 			assert.strictEqual(matchesKey("\x1b[E", "clear"), true);
 		});
 
+		it("should match Kitty function keys F1-F12 with and without modifiers", () => {
+			assert.strictEqual(matchesKey("\x1b[P", "f1"), true);
+			assert.strictEqual(matchesKey("\x1b[Q", "f2"), true);
+			assert.strictEqual(matchesKey("\x1b[13~", "f3"), true);
+			assert.strictEqual(matchesKey("\x1b[S", "f4"), true);
+			assert.strictEqual(matchesKey("\x1b[1;5P", "ctrl+f1"), true);
+			assert.strictEqual(matchesKey("\x1b[1;5P", "f1"), false);
+			assert.strictEqual(matchesKey("\x1b[1;2S", "shift+f4"), true);
+			assert.strictEqual(matchesKey("\x1b[15;5~", "ctrl+f5"), true);
+			assert.strictEqual(matchesKey("\x1b[24;3~", "alt+f12"), true);
+			assert.strictEqual(matchesKey("\x1b[15;1:2~", "f5"), true);
+			assert.strictEqual(parseKey("\x1b[P"), "f1");
+			assert.strictEqual(parseKey("\x1b[1;5P"), "ctrl+f1");
+			assert.strictEqual(parseKey("\x1b[13~"), "f3");
+			assert.strictEqual(parseKey("\x1b[21;2~"), "shift+f10");
+			assert.strictEqual(parseKey("\x1b[1;5R"), undefined);
+			assert.strictEqual(isKeyRelease("\x1b[1;1:3P"), true);
+			assert.strictEqual(isKeyRepeat("\x1b[1;1:2S"), true);
+		});
+
 		it("should match alt+arrows", () => {
 			assert.strictEqual(matchesKey("\x1bp", "alt+up"), true);
 			assert.strictEqual(matchesKey("\x1bp", "up"), false);
@@ -513,6 +555,12 @@ describe("matchesKey", () => {
 });
 
 describe("decodeKittyPrintable", () => {
+	it("ignores unmapped Kitty functional keys such as F13-F35", () => {
+		assert.strictEqual(decodeKittyPrintable("\x1b[57376u"), undefined);
+		assert.strictEqual(decodeKittyPrintable("\x1b[57398;2u"), undefined);
+		assert.strictEqual(decodePrintableKey("\x1b[57382u"), undefined);
+	});
+
 	it("should decode Kitty keypad functional keys to printable characters", () => {
 		assert.strictEqual(decodeKittyPrintable("\x1b[57399u"), "0");
 		assert.strictEqual(decodeKittyPrintable("\x1b[57400u"), "1");
@@ -600,6 +648,8 @@ describe("parseKey", () => {
 			assert.strictEqual(parseKey(" "), "space");
 			assert.strictEqual(parseKey("1"), "1");
 			assert.strictEqual(matchesKey("1", "1"), true);
+			assert.strictEqual(parseKey("+"), "+");
+			assert.strictEqual(matchesKey("+", "+"), true);
 		});
 
 		it("should parse arrow keys", () => {
@@ -628,6 +678,122 @@ describe("parseKey", () => {
 
 		it("should parse double bracket pageUp", () => {
 			assert.strictEqual(parseKey("\x1b[[5~"), "pageUp");
+		});
+
+		it("should match and parse Kitty modified letter sequences with Caps Lock active", () => {
+			assert.strictEqual(matchesKey("\x1b[70;69u", "ctrl+f"), true);
+			assert.strictEqual(parseKey("\x1b[70;69u"), "ctrl+f");
+			assert.strictEqual(matchesKey("\x1b[71;69u", "ctrl+g"), true);
+			assert.strictEqual(parseKey("\x1b[71;69u"), "ctrl+g");
+			assert.strictEqual(matchesKey("\x1b[70;67u", "alt+f"), true);
+			assert.strictEqual(parseKey("\x1b[70;67u"), "alt+f");
+			assert.strictEqual(matchesKey("\x1b[70;73u", "super+f"), true);
+			assert.strictEqual(parseKey("\x1b[70;73u"), "super+f");
+			assert.strictEqual(matchesKey("\x1b[70;69u", "ctrl+shift+f"), false);
+			assert.strictEqual(matchesKey("\x1b[70;70u", "ctrl+shift+f"), true);
+			assert.strictEqual(matchesKey("\x1b[70;71u", "ctrl+alt+f"), true);
+			assert.strictEqual(matchesKey("\x1b[70;65u", "f"), false);
+		});
+
+		it("should match Ctrl shortcuts reported with Caps Lock on", () => {
+			for (const [data, keyId] of [
+				["\x1b[68;69u", "ctrl+d"],
+				["\x1b[67;69u", "ctrl+c"],
+				["\x1b[79;69u", "ctrl+o"],
+				["\x1b[83;69u", "ctrl+s"],
+				["\x1b[68;69:2u", "ctrl+d"],
+				["\x1b[68;69:3u", "ctrl+d"],
+				["\x1b[100;5u", "ctrl+d"],
+				["\x1b[68;70u", "ctrl+shift+d"],
+				["\x1b[68;71u", "ctrl+alt+d"],
+				["\x1b[49;69u", "ctrl+1"],
+				["\x1b[91;69u", "ctrl+["],
+				["\x04", "ctrl+d"],
+				["\x03", "ctrl+c"],
+			] as const) {
+				assert.strictEqual(matchesKey(data, keyId), true, `${JSON.stringify(data)} is ${keyId}`);
+			}
+			assert.strictEqual(isKeyRelease("\x1b[68;69:3u"), true);
+			assert.strictEqual(isKeyRepeat("\x1b[68;69:2u"), true);
+
+			for (const [data, keyId] of [
+				["\x1b[68;5u", "ctrl+d"],
+				["\x1b[68;65u", "ctrl+d"],
+				["\x1b[68;70u", "ctrl+d"],
+				["\x1b[68;71u", "ctrl+d"],
+				["\x1b[64;69u", "ctrl+a"],
+				["H", "ctrl+h"],
+				["", "ctrl+d"],
+			] as const) {
+				assert.strictEqual(matchesKey(data, keyId), false, `${JSON.stringify(data)} is not ${keyId}`);
+			}
+			assert.strictEqual(decodeKittyPrintable("\x1b[68;65u"), "D");
+			assert.strictEqual(decodeKittyPrintable("\x1b[68;69u"), undefined);
+		});
+
+		it("names Backspace and shifted letters as KeyboardEvent.key does in the Kitty and modifyOtherKeys encodings", () => {
+			const names = [
+				["\x1b[127u", "Backspace"],
+				["\x1b[127;2u", "Backspace"],
+				["\x1b[127;65u", "Backspace"],
+				["\x1b[127;129u", "Backspace"],
+				["\x1b[27;1;127~", "Backspace"],
+				["\x1b[27;2;127~", "Backspace"],
+				["\x1b[27;65;127~", "Backspace"],
+				["\x1b[97;2u", "A"],
+				["\x1b[97;66u", "A"],
+				["\x1b[27;2;97~", "A"],
+				["\x1b[27;2;65~", "A"],
+				["\x1b[97u", "a"],
+				["\x1b[68;65u", "D"],
+				["\x1b[68;69u", "d"],
+				["\x1b[49:33;2u", "!"],
+				["\x1b[57400;129u", "1"],
+			] as const;
+			for (const [data, key] of names) assert.strictEqual(describeKeyEvent(data).key, key, JSON.stringify(data));
+		});
+
+		it("names keys as Web KeyboardEvent.key does", () => {
+			assert.deepStrictEqual(describeKeyEvent("\r"), {
+				key: "Enter",
+				shiftKey: false,
+				altKey: false,
+				ctrlKey: false,
+				metaKey: false,
+				repeat: false,
+			});
+			assert.deepStrictEqual(describeKeyEvent("\x1bZ"), {
+				key: "Z",
+				shiftKey: true,
+				altKey: true,
+				ctrlKey: false,
+				metaKey: false,
+				repeat: false,
+			});
+			assert.deepStrictEqual(describeKeyEvent("\x1b[122:90;10:2u"), {
+				key: "Z",
+				shiftKey: true,
+				altKey: false,
+				ctrlKey: false,
+				metaKey: true,
+				repeat: true,
+			});
+			assert.deepStrictEqual(describeKeyEvent("\x1b[1;2D"), {
+				key: "ArrowLeft",
+				shiftKey: true,
+				altKey: false,
+				ctrlKey: false,
+				metaKey: false,
+				repeat: false,
+			});
+			assert.deepStrictEqual(describeKeyEvent(" "), {
+				key: " ",
+				shiftKey: false,
+				altKey: false,
+				ctrlKey: false,
+				metaKey: false,
+				repeat: false,
+			});
 		});
 	});
 });

@@ -1,15 +1,18 @@
+import { sliceOnCodePointBoundary } from '@moonshot-ai/core/utils/code-points';
+import type { ToolReturn } from '@moonshot-ai/core/tool/types';
+import {
+  failedToolReturn,
+  textToolReturn,
+  type AgentToolResultFields,
+} from '#/agent/toolExecutor/toolPrepared';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 import {
   DEFAULT_TOOL_RESULT_MAX_CHARS,
   DEFAULT_TOOL_RESULT_MAX_RETAINED_CHARS,
-  type ExecutableToolErrorResult,
-  type ExecutableToolSuccessResult,
   type ToolResultSpill,
 } from './toolContract';
 
-export type ToolOutputAccumulatorResult = (
-  | ExecutableToolErrorResult
-  | ExecutableToolSuccessResult
-) & {
+export type ToolOutputAccumulatorResult = AgentToolResultData & {
   readonly output: string;
   readonly brief?: string;
 };
@@ -18,6 +21,7 @@ export class ToolOutputAccumulator {
   private readonly buffer: string[] = [];
   private retainedChars = 0;
   private totalCharsValue = 0;
+  private saturated = false;
 
   get nChars(): number {
     return this.retainedChars;
@@ -29,9 +33,13 @@ export class ToolOutputAccumulator {
 
   write(text: string): void {
     this.totalCharsValue += text.length;
-    if (this.retainedChars >= DEFAULT_TOOL_RESULT_MAX_RETAINED_CHARS) return;
+    if (this.saturated) return;
     const remainingRetention = DEFAULT_TOOL_RESULT_MAX_RETAINED_CHARS - this.retainedChars;
-    const kept = text.length <= remainingRetention ? text : text.slice(0, remainingRetention);
+    const kept =
+      text.length <= remainingRetention
+        ? text
+        : sliceOnCodePointBoundary(text, remainingRetention);
+    if (kept.length !== text.length) this.saturated = true;
     this.buffer.push(kept);
     this.retainedChars += kept.length;
   }
@@ -68,6 +76,33 @@ export class ToolOutputAccumulator {
       brief: options.brief,
       spill: this.retentionSpill(message),
     };
+  }
+
+  toToolReturn(
+    ctx: { set(fields: Partial<AgentToolResultFields>): void },
+    message = '',
+    options: { readonly brief?: string } = {},
+  ): ToolReturn {
+    const result = this.ok(message, options);
+    ctx.set({
+      isError: false,
+      ...(result.brief === undefined ? {} : { brief: result.brief }),
+      ...(result.spill === undefined ? {} : { spill: result.spill }),
+    });
+    return textToolReturn(result.output);
+  }
+
+  toErrorToolReturn(
+    ctx: { set(fields: Partial<AgentToolResultFields>): void },
+    message: string,
+    options: { readonly brief?: string } = {},
+  ): ToolReturn {
+    const result = this.error(message, options);
+    ctx.set({
+      ...(result.brief === undefined ? {} : { brief: result.brief }),
+      ...(result.spill === undefined ? {} : { spill: result.spill }),
+    });
+    return failedToolReturn(result.output);
   }
 
   private retentionSpill(suffix?: string): ToolResultSpill | undefined {

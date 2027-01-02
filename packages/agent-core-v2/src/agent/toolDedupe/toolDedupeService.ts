@@ -1,8 +1,6 @@
 import { createHash } from 'node:crypto';
 
 import { Service } from '#/_base/di/service';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { defineState } from '#/state/state';
 import { canonicalTelemetryArgs } from '#/_base/utils/canonical-args';
 import type {
@@ -11,16 +9,25 @@ import type {
   ToolCallTurnRepeatEvent,
 } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import type { LLMRequestTrace } from '#/kosong/contract/requestTrace';
+import type { LLMRequestTrace } from '#/agent/loop/requestObservation';
+import { parseBooleanEnv } from '#/_base/utils/env';
 import { parseToolCallArguments } from '#/tool/tool-args-parse';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IEventBus } from '#/app/event/eventBus';
-import { TurnEnded } from '#/agent/loop/turnOps';
+import { onLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { wrapSystemReminder } from '#/features/reminder/systemReminder';
 import { IAgentToolExecutorService, type ToolCallDupType } from '#/agent/toolExecutor/toolExecutor';
-import type { ContentPart } from '#/kosong/contract/message';
-import { IAgentToolDedupeService, type ToolDedupeResult } from './toolDedupe';
+import { createUserMessage, type ContentPart } from '@moonshot-ai/core/llm/message';
+import {
+  IAgentToolDedupeService,
+  REPEAT_BREAKER_STOP_REASON,
+  type ToolDedupeResult,
+} from './toolDedupe';
+
+export const REPEAT_BREAKER_ENV = 'KIMI_CODE_REPEAT_BREAKER';
 
 const REMINDER_TEXT_1 =
   '\n\n' +
@@ -56,19 +63,6 @@ const REPEAT_REMINDER_2_START = 5;
 const REPEAT_REMINDER_3_START = 8;
 const REPEAT_FORCE_STOP_STREAK = 12;
 
-interface Deferred<T> {
-  readonly promise: Promise<T>;
-  resolve(value: T): void;
-}
-
-function makeDeferred<T>(): Deferred<T> {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((r) => {
-    resolve = r;
-  });
-  return { promise, resolve };
-}
-
 function makeKey(toolName: string, args: unknown): string {
   return `${toolName} ${canonicalTelemetryArgs(args)}`;
 }
@@ -79,10 +73,6 @@ function argsHash(args: unknown): string {
 
 function callSignature(key: string): string {
   return createHash('sha256').update(key).digest('hex');
-}
-
-interface CheckedToolCall {
-  readonly syntheticResult: ToolDedupeResult | null;
 }
 
 interface TurnCallRecord {
@@ -113,13 +103,6 @@ function appendReminder(result: ToolDedupeResult, reminderText: string): ToolDed
     ? { ...result, output: newOutput, isError: true, spill }
     : { ...result, output: newOutput, spill };
 }
-
-function forceStopResult(result: ToolDedupeResult, reminderText: string): ToolDedupeResult {
-  const withReminder = appendReminder(result, reminderText);
-  return { ...withReminder, stopTurn: true };
-}
-
-const DEDUPE_PLACEHOLDER_RESULT: ToolDedupeResult = { output: '' };
 
 export const toolDedupeStepCallsKey = defineState<string[]>('toolDedupe.stepCalls', () => []);
 export const toolDedupeOriginalCallIndexKey = defineState<Map<string, number>>(
@@ -155,19 +138,21 @@ export const toolDedupeTurnRepeatCountKey = defineState<number>(
   'toolDedupe.turnRepeatCount',
   () => 0,
 );
-
 export class AgentToolDedupeService extends Service implements IAgentToolDedupeService {
   declare readonly _serviceBrand: undefined;
-  private readonly stepDeferreds = new Map<string, Deferred<ToolDedupeResult>>();
+  private readonly repeatBreakerEnabled: boolean;
+  private repeatBreakerStop = false;
 
   constructor(
     @ITelemetryService private readonly telemetry: ITelemetryService,
-    @IAgentLoopService loop: IAgentLoopService,
+    @IAgentLoopService private readonly loop: IAgentLoopService,
     @IAgentToolExecutorService private readonly toolExecutor: IAgentToolExecutorService,
     @IAgentStateService private readonly states: IAgentStateService,
+    @IBootstrapService bootstrap: IBootstrapService,
     @IEventBus eventBus: IEventBus,
   ) {
     super();
+    this.repeatBreakerEnabled = parseBooleanEnv(bootstrap.getEnv(REPEAT_BREAKER_ENV)) !== false;
     this.states.contributeState(toolDedupeStepCallsKey);
     this.states.contributeState(toolDedupeOriginalCallIndexKey);
     this.states.contributeState(toolDedupeSyntheticCallIdsKey);
@@ -178,45 +163,42 @@ export class AgentToolDedupeService extends Service implements IAgentToolDedupeS
     this.states.contributeState(toolDedupeActiveStepKey);
     this.states.contributeState(toolDedupeTurnCallRecordsKey);
     this.states.contributeState(toolDedupeTurnRepeatCountKey);
-    this._register(eventBus.subscribe(TurnEnded, () => this.clearTurnRecords()));
-    loop.hooks.onWillBeginStep.register('toolDedupe', async (ctx, next) => {
-      this.beginStep(ctx.turnId, ctx.step);
-      await next();
-    });
-    loop.hooks.onDidFinishStep.register('toolDedupe', async (_ctx, next) => {
-      this.endStep();
-      await next();
-    });
-    toolExecutor.onBeforeExecuteTool((event) => {
-      const checked = this.checkToolCall(
-        event.toolCall.id,
-        event.toolCall.name,
-        event.args,
-        event.trace,
-      );
-      if (checked.syntheticResult !== null) {
-        event.veto(checked.syntheticResult);
-      }
-    });
-    toolExecutor.hooks.onDidExecuteTool.register('toolDedupe', async (ctx, next) => {
-      this.registerSkipped(
-        ctx.toolCall.id,
-        ctx.toolCall.name,
-        ctx.args,
-        ctx.toolCall.arguments,
-        ctx.trace,
-      );
-      ctx.result = await this.finalizeResult(
-        ctx.toolCall.id,
-        ctx.toolCall.name,
-        ctx.args,
-        ctx.result,
-        ctx.trace,
-      );
-      if (ctx.result.stopTurn === true) {
-        ctx.stopTurn = true;
-      }
-      await next();
+    this._register(onLoopEvent(eventBus, 'turn.ended', () => this.clearTurnRecords()));
+    this._register(loop.addLoopHook({
+      id: 'toolDedupe',
+      point: 'step.starting',
+      blocking: false,
+      hook: (event) => {
+        this.beginStep(event.turnId, event.step);
+      },
+    }));
+    this._register(loop.addLoopHook({
+      id: 'toolDedupe',
+      point: 'step.stopping',
+      onFailure: 'block',
+      hook: (event) => {
+        if (event.draft.type === 'aborted' || event.draft.type === 'failed') return undefined;
+        const stop = this.repeatBreakerStop;
+        this.repeatBreakerStop = false;
+        this.endStep();
+        if (!stop) return undefined;
+        return {
+          type: 'done',
+          cause: { by: 'toolDedupe', reason: REPEAT_BREAKER_STOP_REASON, message: REPEAT_BREAKER_STOP_REASON },
+        };
+      },
+    }));
+    toolExecutor.registerHook({
+      observe: (event) => {
+        if (event.type !== 'created' || event.context.origin === 'shellCommand') return;
+        const parsed = parseToolCallArguments(event.call.arguments);
+        this.checkToolCall(
+          event.call.id,
+          event.call.name,
+          parsed.parseFailed ? event.call.arguments : parsed.data,
+          event.context.trace,
+        );
+      },
     });
   }
 
@@ -300,13 +282,7 @@ export class AgentToolDedupeService extends Service implements IAgentToolDedupeS
       this.activeStep = step;
     }
 
-    for (const deferred of this.stepDeferreds.values()) {
-      deferred.resolve({
-        output: 'Tool call deduplicated but original result was lost',
-        isError: true,
-      });
-    }
-    this.stepDeferreds.clear();
+    this.repeatBreakerStop = false;
     this.stepCalls = [];
     this.originalCallIndex.clear();
     this.syntheticCallIds.clear();
@@ -349,7 +325,7 @@ export class AgentToolDedupeService extends Service implements IAgentToolDedupeS
       tool_name: toolName,
       turn_repeat_count: this.turnRepeatCount,
       args_hash: argsHash(args),
-      trace_id: trace?.traceId,
+      request_id: trace?.requestId,
     };
     this.telemetry.track2('tool_call_turn_repeat', properties);
   }
@@ -359,43 +335,16 @@ export class AgentToolDedupeService extends Service implements IAgentToolDedupeS
     toolName: string,
     args: unknown,
     trace: LLMRequestTrace | undefined,
-  ): CheckedToolCall {
+  ): void {
     const key = makeKey(toolName, args);
     const index = this.stepCalls.length;
     this.stepCalls.push(key);
     this.callKeyByCallId.set(toolCallId, key);
-
-    const existing = this.stepDeferreds.get(key);
-    if (existing !== undefined) {
-      this.syntheticCallIds.add(toolCallId);
-      this.recordDupType(toolCallId, toolName, args, 'same_step', trace);
-      return { syntheticResult: DEDUPE_PLACEHOLDER_RESULT };
-    }
-    this.recordTurnRepeat(toolCallId, toolName, args, key, trace);
-    this.stepDeferreds.set(key, makeDeferred<ToolDedupeResult>());
     this.originalCallIndex.set(toolCallId, index);
+    this.recordTurnRepeat(toolCallId, toolName, args, key, trace);
     if (this.consecutiveKey === key && this.consecutiveCount > 0) {
       this.recordDupType(toolCallId, toolName, args, 'cross_step', trace);
-      return { syntheticResult: null };
     }
-    return { syntheticResult: null };
-  }
-
-  private registerSkipped(
-    toolCallId: string,
-    toolName: string,
-    args: unknown,
-    rawArguments: unknown,
-    trace: LLMRequestTrace | undefined,
-  ): void {
-    if (this.callKeyByCallId.has(toolCallId)) return;
-    const keyArgs =
-      rawArguments !== undefined &&
-      rawArguments !== null &&
-      parseToolCallArguments(rawArguments).parseFailed
-        ? rawArguments
-        : args;
-    this.checkToolCall(toolCallId, toolName, keyArgs, trace);
   }
 
   private recordDupType(
@@ -413,12 +362,12 @@ export class AgentToolDedupeService extends Service implements IAgentToolDedupeS
       tool_name: toolName,
       dup_type: dupType,
       args_hash: argsHash(args),
-      trace_id: trace?.traceId,
+      request_id: trace?.requestId,
     };
     this.telemetry.track2('tool_call_dedup_detected', properties);
   }
 
-  private async finalizeResult(
+  async settleResult(
     toolCallId: string,
     toolName: string,
     args: unknown,
@@ -429,11 +378,6 @@ export class AgentToolDedupeService extends Service implements IAgentToolDedupeS
     if (key === undefined) return result;
     this.callKeyByCallId.delete(toolCallId);
 
-    if (this.syntheticCallIds.delete(toolCallId)) {
-      const deferred = this.stepDeferreds.get(key);
-      if (deferred === undefined) return result;
-      return deferred.promise;
-    }
     const index = this.originalCallIndex.get(toolCallId);
     if (index === undefined) return result;
     this.originalCallIndex.delete(toolCallId);
@@ -452,18 +396,27 @@ export class AgentToolDedupeService extends Service implements IAgentToolDedupeS
 
     let finalResult = result;
     let action: 'none' | 'r1' | 'r2' | 'r3' | 'stop' = 'none';
-    if (streak >= REPEAT_FORCE_STOP_STREAK) {
-      finalResult = forceStopResult(result, REMINDER_TEXT_3);
-      action = 'stop';
-    } else if (streak >= REPEAT_REMINDER_3_START) {
-      finalResult = appendReminder(result, REMINDER_TEXT_3);
-      action = 'r3';
-    } else if (streak >= REPEAT_REMINDER_2_START) {
-      finalResult = appendReminder(result, makeReminderText2(streak));
-      action = 'r2';
-    } else if (streak >= REPEAT_REMINDER_1_START) {
-      finalResult = appendReminder(result, REMINDER_TEXT_1);
-      action = 'r1';
+    if (this.repeatBreakerEnabled) {
+      if (streak > REPEAT_FORCE_STOP_STREAK) {
+        finalResult = appendReminder(result, REMINDER_TEXT_3);
+        this.repeatBreakerStop = true;
+        action = 'stop';
+      } else if (streak >= REPEAT_REMINDER_3_START) {
+        if (streak === REPEAT_FORCE_STOP_STREAK) {
+          this.loop.remind(createUserMessage(REMINDER_TEXT_3.trim(), {
+            origin: { kind: 'injection', variant: 'tool_dedupe_repeat_breaker' } as PromptOrigin,
+          }));
+        } else {
+          finalResult = appendReminder(result, REMINDER_TEXT_3);
+        }
+        action = 'r3';
+      } else if (streak >= REPEAT_REMINDER_2_START) {
+        finalResult = appendReminder(result, makeReminderText2(streak));
+        action = 'r2';
+      } else if (streak >= REPEAT_REMINDER_1_START) {
+        finalResult = appendReminder(result, REMINDER_TEXT_1);
+        action = 'r1';
+      }
     }
 
     if (streak >= 2) {
@@ -472,12 +425,11 @@ export class AgentToolDedupeService extends Service implements IAgentToolDedupeS
         tool_name: toolName,
         repeat_count: streak,
         action,
-        trace_id: trace?.traceId,
+        request_id: trace?.requestId,
       };
       this.telemetry.track2('tool_call_repeat', properties);
     }
 
-    this.stepDeferreds.get(key)?.resolve(finalResult);
     return finalResult;
   }
 }
@@ -490,12 +442,5 @@ export const __testing = {
   REPEAT_REMINDER_2_START,
   REPEAT_REMINDER_3_START,
   REPEAT_FORCE_STOP_STREAK,
+  REPEAT_BREAKER_STOP_REASON,
 };
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentToolDedupeService,
-  AgentToolDedupeService,
-  ScopeActivation.OnScopeCreated,
-  'toolDedupe',
-);

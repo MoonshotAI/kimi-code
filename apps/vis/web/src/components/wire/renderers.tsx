@@ -1,11 +1,3 @@
-// The single wire-renderer registry. Co-locates tone + label + headline +
-// detail for every record kind. Because `WIRE_RENDERERS` is typed as a mapped
-// type over the FULL `RecordType` union, TypeScript REQUIRES an entry for each
-// kind: adding a kind upstream in agent-core-v2 fails
-// `pnpm --filter @moonshot-ai/vis-web typecheck` here until a renderer is
-// added. This is the anti-rot guarantee that keeps vis from silently falling
-// behind the wire protocol.
-
 import type { ReactNode } from 'react';
 
 import type { AgentRecord, AgentRecordOf } from '../../types';
@@ -30,26 +22,173 @@ export type RecordType = AgentRecord['type'];
 
 export interface WireRenderer<K extends RecordType> {
   tone: PillTone;
-  /** Compact badge label. */
   label: string;
-  /** One-line collapsed summary. */
   headline: (r: AgentRecordOf<K>) => HeadlineRender;
-  /** Expanded detail. Omit to fall back to a full structured JSON dump. */
   detail?: (r: AgentRecordOf<K>) => ReactNode;
 }
 
-/** A registry entry for every record kind. The value type is a mapped type
- *  over the full `RecordType` union, so TypeScript forces an entry per kind. */
 type RendererMap = { [K in RecordType]: WireRenderer<K> };
 
-/** Render the summary of a `context.apply_compaction` record across its v2
- *  payload variants: a plain string on current records, a ContextMessage on
- *  the legacy variant; fall back to `contextSummary` when neither holds. */
-function compactionSummaryText(r: AgentRecordOf<'context.apply_compaction'>): string {
-  const summary = r.summary;
-  if (typeof summary === 'string') return summary;
-  if (summary !== undefined) return firstText(summary.content);
-  return ('contextSummary' in r ? r.contextSummary : undefined) ?? '';
+interface CompactionSummaryView {
+  label: 'summary' | 'contextSummary';
+  text: string;
+  contextSummary?: string;
+  message?: UnknownObject;
+}
+
+function compactionSummaryView(
+  r: AgentRecordOf<'context.apply_compaction'>,
+): CompactionSummaryView {
+  const record = r as unknown as UnknownObject;
+  const summary = record.summary;
+  const contextSummary =
+    typeof record.contextSummary === 'string' ? record.contextSummary : undefined;
+  if (typeof summary === 'string') {
+    return {
+      label: 'summary',
+      text: summary,
+      contextSummary: contextSummary === summary ? undefined : contextSummary,
+    };
+  }
+  const message = asObject(summary);
+  const content = message?.content;
+  if (Array.isArray(content)) {
+    let text = '';
+    for (const part of content) {
+      const candidate = asObject(part);
+      if (candidate?.type === 'text' && typeof candidate.text === 'string') {
+        text += candidate.text;
+      }
+    }
+    return {
+      label: 'summary',
+      text,
+      contextSummary: contextSummary === text ? undefined : contextSummary,
+      message,
+    };
+  }
+  if (summary === undefined && contextSummary !== undefined) {
+    return { label: 'contextSummary', text: contextSummary };
+  }
+  return {
+    label: 'summary',
+    text: invalidValue(summary),
+    contextSummary,
+  };
+}
+
+type UnknownObject = Record<string, unknown>;
+
+function asObject(value: unknown): UnknownObject | undefined {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as UnknownObject)
+    : undefined;
+}
+
+function wireLineRange(value: unknown): { start: number; end: number } | undefined {
+  const range = asObject(value);
+  if (range === undefined) return undefined;
+  const { start, end } = range;
+  if (
+    typeof start !== 'number' ||
+    !Number.isFinite(start) ||
+    !Number.isInteger(start) ||
+    start < 0 ||
+    typeof end !== 'number' ||
+    !Number.isFinite(end) ||
+    !Number.isInteger(end) ||
+    end < 0
+  ) {
+    return undefined;
+  }
+  return { start, end };
+}
+
+function valuePreview(value: unknown): string {
+  if (value === null) return 'null';
+  if (typeof value === 'string') return JSON.stringify(value);
+  if (
+    typeof value === 'number' ||
+    typeof value === 'boolean' ||
+    typeof value === 'bigint'
+  ) {
+    return String(value);
+  }
+  if (value === undefined) return 'undefined';
+  try {
+    const serialized = JSON.stringify(value);
+    return serialized === undefined ? `[${typeof value}]` : truncate(serialized, 80);
+  } catch {
+    return '[unserializable]';
+  }
+}
+
+function invalidValue(value: unknown): string {
+  return value === undefined ? '(missing)' : `(invalid: ${valuePreview(value)})`;
+}
+
+function stringValue(value: unknown): string {
+  return typeof value === 'string' ? value : invalidValue(value);
+}
+
+function numberValue(value: unknown): string {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? String(value)
+    : invalidValue(value);
+}
+
+function checkpointPhase(value: unknown): { label: string; tone: PillTone } {
+  if (value === undefined || value === 'start') return { label: 'start', tone: 'lifecycle' };
+  if (value === 'end') return { label: 'end', tone: 'success' };
+  return { label: invalidValue(value), tone: 'warning' };
+}
+
+function trackedStatus(value: unknown): { label: string; tone: PillTone } {
+  const entry = asObject(value);
+  if (entry === undefined) return { label: 'entry unavailable', tone: 'warning' };
+  if (entry.oversize === true) return { label: 'oversize', tone: 'warning' };
+  if (entry.oversize !== undefined && typeof entry.oversize !== 'boolean') {
+    return { label: 'invalid entry', tone: 'warning' };
+  }
+  if (entry.key === null) return { label: 'new', tone: 'info' };
+  if (typeof entry.key !== 'string') return { label: 'invalid entry', tone: 'warning' };
+  if (typeof entry.version !== 'number' || !Number.isFinite(entry.version)) {
+    return { label: 'invalid version', tone: 'warning' };
+  }
+  return { label: `v${entry.version}`, tone: 'tools' };
+}
+
+function snapshotKey(entry: UnknownObject | undefined): { label: string; dim: boolean } {
+  if (entry === undefined) return { label: '(entry unavailable)', dim: true };
+  if (entry.oversize === true) return { label: '(not captured: oversized)', dim: true };
+  if (entry.key === null) return { label: '(file did not exist)', dim: true };
+  if (typeof entry.key === 'string') return { label: entry.key, dim: false };
+  return { label: invalidValue(entry.key), dim: true };
+}
+
+function sizeValue(value: unknown): string {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? `${value}b`
+    : invalidValue(value);
+}
+
+function timestampValue(value: unknown): string {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return invalidValue(value);
+  return new Date(value).toLocaleString();
+}
+
+function optionalNumberValue(value: unknown, fallback: string): string {
+  return value === undefined ? fallback : numberValue(value);
+}
+
+function compactionCount(record: UnknownObject): { label: 'compactedCount' | 'count'; value: string } {
+  if (record.compactedCount !== undefined) {
+    return { label: 'compactedCount', value: numberValue(record.compactedCount) };
+  }
+  if (record.count !== undefined) {
+    return { label: 'count', value: numberValue(record.count) };
+  }
+  return { label: 'compactedCount', value: '(missing)' };
 }
 
 export const WIRE_RENDERERS: RendererMap = {
@@ -67,10 +206,155 @@ export const WIRE_RENDERERS: RendererMap = {
     }),
   },
 
+  'file_history.checkpoint': {
+    tone: 'lifecycle',
+    label: 'files·checkpoint',
+    headline: (r) => {
+      const record = r as unknown as UnknownObject;
+      const phase = checkpointPhase(record.phase);
+      const entries = asObject(record.entries);
+      const count = entries === undefined ? undefined : Object.keys(entries).length;
+      return {
+        main: (
+          <span className="flex items-center gap-2 min-w-0">
+            <Mono>turn {numberValue(record.turnId)}</Mono>
+            <Dim>
+              {count === undefined
+                ? 'entries unavailable'
+                : `${count} file${count === 1 ? '' : 's'}`}
+            </Dim>
+          </span>
+        ),
+        right: (
+          <Pill tone={phase.tone} variant="outline">
+            {phase.label}
+          </Pill>
+        ),
+      };
+    },
+    detail: (r) => {
+      const record = r as unknown as UnknownObject;
+      const phase = checkpointPhase(record.phase);
+      return (
+        <div className="grid grid-cols-[140px_1fr] gap-x-3 gap-y-[2px]">
+          <FieldRow label="turnId">
+            <span className="text-[var(--color-sev-info)]">{numberValue(record.turnId)}</span>
+          </FieldRow>
+          <FieldRow label="phase">
+            <Mono>{phase.label}</Mono>
+          </FieldRow>
+          <FieldRow label="entries" wide>
+            <JsonViewer value={record.entries} defaultOpenDepth={2} />
+          </FieldRow>
+        </div>
+      );
+    },
+  },
+
+  'file_history.tracked': {
+    tone: 'tools',
+    label: 'file·tracked',
+    headline: (r) => {
+      const record = r as unknown as UnknownObject;
+      const status = trackedStatus(record.entry);
+      return {
+        main: (
+          <span className="flex items-center gap-2 min-w-0">
+            <Mono>turn {numberValue(record.turnId)}</Mono>
+            <Dim className="truncate">{stringValue(record.path)}</Dim>
+          </span>
+        ),
+        right: (
+          <Pill tone={status.tone} variant="outline">
+            {status.label}
+          </Pill>
+        ),
+      };
+    },
+    detail: (r) => {
+      const record = r as unknown as UnknownObject;
+      const entry = asObject(record.entry);
+      const key = snapshotKey(entry);
+      const malformedOversize =
+        entry !== undefined &&
+        entry.oversize !== undefined &&
+        typeof entry.oversize !== 'boolean';
+      return (
+        <div className="grid grid-cols-[140px_1fr] gap-x-3 gap-y-[2px]">
+          <FieldRow label="turnId">
+            <span className="text-[var(--color-sev-info)]">{numberValue(record.turnId)}</span>
+          </FieldRow>
+          <FieldRow label="path" wide>
+            <Mono className="break-all">{stringValue(record.path)}</Mono>
+          </FieldRow>
+          <FieldRow label="version">
+            <span className="text-[var(--color-sev-info)]">
+              {entry === undefined ? '(entry unavailable)' : numberValue(entry.version)}
+            </span>
+          </FieldRow>
+          <FieldRow label="snapshotKey" wide>
+            {key.dim ? <Dim>{key.label}</Dim> : <Mono>{key.label}</Mono>}
+          </FieldRow>
+          {entry !== undefined && entry.contentHash !== undefined ? (
+            <FieldRow label="contentHash" wide>
+              <Mono className="break-all">{stringValue(entry.contentHash)}</Mono>
+            </FieldRow>
+          ) : null}
+          {entry !== undefined && entry.size !== undefined ? (
+            <FieldRow label="size">
+              <span className="text-[var(--color-sev-info)]">{sizeValue(entry.size)}</span>
+            </FieldRow>
+          ) : null}
+          {entry !== undefined && entry.mtimeMs !== undefined ? (
+            <FieldRow label="mtime">
+              <Mono>{timestampValue(entry.mtimeMs)}</Mono>
+            </FieldRow>
+          ) : null}
+          {entry?.oversize === true ? (
+            <FieldRow label="oversize">
+              <Pill tone="warning" variant="outline">
+                true
+              </Pill>
+            </FieldRow>
+          ) : malformedOversize ? (
+            <FieldRow label="oversize">
+              <Dim>{invalidValue(entry.oversize)}</Dim>
+            </FieldRow>
+          ) : null}
+        </div>
+      );
+    },
+  },
+
   forked: {
     tone: 'lifecycle',
     label: 'fork',
     headline: () => ({ main: <Dim>session forked</Dim> }),
+  },
+
+  'changeNotifier.snapshot': {
+    tone: 'meta',
+    label: 'notify',
+    headline: (r) => {
+      const parts: string[] = [];
+      if (r.agentsMdFiles !== null && r.agentsMdFiles !== undefined) {
+        parts.push(`${Object.keys(r.agentsMdFiles).length} agents.md`);
+      }
+      if (r.skillsHash !== null && r.skillsHash !== undefined) parts.push('skills');
+      if (r.subagentNames !== null && r.subagentNames !== undefined) {
+        parts.push(`${r.subagentNames.length} profiles`);
+      }
+      if (r.modelPool !== null && r.modelPool !== undefined) {
+        parts.push(`${Object.keys(r.modelPool.models).length} pool models`);
+      }
+      return {
+        main: (
+          <span className="truncate text-fg-0">
+            {parts.length === 0 ? <Dim>(empty beliefs)</Dim> : parts.join(' · ')}
+          </span>
+        ),
+      };
+    },
   },
 
   'config.update': {
@@ -205,7 +489,7 @@ export const WIRE_RENDERERS: RendererMap = {
     label: 'message',
     headline: (r) => {
       const m = r.message;
-      const tc = m.toolCalls.length > 0 ? `${m.toolCalls.length} tool_call(s)` : '';
+      const tc = m.role === 'assistant' && m.toolCalls.length > 0 ? `${m.toolCalls.length} tool_call(s)` : '';
       return {
         main: (
           <span className="flex items-center gap-2 min-w-0">
@@ -268,11 +552,10 @@ export const WIRE_RENDERERS: RendererMap = {
     tone: 'compaction',
     label: 'compacted',
     headline: (r) => {
-      // v2 payload variants: `summary` is a string on current records, a
-      // ContextMessage on the legacy variant (which uses `count` instead of
-      // `compactedCount`); `tokensBefore`/`tokensAfter` are optional.
-      const summaryText = compactionSummaryText(r);
-      const compactedCount = r.compactedCount ?? ('count' in r ? r.count : 0);
+      const record = r as unknown as UnknownObject;
+      const summary = compactionSummaryView(r);
+      const compactedCount = compactionCount(record);
+      const wireLines = wireLineRange(record.wireLines);
       return {
         main: (
           <span className="flex items-center gap-2 min-w-0">
@@ -280,32 +563,111 @@ export const WIRE_RENDERERS: RendererMap = {
               compacted
             </Pill>
             <Dim>
-              summary {summaryText.length}b · {r.tokensBefore ?? '?'}→{r.tokensAfter ?? '?'} tok ·{' '}
-              {compactedCount} msgs
+              {summary.label} {summary.text.length}b · {optionalNumberValue(record.tokensBefore, '?')}→
+              {optionalNumberValue(record.tokensAfter, '?')} tok ·{' '}
+              {compactedCount.value} msgs
             </Dim>
           </span>
         ),
+        right:
+          wireLines === undefined ? undefined : (
+            <Mono>
+              L{wireLines.start}–{wireLines.end}
+            </Mono>
+          ),
       };
     },
     detail: (r) => {
-      const summaryText = compactionSummaryText(r);
-      const compactedCount = r.compactedCount ?? ('count' in r ? r.count : 0);
+      const record = r as unknown as UnknownObject;
+      const summary = compactionSummaryView(r);
+      const compactedCount = compactionCount(record);
+      const wireLines = wireLineRange(record.wireLines);
       return (
         <div className="grid grid-cols-[140px_1fr] gap-x-3 gap-y-[2px]">
-          <FieldRow label="summary" wide>
-            <SizePreview label="summary" sizeBytes={summaryText.length} preview={summaryText}>
-              <pre className="whitespace-pre-wrap break-words text-fg-1">{summaryText}</pre>
+          <FieldRow label={summary.label} wide>
+            <SizePreview
+              label={summary.label}
+              sizeBytes={summary.text.length}
+              preview={summary.text}
+            >
+              <pre className="whitespace-pre-wrap break-words text-fg-1">{summary.text}</pre>
             </SizePreview>
           </FieldRow>
-          <FieldRow label="compactedCount">
-            <span className="text-[var(--color-sev-info)]">{compactedCount}</span>
+          {summary.message !== undefined ? (
+            <FieldRow label="summaryMessage" wide>
+              <JsonViewer value={summary.message} defaultOpenDepth={2} />
+            </FieldRow>
+          ) : null}
+          {summary.contextSummary !== undefined ? (
+            <FieldRow label="contextSummary" wide>
+              <SizePreview
+                label="contextSummary"
+                sizeBytes={summary.contextSummary.length}
+                preview={summary.contextSummary}
+              >
+                <pre className="whitespace-pre-wrap break-words text-fg-1">
+                  {summary.contextSummary}
+                </pre>
+              </SizePreview>
+            </FieldRow>
+          ) : null}
+          <FieldRow label={compactedCount.label}>
+            <span className="text-[var(--color-sev-info)]">{compactedCount.value}</span>
           </FieldRow>
           <FieldRow label="tokensBefore">
-            <span className="text-[var(--color-sev-info)]">{r.tokensBefore ?? '(n/a)'}</span>
+            <span className="text-[var(--color-sev-info)]">
+              {optionalNumberValue(record.tokensBefore, '(n/a)')}
+            </span>
           </FieldRow>
           <FieldRow label="tokensAfter">
-            <span className="text-[var(--color-sev-info)]">{r.tokensAfter ?? '(n/a)'}</span>
+            <span className="text-[var(--color-sev-info)]">
+              {optionalNumberValue(record.tokensAfter, '(n/a)')}
+            </span>
           </FieldRow>
+          {record.summaryOutputTokens !== undefined ? (
+            <FieldRow label="summaryOutputTokens">
+              <span className="text-[var(--color-sev-info)]">
+                {numberValue(record.summaryOutputTokens)}
+              </span>
+            </FieldRow>
+          ) : null}
+          {record.keptUserMessageCount !== undefined ? (
+            <FieldRow label="keptUserMessages">
+              <span className="text-[var(--color-sev-info)]">
+                {numberValue(record.keptUserMessageCount)}
+              </span>
+            </FieldRow>
+          ) : null}
+          {record.keptHeadUserMessageCount !== undefined ? (
+            <FieldRow label="keptHeadMessages">
+              <span className="text-[var(--color-sev-info)]">
+                {numberValue(record.keptHeadUserMessageCount)}
+              </span>
+            </FieldRow>
+          ) : null}
+          {record.droppedCount !== undefined ? (
+            <FieldRow label="droppedCount">
+              <span className="text-[var(--color-sev-info)]">
+                {numberValue(record.droppedCount)}
+              </span>
+            </FieldRow>
+          ) : null}
+          {record.legacyTail !== undefined ? (
+            <FieldRow label="legacyTail">
+              <Mono>
+                {typeof record.legacyTail === 'boolean'
+                  ? String(record.legacyTail)
+                  : invalidValue(record.legacyTail)}
+              </Mono>
+            </FieldRow>
+          ) : null}
+          {wireLines !== undefined ? (
+            <FieldRow label="wireLines">
+              <Mono>
+                {wireLines.start}–{wireLines.end}
+              </Mono>
+            </FieldRow>
+          ) : null}
         </div>
       );
     },
@@ -395,6 +757,43 @@ export const WIRE_RENDERERS: RendererMap = {
         ),
       };
     },
+  },
+
+  'auto_review.ancestry_recorded': {
+    tone: 'meta',
+    label: 'review',
+    headline: (r) => ({
+      main: (
+        <span className="flex items-center gap-2 min-w-0">
+          <Dim>inherited</Dim>
+          <Mono>{r.authorization.length}</Mono>
+          <Dim>instructions ·</Dim>
+          <Mono>{Object.keys(r.callDecisions).length}</Mono>
+          <Dim>call decisions</Dim>
+        </span>
+      ),
+    }),
+  },
+
+  'auto_review.decision': {
+    tone: 'approval',
+    label: 'review',
+    headline: (r) => ({
+      main: (
+        <span className="flex items-center gap-2 min-w-0">
+          <Mono>
+            {r.toolName}#{r.toolCallId.slice(-8)}
+          </Mono>
+          <Pill
+            tone={r.decision === 'allow' ? 'success' : r.decision === 'escalate' ? 'warning' : 'error'}
+            variant="soft"
+          >
+            {r.decision}
+          </Pill>
+          {r.risk === undefined ? null : <Dim>{r.risk}</Dim>}
+        </span>
+      ),
+    }),
   },
 
   'permission.set_mode': {
@@ -521,11 +920,6 @@ export const WIRE_RENDERERS: RendererMap = {
     headline: () => ({ main: <Dim>cancelled</Dim> }),
   },
 
-  // `full_compaction.complete` has an EMPTY payload (`{}`). The previous code
-  // read `r.summary` / `r.compactedCount` / `r.tokensBefore` / `r.tokensAfter`,
-  // none of which exist on this record — a runtime crash. Those fields belong
-  // to `context.apply_compaction` (its own entry above). This is a static,
-  // payload-free renderer; the generic JSON dump shows type + time only.
   'full_compaction.complete': {
     tone: 'success',
     label: 'compact✓',
@@ -665,8 +1059,6 @@ export const WIRE_RENDERERS: RendererMap = {
     headline: () => ({ main: <Dim>goal cleared</Dim> }),
   },
 
-  // Observability records — the request trace (see the v2 wire manifest).
-
   'llm.tools_snapshot': {
     tone: 'tools',
     label: 'req·tools',
@@ -701,7 +1093,10 @@ export const WIRE_RENDERERS: RendererMap = {
       return {
         main: (
           <span className="flex items-center gap-2 min-w-0">
-            <Pill tone={r.kind === 'compaction' ? 'compaction' : 'turn'} variant="soft">
+            <Pill
+              tone={r.kind === 'compaction' ? 'compaction' : r.kind === 'prediction' ? 'subagent' : 'turn'}
+              variant="soft"
+            >
               {r.kind}
             </Pill>
             <Mono>{r.model}</Mono>
@@ -788,6 +1183,38 @@ export const WIRE_RENDERERS: RendererMap = {
     ),
   },
 
+  'mcp.server_failed': {
+    tone: 'error',
+    label: 'mcp✗',
+    headline: (r) => ({
+      main: (
+        <span className="flex items-center gap-2 min-w-0">
+          <Mono>{r.serverName}</Mono>
+          <Dim>{r.transport}</Dim>
+          {r.error !== undefined ? (
+            <span className="truncate text-fg-3" title={r.error}>
+              {truncate(r.error, 80)}
+            </span>
+          ) : null}
+        </span>
+      ),
+    }),
+  },
+
+  'mcp.server_failure_resolved': {
+    tone: 'tools',
+    label: 'mcp✓',
+    headline: (r) => ({
+      main: (
+        <span className="flex items-center gap-2 min-w-0">
+          <Mono>{r.serverName}</Mono>
+          <Dim>{r.transport}</Dim>
+          <Dim>{r.resolution}</Dim>
+        </span>
+      ),
+    }),
+  },
+
   'mcp.tools_discovered': {
     tone: 'tools',
     label: 'mcp·list',
@@ -812,6 +1239,47 @@ export const WIRE_RENDERERS: RendererMap = {
     }),
   },
 
+  'tool_select.initialized': {
+    tone: 'tools',
+    label: 'tools·init',
+    headline: (r) => ({
+      main: (
+        <span className="flex items-center gap-2 min-w-0">
+          <Mono>{r.tools.length} tool{r.tools.length === 1 ? '' : 's'}</Mono>
+          <Dim>initial snapshot</Dim>
+        </span>
+      ),
+    }),
+  },
+
+  'tool_select.tools_changed': {
+    tone: 'tools',
+    label: 'tools·delta',
+    headline: (r) => ({
+      main: (
+        <span className="flex items-center gap-2 min-w-0">
+          <Mono>
+            +{r.added.length} / −{r.removed.length}
+          </Mono>
+          <Dim>runtime change</Dim>
+        </span>
+      ),
+    }),
+  },
+
+  'tools.settled': {
+    tone: 'tools',
+    label: 'tools·baseline',
+    headline: (r) => ({
+      main: (
+        <span className="flex items-center gap-2 min-w-0">
+          <Mono>{r.tools.length} tool{r.tools.length === 1 ? '' : 's'}</Mono>
+          <Dim>loop baseline</Dim>
+        </span>
+      ),
+    }),
+  },
+
   'turn.ended': {
     tone: 'turn',
     label: 'turn✓',
@@ -819,10 +1287,26 @@ export const WIRE_RENDERERS: RendererMap = {
       main: (
         <span className="flex items-center gap-2 min-w-0">
           <Mono>turn {r.turnId}</Mono>
-          <Pill tone={r.reason === 'completed' ? 'success' : 'warning'} variant="soft">
+          <Pill
+            tone={r.reason === 'completed' ? 'success' : r.reason === 'failed' ? 'error' : 'warning'}
+            variant="soft"
+          >
             {r.reason}
           </Pill>
           {r.durationMs !== undefined ? <Dim>{r.durationMs}ms</Dim> : null}
+          {r.continuation !== undefined ? (
+            <Pill
+              tone={r.continuation === 'none' ? 'success' : r.continuation === 'background' ? 'warning' : 'neutral'}
+              variant="soft"
+            >
+              continuation {r.continuation}
+            </Pill>
+          ) : null}
+          {r.stopReason !== undefined ? (
+            <span className="truncate text-fg-3" title={r.stopReason}>
+              {truncate(r.stopReason, 80)}
+            </span>
+          ) : null}
         </span>
       ),
     }),
@@ -950,6 +1434,61 @@ export const WIRE_RENDERERS: RendererMap = {
     }),
   },
 
+  'subagent.spawned': {
+    tone: 'subagent',
+    label: 'sub+',
+    headline: (r) => ({
+      main: (
+        <span className="flex items-center gap-2 min-w-0">
+          <Pill tone="subagent" variant="soft">
+            {r.swarmIndex === undefined ? 'child' : `member ${r.swarmIndex}`}
+          </Pill>
+          <Mono>{r.subagentId}</Mono>
+          <Dim>{r.subagentName}</Dim>
+        </span>
+      ),
+      right: r.runInBackground ? <Dim>background</Dim> : undefined,
+    }),
+  },
+
+  'subagent.started': {
+    tone: 'subagent',
+    label: 'sub↻',
+    headline: (r) => ({ main: <Mono>{r.subagentId}</Mono> }),
+  },
+
+  'subagent.completed': {
+    tone: 'subagent',
+    label: 'sub✓',
+    headline: (r) => ({
+      main: (
+        <span className="flex items-center gap-2 min-w-0">
+          <Mono>{r.subagentId}</Mono>
+          <span className="truncate text-fg-1">{truncate(r.resultSummary, 120)}</span>
+        </span>
+      ),
+    }),
+  },
+
+  'subagent.failed': {
+    tone: 'subagent',
+    label: 'sub✗',
+    headline: (r) => ({
+      main: (
+        <span className="flex items-center gap-2 min-w-0">
+          <Mono>{r.subagentId}</Mono>
+          <span className="truncate text-fg-1">{truncate(r.error, 120)}</span>
+        </span>
+      ),
+    }),
+  },
+
+  'subagent.cancelled': {
+    tone: 'subagent',
+    label: 'sub⊘',
+    headline: (r) => ({ main: <Mono>{r.subagentId}</Mono> }),
+  },
+
   'token_counting.measured': {
     tone: 'meta',
     label: 'tokens',
@@ -1045,14 +1584,14 @@ export const WIRE_RENDERERS: RendererMap = {
     }),
   },
 
-  'runtime.set_binding': {
+  'environment.set_binding': {
     tone: 'meta',
-    label: 'runtime',
+    label: 'environment',
     headline: (r) => ({
       main: (
         <span className="flex items-center gap-2 min-w-0">
-          <Mono>{r.runtimeId}</Mono>
-          <Dim className="truncate">workspace {r.workspaceId}</Dim>
+          <Mono>{r.environmentId}</Mono>
+          {r.cwd === undefined ? null : <Dim className="truncate">{r.cwd}</Dim>}
         </span>
       ),
     }),
@@ -1075,25 +1614,14 @@ export const WIRE_RENDERERS: RendererMap = {
     label: 'interrupted',
     headline: (r) => ({ main: <Dim>interruption reminder · turn {r.turnId}</Dim> }),
   },
+
+  'interruptionReminder.requested': {
+    tone: 'meta',
+    label: 'interrupt requested',
+    headline: (r) => ({ main: <Dim>interruption requested · turn {r.turnId}</Dim> }),
+  },
 };
 
-/** Look up a renderer by a runtime `type` string. Returns `undefined` for kinds
- *  outside the known union (best-effort parse of a future/legacy/foreign
- *  protocol), which the callers render via the generic fallback.
- *
- *  Legacy/foreign runtime-only kinds (e.g. `goal.account_usage`,
- *  `goal.continuation`, `background.stop`) are intentionally NOT given registry
- *  entries: they sit outside the typed `AgentRecord` union, so this returns
- *  `undefined` and they fall back to a readable generic render — `TypeBadge`
- *  shows the raw `type` string (neutral tone, `title` tooltip), the headline
- *  shows `(unknown record type: …)`, and the detail shows the full JSON. That is
- *  legible enough; no friendly-label map is warranted.
- *
- *  The `as unknown as` widening is the one place we sidestep TypeScript's
- *  correlated-union limitation: each entry's `headline`/`detail` is narrowed to
- *  its own kind, but at dispatch time we only have the union, so we widen the
- *  value to `WireRenderer<RecordType>` (callable with any `AgentRecord`). Safe
- *  because we only ever call it with the matching record. */
 export function rendererFor(type: string): WireRenderer<RecordType> | undefined {
   return (WIRE_RENDERERS as unknown as Record<string, WireRenderer<RecordType>>)[type];
 }

@@ -1,15 +1,20 @@
+import { randomUUID } from 'node:crypto';
+
 import { dirname, isAbsolute, join, normalize, resolve } from 'pathe';
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
 import { z } from 'zod';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
+import { withoutByteOrderMark } from '#/_base/text/encoding';
+import { workspaceRootKey } from '#/_base/utils/workdir-slug';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import {
   IProjectLocalConfigService,
+  type DirectoryReadPolicy,
   type ProjectAdditionalDirsLoadResult,
+  type ProjectPermissionRulesLoadResult,
 } from '#/app/projectLocalConfig/projectLocalConfig';
 import { ErrorCodes, Error2, unwrapErrorCause } from '#/errors';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
+import { OsFsErrors } from '#/os/interface/hostFsErrors';
 import { StorageError, StorageErrors, toStorageIoError } from '#/persistence/interface/storage';
 
 const ProjectLocalTomlSchema = z.object({
@@ -22,67 +27,93 @@ const ProjectLocalTomlSchema = z.object({
 
 type ProjectLocalToml = z.infer<typeof ProjectLocalTomlSchema>;
 
-interface ProjectLocalTomlFile {
-  readonly raw: Record<string, unknown>;
-  readonly parsed: ProjectLocalToml;
-}
+const permissionWriteTails = new Map<string, Promise<void>>();
 
 export class FileProjectLocalConfigService implements IProjectLocalConfigService {
   declare readonly _serviceBrand: undefined;
 
   constructor(
-    @IBootstrapService private readonly bootstrap: IBootstrapService,
+    @IBootstrapService bootstrap: IBootstrapService,
     @IHostFileSystem private readonly fs: IHostFileSystem,
+    private readonly homeDir = bootstrap.osHomeDir,
   ) {}
 
-  async readAdditionalDirs(workDir: string): Promise<ProjectAdditionalDirsLoadResult> {
-    const projectRoot = await this.findProjectRoot(workDir);
-    const configPath = this.getProjectLocalConfigPath(projectRoot);
-    const file = await this.readProjectLocalToml(configPath);
-
-    const additionalDirs = file?.parsed.workspace?.additional_dir;
-    if (additionalDirs === undefined) {
-      return { projectRoot, configPath, additionalDirs: [] };
-    }
-
-    return {
-      projectRoot,
-      configPath,
-      additionalDirs: await this.resolveAdditionalDirs(projectRoot, additionalDirs),
-    };
-  }
-
-  resolveAdditionalDirs(baseDir: string, additionalDirs: readonly string[]): Promise<string[]> {
-    return this.resolveAdditionalDirsInternal(baseDir, additionalDirs);
-  }
-
-  async appendAdditionalDir(
+  async readAdditionalDirs(
     workDir: string,
-    inputPath: string,
+    policy: DirectoryReadPolicy = 'strict',
   ): Promise<ProjectAdditionalDirsLoadResult> {
     const projectRoot = await this.findProjectRoot(workDir);
     const configPath = this.getProjectLocalConfigPath(projectRoot);
-    const additionalDir = await this.resolveAdditionalDir(workDir, inputPath);
-    const file = (await this.readProjectLocalToml(configPath)) ?? { raw: {}, parsed: {} };
-    const fileAdditionalDirs = file.parsed.workspace?.additional_dir ?? [];
-    const fileExistingDirs = this.resolveExistingAdditionalDirs(projectRoot, fileAdditionalDirs);
+    const file = await this.readProjectLocalToml(configPath);
+    const paths = file?.parsed.workspace?.additional_dir ?? [];
+    const resolved = await this.resolveAdditionalDirsInternal(projectRoot, paths, policy);
+    return { projectRoot, configPath, ...resolved };
+  }
 
-    if (this.hasSameAdditionalDir(fileExistingDirs, additionalDir)) {
-      return { projectRoot, configPath, additionalDirs: fileExistingDirs };
+  async resolveAdditionalDirs(baseDir: string, additionalDirs: readonly string[]): Promise<string[]> {
+    return (await this.resolveAdditionalDirsInternal(baseDir, additionalDirs, 'strict')).additionalDirs;
+  }
+
+  async readPermissionRules(workDir: string): Promise<ProjectPermissionRulesLoadResult> {
+    const projectRoot = await this.findProjectRoot(workDir);
+    const configPath = this.getProjectLocalConfigPath(projectRoot);
+    const file = await this.readProjectLocalToml(configPath);
+    return { projectRoot, configPath, rules: readRawPermissionRules(file?.raw) };
+  }
+
+  async appendPermissionRules(
+    workDir: string,
+    rules: readonly unknown[],
+  ): Promise<ProjectPermissionRulesLoadResult> {
+    const projectRoot = await this.findProjectRoot(workDir);
+    const configPath = this.getProjectLocalConfigPath(projectRoot);
+    return enqueuePermissionWrite(configPath, async () => {
+      await this.assertNoSymlinks(projectRoot, configPath);
+      const file = (await this.readProjectLocalToml(configPath)) ?? { raw: {}, parsed: {} };
+      const existing = readRawPermissionRules(file.raw);
+      const permission = cloneRecord(file.raw['permission']);
+      permission['rules'] = [...existing, ...rules];
+      file.raw['permission'] = permission;
+
+      if (this.fs.rename === undefined) {
+        throw new Error2(
+          ErrorCodes.CONFIG_INVALID,
+          'Project local config filesystem does not support atomic replacement',
+        );
+      }
+      const tempPath = `${configPath}.tmp.${process.pid}.${randomUUID()}`;
+      let renamed = false;
+      try {
+        await this.fs.mkdir(dirname(configPath), { recursive: true });
+        await this.fs.writeText(tempPath, `${stringifyToml(file.raw)}\n`);
+        await this.fs.rename(tempPath, configPath);
+        renamed = true;
+      } catch (error: unknown) {
+        throw toStorageIoError(error, { path: configPath, op: 'write' });
+      } finally {
+        if (!renamed) await this.fs.remove(tempPath).catch(() => undefined);
+      }
+
+      return { projectRoot, configPath, rules: permission['rules'] as unknown[] };
+    });
+  }
+
+  private async assertNoSymlinks(projectRoot: string, configPath: string): Promise<void> {
+    for (const path of [projectRoot, dirname(configPath), configPath]) {
+      let stat: Awaited<ReturnType<IHostFileSystem['lstat']>>;
+      try {
+        stat = await this.fs.lstat(path);
+      } catch (error: unknown) {
+        if (isPathMissing(error)) continue;
+        throw toStorageIoError(error, { path, op: 'stat' });
+      }
+      if (stat.isSymbolicLink === true) {
+        throw new Error2(
+          ErrorCodes.CONFIG_INVALID,
+          `Refusing to write project permission rules through symlink ${path}`,
+        );
+      }
     }
-
-    const workspace = cloneRecord(file.raw['workspace']);
-    workspace['additional_dir'] = [...fileExistingDirs, additionalDir];
-    file.raw['workspace'] = workspace;
-
-    try {
-      await this.fs.mkdir(dirname(configPath), { recursive: true });
-      await this.fs.writeText(configPath, `${stringifyToml(file.raw)}\n`);
-    } catch (error: unknown) {
-      throw toStorageIoError(error, { path: configPath, op: 'write' });
-    }
-
-    return { projectRoot, configPath, additionalDirs: [...fileExistingDirs, additionalDir] };
   }
 
   private getProjectLocalConfigPath(projectRoot: string): string {
@@ -103,10 +134,10 @@ export class FileProjectLocalConfigService implements IProjectLocalConfigService
 
   private async readProjectLocalToml(
     configPath: string,
-  ): Promise<ProjectLocalTomlFile | undefined> {
+  ): Promise<{ raw: Record<string, unknown>; parsed: ProjectLocalToml } | undefined> {
     let text: string;
     try {
-      text = await this.fs.readText(configPath);
+      text = withoutByteOrderMark(await this.fs.readText(configPath));
     } catch (error: unknown) {
       if (isPathMissing(error)) return undefined;
       throw toStorageIoError(error, { path: configPath, op: 'read' });
@@ -135,47 +166,31 @@ export class FileProjectLocalConfigService implements IProjectLocalConfigService
       );
     }
 
-    return { raw: cloneRecord(raw), parsed: parseProjectLocalToml(raw) };
+    return { raw, parsed: parseProjectLocalToml(raw) };
   }
 
   private async resolveAdditionalDirsInternal(
     baseDir: string,
-    additionalDirs: readonly string[],
-  ): Promise<string[]> {
-    const resolvedDirs: string[] = [];
-
-    for (const additionalDir of normalizeAdditionalDirs(additionalDirs)) {
-      const resolvedDir = await this.resolveAdditionalDir(baseDir, additionalDir);
-      if (this.hasSameAdditionalDir(resolvedDirs, resolvedDir)) continue;
-      resolvedDirs.push(resolvedDir);
+    paths: readonly string[],
+    policy: DirectoryReadPolicy,
+  ): Promise<{ additionalDirs: string[]; skippedDirs: string[] }> {
+    const additionalDirs: string[] = [];
+    const skippedDirs: string[] = [];
+    const seen = new Set<string>();
+    for (const input of paths) {
+      const path = this.resolvePath(baseDir, normalizeAdditionalDirInput(input));
+      const key = workspaceRootKey(path);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (await this.isDirectory(path)) {
+        additionalDirs.push(path);
+      } else if (policy === 'skipUnavailable') {
+        skippedDirs.push(path);
+      } else {
+        throw new Error2(ErrorCodes.CONFIG_INVALID, `workspace.additional_dir must exist and be a directory: ${path}`);
+      }
     }
-
-    return resolvedDirs;
-  }
-
-  private resolveExistingAdditionalDirs(
-    projectRoot: string,
-    additionalDirs: readonly string[],
-  ): string[] {
-    const resolvedDirs: string[] = [];
-
-    for (const additionalDir of normalizeAdditionalDirs(additionalDirs)) {
-      const resolvedDir = this.resolvePath(projectRoot, additionalDir);
-      if (this.hasSameAdditionalDir(resolvedDirs, resolvedDir)) continue;
-      resolvedDirs.push(resolvedDir);
-    }
-
-    return resolvedDirs;
-  }
-
-  private async resolveAdditionalDir(
-    baseDir: string,
-    additionalDir: string,
-  ): Promise<string> {
-    const normalizedInput = normalizeAdditionalDirInput(additionalDir);
-    const resolvedDir = this.resolvePath(baseDir, normalizedInput);
-    await this.assertDirectory(resolvedDir);
-    return resolvedDir;
+    return { additionalDirs, skippedDirs };
   }
 
   private resolvePath(baseDir: string, additionalDir: string): string {
@@ -184,35 +199,17 @@ export class FileProjectLocalConfigService implements IProjectLocalConfigService
   }
 
   private expandHome(value: string): string {
-    if (value === '~') return this.bootstrap.osHomeDir;
-    if (value.startsWith('~/')) return join(this.bootstrap.osHomeDir, value.slice(2));
-    return value;
+    if (this.homeDir.length === 0 || (value !== '~' && !value.startsWith('~/'))) return value;
+    if (value === '~') return this.homeDir;
+    return join(this.homeDir, value.slice(2));
   }
 
-  private hasSameAdditionalDir(dirs: readonly string[], target: string): boolean {
-    const normalizedTarget = normalize(target);
-    return dirs.some((dir) => normalize(dir) === normalizedTarget);
-  }
-
-  private async assertDirectory(filePath: string): Promise<void> {
-    let stat: Awaited<ReturnType<IHostFileSystem['stat']>>;
+  private async isDirectory(filePath: string): Promise<boolean> {
     try {
-      stat = await this.fs.stat(filePath);
+      return (await this.fs.stat(filePath)).isDirectory;
     } catch (error: unknown) {
-      if (isPathMissing(error)) {
-        throw new Error2(
-          ErrorCodes.CONFIG_INVALID,
-          'workspace.additional_dir must exist and be a directory',
-        );
-      }
+      if (isPathMissing(error)) return false;
       throw toStorageIoError(error, { path: filePath, op: 'stat' });
-    }
-
-    if (!stat.isDirectory) {
-      throw new Error2(
-        ErrorCodes.CONFIG_INVALID,
-        'workspace.additional_dir must exist and be a directory',
-      );
     }
   }
 
@@ -226,20 +223,6 @@ export class FileProjectLocalConfigService implements IProjectLocalConfigService
   }
 }
 
-function normalizeAdditionalDirs(additionalDirs: readonly string[]): string[] {
-  const seen = new Set<string>();
-  const normalizedDirs: string[] = [];
-
-  for (const additionalDir of additionalDirs) {
-    const normalized = normalize(additionalDir);
-    if (seen.has(normalized)) continue;
-    seen.add(normalized);
-    normalizedDirs.push(normalized);
-  }
-
-  return normalizedDirs;
-}
-
 function normalizeAdditionalDirInput(additionalDir: string): string {
   if (typeof additionalDir !== 'string') {
     throw new Error2(
@@ -249,10 +232,7 @@ function normalizeAdditionalDirInput(additionalDir: string): string {
   }
   const trimmed = additionalDir.trim();
   if (trimmed.length === 0) {
-    throw new Error2(
-      ErrorCodes.CONFIG_INVALID,
-      'workspace.additional_dir must exist and be a directory',
-    );
+    throw new Error2(ErrorCodes.CONFIG_INVALID, 'workspace.additional_dir must not be empty');
   }
   return normalize(trimmed);
 }
@@ -279,9 +259,33 @@ function describeProjectLocalValidationError(error: z.ZodError): string {
   return `Invalid project local config: ${error.message}`;
 }
 
+function enqueuePermissionWrite<T>(configPath: string, work: () => Promise<T>): Promise<T> {
+  const previous = permissionWriteTails.get(configPath) ?? Promise.resolve();
+  const run = previous.then(work, work);
+  permissionWriteTails.set(configPath, run.then(
+    () => undefined,
+    () => undefined,
+  ));
+  return run;
+}
+
 function cloneRecord(value: unknown): Record<string, unknown> {
   if (!isPlainObject(value)) return {};
   return JSON.parse(JSON.stringify(value)) as Record<string, unknown>;
+}
+
+function readRawPermissionRules(raw: Record<string, unknown> | undefined): unknown[] {
+  const permission = raw?.['permission'];
+  if (permission === undefined) return [];
+  if (!isPlainObject(permission)) {
+    throw new Error2(ErrorCodes.CONFIG_INVALID, 'permission must be a table');
+  }
+  const rules = permission['rules'];
+  if (rules === undefined) return [];
+  if (!Array.isArray(rules)) {
+    throw new Error2(ErrorCodes.CONFIG_INVALID, 'permission.rules must be an array');
+  }
+  return [...rules];
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -290,18 +294,15 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 function isPathMissing(error: unknown): boolean {
   const code = getErrorCode(unwrapErrorCause(error));
-  return code === 'ENOENT' || code === 'ENOTDIR';
+  return (
+    code === 'ENOENT' ||
+    code === 'ENOTDIR' ||
+    code === OsFsErrors.codes.OS_FS_NOT_FOUND ||
+    code === OsFsErrors.codes.OS_FS_NOT_DIRECTORY
+  );
 }
 
 function getErrorCode(error: unknown): unknown {
   if (typeof error !== 'object' || error === null || !('code' in error)) return undefined;
   return (error as { code: unknown }).code;
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  IProjectLocalConfigService,
-  FileProjectLocalConfigService,
-  ScopeActivation.OnScopeCreated,
-  'projectLocalConfig',
-);

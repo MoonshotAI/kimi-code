@@ -1,13 +1,45 @@
-import { WIRE_PROTOCOL_VERSION } from './migration/migration';
+import type { Message } from '#/wire/message';
+import type { ContextMessageTiming, PromptOrigin } from '#/agent/contextMemory/types';
+import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
+import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
+import { basename, normalize } from 'pathe';
+
+import {
+  assertWireReaderVersion,
+  WIRE_MIN_READER_VERSION,
+  WIRE_PROTOCOL_VERSION,
+} from './migration/migration';
+
+export type PersistentContextMessage = Message & {
+  readonly id?: string;
+  readonly providerMessageId?: string;
+  readonly origin?: PromptOrigin | undefined;
+  readonly isError?: boolean;
+  readonly toolCallDisplays?: Record<string, ToolInputDisplay>;
+  readonly note?: string;
+  readonly usage?: TokenUsage;
+  readonly llmTiming?: ContextMessageTiming;
+  readonly durationMs?: number;
+};
 
 export const AGENT_WIRE_RECORD_KEY = 'wire.jsonl';
 
-export type PartsTransformer = (parts: readonly unknown[]) => Promise<readonly unknown[]>;
+export function isWireJournalPath(path: string, sessionsDir: string): boolean {
+  const normalized = normalize(path);
+  return normalized.startsWith(`${normalize(sessionsDir)}/`) && basename(normalized) === AGENT_WIRE_RECORD_KEY;
+}
+
+export type SyncPartsTransformer = (parts: readonly unknown[]) => readonly unknown[];
 
 export type RecordDehydrator = (
   record: WireRecord,
-  transform: PartsTransformer,
-) => WireRecord | Promise<WireRecord>;
+  transform: SyncPartsTransformer,
+) => WireRecord;
+
+export interface WireLineRange {
+  readonly start: number;
+  readonly end: number;
+}
 
 export interface WireRecord {
   readonly type: string;
@@ -18,6 +50,7 @@ export interface WireRecord {
 export interface WireMetadataRecord extends WireRecord {
   readonly type: 'metadata';
   readonly protocol_version: string;
+  readonly min_protocol_version?: string;
   readonly created_at: number;
 }
 
@@ -35,13 +68,28 @@ export function createWireMetadataRecord(now = Date.now()): WireMetadataRecord {
     type: 'metadata',
     protocol_version: WIRE_PROTOCOL_VERSION,
     created_at: now,
+    min_protocol_version: WIRE_MIN_READER_VERSION,
   };
 }
 
 export function isWireMetadataRecord(record: WireRecord): record is WireMetadataRecord {
+  const minReaderVersion = record['min_protocol_version'];
   return (
     record.type === 'metadata' &&
     typeof record['protocol_version'] === 'string' &&
-    typeof record['created_at'] === 'number'
+    typeof record['created_at'] === 'number' &&
+    (minReaderVersion === undefined ||
+      (typeof minReaderVersion === 'string' && /^\d+(\.\d+)*$/.test(minReaderVersion)))
   );
 }
+
+export function assertWireRecordsReaderVersion(records: readonly WireRecord[]): void {
+  const first = records[0];
+  if (first?.type !== 'metadata') return;
+  if (!isWireMetadataRecord(first)) {
+    throw new Error('Agent wire metadata is malformed');
+  }
+  assertWireReaderVersion(first.min_protocol_version);
+}
+
+export { extractLegacyPlanRevisionKey } from './v1x/legacyPlanRevision';

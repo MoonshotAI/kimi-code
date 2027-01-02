@@ -1,7 +1,6 @@
 export type UIMode = 'shell' | 'print';
 export type PromptOutputFormat = 'text' | 'stream-json';
 
-/** Environment variable that sets the default `-p` output format (flag wins). */
 export const OUTPUT_FORMAT_ENV = 'KIMI_MODEL_OUTPUT_FORMAT';
 
 const OUTPUT_FORMATS = ['text', 'stream-json'] as const;
@@ -10,20 +9,12 @@ function isOutputFormat(value: string): value is PromptOutputFormat {
   return (OUTPUT_FORMATS as readonly string[]).includes(value);
 }
 
-/**
- * Resolve the effective `-p` output format.
- *
- * Precedence: explicit `--output-format` flag → `KIMI_MODEL_OUTPUT_FORMAT` env
- * (prompt mode only) → `text`. The env var is ignored outside prompt mode so an
- * ambient value never affects interactive `kimi`. An invalid env value fails
- * fast via `OptionConflictError`.
- */
 export function resolveOutputFormat(
-  opts: Pick<CLIOptions, 'prompt' | 'outputFormat'>,
+  opts: Pick<CLIOptions, 'print' | 'prompt' | 'outputFormat'>,
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): PromptOutputFormat {
   if (opts.outputFormat !== undefined) return opts.outputFormat;
-  if (opts.prompt === undefined) return 'text';
+  if (opts.print !== true && opts.prompt === undefined) return 'text';
   const raw = (env[OUTPUT_FORMAT_ENV] ?? '').trim();
   if (raw.length === 0) return 'text';
   if (!isOutputFormat(raw)) {
@@ -42,11 +33,18 @@ export interface CLIOptions {
   plan: boolean;
   model: string | undefined;
   outputFormat: PromptOutputFormat | undefined;
+  print?: boolean;
   prompt: string | undefined;
+  promptStdin?: boolean;
+  promptFile?: string;
   skillsDirs: string[];
   agent: string | undefined;
   agentFiles: string[];
   addDirs?: string[];
+  environment: string | undefined;
+  environmentCwd?: string;
+  worktree?: string;
+  worktreeBase?: string;
 }
 
 export interface ValidatedOptions {
@@ -66,8 +64,25 @@ export function validateOptions(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): ValidatedOptions {
   const prompt = opts.prompt;
-  const promptMode = prompt !== undefined;
-  if (promptMode && prompt.trim().length === 0) {
+  const promptStdin = opts.promptStdin === true;
+  const promptFile = opts.promptFile;
+  const promptMode = opts.print === true || prompt !== undefined;
+  if (!promptMode && (promptStdin || promptFile !== undefined)) {
+    throw new OptionConflictError('--stdin and --file are only supported in prompt mode.');
+  }
+  if (promptMode && prompt === undefined && !promptStdin && promptFile === undefined) {
+    throw new OptionConflictError('--prompt requires inline text, --stdin, or --file.');
+  }
+  if (prompt !== undefined && (promptStdin || promptFile !== undefined)) {
+    throw new OptionConflictError('Cannot combine an inline prompt with --stdin or --file.');
+  }
+  if (promptStdin && promptFile !== undefined) {
+    throw new OptionConflictError('Cannot combine --stdin with --file.');
+  }
+  if (promptFile !== undefined && promptFile.trim().length === 0) {
+    throw new OptionConflictError('Prompt file path cannot be empty.');
+  }
+  if (promptMode && prompt !== undefined && prompt.trim().length === 0) {
     throw new OptionConflictError('Prompt cannot be empty.');
   }
   if (opts.model !== undefined && opts.model.trim().length === 0) {
@@ -87,6 +102,20 @@ export function validateOptions(
   }
   if (opts.agent !== undefined && opts.agent.trim().length === 0) {
     throw new OptionConflictError('Agent cannot be empty.');
+  }
+  if (opts.environment !== undefined && opts.environment.trim().length === 0) {
+    throw new OptionConflictError('Environment cannot be empty.');
+  }
+  if (opts.environmentCwd !== undefined && opts.environmentCwd.trim().length === 0) {
+    throw new OptionConflictError('Environment cwd cannot be empty.');
+  }
+  if (opts.environmentCwd !== undefined && opts.environment === undefined) {
+    throw new OptionConflictError('--environment-cwd requires --environment.');
+  }
+  if (opts.environment !== undefined && (opts.session !== undefined || opts.continue)) {
+    throw new OptionConflictError(
+      'Cannot combine --environment with --session/--continue: the environment is bound at session creation and the bound environment is restored automatically on resume.',
+    );
   }
   if (opts.agentFiles.length > 1) {
     throw new OptionConflictError('--agent-file may only be specified once.');
@@ -114,8 +143,22 @@ export function validateOptions(
   if (opts.yolo && opts.auto) {
     throw new OptionConflictError('Cannot combine --yolo with --auto.');
   }
-  // Validate `KIMI_MODEL_OUTPUT_FORMAT` eagerly in prompt mode so a typo fails
-  // fast through the friendly `error:` path instead of mid-run.
+  if (opts.worktreeBase !== undefined && opts.worktree === undefined) {
+    throw new OptionConflictError('--worktree-base requires -w/--worktree.');
+  }
+  if (opts.worktreeBase !== undefined && opts.worktreeBase.trim().length === 0) {
+    throw new OptionConflictError('Worktree base cannot be empty.');
+  }
+  if (opts.worktree !== undefined && (opts.session !== undefined || opts.continue)) {
+    throw new OptionConflictError(
+      'Cannot combine -w/--worktree with -c/--continue or -S/--session: -w starts a new session in a new worktree.',
+    );
+  }
+  if (opts.worktree !== undefined && opts.environment !== undefined) {
+    throw new OptionConflictError(
+      'Cannot combine -w/--worktree with --environment: a worktree session runs in a local checkout.',
+    );
+  }
   if (promptMode) resolveOutputFormat(opts, env);
   return { options: opts, uiMode: promptMode ? 'print' : 'shell' };
 }

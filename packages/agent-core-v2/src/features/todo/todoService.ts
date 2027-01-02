@@ -1,32 +1,31 @@
 import { assign, fromCallback, setup, type Snapshot } from 'xstate';
 
+import type { TurnOutcome } from '@moonshot-ai/core/loop/index';
 import { createDecorator, IInstantiationService } from '#/_base/di/instantiation';
 import type { Event } from '#/_base/event';
 import { registerEvent2Class } from '#/app/event/event2';
+import { IEventBus } from '#/app/event/eventBus';
+import type { TodoTurnEndedEvent } from '#/app/telemetry/events';
+import { ITelemetryService } from '#/app/telemetry/telemetry';
 import {
   AgentActorService,
   type AgentActorContext,
   type AgentActorRestoreEvent,
 } from '#/agent/actorService/agentActorService';
-import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
+import { onLoopEvent, onLoopTurnStarted } from '#/agent/loop/agentLoopEvent';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
-import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 
-import { TODO_LIST_TOOL_NAME, readTodoItems, type TodoItem } from './todoItem';
-import { TODO_LIST_REMINDER_VARIANT, todoListStaleReminder } from './todoListReminder';
+import { readTodoItems, todoProgress, type TodoItem } from './todoItem';
 import { ToolsUpdateStore, type TodoState } from './todoOps';
 
-import '#/agent/contextMemory/conversationTime';
 
 registerEvent2Class(ToolsUpdateStore);
 
 interface TodoActorContext {
   readonly todos: TodoState;
   readonly runtime: AgentActorContext<TodoState>;
-  readonly used: boolean;
 }
 
 interface TodoCommitEvent {
@@ -34,61 +33,72 @@ interface TodoCommitEvent {
   readonly todos: TodoState;
 }
 
-interface TodoUsedEvent {
-  readonly type: 'todo.used';
-}
-
 type TodoActorSnapshot = Snapshot<unknown> & { readonly context: TodoActorContext };
 
-const todoReminder = fromCallback(({
+const todoTelemetry = fromCallback(({
   input,
 }: {
   input: {
     readonly runtime: AgentActorContext<TodoState>;
   };
 }) => {
-  if (input.runtime.agent.agentId !== MAIN_AGENT_ID) return;
-  const injector = input.runtime.get(IAgentReminderService);
-  const memory = input.runtime.get(IAgentContextMemoryService);
-  const toolPolicy = input.runtime.get(IAgentToolPolicyService);
-  const registration = injector.register(TODO_LIST_REMINDER_VARIANT, () =>
-    todoListStaleReminder({
-      active: toolPolicy.isToolActive(TODO_LIST_TOOL_NAME, 'builtin'),
-      history: memory.get(),
-      todos: input.runtime.getState(),
-    }),
-  );
-  return () => { registration.dispose(); };
+  const runtime = input.runtime;
+  if (runtime.agent.agentId !== MAIN_AGENT_ID) return;
+  const telemetry = runtime.get(ITelemetryService);
+  const bus = runtime.get(IEventBus);
+  let updatedInTurn = false;
+  const change = runtime.onDidChange(() => { updatedInTurn = true; });
+  const startedSub = onLoopTurnStarted(bus, () => { updatedInTurn = false; });
+  const endedSub = onLoopEvent(bus, 'turn.ended', (event, envelope) => {
+    if (event.outcome.type === 'blocked' && event.outcome.at === 'turn.starting') return;
+    if (envelope.turn !== undefined && (envelope.turn.startBlocked || !envelope.turn.gatePassed)) return;
+    const progress = todoProgress(runtime.getState());
+    if (progress.total === 0 && !updatedInTurn) return;
+    telemetry.track2('todo_turn_ended', {
+      turn_id: event.turnId,
+      reason: todoTurnReason(event.outcome),
+      item_count: progress.total,
+      open_count: progress.open,
+      updated_in_turn: updatedInTurn,
+    });
+  });
+  return () => {
+    startedSub.dispose();
+    endedSub.dispose();
+    change.dispose();
+  };
 });
+
+function todoTurnReason(outcome: TurnOutcome): TodoTurnEndedEvent['reason'] {
+  switch (outcome.type) {
+    case 'done':
+      return 'completed';
+    case 'aborted':
+      return 'cancelled';
+    case 'failed':
+      return 'failed';
+    case 'blocked':
+      return 'blocked';
+  }
+}
 
 const todoActorLogic = setup({
   types: {} as {
     context: TodoActorContext;
     input: AgentActorContext<TodoState>;
-    events: TodoCommitEvent | TodoUsedEvent | AgentActorRestoreEvent;
+    events: TodoCommitEvent | AgentActorRestoreEvent;
   },
-  actors: { todoReminder },
+  actors: { todoTelemetry },
 }).createMachine({
-  context: ({ input }) => ({ todos: [], runtime: input, used: false }),
+  context: ({ input }) => ({ todos: [], runtime: input }),
   initial: 'beforeRestore',
   states: {
     beforeRestore: {
-      on: {
-        'runtime.restore': [
-          { target: 'reminding', guard: ({ context }) => context.used },
-          { target: 'active' },
-        ],
-        'todo.used': { actions: assign({ used: true }) },
-      },
+      on: { 'runtime.restore': 'active' },
     },
     active: {
-      on: {
-        'todo.used': { target: 'reminding', actions: assign({ used: true }) },
-      },
-    },
-    reminding: {
       invoke: {
-        src: 'todoReminder',
+        src: 'todoTelemetry',
         input: ({ context }) => ({ runtime: context.runtime }),
       },
     },
@@ -139,12 +149,10 @@ export class AgentTodoService extends AgentActorService<TodoState> implements IA
   }
 
   get(): readonly TodoItem[] {
-    this.actor.send({ type: 'todo.used' });
     return this.actor.getState();
   }
 
   replace(todos: readonly TodoItem[]): Promise<void> {
-    this.actor.send({ type: 'todo.used' });
     return this.actor.dispatch(new ToolsUpdateStore({
       agentId: this.actor.agent.agentId,
       key: 'todo',
@@ -153,7 +161,6 @@ export class AgentTodoService extends AgentActorService<TodoState> implements IA
   }
 
   clear(): Promise<void> {
-    this.actor.send({ type: 'todo.used' });
     return this.actor.dispatch(new ToolsUpdateStore({
       agentId: this.actor.agent.agentId,
       key: 'todo',

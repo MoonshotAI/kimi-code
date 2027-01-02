@@ -6,6 +6,602 @@ outline: 2
 
 本页记录 Kimi Code CLI 每个版本的变更内容。
 
+## 2.12.0（2026-12-30）
+
+### 新功能
+
+- 终端界面支持简体中文，可在 `/settings` 的 `Language` 中切换
+- 终端界面默认开启提示词预测
+
+### 优化
+
+- 全屏终端界面加载期间显示输入框并保留已输入的内容
+- 新会话直接用 `Read` 读取图片和视频，原指向 `ReadMediaFile` 的权限规则与 hook 匹配规则需改为 `Read`
+- 会话锁接管改为协作式交接请求，结束其他实例的后台任务前需经确认
+- `/reload` 不再重载 `tui.toml` 和插件，分别改用 `/reload-tui` 和 `/plugins reload`
+- 在 macOS 和 Linux 上，会话关闭或退出时停止通过 `&` 或 `nohup` 启动的后台进程
+
+### 修复
+
+- 修复使用 `kimi acp` 的编辑器中 `/compact` 在压缩完成前提前结束或忽略取消操作的问题
+- 修复在编辑器中通过 `kimi acp` 重开会话后工具卡片卡住、上下文用量缺失或消息过期的问题
+- 修复 `kimi acp` 编辑器中报错仅显示 `Internal error` 以及权限配置错误或 MCP 连接异常缺少告警的问题
+- 修复终端中 `/undo` 删除的会话内容超出所选提示词范围的问题
+- 修复 Windows 下更新、Shell 命令执行与停止、路径处理及并发登录刷新等多项兼容性问题
+- 修复了一些已知问题，并做了若干细节优化。更详细的变更记录见 [GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md)
+
+## 2.11.1（2026-12-27）
+
+### 优化
+
+- 优化提示词
+
+## 2.11.0（2026-12-23）
+
+### 优化
+
+- 优化子智能体模型配置规则和交互，可用 /secondary-model 命令配置
+- kimi -p 新增 --stdin 和 --file 参数，支持从标准输入或 UTF-8 文件读取提示词
+- /plugins install 支持从 Git 仓库地址或 GitHub、GitLab 仓库子目录安装插件
+- kimi acp 支持在回合运行期间接收并插入后续消息
+- 后台 Bash 任务取消默认 10 分钟超时
+- theme = auto 时终端界面跟随终端深浅色切换自动更换主题
+- /goal resume 支持在回合或前台 ! 命令运行期间执行，待其结束后继续目标
+- config.toml 支持通过 [model_overrides] stream = false 开启非流式模型请求
+- 减少长会话大量工具流式输出时的内存占用
+- 实验性：新增「工具审批复核」，在「必要时询问」和「完全自动」模式下由独立模型审核 Bash 和 MCP 工具调用
+- 实验性：在 /lab 开启 New fullscreen renderer（Beta），提供弹窗式模型与状态面板并改进鼠标交互与图片预览
+
+### 修复
+
+- 修复 MCP 工具分页加载不全，以及回复丢失或结果异常时工具被重复调用的问题
+- 修复工具调用中断后触发压缩的会话在重开或分叉时丢失最新指令的问题
+- 修复网关返回非 JSON 错误页时报错为空及请求过大未自动精简图片重发的问题
+- 修复 Windows 下回复刚结束退出 CLI 偶发崩溃与 Alt+V 粘贴图片像素错位的问题
+- 修复了一些已知问题，并做了若干细节优化。更详细的变更记录见 [GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md)
+## 2.10.2（2026-12-21）
+
+### 修复
+
+- 修复接近上下文窗口上限时回复被截断或反复重试空回复的问题。
+- 修复了一些已知问题，并做了若干细节优化。更详细的变更记录见 [GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md)。
+
+## 2.10.1（2026-12-15）
+
+### 优化
+
+- 回复生成期间发送 `/compact`，会在本轮结束后自动压缩上下文。
+- 新增或修改 MCP 服务器配置后自动生效。
+- `@` 文件补全支持忽略大小写匹配，优先展示精确结果。
+- 读取与粘贴图片时保留原图清晰度。
+- 上下文压缩会完整保留首条用户消息。
+- 支持在 `config.toml` 中禁用指定技能。
+
+### 修复
+
+- 修复上下文压缩反复失败或意外触发的问题。
+- 修复后台命令输出过大被中断，或退出后后台进程异常崩溃的问题。
+- 修复部分 MCP 工具导致会话持续报错的问题。
+- 修复全屏模式下超宽行样式溢出到下一行的问题。
+- 修复了一些已知问题，并做了若干细节优化。更详细的变更记录见 [GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md)。
+
+## 2.10.0（2026-12-10）
+
+### 优化
+
+- 实验性 Tower 模式改用脚本批量调度子 Agent，减少 token 开销。
+- 优化了并行工具调用时的时序问题。
+- 修改 `config.toml` 中的 `hooks` 配置后自动生效，无需手动重新加载。
+- Agent 回复更直接，减少不必要的免责声明与冗余解释。
+- 移除全局全文搜索（`/api/v1/search` 及其配置项不再可用）。
+
+### 修复
+
+- 修复退出 CLI 后 MCP 服务器或后台命令进程残留的问题。
+- 修复批准命令或发送消息后立即停止时，任务仍继续执行的问题。
+- 修复部分合法 `config.toml` 配置导致登录、登出或切换工作区报错，以及登出时误删其他服务配置的问题。
+- 修复长对话压缩偶发失败，以及包含图片或音视频的历史会话恢复异常的问题。
+- 修复 Windows 下登录、路径补全、`worktree` 清理与状态栏命令等多项兼容性问题。
+- 修复了一些已知问题，并做了若干细节优化。更详细的变更记录见 [GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md)。
+
+## 2.9.1（2026-12-07）
+
+### 修复
+
+- 工具调用参数不合法时，现在会作为失败的工具结果返回，让 Agent 当场修正调用，不再直接以供应商错误结束轮次。无效调用不再在后台静默重试，失败的工具调用、此前的 Assistant 回复及其 token 用量都会保留并显示在会话中。
+- 支持保留 OpenAI 兼容第三方供应商返回的自定义扩展字段，修复工具调用后的后续请求报 HTTP 400 错误的问题。
+- 修复 MCP 服务器或用户注册的工具的参数 schema 为空或未声明 `type` 时，模型请求报 HTTP 400 错误的问题。
+
+## 2.9.0（2026-12-03）
+
+### 功能
+
+- 新增 Git worktree 支持：运行 `kimi -w` 在独立工作树中启动会话，或使用 `/worktree` 查看、创建、切换和删除工作树。
+- 新增 `/workspace` 斜杠命令，用于在个人空间与企业空间之间切换。
+- 终端界面默认以全屏模式启动，可在 `/settings` → `TUI mode` 中切换回 Regular。
+- 全屏模式支持按 `Ctrl+F` 或使用 `/find` 搜索对话内容。
+- 全屏模式鼠标滚轮滚动速度默认改为 `auto`，可在 `/settings` 的 Scroll speed 中调整。
+- MCP 工具默认改为按需加载。
+- 实验室命令改为 `/lab`，并优化选项和交互。
+
+### 修复
+
+- 修复外部 Hooks 已知问题。
+- 修复 `loop_control.compaction_trigger_ratio` 设置为低于 `0.85` 时，自动压缩结果被丢弃且回合意外结束为已取消的问题。
+- 修复重新打开旧会话或创建会话分支时，撤回或跟进消息重复出现、归属错乱，以及回合刚结束时 `/undo` 失败的问题。
+- 修复 ACP 的已知问题。
+- 优化了一些功能和修复了已知问题。
+
+## 2.8.1（2026-11-26）
+
+### 修复
+
+- 修复 Gemini Provider 的部分问题。
+- 修复会导致报 `unloaded_tool` 会话错误的情况。
+
+## 2.8.0（2026-11-25）
+
+### 优化
+
+- 优化提示词预测功能，可在 `/experiments` 开启。
+- TUI 连续排队发送消息时，中间回合不再弹出完成通知；后台任务仍会照常提醒。
+
+### 修复
+
+- 修复使用已失效的模型的会话不能恢复的问题。
+- 修复了一些已知问题，并做了若干细节优化。更多技术条目见 [GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md)。
+
+## 2.7.3（2026-11-24）
+
+### 修复
+
+- 修复模型不可用后会话无法打开的问题。
+
+## 2.7.2（2026-11-20）
+
+### 修复
+
+- Web：修复发送后草稿从全局设置继承的思考强度被重置为模型默认值的问题。
+
+## 2.7.1（2026-11-20）
+
+### 修复
+
+- 修复恢复包含轮次内插话的会话后，按轮次创建分支失败的问题。
+- 修复后台通知轮次未结束时排队消息被提前处理的问题。
+- Web：修复发送后草稿的思考强度选项恢复为模型默认值的问题。
+- Web：修复通过不安全 HTTP 访问时输入框消失的问题。
+
+## 2.7.0（2026-11-19）
+
+### 功能
+
+- `/settings` 新增 Follow-up 行为设置，选择 Steer 后 Enter 可将消息即时送入当前运行回合。
+- 可在 `/tasks` 查看前台运行中的 Agent 及其活动。
+- Web 端：支持浏览器标签页标题显示项目与会话标题。
+- 支持为项目配置 SSH 主机，各主机独立登录，并可复制自定义模型提供商。
+- 允许恢复已在其他客户端打开的会话。
+- 支持接入 Amazon Bedrock 模型服务。详见 [Amazon Bedrock 配置文档](https://moonshotai.github.io/kimi-code/zh/configuration/providers.html#bedrock)
+- TUI 新增实验性下一提示词预测，设置 `KIMI_CODE_EXPERIMENTAL_PROMPT_PREDICTION=1` 后按 Tab 或右方向键采纳。
+
+### 修复
+
+- 修复 `kimi -p` 及 `[subagent] timeout_ms = 0` 配置下子 Agent 立即超时的问题。
+- 修复了一些已知问题，并做了若干细节优化。更详细的变更记录见 [GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md)。
+
+## 2.6.3（2026-11-17）
+
+### 修复
+
+- 修复前台 Shell 命令输出重复且加载状态不消失的问题。
+- 修复后台通知导致 Tower 任务意外停止的问题。
+- 修复每轮回复完成后外部 Stop 钩子未执行的问题。
+- 修复恢复或创建会话分支时后台任务通知意外触发新回复的问题。
+- 修复 Windows 上 WebBridge 守护进程运行时无法更新的问题。
+- 修复了若干已知的问题。
+
+## 2.6.2（2026-11-14）
+
+### 新功能
+
+- 为自定义 registry provider 增加 `search_url` 和 `feedback_url` 支持。
+
+### 优化
+
+- 移除 `/feedback` 纯文本 "不附带文件" 选项，确认前展示当前会话文件，并附带会话 `request_id` 元数据。
+
+### 修复
+
+- 修复重新打开包含大量工具调用的长会话时加载延迟数秒的问题。
+- 修复失败或未完成的 Kimi 媒体上传被缓存复用的问题。
+- 修复 Swarm 面板执行期间缺少子智能体实时状态更新的问题。
+- Web：优化交互体验并修复已知问题。
+
+## 2.6.1（2026-11-13）
+
+### 修复
+
+- 修复重新打开长会话时出现数秒加载延迟的问题。
+- 修复工具结果包含附加说明、错误或耗时信息时，长会话未触发上下文自动压缩而卡在空回复的问题。
+
+## 2.6.0（2026-11-12）
+
+建议执行 `/settings -> TUI mode -> Fullscreen` 切换到全屏模式（重启后生效），获得更好的使用体验。
+
+### 新功能
+
+- 全屏模式下自动将连续的工具调用和思考过程折叠为摘要行，不再显示模型加载的技能激活卡片；可在 `/settings` 中调整折叠密度，或在 `tui.toml` 的 `[transcript]` 下设为 `"ungrouped"` 恢复原布局。
+- `@` 文件路径补全默认包含隐藏路径与被 `.gitignore` 忽略的文件，匹配质量相同时优先展示未忽略文件。
+- 多目录工作区支持在独立的 Skills 分组中选择同名技能，并按目录、全局或内置来源标注区分。
+- 全屏模式支持按 `Ctrl-C` 或 `Cmd-C` 复制选中文本，并在 `/settings` 中新增选中即复制（Copy on select）开关。
+- 支持持久化用户级与本地项目级权限规则（保存在 `config.toml` 与已信任工作区的 `.kimi-code/local.toml`）并在会话启动时加载，匹配优先级为 `deny` > `ask` > `allow`。
+- Tower 新增交付物任务（artifact missions），支持关键交付物审阅与人工验收，并在状态与任务视图中展示任务类型。
+
+### 优化
+
+- 非 SSH 和 mosh 环境下复制仅写入系统剪贴板，不再同时发送终端 OSC 52 序列；如需保留旧行为可设置 `KIMI_CODE_CLIPBOARD_OSC52=1`。
+- 允许在 `[secondary_model]` 中将 `primary` 作为普通模型别名；Tower 评审默认改用模型池默认模型，如需使用主模型需显式配置模型池别名或 `default_model`。
+- 新增环境变量 `KIMI_CODE_TUI_ANIMATION_FPS`（`1`–`60` 的整数），可调整终端进行中标题扫光动画的帧率。
+
+### 修复
+
+- 修复会话启动及 print 模式下未生效 `config.toml` 中 `[[permission.rules]]`（含 `deny`、`ask`、`allow`）的问题。
+- 切换工作区主目录后，默认本地工作目录现跟随新的主目录，并同步工具、项目配置与会话索引；如需固定原目录请显式指定 `environmentCwd`。
+- 修复了一些已知问题，并做了若干细节优化。更详细的变更记录见 [GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md)。
+
+## 2.5.3（2026-11-10）
+
+### 新功能
+
+- 优化 steer 插话逻辑。
+
+### 修复
+
+- Web：优化交互体验并修复已知问题。
+- 修复 Windows 上配置为 `npx` 等脚本命令的 stdio MCP 服务器无法启动的问题。
+
+## 2.5.2（2026-11-06）
+
+### 修复
+
+- 修复 MCP 工具定义变化时 select_tools 重复声明工具导致的错误。
+- web: 修复会话运行期间 steer 消息被错误排队的问题。
+- web: 修复通过 HTTP 访问 Web UI 时无法创建项目的问题。
+
+## 2.5.1（2026-11-05）
+
+### 修复
+
+- 修复动态工具 schema 产生的空系统消息导致会话反复出现 HTTP 400 错误的问题。
+- 修复实时及重新加载的工具结果中图片和视频预览缺失的问题。
+- 修复已删除工作区的会话仍出现在会话列表中的问题。
+- web: 修复新会话首轮对话后不自动生成标题的问题。
+- web: 修复包含空格的本地图片路径无法显示的问题。
+- web: 修复窄屏下信息面板自动悬浮并遮挡聊天消息的问题。
+- web: 修复旧的空隐式工作区仍出现在工作区列表中的问题。
+- web: 修复回答过程中工具调用汇总反复展开和收起的问题。
+
+## 2.5.0（2026-11-04）
+
+### 新功能
+
+- 支持在 Agent 工作时使用 `/model` 和 `/effort`，设置从下一轮生效。
+- 多目录工作区可合并主目录和已记住的附加目录中的项目级 Skills，同名时主目录优先。
+- 支持在 SSH、Docker 或自定义命令环境中创建远程会话。
+- 新增 `[workspace] require_trust = false`，将所有工作区视为可信并跳过信任提示（`/reload` 后生效），仅在全部工作区可信时使用。
+
+### 优化
+
+- Web 跨会话全文搜索默认关闭，可在 `[database]` 设置 `global_search = true` 开启。
+- 仅配置 `default_model` 时，Agent 和 AgentSwarm 新派生的子 Agent 固定使用该模型；旧 `force` 配置会被忽略并警告。
+- 调整 Agent 和 AgentSwarm 的模型选择：隐式 `primary` 不再可用，使用主模型时需显式加入模型池；未配置 `[secondary_model]` 时仍继承主会话模型。
+
+### 修复
+
+- 修复了一些已知问题，并做了若干细节优化。更详细的变更记录见 [GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md)。
+
+## 2.4.1（2026-10-30）
+
+### 优化
+
+- Agent 单次读取文件现最多返回 100,000 字符或约 25,000 tokens（以先到者为准），不再是最多 500,000 字符；可在 `config.toml` 的 `[read]` 下设置 `max_chars`，再次提高这两项上限。
+- 优化内置提示词。
+
+### 修复
+
+- Web：优化交互体验并修复已知问题。
+
+## 2.4.0（2026-10-28）
+
+### 新功能
+
+- 新增 `/import-sessions` 和 `kimi import-sessions`，可导入近 15 或 30 天的 Claude Code、Codex 会话。
+- 新增 `/provider refresh [providerId]`，可在运行时重新拉取 provider 模型列表。
+- 流式输出思考内容时可按 `Ctrl-O` 展开查看。
+- 兼容终端可通过 OSC 7501 展示主会话、子代理状态及待处理交互。
+- Tower 支持按任务选择模型和 `max_running_tasks` 并发限制，默认 Agent 并发上限从 16 提高到 256。
+
+### 优化
+
+- 默认不再由 Agent 自动进入 Plan 模式，只能由用户开启；所有计划都需用户审阅，Never Ask 不再自动批准；`kimi -p` 跳过 `default_plan_mode`，且不能批准已处于 Plan 模式的计划。
+- Web 会话空闲 30 分钟后自动卸载，再次访问时透明恢复。
+- 优化 Fullscreen 模式部分组件的布局与交互体验，改进审批选项展示、鼠标选择和焦点切换。
+- Todo 列表改为可展开的消息流卡片，移除输入区常驻面板和 `Ctrl-T` 快捷键。
+- 优化内置 `/import-from-cc-codex` Skill。
+
+### 修复
+
+- 工作区 MCP 断线后自动退避重连，可用 `[mcp] reconnect_initial_delay_ms` 和 `reconnect_max_delay_ms` 调整间隔。
+- 修复了一些已知问题，并做了若干细节优化。更详细的变更记录见 [GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md)。
+
+## 2.3.3（2026-10-26）
+
+### 优化
+
+- 使用 `/swarm` 开启 swarm 模式时，现会显示高消耗提醒。
+- 优化模型切换确认提示。
+- 将 swarm 与 goal 启动确认提示中重复的两行权限模式说明合并为一句。
+
+### 修复
+
+- `AgentSwarm` 调用在任何子 Agent 启动前被拒绝（例如 swarm 模式未开启）时，不再显示失败的 swarm；如果你主动请求 swarm，Agent 会在拒绝后引导你使用 `/swarm`。
+- Web：优化交互体验并修复已知问题。
+
+## 2.3.2（2026-10-25）
+
+### 修复
+
+- 默认直接处理任务，不再主动启动子 Agent；如需委派，请在消息、AGENTS.md、技能中明确提出，或开启多 Agent 模式。
+- swarm 现仅在你开启 swarm 模式时启动：Agent 无法再自行启动 `AgentSwarm`，因此 `kimi -p` 和 Zed 等 ACP 客户端中不再提供 swarm。
+
+## 2.3.1（2026-10-23）
+
+### 新功能
+
+- 会话被占用时，重试后现可选择接管该会话，被已退出进程锁住的会话可重新使用；新增 `KIMI_CODE_SESSION_LOCK=0` 开关，可关闭会话锁。
+
+### 优化
+
+- 会话被占用的错误提示现显示占用方的客户端名称。
+
+### 修复
+
+- 修复 macOS 和 Linux 上应用崩溃后会话偶尔仍被占用的问题。
+- 修复 Windows 上 Git Bash 不可用时工作区信任失败的问题。
+- Web：优化交互体验并修复已知问题。
+
+## 2.3.0（2026-10-21）
+
+### 新功能
+
+- 插件技能改用限定名 `<插件ID>:<技能名>` 调用，同名技能不再互相遮挡；裸名调用不再生效。
+- 同一会话在多个客户端打开时，从他处发消息会显示占用提示，可重试或取消。
+- 首轮对话后自动生成会话标题，并显示为终端窗口标题。
+- 会话中切换模型时弹出确认框，可开新会话、压缩继续或直接继续。
+- 远程控制支持流式传输，上限从 10 MiB 提升至 100 MiB。
+
+### 优化
+
+- `/compact` 在 Agent 忙碌时改为排队执行，不再报错。
+- 会话评分开关从 tui.toml 迁移至 config.toml。
+- `dangerous_command_guard = false` 现在关闭全部内建确认护栏，不再仅限危险命令。
+
+### 修复
+
+- hooks 改为在会话项目目录下运行，不再使用 server 启动目录。
+- 修复了一些已知问题，并做了若干细节优化。更详细的变更记录见 [GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md)。
+
+## 2.2.0（2026-10-14）
+
+### 新功能
+
+- 新增实验性的进度更新功能 NotifyUser（默认关闭）：新会话可展示 Agent 回合内主动发布的进度更新。可在 TUI 的 `/experiments` 面板开启。
+- 新增 `kimi app [path]` 命令，在当前或指定目录打开一个新的 Desktop 会话。
+- 全屏模式新增用户消息摘要条：用户消息滚出视口后保留一行摘要，点击即可跳回原始消息。全屏模式可在 `/settings` 的 TUI mode 设置中开启，或在 `~/.kimi-code/tui.toml` 中设置 `tui_mode = "fullscreen"`。
+
+### 优化
+
+- 用户技能卡片改为高亮提示词展示，并支持按 Ctrl-S 发送技能提示词。
+- Tower 模式：Agent 运行中发送消息会中止当前 turn，并作为独立 turn 执行。
+- 退出时运行 shutdown hooks 期间显示「Shutting down」状态提示，此时按 Ctrl+C 可立即强制退出，无需等待 hook 超时。
+
+### 修复
+
+- 修复 UserPromptSubmit hook 注入文本时对话错位、回复丢失与渲染乱序的问题；不含「message」字段的 hook JSON 输出不再加入对话。
+- 移除 MCP stdio 服务器配置中从未实现的 `executor = "kaos"` 选项；仍在使用该选项的配置会在加载时校验失败。
+- 修复 fork 出的会话会重复触发源会话 cron 任务的问题。
+- 修复了一些已知问题，并做了若干细节优化。更详细的变更记录见 [GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md)。
+
+## 2.1.1（2026-09-24）
+
+### 优化
+
+- 配置文件与工作区文件的监听默认恢复为开启。如需保持关闭，可将 `[watch] enabled` 设为 `false` 或设置 `KIMI_CODE_WATCH=0`，详见 [`watch`](../configuration/config-files.md#watch)。
+
+### 修复
+
+- 回退 2.1.0 中部分过于严格的防御性改动。
+
+## 2.1.0（2026-09-23）
+
+### 新功能
+
+- 新增实验性全屏模式开关，可在 `/settings` 的 TUI mode 设置中开启，或在 `~/.kimi-code/tui.toml` 中设置 `tui_mode = "fullscreen"`，重启 Kimi Code 后生效。
+- 全屏模式下，点击折叠块即可展开或收起。
+- 全屏界面新增可点击的 "Jump to bottom" 指示器。
+
+### 优化
+
+- 缩短 CLI 启动时间并降低内存占用。
+- 默认关闭对配置文件和工作区文件的监听，如需开启可将 `[watch] enabled` 设为 `true` 或设置 `KIMI_CODE_WATCH=1`，详见 [`watch`](../configuration/config-files.md#watch)。
+
+### 修复
+
+- 加强工作区安全限制：文件工具无法再通过符号链接访问工作目录外的文件，项目本地配置仅在工作区受信任后生效，后台 git 操作不再执行仓库 git 配置中的命令，并拒绝解析结果为 home 目录或文件系统根目录的附加目录。
+- 修复了一些已知问题，并做了若干细节优化。更详细的变更记录见 [GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md)。
+
+## 2.0.2（2026-09-19）
+
+### 优化
+
+- 优化系统提示词：Agent 不再假设当前工作目录就是项目根目录。
+
+### 修复
+
+- 修复切换到上下文窗口更小的模型后 compaction 失败的问题。
+- 修复恢复会话后新消息偶尔出现在对话中旧位置的问题。
+- 修复 Agent 运行期间发送的消息有时在聊天中重复显示的问题。
+- web：改进交互体验并修复已知问题。
+
+## 2.0.1（2026-09-18）
+
+### 优化
+
+- 移除系统提示词中禁止访问工作目录以外所有文件的规则。
+- 供应商可通过 `config.toml` 中的 [`api_key_env`](../configuration/providers.md) 从指定的环境变量读取 API 密钥。
+- 工作区文件监听不再无上限地扫描项目根目录，并新增 `[watch] enabled` 配置与 `KIMI_CODE_WATCH` 环境变量，可完全关闭文件监听，详见 [`watch`](../configuration/config-files.md#watch)。
+- 「必要时询问」权限模式下，无法静态分析的 bash 命令不再触发审批请求。
+- `kimi install-app` 子命令更名为 `kimi install-desktop`，旧名称仍作为隐藏别名可用。
+
+### 修复
+
+- 修复了一些已知问题，并做了若干细节优化。更详细的变更记录见 [GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md)。
+
+## 2.0.0（2026-09-17）
+
+### 新功能
+
+- 新增 `/desktop` 斜杠命令（别名 `/install-desktop`）与 `kimi install-app` 子命令。
+- Mermaid 代码块现在会在终端中渲染为图表；可在 `/settings` → Mermaid diagrams 中关闭，或在 tui.toml 的 `[markdown]` 配置段中设置 `mermaid = "off"`。
+
+### 优化
+
+- 内置浏览器插件更名为 "Kimi Browser Extension"，插件面板、插件市场与文档中的名称同步更新。
+
+### 修复
+
+- 修复了一些已知问题，并做了若干细节优化。更详细的变更记录见 [GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md)。
+
+## 0.43.1（2026-09-15）
+
+### 新功能
+
+- Linux X11 环境新增原生剪贴板支持，从终端界面复制内容不再依赖终端的 OSC 52 能力。
+
+### 优化
+
+- 减少同时运行大量 subagent 的会话中的事件循环卡顿与 GC 开销。
+
+### 修复
+
+- 修复在 subagent 运行时按 `Ctrl-C` 会直接退出整个 CLI 的问题，现在只会中断正在运行的 subagent。
+- 修复大型 agent swarm 运行时渲染逐轮变慢的问题。
+- 修复 subagent 运行结束后内存未释放的问题。
+- 修复 tower 模式将新生成的 agent 误识别为历史会话 roster 条目的问题。
+- 修复全局搜索在索引更新前仍会返回已删除会话的问题。
+- 修复折行 markdown 表格中的链接颜色错误，以及 `@` 文件补全的排序问题。
+
+## 0.43.0（2026-09-14）
+
+### 新功能
+
+- Web 版会话的 AI 标题功能默认开启：首轮对话后自动生成标题，并可在重命名输入框中重新生成。
+- 会话选择器中可删除会话：在目标会话上按 `Ctrl-X`，再按 `y` 确认。
+- `kimi upgrade`（别名 `kimi update`）新增 `-y, --yes` 选项，跳过确认提示直接安装更新。
+- 新增 `loop_control.compaction_max_attempts` 配置项，可设置压缩请求失败后的最大总尝试次数（默认 5 次），详见 [`loop_control`](../configuration/config-files.md#loop-control)。
+
+### 优化
+
+- 仅作用于 `/tmp` 或 `/temp` 路径的 `rm -rf` 命令不再弹出确认提示。
+- 引导消息现在可以打断对后台任务的等待。
+- 目标模式的时间预算不再计入会话关闭期间的时间，并取消 24 小时上限。
+- 新增 `KIMI_CODE_PERMISSION_MODE_REMINDER` 环境变量：设为 `0` 后不再向模型上下文注入自动权限模式提醒。
+
+### 修复
+
+- 修复了一些已知问题，并做了若干细节优化。更详细的变更记录见 [GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md)。
+
+## 0.42.0（2026-09-09）
+
+### 新功能
+
+- Remote Control 由实验性转为正式，无需再设置 `KIMI_CODE_EXPERIMENTAL_REMOTE_CONTROL` 实验开关。详见 [Remote Control](https://moonshotai.github.io/kimi-code/zh/guides/remote-control.html)。
+- Web 版支持从会话行的右键菜单永久删除会话，删除前会要求确认。
+- `/btw` 侧边聊天的 subagent 新增只读工具。
+- Web 版输入框新增可排序的媒体预览栏，可在文本中按需引用图片和视频，排队与发送后预览仍然保留。
+- 模型由 Kimi 提供时，支持在提示词附件与 `ReadMediaFile` 中使用 HEIC、HEIF 和 BMP 图片。
+
+### 优化
+
+- 消息记录中已完成的工具调用现折叠为标题加一行结果摘要：短输出完整展示，隐藏内容以 `N more lines`、`+N more` 计数并按 `Ctrl-O` 展开，页脚会在可用时提示。
+- 符合条件的用户的默认思考强度升级为推荐级别。
+- 子 Agent 模型池（`[secondary_model]`）现已始终开启，实验开关与 `KIMI_CODE_EXPERIMENTAL_SECONDARY_MODEL` 退出选项已移除。
+- `Read` 新增可配置的字符上限，长行文件可续读，输出不再被反复截断。详见 [`read`](https://moonshotai.github.io/kimi-code/zh/configuration/config-files.html#read)。
+- minidb 会话索引读模型与全局搜索 worker 现已始终开启，实验开关由 `[database]` 配置段与 `KIMI_CODE_PERSISTENCE_MINIDB_READMODEL` / `KIMI_CODE_SEARCH_WORKER` 环境变量取代。详见 [`database`](https://moonshotai.github.io/kimi-code/zh/configuration/config-files.html#database)。
+
+### 修复
+
+- 修复了一些已知问题，并做了若干细节优化。更详细的变更记录见 [GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md)。
+
+## 0.41.0（2026-09-04）
+
+### 新功能
+
+- Web 版新增 tower 多智能体协作模式（实验功能），可通过 `/tower` 命令或输入框加号菜单开启，`/tower <base-branch>` 可指定基准分支。
+- Web 版新增划词标注：在消息、文件预览、diff 与每轮改动面板或终端中选中文字，即可添加评论或引用到对话。
+- CLI 中新增会话评分提示，适时在输入框上方邀请为本次会话打分。
+
+### 优化
+
+- 自动权限模式不再拦截危险命令和无法静态分析的命令。
+- 自动压缩前提醒模型关注上下文预算，压缩后指引其查阅会话事件日志获取精确细节。
+- Web 版三档权限模式更名为「始终询问 / 必要时询问 / 完全自动」并更新描述；切换到「必要时询问」或「完全自动」权限模式后，提示该模式下文件可能被直接修改或删除。
+- Web 版 Esc 不再关闭右侧详情面板。
+- Web 版右侧面板中的 Bash 命令改为终端样式。
+- 后台提问的回答直接送达 Agent，不再经输出文件中转。
+- 子 Agent 的最终回复较短（200 字符以内）时不再被要求扩写。
+
+### 修复
+
+- 修复 `kimi -p` 在出错或收到终止信号退出时丢失会话记录的问题。
+- 修复 `kimi -p` 忽略 `KIMI_DISABLE_TELEMETRY` 环境变量的问题。
+- 修复 tower 模式（实验）在 config.toml 中通过 `[experimental] tower = true` 启用时不生效的问题；`/tower` 现可在非 git 仓库目录使用；启用失败时报错会指明具体原因。
+- 修复后台提问在 Agent 回合结束即被取消的问题。
+- 修复会话在新进程重开后无法按 agent id 恢复子 Agent 的问题；恢复的子 Agent 遵循当前权限模式。
+- 修复一轮中多次编辑同一文件时，每轮改动预览出现从未真实存在的增删行且行数统计不准的问题；改动卡片现只展示精确统计。
+- 修复设置中默认思考强度无法设为最高档（Max）的问题。
+- 修复了一些已知问题，并做了若干细节优化。更详细的变更记录见 [GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md)。
+
+## 0.40.1（2026-09-02）
+
+### 修复
+
+- 修复 kimi-cli 迁移完成或关闭后仍重复弹出迁移提示的问题。
+
+## 0.40.0（2026-09-02）
+
+### 新功能
+
+- Web 版设置新增「插件」面板：可浏览插件市场并安装、启停、移除插件。
+- 支持在一条消息中同时激活多个技能。
+- 新增 `kimi session list` 命令，可在命令行直接列出会话。
+- Tower 模式（实验性）行为调整：agent 不再自行进入，需用 `/tower on` 或 `/tower <base-branch>` 显式开启。
+- 子代理设置（`[secondary_model]`）功能由实验性转为正式。
+- 新增危险命令护栏：Auto 模式直接拦截 shutdown、reboot、rm -rf 等危险命令，Manual 与 YOLO 模式执行前必定询问；可用 `[permission] dangerous_command_guard = false` 或 `KIMI_CODE_DANGEROUS_COMMAND_GUARD=false` 关闭。
+
+### 优化
+
+- 更新配置时完整保留 config.toml 的注释、键顺序与格式。
+- Bash 工具的 cwd 参数不再限制在工作区内。
+- 工作区信任弹窗默认选中「Trust this folder」。
+- `kimi acp` 子命令不再识别 `KIMI_CODE_LEGACY_FLAG`，始终运行在默认 agent 引擎。
+- Web 版 Diff 面板新增代码折行开关，并精简了面板头部。
+
+### 修复
+
+- 修复实验开关优先级：config.toml 中显式设为 `false` 的 `[experimental]` 条目现在稳定优先于 `KIMI_CODE_EXPERIMENTAL_FLAG` 总开关（单项 `KIMI_CODE_EXPERIMENTAL_<NAME>` 变量仍覆盖两者）。
+- 修复了一些已知问题，并做了若干细节优化。更详细的变更记录见 [GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md)。
+
 ## 0.39.1（2026-08-28）
 
 ### 修复
@@ -13,7 +609,7 @@ outline: 2
 - 修复在一个会话中切换权限模式会改动所有会话的问题，权限模式现按会话独立生效。
 - 修复登录相关问题
 - 修复点击输入框占位提示后，输入法或键盘首个字符被吞的问题
-- 修复新会话中附件上传完成后仍显示"上传中"的问题
+- 修复新会话中附件上传完成后仍显示 "上传中" 的问题
 - 修复了一些已知问题，并做了若干细节优化。更详细的变更记录见 [GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md)。
 
 ## 0.39.0（2026-08-27）
@@ -253,7 +849,7 @@ outline: 2
 
 ### 修复
 
-- 修复启动 kimi web 时偶发的 “model is not configured” 错误。
+- 修复启动 kimi web 时偶发的 "model is not configured" 错误。
 - web: 修复新会话显示思考等级（如 Max）但首条消息实际未开启思考的问题。
 - web: 修复新会话草稿状态下（发送首条消息前）@ 文件提及不可用的问题。
 - web: 修复 Markdown 渲染器升级后聊天代码块以 UI 字体、错误字号渲染的问题，加载回退与高亮块对齐。
@@ -579,7 +1175,7 @@ outline: 2
 ### 修复
 
 - 修复 AVIF、BMP、TIFF、ICO 等不支持的图片格式导致会话中断的问题，覆盖远程图片 URL、工具误标格式等所有入口。已卡住的会话会自动丢弃问题图片并重试，单张异常图片不再导致后续请求全部失败。
-- web: 修复 “Turn finished” 桌面通知与完成提示音每轮触发两次的问题。
+- web: 修复 "Turn finished" 桌面通知与完成提示音每轮触发两次的问题。
 - web: 修复内部的图片压缩说明被当作用户消息文本显示的问题。
 
 ## 0.23.4（2026-07-10）
@@ -600,13 +1196,13 @@ outline: 2
 - 控制图片较多会话的请求体积：超大体量的模型读取与粘贴图片（含 WebP）会自动压缩、缩小；HEIC/HEIF 图片会给出对应平台的转换命令，而非污染会话；HTTP 413 请求过大现可自动恢复——请求和 `/compact` 会用文本标记替换旧媒体后重试。相关限制可通过 `config.toml` 的 `[image]`（或 `KIMI_IMAGE_*` 环境变量）配置，且每个 core 独立保存设置，重新加载某客户端的配置不再影响其他客户端的图片压缩。
 - 修复原工作目录已不存在的会话无法恢复的问题。
 - 修复 prompt 模式目标未运行至完成的问题，并在发送 prompt 前校验并提示无效的目标命令。
-- web: 修复新对话发送首条消息时偶发的 “another turn is active” 错误，并在发送过程中显示启动状态。
+- web: 修复新对话发送首条消息时偶发的 "another turn is active" 错误，并在发送过程中显示启动状态。
 
 ## 0.23.3（2026-07-08）
 
 ### 修复
 
-- 修复当前账户无法使用某模型时错误显示“OAuth 登录已过期”的问题。
+- 修复当前账户无法使用某模型时错误显示 "OAuth 登录已过期" 的问题。
 
 ## 0.23.2（2026-07-08）
 
@@ -1290,7 +1886,7 @@ outline: 2
 - 修复编辑或粘贴已排队目标时的待处理目标队列处理。
 - 在 YOLO 模式下启动目标前进行询问，方便用户切换到 Auto 来处理无人值守工作。
 - 当响应在产生可见输出前被拦截时，显示简洁的供应商过滤错误。
-- 输入无效子命令时显示 “unknown command” 而不是 “too many arguments”。
+- 输入无效子命令时显示 "unknown command" 而不是 "too many arguments"。
 - 将 OpenAI Chat Completions 的 `xhigh` 和 `max` thinking effort 限制为 `high`，除非模型在 `v1/chat/completions` 上支持 `xhigh`。
 - 在压缩长对话时保留 thinking effort。
 - 当能力变化而模型 ID 未变化时刷新供应商模型元数据。

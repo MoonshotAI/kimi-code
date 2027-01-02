@@ -1,14 +1,10 @@
-/**
- * Scenario: Node SDK sessions persist and list through the public harness.
- * Responsibilities: workDir scoping, index recovery, fork metadata, and native path-safe listing.
- * Wiring: real in-process harness/session storage; no remote provider calls.
- * Run: pnpm exec vitest run test/list-sessions.test.ts
- */
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 
+import { createGitWorktree, slashPathOf, type GitWorktreeLayout } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -16,26 +12,40 @@ import {
   drainSessionIndexMirror,
   ISessionIndex,
   ISessionIndexMirror,
+  ISessionManager,
+  IProjectService,
+  SESSION_INDEX_STORE_FILE,
 } from '@moonshot-ai/agent-core-v2';
 
 import { createKimiHarness, SDKRpcClientV2 } from '#/index';
 import type { KimiError } from '#/index';
 
-import {
-  SessionStore,
-  encodeWorkDirKey,
-  normalizeWorkDir,
-  sessionIndexPath,
-} from '../../agent-core/src/session/store';
 import { TEST_IDENTITY } from './test-identity';
 
 const tempDirs: string[] = [];
 
 afterEach(async () => {
   for (const dir of tempDirs.splice(0)) {
-    await rm(dir, { recursive: true, force: true });
+    await removeTempDir(dir);
   }
 });
+
+async function removeTempDir(dir: string): Promise<void> {
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    try {
+      await rm(dir, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== 'ENOTEMPTY' && code !== 'EBUSY' && code !== 'EPERM') {
+        throw error;
+      }
+      await delay(10);
+    }
+  }
+
+  await rm(dir, { recursive: true, force: true });
+}
 
 async function makeTempDir(): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), 'kimi-sdk-list-'));
@@ -43,298 +53,10 @@ async function makeTempDir(): Promise<string> {
   return dir;
 }
 
-async function writeSessionState(
-  sessionDir: string,
-  state: Record<string, unknown>,
-): Promise<string> {
-  const statePath = join(sessionDir, 'state.json');
-  await writeFile(statePath, `${JSON.stringify(state, null, 2)}\n`, 'utf-8');
-  return statePath;
+async function repository(): Promise<GitWorktreeLayout> {
+  const base = await makeTempDir();
+  return createGitWorktree({ main: join(base, 'app'), worktree: join(base, 'app-fix') });
 }
-
-describe('SessionStore.list', () => {
-  it('returns an empty array when the workDir bucket does not exist', async () => {
-    const homeDir = await makeTempDir();
-    const workDir = await makeTempDir();
-    const store = new SessionStore(homeDir);
-
-    await expect(store.list({ workDir })).resolves.toEqual([]);
-  });
-
-  it('creates workDir-scoped session directories and a root session index', async () => {
-    const homeDir = await makeTempDir();
-    const workDir = await makeTempDir();
-    const store = new SessionStore(homeDir);
-
-    const summary = await store.create({ id: 'ses_list_full', workDir });
-
-    expect(summary).toMatchObject({
-      id: 'ses_list_full',
-      workDir: normalizeWorkDir(workDir),
-      title: undefined,
-    });
-    expect(summary.sessionDir).not.toBe(join(homeDir, 'sessions', 'ses_list_full'));
-    expect(basename(summary.sessionDir)).toBe('ses_list_full');
-    const workdirKey = basename(dirname(summary.sessionDir));
-    expect(workdirKey).toBe(encodeWorkDirKey(workDir));
-    expect(workdirKey.length).toBeLessThan(70);
-    expect(existsSync(join(summary.sessionDir, 'state.json'))).toBe(false);
-
-    const indexRaw = await readFile(sessionIndexPath(homeDir), 'utf-8');
-    expect(indexRaw).toContain('"sessionId":"ses_list_full"');
-    expect(indexRaw).toContain(summary.sessionDir);
-    expect(indexRaw).toContain(`"workDir":"${normalizeWorkDir(workDir)}"`);
-  });
-
-  it('forks a session directory, rewrites metadata, and drops reserved goal state', async () => {
-    const homeDir = await makeTempDir();
-    const workDir = await makeTempDir();
-    const store = new SessionStore(homeDir);
-
-    const source = await store.create({ id: 'ses_fork_source', workDir });
-    const sourceAgentDir = join(source.sessionDir, 'agents', 'main');
-    const sourceSubagentDir = join(source.sessionDir, 'agents', 'agent-1');
-    await mkdir(sourceAgentDir, { recursive: true });
-    await mkdir(sourceSubagentDir, { recursive: true });
-    await writeFile(join(sourceAgentDir, 'wire.jsonl'), '{"type":"context.clear"}\n', 'utf-8');
-    await writeFile(join(sourceSubagentDir, 'wire.jsonl'), '{"type":"context.clear"}\n', 'utf-8');
-    await writeFile(
-      join(source.sessionDir, 'upcoming-goals.json'),
-      `${JSON.stringify({ version: 1, goals: [{ id: 'queued-1', objective: 'source queued goal' }] })}\n`,
-      'utf-8',
-    );
-    await writeSessionState(source.sessionDir, {
-      createdAt: '2030-01-01T00:00:00.000Z',
-      updatedAt: '2030-01-01T00:00:00.000Z',
-      title: 'Source title',
-      isCustomTitle: true,
-      agents: {
-        main: {
-          homedir: sourceAgentDir,
-          type: 'main',
-        },
-        'agent-1': {
-          homedir: sourceSubagentDir,
-          type: 'subagent',
-          parentAgentId: 'main',
-        },
-      },
-      custom: {
-        source: true,
-        goal: {
-          goalId: 'source-goal',
-          objective: 'source objective',
-          status: 'active',
-          turnsUsed: 0,
-          tokensUsed: 0,
-          budgetLimits: {},
-        },
-      },
-    });
-
-    const fork = await store.fork({
-      sourceId: source.id,
-      targetId: 'ses_fork_child',
-      title: 'Fork title',
-      metadata: {
-        child: true,
-        goal: {
-          goalId: 'metadata-goal',
-          objective: 'metadata objective',
-          status: 'active',
-          turnsUsed: 0,
-          tokensUsed: 0,
-          budgetLimits: {},
-        },
-      },
-    });
-
-    const forkState = JSON.parse(await readFile(join(fork.sessionDir, 'state.json'), 'utf-8')) as {
-      title?: string;
-      isCustomTitle?: boolean;
-      forkedFrom?: string;
-      agents?: { main?: { homedir?: string } };
-      custom?: Record<string, unknown>;
-    };
-    expect(forkState.title).toBe('Fork title');
-    expect(forkState.isCustomTitle).toBe(true);
-    expect(forkState.forkedFrom).toBe(source.id);
-    expect(forkState.agents?.main?.homedir).toBe(
-      normalizeWorkDir(join(fork.sessionDir, 'agents', 'main')),
-    );
-    expect(forkState.custom).toMatchObject({ source: true, child: true });
-    expect(forkState.custom).not.toHaveProperty('goal');
-    expect(existsSync(join(fork.sessionDir, 'upcoming-goals.json'))).toBe(false);
-    expect(existsSync(join(source.sessionDir, 'upcoming-goals.json'))).toBe(true);
-    const forkWire = await readFile(join(fork.sessionDir, 'agents', 'main', 'wire.jsonl'), 'utf-8');
-    expect(forkWire
-      .trim()
-      .split('\n')
-      .map((line) => JSON.parse(line) as Record<string, unknown>)).toEqual([
-      { type: 'context.clear' },
-      { type: 'forked', time: expect.any(Number) },
-    ]);
-    const forkSubagentWire = await readFile(
-      join(fork.sessionDir, 'agents', 'agent-1', 'wire.jsonl'),
-      'utf-8',
-    );
-    expect(forkSubagentWire
-      .trim()
-      .split('\n')
-      .map((line) => JSON.parse(line) as Record<string, unknown>)).toEqual([
-      { type: 'context.clear' },
-      { type: 'forked', time: expect.any(Number) },
-    ]);
-
-    const sourceState = JSON.parse(
-      await readFile(join(source.sessionDir, 'state.json'), 'utf-8'),
-    ) as { forkedFrom?: string };
-    expect(sourceState.forkedFrom).toBeUndefined();
-    const sessions = await store.list({ workDir });
-    expect(sessions.map((session) => session.id).toSorted()).toEqual([
-      source.id,
-      fork.id,
-    ].toSorted());
-  });
-
-  it('returns only sessions from the requested workDir bucket', async () => {
-    const homeDir = await makeTempDir();
-    const workDir = await makeTempDir();
-    const otherWorkDir = await makeTempDir();
-    const store = new SessionStore(homeDir);
-
-    await store.create({ id: 'ses_list_a', workDir });
-    await store.create({ id: 'ses_other_workdir', workDir: otherWorkDir });
-
-    const sessions = await store.list({ workDir });
-    expect(sessions.map((session) => session.id)).toEqual(['ses_list_a']);
-  });
-
-  it('uses the workDir bucket before the session index when sessionId is provided', async () => {
-    const homeDir = await makeTempDir();
-    const workDir = await makeTempDir();
-    const store = new SessionStore(homeDir);
-
-    const local = await store.create({ id: 'ses_bucket_hit', workDir });
-    await rm(sessionIndexPath(homeDir), { force: true });
-
-    const sessions = await store.list({ workDir, sessionId: local.id });
-    expect(sessions.map((session) => session.id)).toEqual([local.id]);
-  });
-
-  it('falls back to the session index when a workDir-scoped sessionId is not in that bucket', async () => {
-    const homeDir = await makeTempDir();
-    const workDir = await makeTempDir();
-    const otherWorkDir = await makeTempDir();
-    const store = new SessionStore(homeDir);
-
-    await store.create({ id: 'ses_local', workDir });
-    const other = await store.create({ id: 'ses_index_fallback', workDir: otherWorkDir });
-
-    const sessions = await store.list({ workDir, sessionId: other.id });
-    expect(sessions).toHaveLength(1);
-    expect(sessions[0]).toMatchObject({
-      id: other.id,
-      workDir: normalizeWorkDir(otherWorkDir),
-    });
-  });
-
-  it('lists every indexed session when no filters are provided', async () => {
-    const homeDir = await makeTempDir();
-    const workDir = await makeTempDir();
-    const otherWorkDir = await makeTempDir();
-    const store = new SessionStore(homeDir);
-
-    await store.create({ id: 'ses_all_a', workDir });
-    await store.create({ id: 'ses_all_b', workDir: otherWorkDir });
-
-    const sessions = await store.list();
-    expect(sessions.map((session) => session.id).toSorted()).toEqual([
-      'ses_all_a',
-      'ses_all_b',
-    ]);
-  });
-
-  it('returns an empty array when a sessionId filter is unknown', async () => {
-    const homeDir = await makeTempDir();
-    const store = new SessionStore(homeDir);
-
-    await expect(store.list({ sessionId: 'ses_missing' })).resolves.toEqual([]);
-  });
-
-  it('reads title from customTitle before title', async () => {
-    const homeDir = await makeTempDir();
-    const workDir = await makeTempDir();
-    const store = new SessionStore(homeDir);
-
-    const custom = await store.create({ id: 'ses_custom_title', workDir });
-    await writeSessionState(custom.sessionDir, {
-      title: 'Base Title',
-      customTitle: 'Custom Title',
-    });
-    const fallback = await store.create({ id: 'ses_fallback_title', workDir });
-    await writeSessionState(fallback.sessionDir, {
-      title: 'Fallback Title',
-    });
-
-    const sessions = await store.list({ workDir });
-    expect(sessions.find((session) => session.id === custom.id)?.title).toBe('Custom Title');
-    expect(sessions.find((session) => session.id === fallback.id)?.title).toBe('Fallback Title');
-  });
-
-  it('keeps sessions visible when state.json is missing or malformed', async () => {
-    const homeDir = await makeTempDir();
-    const workDir = await makeTempDir();
-    const store = new SessionStore(homeDir);
-
-    await store.create({ id: 'ses_no_state', workDir });
-    const malformed = await store.create({ id: 'ses_bad_state', workDir });
-    await writeFile(join(malformed.sessionDir, 'state.json'), '{bad json', 'utf-8');
-
-    const sessions = await store.list({ workDir });
-    expect(sessions.map((session) => session.id).toSorted()).toEqual([
-      'ses_bad_state',
-      'ses_no_state',
-    ]);
-    expect(sessions.every((session) => session.title === undefined)).toBe(true);
-  });
-
-  it('sorts by filesystem activity descending', async () => {
-    const homeDir = await makeTempDir();
-    const workDir = await makeTempDir();
-    const store = new SessionStore(homeDir);
-
-    const oldSession = await store.create({ id: 'ses_old', workDir });
-    const newSession = await store.create({ id: 'ses_new', workDir });
-    const oldTime = new Date('2030-04-18T12:00:00Z');
-    const newTime = new Date('2030-04-18T12:00:10Z');
-    await writeFile(join(oldSession.sessionDir, 'wire.jsonl'), '{}\n', 'utf-8');
-    await writeFile(join(newSession.sessionDir, 'wire.jsonl'), '{}\n', 'utf-8');
-    await utimes(join(oldSession.sessionDir, 'wire.jsonl'), oldTime, oldTime);
-    await utimes(join(newSession.sessionDir, 'wire.jsonl'), newTime, newTime);
-
-    const sessions = await store.list({ workDir });
-    expect(sessions.map((session) => session.id)).toEqual(['ses_new', 'ses_old']);
-  });
-
-  it('does not scan legacy flat session directories', async () => {
-    const homeDir = await makeTempDir();
-    const workDir = await makeTempDir();
-    await mkdir(join(homeDir, 'sessions', 'ses_legacy_flat'), { recursive: true });
-    await writeSessionState(join(homeDir, 'sessions', 'ses_legacy_flat'), {
-      session_id: 'ses_legacy_flat',
-      workspace_dir: workDir,
-      custom_title: 'Legacy Flat',
-    });
-
-    const store = new SessionStore(homeDir);
-    await expect(store.list({ workDir })).resolves.toEqual([]);
-    await expect(store.get('ses_legacy_flat')).rejects.toMatchObject({
-      name: 'KimiError',
-      code: 'session.not_found',
-    });
-  });
-});
 
 describe('KimiHarness.listSessions', () => {
   it('rejects whitespace-only workDir with request.work_dir_required', async () => {
@@ -437,28 +159,249 @@ describe('KimiHarness.listSessions', () => {
     }
   });
 
-  it('serves the full set as one terminal page on the v1 engine', async () => {
+  it('finds implicit sessions registered with a non-normalized root spelling', async () => {
     const homeDir = await makeTempDir();
     const workDir = await makeTempDir();
+    const client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
+
+    try {
+      const legacyWorkDir = `${workDir}/.`;
+      const workspace = await client.engineAccessor
+        .get(IProjectService)
+        .resolveImplicit(legacyWorkDir);
+      await client.engineAccessor.get(ISessionManager).create({
+        workspaceId: workspace.id,
+        workDir: legacyWorkDir,
+        sessionId: 'ses_non_normalized_root',
+      });
+
+      const sessions = await client.listSessions({ workDir });
+      expect(sessions.map((item) => item.id)).toEqual(['ses_non_normalized_root']);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('lists a directory\'s sessions from its implicit project only, never from a managed project rooted or registered there', async () => {
+    const homeDir = await makeTempDir();
+    const dirA = await makeTempDir();
+    const dirB = await makeTempDir();
+    const dirC = await makeTempDir();
+    const client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
+
+    try {
+      const registry = client.engineAccessor.get(IProjectService);
+      const projectM = await registry.create({ root: dirA, additionalDirs: [dirB], name: 'M' });
+      const projectN = await registry.create({ root: dirC, additionalDirs: [dirA], name: 'N' });
+      const sessionManager = client.engineAccessor.get(ISessionManager);
+      await sessionManager.create({ workspaceId: projectM.id, workDir: dirA, sessionId: 'ses_m' });
+      await sessionManager.create({ workspaceId: projectN.id, workDir: dirC, sessionId: 'ses_n' });
+      await client.createSession({ id: 'ses_hash_a', workDir: dirA });
+
+      expect((await client.listSessions({ workDir: dirA })).map((item) => item.id)).toEqual(['ses_hash_a']);
+      expect(await client.listSessions({ workDir: dirB })).toEqual([]);
+      expect(await client.listSessions({ workDir: dirC })).toEqual([]);
+      const continued = await client.listSessionsPage({ workDir: dirA, limit: 1 });
+      expect(continued.items.map((item) => item.id)).toEqual(['ses_hash_a']);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('finds a session of any project by id, managed projects included, at its own working directory', async () => {
+    const homeDir = await makeTempDir();
+    const managedRoot = await makeTempDir();
+    const elsewhere = await makeTempDir();
+    const client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
+
+    try {
+      const managed = await client.engineAccessor
+        .get(IProjectService)
+        .create({ root: managedRoot, additionalDirs: [], name: 'Managed' });
+      await client.engineAccessor
+        .get(ISessionManager)
+        .create({ workspaceId: managed.id, workDir: managedRoot, sessionId: 'ses_managed' });
+      await client.createSession({ id: 'ses_elsewhere', workDir: elsewhere });
+
+      const [found] = await client.listSessions({ sessionId: 'ses_managed' });
+
+      expect(found).toMatchObject({ id: 'ses_managed', workDir: slashPathOf(managedRoot) });
+      expect(await client.listSessions({ workDir: managedRoot })).toEqual([]);
+      expect(await client.listSessions({ workDir: elsewhere, sessionId: 'ses_managed' })).toEqual([found]);
+      expect(await client.listSessionsPage({ workDir: elsewhere, sessionId: 'ses_managed', limit: 1 })).toEqual({ items: [found] });
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('keeps finding the sessions of a worktree by its path after the worktree was removed', async () => {
+    const homeDir = await makeTempDir();
+    const { main, worktree } = await repository();
+    const client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
+
+    try {
+      await client.createSession({ id: 'ses_main', workDir: main });
+      const created = await client.createSession({ id: 'ses_worktree', workDir: worktree });
+      await client.closeSession({ sessionId: created.id });
+      await rm(worktree, { recursive: true });
+
+      const projects = await client.engineAccessor.get(IProjectService).list();
+      expect((await client.listSessions({ workDir: worktree })).map((item) => [item.id, item.workDir])).toEqual([
+        ['ses_worktree', slashPathOf(worktree)],
+      ]);
+      expect((await client.listSessionsPage({ workDir: worktree, limit: 1 })).items.map((item) => item.id)).toEqual(['ses_worktree']);
+      expect((await client.listSessions({ workDir: main })).map((item) => item.id)).toEqual(['ses_main']);
+      const fork = await client.forkSession({ id: 'ses_worktree' });
+      expect((await client.listSessions({ workDir: worktree })).map((item) => item.id).toSorted()).toEqual(
+        ['ses_worktree', fork.id].toSorted(),
+      );
+      expect(await client.engineAccessor.get(IProjectService).list()).toEqual(projects);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('follows a changed primary for the sessions at the root of a managed project and keeps the others in place', async () => {
+    const homeDir = await makeTempDir();
+    const { main, worktree } = await repository();
+    const moved = await makeTempDir();
+    const client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
+
+    try {
+      const workspaces = client.engineAccessor.get(IProjectService);
+      const sessionManager = client.engineAccessor.get(ISessionManager);
+      const { id: workspaceId } = await workspaces.create({ root: main, additionalDirs: [moved], name: 'Managed' });
+      await sessionManager.create({ workspaceId, workDir: main, sessionId: 'ses_root' });
+      await sessionManager.create({ workspaceId, workDir: worktree, sessionId: 'ses_worktree' });
+
+      await workspaces.setPrimary(workspaceId, moved);
+
+      const workDirOf = async (sessionId: string) => (await client.listSessions({ sessionId }))[0]?.workDir;
+      expect(await workDirOf('ses_root')).toBe(slashPathOf(moved));
+      expect(await workDirOf('ses_worktree')).toBe(slashPathOf(worktree));
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('continues the newest session of the working directory, keeping a repository and its worktree apart', async () => {
+    const homeDir = await makeTempDir();
+    const { main, worktree } = await repository();
+    const client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
+
+    try {
+      await client.createSession({ id: 'ses_main', workDir: main });
+      await client.createSession({ id: 'ses_worktree', workDir: worktree });
+      await client.createSession({ id: 'ses_worktree_newer', workDir: worktree });
+
+      const fromMain = await client.listSessionsPage({ workDir: main, limit: 1 });
+      const fromWorktree = await client.listSessionsPage({ workDir: worktree, limit: 1 });
+
+      expect(fromMain.items.map((item) => [item.id, item.workDir])).toEqual([['ses_main', slashPathOf(main)]]);
+      expect(fromWorktree.items.map((item) => [item.id, item.workDir])).toEqual([
+        ['ses_worktree_newer', slashPathOf(worktree)],
+      ]);
+      expect((await client.listSessions({ workDir: worktree })).map((item) => item.id)).toEqual([
+        'ses_worktree_newer',
+        'ses_worktree',
+      ]);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('lists all sessions across a project with scope "project" and reports projectWorkDir', async () => {
+    const homeDir = await makeTempDir();
+    const base = await realpath(await makeTempDir());
+    const { main, worktree } = await createGitWorktree({
+      main: join(base, 'app'),
+      worktree: join(base, 'app-fix'),
+    });
     const harness = createKimiHarness({
       identity: TEST_IDENTITY,
       homeDir,
     });
 
     try {
-      await harness.createSession({ id: 'ses_v1_page_a', workDir });
-      await harness.createSession({ id: 'ses_v1_page_b', workDir });
+      const mainSession = await harness.createSession({ id: 'ses_project_main', workDir: main });
+      const wtSession = await harness.createSession({ id: 'ses_project_wt', workDir: worktree });
+      expect(mainSession.summary?.projectWorkDir).toBe(slashPathOf(main));
+      expect(wtSession.summary?.projectWorkDir).toBe(slashPathOf(main));
 
-      // The v1 engine has no paged listing: `limit` is ignored and the whole
-      // filtered set comes back as a single page without a cursor.
-      const page = await harness.listSessionsPage({ workDir, limit: 1 });
-      expect(page.items.map((item) => item.id).toSorted()).toEqual([
-        'ses_v1_page_a',
-        'ses_v1_page_b',
-      ]);
-      expect(page.nextCursor).toBeUndefined();
+      expect((await harness.listSessions({ workDir: worktree })).map((item) => item.id)).toEqual(['ses_project_wt']);
+      expect((await harness.listSessions({ workDir: main })).map((item) => item.id)).toEqual(['ses_project_main']);
+
+      const fromWorktree = await harness.listSessions({ workDir: worktree, scope: 'project' });
+      const fromMain = await harness.listSessions({ workDir: main, scope: 'project' });
+      const expected = [
+        { id: 'ses_project_main', projectWorkDir: slashPathOf(main) },
+        { id: 'ses_project_wt', projectWorkDir: slashPathOf(main) },
+      ];
+      expect(
+        fromWorktree.map(({ id, projectWorkDir }) => ({ id, projectWorkDir })).toSorted((a, b) => a.id.localeCompare(b.id)),
+      ).toEqual(expected);
+      expect(
+        fromMain.map(({ id, projectWorkDir }) => ({ id, projectWorkDir })).toSorted((a, b) => a.id.localeCompare(b.id)),
+      ).toEqual(expected);
     } finally {
       await harness.close();
+    }
+  });
+
+  it('resolves projectWorkDir for sessions stored under an older implicit workspace alias ID', async () => {
+    const homeDir = await makeTempDir();
+    const workDir = await realpath(await makeTempDir());
+    const legacyId = 'wd_proj_deadbeef0002';
+    const setupClient = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
+    const canonical = await setupClient.engineAccessor.get(IProjectService).resolveImplicit(workDir);
+    await setupClient.close();
+    const entry = {
+      root: workDir,
+      name: 'proj',
+      kind: 'implicit',
+      created_at: '2026-01-01T00:00:00.000Z',
+      last_opened_at: '2026-01-01T00:00:00.000Z',
+    };
+    await writeFile(
+      join(homeDir, 'projects.json'),
+      JSON.stringify({
+        schema_version: 2,
+        projects: { [legacyId]: entry, [canonical.id]: entry },
+        deleted_project_ids: [],
+      }),
+    );
+
+    const client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
+    try {
+      await client.engineAccessor.get(ISessionManager).create({
+        workspaceId: legacyId,
+        workDir,
+        sessionId: 'ses_legacy_alias',
+      });
+
+      const byProject = await client.listSessions({ workDir, scope: 'project' });
+      expect(byProject).toEqual([
+        expect.objectContaining({ id: 'ses_legacy_alias', projectWorkDir: slashPathOf(workDir) }),
+      ]);
+
+      const globalList = await client.listSessions({});
+      expect(globalList).toEqual([
+        expect.objectContaining({ id: 'ses_legacy_alias', projectWorkDir: slashPathOf(workDir) }),
+      ]);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('rejects scope without workDir instead of returning global sessions', async () => {
+    const homeDir = await makeTempDir();
+    const client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
+    try {
+      await expect(
+        client.listSessionsPage({ scope: 'project' } as never),
+      ).rejects.toMatchObject({ code: 'request.work_dir_required' });
+    } finally {
+      await client.close();
     }
   });
 });
@@ -466,7 +409,7 @@ describe('KimiHarness.listSessions', () => {
 describe('SDKRpcClientV2.listSessionsPage', () => {
   it('pages through the listing with keyset cursors (read model off)', async () => {
     vi.stubEnv('KIMI_CODE_EXPERIMENTAL_FLAG', '0');
-    vi.stubEnv('KIMI_CODE_EXPERIMENTAL_PERSISTENCE_MINIDB_READMODEL', '0');
+    vi.stubEnv('KIMI_CODE_PERSISTENCE_MINIDB_READMODEL', '0');
     const homeDir = await makeTempDir();
     const workDir = await makeTempDir();
     const client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
@@ -493,18 +436,16 @@ describe('SDKRpcClientV2.listSessionsPage', () => {
       expect(new Set(pagedIds)).toEqual(
         new Set([0, 1, 2, 3, 4].map((i) => `ses_page_${String(i)}`)),
       );
-      // Draining pages yields exactly the unpaged listing, in the same order.
       const full = await client.listSessions({ workDir });
       expect(pagedIds).toEqual(full.map((item) => item.id));
     } finally {
       await client.close();
-      vi.unstubAllEnvs();
     }
   });
 
   it('answers an empty terminal page for an unknown cursor', async () => {
     vi.stubEnv('KIMI_CODE_EXPERIMENTAL_FLAG', '0');
-    vi.stubEnv('KIMI_CODE_EXPERIMENTAL_PERSISTENCE_MINIDB_READMODEL', '0');
+    vi.stubEnv('KIMI_CODE_PERSISTENCE_MINIDB_READMODEL', '0');
     const homeDir = await makeTempDir();
     const workDir = await makeTempDir();
     const client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
@@ -518,13 +459,12 @@ describe('SDKRpcClientV2.listSessionsPage', () => {
       ).resolves.toEqual({ items: [], nextCursor: undefined });
     } finally {
       await client.close();
-      vi.unstubAllEnvs();
     }
   });
 
   it('drains follow-up pages when the mapping drops entries (read model on)', async () => {
     vi.stubEnv('KIMI_CODE_EXPERIMENTAL_FLAG', '0');
-    vi.stubEnv('KIMI_CODE_EXPERIMENTAL_PERSISTENCE_MINIDB_READMODEL', '1');
+    vi.stubEnv('KIMI_CODE_PERSISTENCE_MINIDB_READMODEL', '1');
     const homeDir = await makeTempDir();
     const workDir = await makeTempDir();
     const client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
@@ -536,11 +476,9 @@ describe('SDKRpcClientV2.listSessionsPage', () => {
       }
       const index = client.engineAccessor.get(ISessionIndex);
       await index.prepare();
-      // A summary whose workDir can no longer be resolved (unknown workspace,
-      // no cwd) is dropped by the mapping; the page must still fill.
       client.engineAccessor.get(ISessionIndexMirror).record({
         id: 'ses_ghost',
-        workspaceId: 'ws_missing',
+        projectId: 'ws_missing',
         createdAt: 1,
         updatedAt: Date.now() + 60_000,
         archived: false,
@@ -561,25 +499,16 @@ describe('SDKRpcClientV2.listSessionsPage', () => {
       expect(ids).toEqual(['ses_drain_0', 'ses_drain_1', 'ses_drain_2']);
     } finally {
       await client.close();
-      // Dispose fired the mirror/query-store async closes; await them before
-      // the shared afterEach removes the temp home.
       await drainSessionIndexMirror();
       await drainQueryStoreDisposals();
-      vi.unstubAllEnvs();
     }
   });
 });
 
-describe('SDKRpcClientV2 search-index separation', () => {
-  // The global full-text search database (`<homeDir>/search-index`) belongs
-  // to the kap-server search surface. The TUI-side chain (rpc client →
-  // klient → `ISessionIndex`) must list, resume and continue sessions without
-  // ever opening it — including while the session read model is still
-  // preparing.
-
-  it('listSessions / resumeSession never open the global search index (read model off)', async () => {
+describe('SDKRpcClientV2 session index read model', () => {
+  it('listSessions / resumeSession never open the search index or SQLite store (read model off)', async () => {
     vi.stubEnv('KIMI_CODE_EXPERIMENTAL_FLAG', '0');
-    vi.stubEnv('KIMI_CODE_EXPERIMENTAL_PERSISTENCE_MINIDB_READMODEL', '0');
+    vi.stubEnv('KIMI_CODE_PERSISTENCE_MINIDB_READMODEL', '0');
     const homeDir = await makeTempDir();
     const workDir = await makeTempDir();
     const client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
@@ -594,17 +523,17 @@ describe('SDKRpcClientV2 search-index separation', () => {
       expect(resumed.id).toBe(created.id);
 
       expect(existsSync(join(homeDir, 'search-index'))).toBe(false);
-      // With the read model off, the session query-store is never opened either.
       expect(existsSync(join(homeDir, 'cache', 'query-store'))).toBe(false);
+      expect(existsSync(join(homeDir, 'cache', 'session-index-v1.sqlite'))).toBe(false);
+      expect(existsSync(join(homeDir, 'database', SESSION_INDEX_STORE_FILE))).toBe(false);
     } finally {
       await client.close();
-      vi.unstubAllEnvs();
     }
   });
 
-  it('listSessions / resumeSession never open the global search index (read model on)', async () => {
+  it('listSessions / resumeSession use node:sqlite without opening legacy stores (read model on)', async () => {
     vi.stubEnv('KIMI_CODE_EXPERIMENTAL_FLAG', '0');
-    vi.stubEnv('KIMI_CODE_EXPERIMENTAL_PERSISTENCE_MINIDB_READMODEL', '1');
+    vi.stubEnv('KIMI_CODE_PERSISTENCE_MINIDB_READMODEL', '1');
     const homeDir = await makeTempDir();
     const workDir = await makeTempDir();
     const client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
@@ -613,10 +542,6 @@ describe('SDKRpcClientV2 search-index separation', () => {
       const created = await client.createSession({ id: 'ses_search_sep_on', workDir });
       await client.closeSession({ sessionId: created.id });
 
-      // The read model is still preparing here: the first list kicks the
-      // background projection and answers from authoritative metadata, the
-      // resume reads the authoritative document — neither waits for, nor
-      // opens, any full-text index.
       const sessions = await client.listSessions({ workDir });
       expect(sessions.map((item) => item.id)).toEqual([created.id]);
       const resumed = await client.resumeSession({ id: created.id });
@@ -624,19 +549,17 @@ describe('SDKRpcClientV2 search-index separation', () => {
 
       expect(existsSync(join(homeDir, 'search-index'))).toBe(false);
 
-      // Settle the kicked projection before close so teardown never races it,
-      // and prove the read model really did engage (the flag took effect).
       const status = await client.engineAccessor.get(ISessionIndex).prepare();
       expect(status.state).toBe('ready');
-      expect(existsSync(join(homeDir, 'cache', 'query-store'))).toBe(true);
+      expect(existsSync(join(homeDir, 'database', SESSION_INDEX_STORE_FILE))).toBe(true);
+      expect(existsSync(join(homeDir, 'cache', 'session-index-v1.sqlite'))).toBe(false);
+      expect(existsSync(join(homeDir, 'cache', 'query-store'))).toBe(false);
+      expect(existsSync(join(homeDir, 'cache', 'query-store.sqlite'))).toBe(false);
       expect(existsSync(join(homeDir, 'search-index'))).toBe(false);
     } finally {
       await client.close();
-      // Dispose fired the mirror/query-store async closes; await them before
-      // the shared afterEach removes the temp home.
       await drainSessionIndexMirror();
       await drainQueryStoreDisposals();
-      vi.unstubAllEnvs();
     }
   });
 });

@@ -3,12 +3,12 @@ import { Readable } from 'node:stream';
 import {
   ISessionMediaStore,
   type SessionMediaFile,
-} from '@moonshot-ai/agent-core-v2/agent/media/sessionMediaStore';
+} from '@moonshot-ai/agent-core-v2/features/media/sessionMediaStore';
 import {
   FileErrors,
   IFileService,
   isFileError,
-} from '@moonshot-ai/agent-core-v2/app/file/fileService';
+} from '@moonshot-ai/agent-core-v2/features/files/app/fileService';
 import { resumeSessionById } from '@moonshot-ai/agent-core-v2/app/sessionManager/sessionLookup';
 import type { Scope } from '@moonshot-ai/agent-core-v2/_base/di/scope';
 import { z } from 'zod';
@@ -55,6 +55,7 @@ export function registerSessionMediaRoutes(app: SessionMediaRouteHost, core: Sco
       errors: {
         [ErrorCode.SESSION_NOT_FOUND]: {},
         [ErrorCode.FILE_NOT_FOUND]: {},
+        [ErrorCode.WIRE_VERSION_TOO_LOW]: {},
       },
       description: 'Download session-canonical prompt media by file ID',
       tags: ['files'],

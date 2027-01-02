@@ -1,13 +1,4 @@
-/**
- * The aggregated klient contract — service wire name → method → zod
- * input/output schemas, across the core/session/agent scopes. The klient
- * factory validates every call against this table; transports never see it.
- * Event registrations live in the per-scope `events.ts` files alongside
- * their payload schemas.
- */
-
 import type { KlientContract } from './types.js';
-import { agentActivityViewContract } from './agent/activity.js';
 import {
   agentCommandContract,
   agentContextMemoryContract,
@@ -16,9 +7,8 @@ import {
   agentMcpContract,
   agentPermissionModeContract,
   agentPlanContract,
-  agentRuntimeBindingContract,
+  agentEnvironmentBindingContract,
   agentProfileContract,
-  agentPromptContract,
   agentShellCommandContract,
   agentSkillContract,
   agentTaskContract,
@@ -29,6 +19,7 @@ import { authContract, authSummaryContract } from './global/auth.js';
 import { capabilitiesContract } from './global/capabilities.js';
 import { catalogContract } from './global/catalog.js';
 import { providerDiscoveryContract } from './global/providerDiscovery.js';
+import { registryImportContract } from './global/registryImport.js';
 import { configContract } from './global/config.js';
 import { envContract } from './global/env.js';
 import { filesContract } from './global/files.js';
@@ -41,15 +32,16 @@ import { providersContract } from './global/providers.js';
 import { sessionsContract } from './global/sessions.js';
 import { workspacesContract } from './global/workspaces.js';
 import { sessionApprovalContract } from './session/approval.js';
+import { sessionActivityViewContract } from './session/activity.js';
 import { sessionInteractionContract } from './session/interaction.js';
 import { sessionManagerContract } from './session/lifecycle.js';
 import { sessionMetadataContract } from './session/metadata.js';
 import { sessionQuestionContract } from './session/question.js';
+import { sessionPromptPredictionContract } from './session/promptPrediction.js';
 import { sessionSkillCatalogContract } from './session/skills.js';
 import { sessionTitleContract } from './session/title.js';
 
 export const globalContract: KlientContract = {
-  // core (app scope)
   sessionIndex: sessionsContract,
   workspaceService: workspacesContract,
   configService: configContract,
@@ -57,6 +49,7 @@ export const globalContract: KlientContract = {
   modelService: modelsContract,
   modelResolver: catalogContract,
   providerDiscovery: providerDiscoveryContract,
+  modelsDevImport: registryImportContract,
   oauthService: authContract,
   authSummaryService: authSummaryContract,
   flagService: flagsContract,
@@ -67,23 +60,21 @@ export const globalContract: KlientContract = {
   fileService: filesContract,
   mcpManagementService: mcpManagementContract,
   sessionManager: sessionManagerContract,
-  // session scope
   sessionMetadata: sessionMetadataContract,
   sessionInteractionService: sessionInteractionContract,
   sessionApprovalService: sessionApprovalContract,
   sessionQuestionService: sessionQuestionContract,
+  sessionPromptPredictionService: sessionPromptPredictionContract,
   sessionSkillCatalog: sessionSkillCatalogContract,
   sessionTitleService: sessionTitleContract,
-  // agent scope
-  agentPromptService: agentPromptContract,
+  sessionActivityView: sessionActivityViewContract,
   agentSkillService: agentSkillContract,
   agentLoopService: agentLoopContract,
   agentPermissionModeService: agentPermissionModeContract,
   agentCommandService: agentCommandContract,
-  agentRuntimeBindingService: agentRuntimeBindingContract,
+  agentEnvironmentBindingService: agentEnvironmentBindingContract,
   agentContextMemoryService: agentContextMemoryContract,
   agentTokenCountingService: agentTokenCountingContract,
-  agentActivityView: agentActivityViewContract,
   agentShellCommandService: agentShellCommandContract,
   agentProfileService: agentProfileContract,
   agentUsageService: agentUsageContract,

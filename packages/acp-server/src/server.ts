@@ -1,22 +1,5 @@
-/**
- * ACP agent method handlers backed by the `Klient` facade (in-memory
- * transport by default — see `./start`), routed through the SDK's app API
- * (`agent()` builder + `onRequest` / `onNotification` — see
- * {@link createAcpAgentApp}).
- *
- * `initialize`, the session lifecycle (`session/new`, `/load`, `/resume`,
- * `/list`, `/close`, `/delete`, `/fork`), `session/prompt`, `session/cancel`, and the
- * config surface (model / mode / thinking) are
- * wired to `klient.global.sessions`, `klient.session(id)` lifecycle +
- * interactions, and the per-session main agent handle (`klient.session(id).
- * agent('main')`). Slash commands, skills, approval / question bridging
- * (`session/request_permission`), and `session/load` history replay live in
- * `./session` / `./interaction-bridge`. ACP `mcpServers` on `session/new` /
- * `/load` / `/resume` are converted to the engine's name-keyed record (see
- * `./convert`) and injected as ephemeral per-session MCP servers. When the
- * client advertises `clientCapabilities.terminal`, Bash executions reverse-RPC
- * through the client terminal (`./acp-terminal`).
- */
+import { readdir, realpath, stat } from 'node:fs/promises';
+import { isAbsolute, join } from 'node:path';
 
 import {
   agent,
@@ -29,6 +12,7 @@ import {
   type ClientCapabilities,
   type CloseSessionRequest,
   type CloseSessionResponse,
+  type ContentBlock,
   type DeleteSessionRequest,
   type DeleteSessionResponse,
   type ForkSessionRequest,
@@ -60,26 +44,27 @@ import type {
   AgentHandle,
   Klient,
   SessionHandle,
-  SessionRestoreOptions,
   SessionSummary,
 } from '@moonshot-ai/klient';
-import { ErrorCodes, isError2 } from '@moonshot-ai/agent-core-v2';
+import { ErrorCodes, isError2, type IEventBus, type ISessionMediaStore, type SentPrompt, type TodoItem, type VisibilityClientKind } from '@moonshot-ai/agent-core-v2';
+import type { AcpHistoryMessage } from './replay';
+import { sameDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import { RPCError } from '@moonshot-ai/klient';
 
 import type { AcpClient } from './acp-client';
 import type { IAcpConnection } from './acp-fs';
 import { buildTerminalAuthMethod, TERMINAL_AUTH_METHOD } from './auth-methods';
+import { bindListedDefaultModel, findUsableModel, type ModelSearch } from './available-model';
 import { acpMcpServersToConfigRecord } from './convert';
+import type { EngineChoices } from './engine-choices';
 import { log } from './log';
-import { isAcpModeId } from './modes';
-import { AcpSession } from './session';
+import { isAcpModeId, type AcpModeId } from './modes';
+import { AcpSession, rethrowSessionBusy, type SteeringResponse } from './session';
 import { negotiateVersion } from './version';
 
-/**
- * Klient's stable wire code for "session not found" (`RPCError.code`) — the
- * branch key across the wire, mirrored from the klient facade's `NOT_FOUND`.
- */
 const SESSION_NOT_FOUND_CODE = 40404;
+const RESOURCE_NOT_FOUND_CODE = -32002;
+const ACP_VISIBILITY_KIND = 'acp' satisfies VisibilityClientKind;
 
 function isSessionNotFound(error: unknown): boolean {
   return (
@@ -88,7 +73,10 @@ function isSessionNotFound(error: unknown): boolean {
   );
 }
 
-/** Host-provided slash commands plus optional aliases that activate engine skills. */
+function unknownSession(sessionId: string): RequestError {
+  return new RequestError(RESOURCE_NOT_FOUND_CODE, `Resource not found: Unknown sessionId: ${sessionId}`, { sessionId });
+}
+
 export interface SlashCommandsSnapshot {
   readonly commands: ReadonlyArray<AvailableCommand>;
   readonly skillCommandMap?: ReadonlyMap<string, string>;
@@ -105,40 +93,27 @@ export type SlashCommandsResolver =
       | SlashCommandsSnapshot);
 
 export interface AcpServerOptions {
-  /** Agent identity advertised in `initialize.agentInfo`. */
   readonly agentInfo?: Implementation;
-  /**
-   * Bypass the auth gate (`klient.global.auth.summarize()`). Intended for
-   * tests and local dev — production ACP hosts should leave this `false` so
-   * unauthenticated clients get a structured `auth_required` before any
-   * session is created.
-   */
   readonly disableAuth?: boolean;
-  /**
-   * Env vars to advertise in `authMethods[0].env` so the `kimi login`
-   * subprocess the client spawns (via terminal-auth) lands its token under the
-   * same data root the server uses (e.g. `{ KIMI_CODE_HOME: '/tmp/...' }` for
-   * sandboxed test setups). Leave undefined in production so the advertised
-   * env stays empty.
-   */
   readonly terminalAuthEnv?: Readonly<Record<string, string>>;
-  /**
-   * Absolute binary path advertised in `_meta['terminal-auth'].command` for
-   * clients that don't yet honor the first-class `type:'terminal'`. Defaults
-   * to undefined (the `_meta` fallback is omitted).
-   */
   readonly terminalAuthLegacyCommand?: string;
-  /**
-   * Resolve a session's media-originals dir for prompt-image compression.
-   * This is a composition-root concern (it reads the live engine scope tree,
-   * not the klient facade) — `start.ts` builds it from the bootstrapped App
-   * scope. Absent → `persistOriginalImage`'s shared temp-dir fallback.
-   */
-  readonly resolveOriginalsDir?: (sessionId: string) => string | undefined;
-  readonly bindSessionRuntime?: (sessionId: string) => Promise<void>;
-  readonly unbindSessionRuntime?: (sessionId: string) => Promise<void>;
-  /** Static or per-session host command palette. */
+  readonly resolveMediaStore?: (sessionId: string) => ISessionMediaStore | undefined;
+  readonly resolveSessionMode?: (sessionId: string) => AcpModeId | undefined;
+  readonly resolvePolicyWarnings?: (sessionId: string) => readonly string[];
+  readonly resolveTodos?: (sessionId: string) => readonly TodoItem[];
+  readonly resolveMainAgentBus: (sessionId: string) => IEventBus | undefined;
+  readonly resolveTranscript?: (sessionId: string) => Promise<readonly AcpHistoryMessage[] | undefined>;
+  readonly closeOutdatedSession?: (sessionId: string) => Promise<void>;
   readonly slashCommands?: SlashCommandsResolver;
+  readonly agentProfile?: string;
+  readonly engineChoices?: EngineChoices;
+  readonly sentPrompts?: (sessionId: string) => readonly SentPrompt[];
+  readonly undoTurns?: (sessionId: string, turns: number) => Promise<readonly TodoItem[] | undefined>;
+}
+
+interface SessionState {
+  readonly configOptions: Awaited<ReturnType<AcpSession['configOptions']>>;
+  readonly modes: ReturnType<AcpSession['modeState']>;
 }
 
 export class AcpServer {
@@ -147,32 +122,45 @@ export class AcpServer {
   private readonly disableAuth: boolean;
   private readonly terminalAuthEnv: Readonly<Record<string, string>> | undefined;
   private readonly terminalAuthLegacyCommand: string | undefined;
-  private readonly resolveOriginalsDir: ((sessionId: string) => string | undefined) | undefined;
-  private readonly bindSessionRuntime: ((sessionId: string) => Promise<void>) | undefined;
-  private readonly unbindSessionRuntime: ((sessionId: string) => Promise<void>) | undefined;
+  private readonly resolveMediaStore: ((sessionId: string) => ISessionMediaStore | undefined) | undefined;
+  private readonly resolveSessionMode: AcpServerOptions['resolveSessionMode'];
+  private readonly resolvePolicyWarnings: AcpServerOptions['resolvePolicyWarnings'];
+  private readonly shownPolicyWarnings = new Set<string>();
+  private readonly resolveTodos: AcpServerOptions['resolveTodos'];
+  private readonly resolveMainAgentBus: AcpServerOptions['resolveMainAgentBus'];
+  private readonly resolveTranscript: AcpServerOptions['resolveTranscript'];
+  private readonly closeOutdatedSession: AcpServerOptions['closeOutdatedSession'];
   private readonly resolveSlashCommands: (
     session: SessionHandle,
   ) => Promise<ReadonlyArray<AvailableCommand> | SlashCommandsSnapshot>;
+  private readonly agentProfile: string | undefined;
+  private readonly engineChoices: EngineChoices | undefined;
+  private readonly sentPrompts: AcpServerOptions['sentPrompts'];
+  private readonly undoTurns: AcpServerOptions['undoTurns'];
   private readonly sessions = new Map<string, AcpSession>();
+  private readonly lastStep = new Map<string, Promise<unknown>>();
 
   constructor(
     private readonly conn: AcpClient,
     private readonly klient: Klient,
-    /**
-     * The engine-side ACP connection holder (host file-IO reverse-RPC). This
-     * is a composition-root concern, not a klient facade concern — `start.ts`
-     * resolves it from the bootstrapped scope and passes it in.
-     */
     private readonly acpConnection: IAcpConnection,
-    opts: AcpServerOptions = {},
+    opts: AcpServerOptions,
   ) {
     this.agentInfo = opts.agentInfo;
     this.disableAuth = opts.disableAuth ?? false;
     this.terminalAuthEnv = opts.terminalAuthEnv;
     this.terminalAuthLegacyCommand = opts.terminalAuthLegacyCommand;
-    this.resolveOriginalsDir = opts.resolveOriginalsDir;
-    this.bindSessionRuntime = opts.bindSessionRuntime;
-    this.unbindSessionRuntime = opts.unbindSessionRuntime;
+    this.resolveMediaStore = opts.resolveMediaStore;
+    this.resolveSessionMode = opts.resolveSessionMode;
+    this.resolvePolicyWarnings = opts.resolvePolicyWarnings;
+    this.resolveTodos = opts.resolveTodos;
+    this.resolveMainAgentBus = opts.resolveMainAgentBus;
+    this.resolveTranscript = opts.resolveTranscript;
+    this.closeOutdatedSession = opts.closeOutdatedSession;
+    this.agentProfile = opts.agentProfile;
+    this.engineChoices = opts.engineChoices;
+    this.sentPrompts = opts.sentPrompts;
+    this.undoTurns = opts.undoTurns;
     const slashCommands = opts.slashCommands;
     this.resolveSlashCommands =
       typeof slashCommands === 'function'
@@ -180,12 +168,10 @@ export class AcpServer {
         : async () => slashCommands ?? [];
   }
 
-  /** Returns the client capabilities advertised during `initialize`, if any. */
   get clientCaps(): ClientCapabilities | undefined {
     return this.clientCapabilities;
   }
 
-  /** @internal — for tests/inspection only. */
   getSession(sessionId: string): AcpSession | undefined {
     return this.sessions.get(sessionId);
   }
@@ -194,8 +180,6 @@ export class AcpServer {
     this.clientCapabilities = params.clientCapabilities;
     this.acpConnection.bindFsCapabilities(params.clientCapabilities?.fs);
     this.acpConnection.bindTerminalCapability(params.clientCapabilities?.terminal === true);
-    // Answer with the highest mutually-supported protocol version (a client
-    // advertising a newer major, e.g. 99, still gets our current version).
     const negotiated = negotiateVersion(params.protocolVersion);
 
     const agentCapabilities: AgentCapabilities = {
@@ -210,16 +194,9 @@ export class AcpServer {
         resume: {},
         close: {},
         delete: {},
-        // UNSTABLE per the SDK schema — declared as-is: the engine + klient
-        // fork path is fully wired (`unstable_forkSession` below).
         fork: {},
-        // Honored on `session/new` only — see the KLIENT-GAP note in
-        // `loadSession` / `resumeSession`.
         additionalDirectories: {},
       },
-      // Stdio is the implied baseline in ACP (no capability flag); we also
-      // forward http/sse servers to the engine. The unstable ACP transport
-      // is not supported (dropped with a warning — see `./convert`).
       mcpCapabilities: { http: true, sse: true },
       auth: { logout: {} },
     };
@@ -236,36 +213,31 @@ export class AcpServer {
           : TERMINAL_AUTH_METHOD,
       ],
       ...(this.agentInfo ? { agentInfo: this.agentInfo } : {}),
+      _meta: { steering: { supported: true } },
     };
   }
 
   async newSession(params: NewSessionRequest): Promise<NewSessionResponse> {
     await this.ensureAuthed();
-    // The engine mints the session id and registers the workspace for the cwd
-    // implicitly. ACP `mcpServers` become ephemeral per-session servers
-    // (connected for this session only, never persisted).
+    await assertWorkingDirectory(params.cwd);
+    await assertAdditionalDirectories(params.additionalDirectories);
     const meta = await this.klient.global.sessions.create({
       workDir: params.cwd,
       additionalDirs: params.additionalDirectories,
       mcpServers: acpMcpServersToConfigRecord(params.mcpServers),
+      environmentId: 'local',
+      agentProfile: this.agentProfile,
+    }).catch((error: unknown) => {
+      if (this.agentProfile === undefined) throw error;
+      const details = error instanceof Error ? error.message : String(error);
+      throw RequestError.internalError({ details }, `Cannot start a session with agent "${this.agentProfile}": ${details}`);
     });
     return { sessionId: meta.id, ...(await this.activateSession(meta.id)) };
   }
 
-  /**
-   * Handle ACP `session/fork` (UNSTABLE in the SDK schema). Forks the source
-   * session through the engine (`sessionLifecycleService.fork` via the klient
-   * facade) and manages the forked session exactly like a `session/new` one —
-   * same response surface (`sessionId` + `configOptions` + `modes`), same
-   * local `AcpSession` wiring. The engine fork inherits the source session's
-   * workspace and carries no slot for `cwd` / `additionalDirectories` /
-   * `mcpServers` (ephemeral servers are not carried over), so those request
-   * fields are ignored with a warning, mirroring load/resume. An unknown
-   * source id maps to ACP `invalid_params` (-32602).
-   */
   async unstable_forkSession(params: ForkSessionRequest): Promise<ForkSessionResponse> {
     await this.ensureAuthed();
-    this.warnIgnoredAdditionalDirs('session/fork', params.additionalDirectories);
+    await assertAdditionalDirectories(params.additionalDirectories);
     if (params.mcpServers !== undefined && params.mcpServers.length > 0) {
       log.warn('acp: session/fork ignores mcpServers (engine fork keeps the source servers)', {
         servers: params.mcpServers.map((server) => server.name),
@@ -273,107 +245,125 @@ export class AcpServer {
     }
     let forkedId: string;
     try {
-      forkedId = (await this.klient.session(params.sessionId).fork()).id;
+      forkedId = (await this.klient.session(params.sessionId).fork({
+        additionalDirs: params.additionalDirectories ?? [],
+      })).id;
     } catch (error) {
       if (isSessionNotFound(error)) {
-        throw RequestError.invalidParams(
-          { sessionId: params.sessionId },
-          `Unknown sessionId: ${params.sessionId}`,
-        );
+        throw unknownSession(params.sessionId);
       }
-      throw error;
+      rethrowSessionBusy(error);
     }
     const restored = await this.klient.session(forkedId).restore();
     if (!restored) {
-      throw RequestError.invalidParams(
-        { sessionId: forkedId },
-        `Unknown sessionId: ${forkedId}`,
-      );
+      throw RequestError.internalError({ sessionId: params.sessionId }, `The fork ${forkedId} could not be opened`);
     }
-    return { sessionId: forkedId, ...(await this.activateSession(forkedId)) };
+    const state = await this.activateSession(forkedId);
+    setTimeout(() => {
+      void this.sessions.get(forkedId)?.emitUsageUpdate();
+    }, 0);
+    return { sessionId: forkedId, ...state };
   }
 
   async loadSession(params: LoadSessionRequest): Promise<LoadSessionResponse> {
+    return this.inOrder(params.sessionId, () => this.replaySession(params));
+  }
+
+  private async replaySession(params: LoadSessionRequest): Promise<LoadSessionResponse> {
     await this.ensureAuthed();
-    this.warnIgnoredAdditionalDirs('session/load', params.additionalDirectories);
-    const acpSession = await this.resumeAcpSession(
-      params.sessionId,
-      acpMcpServersToConfigRecord(params.mcpServers),
-    );
-    // Replay the persisted history as an ordered batch of `session/update`
-    // notifications BEFORE settling, so the client re-renders prior turns
-    // before the load response lands. This is the one differentiator vs.
-    // `resumeSession`, which deliberately skips replay per the ACP spec.
-    await acpSession.replayHistory();
-    this.scheduleAvailableCommandsUpdate(acpSession);
-    return { configOptions: await acpSession.configOptions(), modes: acpSession.modeState() };
+    const acpSession = await this.resumeAcpSession(params, 'replayed');
+    const summary = await this.klient.global.sessions.get(params.sessionId);
+    await acpSession.replayHistory(summary?.cwd ?? params.cwd);
+    await acpSession.replayPlan(this.resolveTodos?.(params.sessionId) ?? []);
+    await acpSession.emitUsageUpdate();
+    return this.announceSession(acpSession);
   }
 
   async resumeSession(params: ResumeSessionRequest): Promise<ResumeSessionResponse> {
-    await this.ensureAuthed();
-    this.warnIgnoredAdditionalDirs('session/resume', params.additionalDirectories);
-    const acpSession = await this.resumeAcpSession(
-      params.sessionId,
-      acpMcpServersToConfigRecord(params.mcpServers),
-    );
-    this.scheduleAvailableCommandsUpdate(acpSession);
-    return { configOptions: await acpSession.configOptions(), modes: acpSession.modeState() };
+    return this.inOrder(params.sessionId, async () => {
+      await this.ensureAuthed();
+      const acpSession = await this.resumeAcpSession(params, 'kept');
+      await acpSession.emitUsageUpdate();
+      return this.announceSession(acpSession);
+    });
+  }
+
+  private async inOrder<T>(sessionId: string, step: () => Promise<T>): Promise<T> {
+    const previous = this.lastStep.get(sessionId);
+    const answer = previous === undefined ? step() : previous.then(step);
+    const settled = Promise.allSettled([answer]);
+    this.lastStep.set(sessionId, settled);
+    try {
+      return await answer;
+    } finally {
+      if (this.lastStep.get(sessionId) === settled) this.lastStep.delete(sessionId);
+    }
   }
 
   async listSessions(params: ListSessionsRequest): Promise<ListSessionsResponse> {
     const cwd = params.cwd ?? undefined;
-    const page = await this.klient.global.sessions.list({});
-    const sessions: SessionInfo[] = filterSessionSummariesByCwd(page.items, cwd).map(
-      sessionSummaryToSessionInfo,
-    );
+    const page = await this.klient.global.sessions.list({ visibility: ACP_VISIBILITY_KIND });
+    const items = cwd === undefined ? page.items : await summariesInDirectory(page.items, cwd);
+    const sessions: SessionInfo[] = items.map(sessionSummaryToSessionInfo);
     return { sessions, nextCursor: page.nextCursor ?? null };
   }
 
-  /**
-   * Handle ACP `session/close`. Cancels any in-flight turn, tears down the
-   * per-session ACP resources (interaction bridge, event subscriptions), and
-   * asks the engine to dispose the live session scope. Best-effort: an
-   * unknown or already-closed session id is not an error — `close` is a
-   * cleanup operation, and the lifecycle close is a no-op for a session that
-   * is not currently live.
-   */
   async closeSession(params: CloseSessionRequest): Promise<CloseSessionResponse | void> {
-    const acpSession = this.sessions.get(params.sessionId);
-    if (acpSession !== undefined) {
-      acpSession.dispose();
-      this.sessions.delete(params.sessionId);
-    }
-    await this.klient.session(params.sessionId).close();
-    await this.unbindSessionRuntime?.(params.sessionId);
+    return this.inOrder(params.sessionId, () => this.endSession(params));
   }
 
-  /**
-   * Handle ACP `session/delete`. Permanently removes the session through the
-   * engine (`sessionLifecycleService.delete` — closes a live session first,
-   * then drops its persisted data and index entries) and tears down any local
-   * ACP state for it. Unlike `close`, delete is NOT best-effort: the client
-   * asked to remove one specific listed session, so an unknown id maps to ACP
-   * `invalid_params` (-32602).
-   */
+  async closeAllSessions(): Promise<void> {
+    await Promise.allSettled([...this.sessions.keys()].map((sessionId) => this.closeSession({ sessionId })));
+  }
+
+  private async endSession(params: CloseSessionRequest): Promise<void> {
+    const acpSession = this.sessions.get(params.sessionId);
+    this.sessions.delete(params.sessionId);
+    acpSession?.stopWork();
+    await acpSession?.prepareToEnd();
+    try {
+      await this.klient.session(params.sessionId).close();
+    } finally {
+      acpSession?.dispose();
+    }
+  }
+
   async deleteSession(params: DeleteSessionRequest): Promise<DeleteSessionResponse> {
+    return this.inOrder(params.sessionId, () => this.removeSession(params));
+  }
+
+  private async removeSession(params: DeleteSessionRequest): Promise<DeleteSessionResponse> {
+    const acpSession = this.sessions.get(params.sessionId);
+    this.sessions.delete(params.sessionId);
+    await acpSession?.prepareToEnd();
     try {
       await this.klient.session(params.sessionId).delete();
     } catch (error) {
-      if (isSessionNotFound(error)) {
-        throw RequestError.invalidParams(
-          { sessionId: params.sessionId },
-          `Unknown sessionId: ${params.sessionId}`,
-        );
+      const failure = isSessionNotFound(error) ? await this.whyNotDeleted(params.sessionId) : error;
+      if (failure !== undefined) {
+        if (acpSession !== undefined) {
+          acpSession.keepOpen();
+          this.sessions.set(params.sessionId, acpSession);
+        }
+        rethrowSessionBusy(failure);
       }
-      throw error;
     }
-    const acpSession = this.sessions.get(params.sessionId);
-    if (acpSession !== undefined) {
-      acpSession.dispose();
-      this.sessions.delete(params.sessionId);
-    }
-    await this.unbindSessionRuntime?.(params.sessionId);
+    acpSession?.dispose();
     return {};
+  }
+
+  private async whyNotDeleted(sessionId: string): Promise<unknown> {
+    try {
+      if ((await this.klient.global.sessions.get(sessionId)) !== undefined) {
+        return RequestError.invalidParams({ sessionId }, `Session ${sessionId} was not deleted because its project no longer exists.`);
+      }
+      const { sessionsDir } = await this.klient.global.env();
+      const folder = await findSessionFolder(sessionsDir, sessionId);
+      if (folder === undefined) return undefined;
+      return RequestError.internalError({ sessionId }, `Session ${sessionId} was not deleted: its folder still exists at ${folder}`);
+    } catch (error) {
+      return error;
+    }
   }
 
   async authenticate(params: AuthenticateRequest): Promise<AuthenticateResponse | void> {
@@ -383,40 +373,24 @@ export class AcpServer {
         `Unknown auth method: ${params.methodId}`,
       );
     }
-    // Re-check the gate; clients spawn `kimi login` themselves via the
-    // terminal-auth method and re-invoke `authenticate('login')` to confirm the
-    // token landed. `void` = empty success body.
     await this.ensureAuthed();
   }
 
-  /**
-   * Handle ACP `logout`. Drops the managed provider's token through the engine
-   * (`oauthService.logout`, which also deprovisions managed config). The auth
-   * gate re-derives from `klient.global.auth.summarize()` on every gated call,
-   * so no extra state is needed here — the next gated method hits
-   * `auth_required` again naturally. `void` = empty success body.
-   */
   async logout(_params: LogoutRequest): Promise<LogoutResponse | void> {
     await this.klient.global.auth.logout();
   }
 
-  /**
-   * Handle ACP `session/prompt`. `signal` is the app-API per-request abort
-   * signal: a JSON-RPC `$/cancel_request` for this request aborts it, and the
-   * abort is routed into the exact same cancel path as the `session/cancel`
-   * notification ({@link cancel}).
-   */
   async prompt(params: PromptRequest, signal?: AbortSignal): Promise<PromptResponse> {
     const acpSession = this.sessions.get(params.sessionId);
     if (!acpSession) {
-      throw RequestError.invalidParams(undefined, `Unknown sessionId: ${params.sessionId}`);
+      throw unknownSession(params.sessionId);
     }
     if (signal === undefined) {
       return acpSession.prompt(params.prompt);
     }
     const onAbort = (): void => {
       try {
-        acpSession.cancel();
+        acpSession.cancelPrompt();
       } catch (error) {
         log.warn('acp: error while cancelling session', {
           sessionId: params.sessionId,
@@ -426,18 +400,25 @@ export class AcpServer {
     };
     signal.addEventListener('abort', onAbort, { once: true });
     try {
-      // An already-aborted signal never fires the listener — cancel up front.
+      const answer = acpSession.prompt(params.prompt);
       if (signal.aborted) onAbort();
-      return await acpSession.prompt(params.prompt);
+      return await answer;
     } finally {
       signal.removeEventListener('abort', onAbort);
     }
   }
 
+  async steer(params: SessionSteeringParams): Promise<SteeringResponse> {
+    const acpSession = this.sessions.get(params.sessionId);
+    if (!acpSession) {
+      throw unknownSession(params.sessionId);
+    }
+    return acpSession.steer(params.prompt);
+  }
+
   async cancel(params: CancelNotification): Promise<void> {
     const acpSession = this.sessions.get(params.sessionId);
     if (!acpSession) {
-      // `session/cancel` is a notification — the spec forbids returning errors.
       log.warn('acp: cancel for unknown sessionId', { sessionId: params.sessionId });
       return;
     }
@@ -454,10 +435,7 @@ export class AcpServer {
   async setSessionMode(params: SetSessionModeRequest): Promise<SetSessionModeResponse | void> {
     const acpSession = this.sessions.get(params.sessionId);
     if (!acpSession) {
-      throw RequestError.invalidParams(
-        { sessionId: params.sessionId },
-        `Unknown sessionId: ${params.sessionId}`,
-      );
+      throw unknownSession(params.sessionId);
     }
     if (!isAcpModeId(params.modeId)) {
       throw RequestError.invalidParams(
@@ -465,7 +443,7 @@ export class AcpServer {
         `Unknown modeId: ${params.modeId}`,
       );
     }
-    await acpSession.setMode(params.modeId);
+    await acpSession.setMode(params.modeId).catch(rethrowSessionBusy);
   }
 
   async setSessionConfigOption(
@@ -473,28 +451,22 @@ export class AcpServer {
   ): Promise<SetSessionConfigOptionResponse> {
     const acpSession = this.sessions.get(params.sessionId);
     if (!acpSession) {
-      throw RequestError.invalidParams(
-        { sessionId: params.sessionId },
-        `Unknown sessionId: ${params.sessionId}`,
-      );
+      throw unknownSession(params.sessionId);
     }
     const value = (params as { value: unknown }).value;
     switch (params.configId) {
       case 'model':
-        await acpSession.setModel(String(value));
+        await this.setModel(acpSession, String(value));
         break;
       case 'mode': {
         if (!isAcpModeId(value)) {
           throw RequestError.invalidParams({ modeId: value }, `Unknown modeId: ${String(value)}`);
         }
-        await acpSession.setMode(value);
+        await acpSession.setMode(value).catch(rethrowSessionBusy);
         break;
       }
       case 'thinking': {
-        // Capability-aware validation lives in the session (allowed set
-        // depends on the current model's declared efforts); an unacceptable
-        // value maps to `invalid_params`.
-        const accepted = await acpSession.setThinking(String(value));
+        const accepted = await acpSession.setThinking(String(value)).catch(rethrowSessionBusy);
         if (!accepted) {
           throw RequestError.invalidParams(
             { configId: params.configId, value },
@@ -512,57 +484,74 @@ export class AcpServer {
     return { configOptions: await acpSession.configOptions() };
   }
 
-  /**
-   * Handle the custom `session/set_model` request (dropped from the SDK's
-   * typed method set in 1.x; preserved here as an extension method — see
-   * {@link createAcpAgentApp} for its registration and param parsing).
-   * Returns the empty success body.
-   */
   async setSessionModel(params: SetSessionModelParams): Promise<Record<string, unknown>> {
     const acpSession = this.sessions.get(params.sessionId);
     if (!acpSession) {
-      throw RequestError.invalidParams(
-        { sessionId: params.sessionId },
-        `Unknown sessionId: ${params.sessionId}`,
-      );
+      throw unknownSession(params.sessionId);
     }
-    await acpSession.setModel(params.modelId);
+    await this.setModel(acpSession, params.modelId);
     return {};
   }
 
-  /**
-   * Resume a persisted session into the live scope tree and build its ACP
-   * session. An unknown session id maps to ACP `invalid_params` (-32602)
-   * rather than a generic internal error. `mcpServers` (already converted to
-   * the engine record shape) is forwarded to the re-materialize path; it is
-   * ignored when the session is already live (restore passes through).
-   */
-  private async resumeAcpSession(
-    sessionId: string,
-    mcpServers?: SessionRestoreOptions['mcpServers'],
-  ): Promise<AcpSession> {
-    // `restore` re-materializes a persisted session (a live one passes
-    // through) and reports `false` only when the id no longer exists.
-    const restored = await this.klient.session(sessionId).restore({ mcpServers });
-    if (!restored) {
-      throw RequestError.invalidParams({ sessionId }, `Unknown sessionId: ${sessionId}`);
+  private async setModel(acpSession: AcpSession, modelId: string): Promise<void> {
+    try {
+      await acpSession.setModel(modelId);
+    } catch (error) {
+      if (await acpSession.offersModel(modelId)) rethrowSessionBusy(error);
+      throw RequestError.invalidParams({ modelId }, `Unknown modelId: ${modelId}`);
     }
-    const acpSession = await this.wireSession(sessionId);
-    this.sessions.get(sessionId)?.dispose();
+  }
+
+  private async resumeAcpSession(params: LoadSessionRequest | ResumeSessionRequest, cards: 'kept' | 'replayed'): Promise<AcpSession> {
+    const { sessionId } = params;
+    await this.assertSessionDirectory(sessionId, params.cwd);
+    const saved = (await this.klient.global.sessions.get(sessionId))?.additionalDirs;
+    await assertAdditionalDirectories(params.additionalDirectories, saved);
+    await this.closeOutdatedSession?.(sessionId).catch(rethrowSessionBusy);
+    const previous = this.sessions.get(sessionId);
+    previous?.holdMcpWarnings(true);
+    let acpSession: AcpSession;
+    try {
+      const restored = await this.klient.session(sessionId).restore({
+        mcpServers: params.mcpServers === undefined ? undefined : (acpMcpServersToConfigRecord(params.mcpServers) ?? {}),
+        additionalDirs: params.additionalDirectories ?? [],
+        additionalDirsMode: 'replace',
+      }).catch(rethrowSessionBusy);
+      if (!restored) throw unknownSession(sessionId);
+      await previous?.stopPrompt();
+      acpSession = await this.wireSession(sessionId);
+    } catch (error) {
+      previous?.holdMcpWarnings(false);
+      throw error;
+    }
+    if (previous !== undefined) {
+      acpSession.adoptAgentStartedTurns(previous);
+      if (cards === 'kept') {
+        acpSession.adoptCards(previous);
+        acpSession.adoptReportedMcpServers(previous);
+      }
+      previous.dispose();
+    }
     this.sessions.set(sessionId, acpSession);
     return acpSession;
   }
 
-  /**
-   * Build the ACP session for a live session: bind the configured default
-   * model to the main agent (best-effort — a missing default model leaves the
-   * agent unbound, and `prompt` settles gracefully until a model is set via
-   * `set_config_option`), then subscribe its event stream.
-   */
+  private async assertSessionDirectory(sessionId: string, cwd: string): Promise<void> {
+    const sessionCwd = (await this.klient.global.sessions.get(sessionId))?.cwd;
+    if (sessionCwd === undefined || sameDir(sessionCwd, cwd)) return;
+    const [sessionTarget, target] = await Promise.all([realpathOrUndefined(sessionCwd), realpathOrUndefined(cwd)]);
+    if (sessionTarget !== undefined && target !== undefined && sameDir(sessionTarget, target)) return;
+    throw RequestError.invalidParams(
+      { sessionId, cwd, sessionCwd },
+      sessionTarget === undefined
+        ? `Session ${sessionId} belongs to ${sessionCwd}, which no longer exists. If that folder was moved or renamed, create a link at ${sessionCwd} that points to its new location and load the session again.`
+        : `Session ${sessionId} belongs to ${sessionCwd}, not ${cwd}. Load it with cwd set to ${sessionCwd}.`,
+    );
+  }
+
   private async wireSession(sessionId: string): Promise<AcpSession> {
     const session = this.klient.session(sessionId);
     await this.bindDefaultModel(session.agent('main'));
-    await this.bindSessionRuntime?.(sessionId);
     const hostCommands = await this.resolveSlashCommands(session);
     const acpSession = new AcpSession(
       this.conn,
@@ -570,51 +559,47 @@ export class AcpServer {
       sessionId,
       this.acpConnection,
       Boolean(this.clientCapabilities?.elicitation?.form),
-      this.resolveOriginalsDir,
+      this.resolveMediaStore,
+      this.resolveMainAgentBus,
       hostCommands,
+      Boolean(this.clientCapabilities?.session?.notices),
+      this.resolveTranscript,
+      this.engineChoices,
+      this.sentPrompts,
+      this.undoTurns,
     );
-    await acpSession.init();
+    await acpSession.init(() => this.resolveSessionMode?.(sessionId));
     return acpSession;
   }
 
-  /**
-   * Bring a freshly created/forked session under local ACP management
-   * (wire + register + advertise slash commands) and build the response
-   * surface shared by `session/new` and `session/fork`.
-   */
-  private async activateSession(sessionId: string): Promise<{
-    configOptions: Awaited<ReturnType<AcpSession['configOptions']>>;
-    modes: ReturnType<AcpSession['modeState']>;
-  }> {
+  private async activateSession(sessionId: string): Promise<SessionState> {
     const acpSession = await this.wireSession(sessionId);
     this.sessions.set(sessionId, acpSession);
-    this.scheduleAvailableCommandsUpdate(acpSession);
-    return { configOptions: await acpSession.configOptions(), modes: acpSession.modeState() };
+    return this.announceSession(acpSession);
   }
 
-  /**
-   * Push the `available_commands_update` AFTER the triggering lifecycle
-   * response (`session/new` / `/fork` / `/load` / `/resume`) has settled.
-   * Clients register the session when the response lands and silently drop
-   * `session/update` notifications that arrive earlier (Zed), so an eager
-   * push leaves the client's slash-command palette empty.
-   */
-  private scheduleAvailableCommandsUpdate(acpSession: AcpSession): void {
+  private async announceSession(acpSession: AcpSession): Promise<SessionState> {
+    const state = { configOptions: await acpSession.configOptions(), modes: acpSession.modeState() };
+    const policyWarnings = this.newPolicyWarnings(acpSession.sessionId);
     setTimeout(() => {
-      void acpSession.emitAvailableCommandsUpdate();
+      void acpSession.announced(policyWarnings);
     }, 0);
+    return state;
+  }
+
+  private newPolicyWarnings(sessionId: string): readonly string[] {
+    return (this.resolvePolicyWarnings?.(sessionId) ?? []).filter((warning) => {
+      const key = `${sessionId} ${warning}`;
+      if (this.shownPolicyWarnings.has(key)) return false;
+      this.shownPolicyWarnings.add(key);
+      return true;
+    });
   }
 
   private async bindDefaultModel(agent: AgentHandle): Promise<void> {
     try {
-      // `getModel` is '' while the profile has no model bound (the same guard
-      // the old engine-direct binding expressed via `isRunnable()`).
       if ((await agent.getModel()).length > 0) return;
-      const inspected = await this.klient.global.config.inspect<string>('defaultModel');
-      const model = inspected.value;
-      if (typeof model === 'string' && model.length > 0) {
-        await agent.setModel(model);
-      }
+      await bindListedDefaultModel(this.klient, agent);
     } catch (error) {
       log.warn('acp: default model binding skipped', {
         error: error instanceof Error ? error.message : String(error),
@@ -622,59 +607,63 @@ export class AcpServer {
     }
   }
 
-  /** Auth gate: throws `auth_required` unless authed (or `disableAuth`). */
   private async ensureAuthed(): Promise<void> {
     if (this.disableAuth) return;
-    // Primary: the engine's own readiness probe for the default model —
-    // config-file apiKey / provider env-bag credentials / OAuth token all
-    // count, matching how the model is actually used (the OAuth-only
-    // `summarize()` view is too narrow on its own).
+    let failure: unknown;
     try {
       await this.klient.global.auth.ensureReady();
       return;
     } catch (error) {
+      failure = error;
       log.info('acp: auth readiness probe failed, trying the OAuth summary', {
         error: error instanceof Error ? error.message : String(error),
       });
     }
-    // Fallback: any logged-in OAuth provider counts as authed even when the
-    // default model is not usable (the legacy adapter's first branch).
+    const search = await findUsableModel(this.klient);
+    if (search.found) return;
     const summaries = await this.klient.global.auth.summarize();
     if (!summaries.some((s) => s.loggedIn)) {
-      throw RequestError.authRequired();
+      throw RequestError.authRequired(undefined, (await this.unreadableConfig()) ?? misconfiguredModel(failure, search));
     }
   }
 
-  /**
-   * KLIENT-GAP(additionalDirectories): the engine merges additional roots only
-   * on session create (`workspaceDirs.mergeAdditionalDirs`); load/resume have
-   * no merge slot yet, so the field is ignored there with a warning rather
-   * than silently honored.
-   */
-  private warnIgnoredAdditionalDirs(method: string, dirs: readonly string[] | undefined): void {
-    if (dirs === undefined || dirs.length === 0) return;
-    log.warn(`acp: ${method} ignores additionalDirectories (engine merges dirs only on create)`, {
-      dirs,
-    });
+  private async unreadableConfig(): Promise<string | undefined> {
+    const diagnostics = await this.klient.global.config.diagnostics();
+    return diagnostics.find(({ severity }) => severity === 'error')?.message;
   }
 }
 
-/** The custom ACP method name for per-session model selection. */
-const SET_SESSION_MODEL_METHOD = 'session/set_model';
+function misconfiguredModel(error: unknown, { hasModels, missingKey }: ModelSearch): string | undefined {
+  if (!(error instanceof Error)) return undefined;
+  if (error.name === 'AuthCredentialEnvMissingError') return error.message;
+  if (error.name !== 'AuthModelNotResolvedError') return undefined;
+  return missingKey ?? (hasModels ? undefined : error.message);
+}
 
-/** Parsed params of the custom `session/set_model` request. */
+const SET_SESSION_MODEL_METHOD = 'session/set_model';
+const SESSION_STEERING_METHOD = '_session/steering';
+
+export interface SessionSteeringParams {
+  readonly sessionId: string;
+  readonly prompt: readonly ContentBlock[];
+}
+
+function parseSessionSteeringParams(params: unknown): SessionSteeringParams {
+  const { sessionId, prompt } = (params ?? {}) as Record<string, unknown>;
+  if (typeof sessionId !== 'string' || !Array.isArray(prompt)) {
+    throw RequestError.invalidParams(
+      params,
+      '_session/steering expects { sessionId: string, prompt: ContentBlock[] }',
+    );
+  }
+  return { sessionId, prompt: prompt as readonly ContentBlock[] };
+}
+
 export interface SetSessionModelParams {
   readonly sessionId: string;
   readonly modelId: string;
 }
 
-/**
- * Params parser for the custom `session/set_model` route (the app API
- * requires every custom method to bring its own parser). Hand-rolled rather
- * than zod — this package has no zod dependency, and the narrowing plus the
- * thrown `invalid_params` error are exactly what the legacy `extMethod`
- * path produced.
- */
 function parseSetSessionModelParams(params: unknown): SetSessionModelParams {
   const { sessionId, modelId } = (params ?? {}) as Record<string, unknown>;
   if (typeof sessionId !== 'string' || typeof modelId !== 'string') {
@@ -686,65 +675,107 @@ function parseSetSessionModelParams(params: unknown): SetSessionModelParams {
   return { sessionId, modelId };
 }
 
-/**
- * Build the ACP agent app (SDK `agent()` builder) that routes every inbound
- * method to the {@link AcpServer} returned by `getServer`.
- *
- * `getServer` is dereferenced lazily per request because the app must be
- * connected before the outbound client surface (and thus the server) exists
- * — see `./start`. Handlers for unregistered methods never arise here: the
- * connection layer answers unknown requests with `method_not_found` (-32601)
- * and silently drops unknown notifications, matching the legacy
- * `extMethod` / `extNotification` fallbacks.
- */
-export function createAcpAgentApp(getServer: () => AcpServer): AgentApp {
+export function createAcpAgentApp(getServer: () => AcpServer | Promise<AcpServer>): AgentApp {
   return agent({ name: 'kimi-code-acp' })
-    .onRequest(methods.agent.initialize, (ctx) => getServer().initialize(ctx.params))
-    .onRequest(methods.agent.authenticate, (ctx) => getServer().authenticate(ctx.params))
-    .onRequest(methods.agent.logout, (ctx) => getServer().logout(ctx.params))
-    .onRequest(methods.agent.session.new, (ctx) => getServer().newSession(ctx.params))
-    .onRequest(methods.agent.session.load, (ctx) => getServer().loadSession(ctx.params))
-    .onRequest(methods.agent.session.resume, (ctx) => getServer().resumeSession(ctx.params))
-    .onRequest(methods.agent.session.list, (ctx) => getServer().listSessions(ctx.params))
-    .onRequest(methods.agent.session.close, (ctx) => getServer().closeSession(ctx.params))
-    .onRequest(methods.agent.session.delete, (ctx) => getServer().deleteSession(ctx.params))
-    .onRequest(methods.agent.session.fork, (ctx) => getServer().unstable_forkSession(ctx.params))
-    .onRequest(methods.agent.session.setMode, (ctx) => getServer().setSessionMode(ctx.params))
-    .onRequest(methods.agent.session.setConfigOption, (ctx) =>
-      getServer().setSessionConfigOption(ctx.params),
+    .onRequest(methods.agent.initialize, async (ctx) => (await getServer()).initialize(ctx.params))
+    .onRequest(methods.agent.authenticate, async (ctx) => (await getServer()).authenticate(ctx.params))
+    .onRequest(methods.agent.logout, async (ctx) => (await getServer()).logout(ctx.params))
+    .onRequest(methods.agent.session.new, async (ctx) => (await getServer()).newSession(ctx.params))
+    .onRequest(methods.agent.session.load, async (ctx) => (await getServer()).loadSession(ctx.params))
+    .onRequest(methods.agent.session.resume, async (ctx) => (await getServer()).resumeSession(ctx.params))
+    .onRequest(methods.agent.session.list, async (ctx) => (await getServer()).listSessions(ctx.params))
+    .onRequest(methods.agent.session.close, async (ctx) => (await getServer()).closeSession(ctx.params))
+    .onRequest(methods.agent.session.delete, async (ctx) => (await getServer()).deleteSession(ctx.params))
+    .onRequest(methods.agent.session.fork, async (ctx) =>
+      (await getServer()).unstable_forkSession(ctx.params),
     )
-    .onRequest(methods.agent.session.prompt, (ctx) => getServer().prompt(ctx.params, ctx.signal))
-    .onNotification(methods.agent.session.cancel, (ctx) => getServer().cancel(ctx.params))
-    .onRequest(SET_SESSION_MODEL_METHOD, parseSetSessionModelParams, (ctx) =>
-      getServer().setSessionModel(ctx.params),
+    .onRequest(methods.agent.session.setMode, async (ctx) =>
+      (await getServer()).setSessionMode(ctx.params),
+    )
+    .onRequest(methods.agent.session.setConfigOption, async (ctx) =>
+      (await getServer()).setSessionConfigOption(ctx.params),
+    )
+    .onRequest(methods.agent.session.prompt, async (ctx) =>
+      (await getServer()).prompt(ctx.params, ctx.signal),
+    )
+    .onNotification(methods.agent.session.cancel, async (ctx) =>
+      (await getServer()).cancel(ctx.params),
+    )
+    .onRequest(SET_SESSION_MODEL_METHOD, parseSetSessionModelParams, async (ctx) =>
+      (await getServer()).setSessionModel(ctx.params),
+    )
+    .onRequest(SESSION_STEERING_METHOD, parseSessionSteeringParams, async (ctx) =>
+      (await getServer()).steer(ctx.params),
     );
 }
 
-/**
- * Apply the optional `session/list` cwd filter to wire {@link SessionSummary}s.
- *
- * `cwd === undefined` means no filter (the adapter treats the schema-allowed
- * `null` sentinel the same way — the caller normalizes it before calling).
- * When a filter IS active, summaries that carry no `cwd` at all (sessions
- * persisted before the field existed) are KEPT: their workspace is unknown,
- * not known-different, and silently dropping them would make those sessions
- * unreachable from any cwd-filtered listing. The filter lives here (not in
- * the engine query) because the engine's `sessions.list` has no cwd predicate
- * — `workspaceIds` is its only workspace-level filter, and a raw cwd string is
- * not a workspace id.
- */
+function ignoreMissing(error: unknown): undefined {
+  const { code } = error as NodeJS.ErrnoException;
+  if (code === 'ENOENT' || code === 'ENOTDIR') return undefined;
+  throw error;
+}
+
+async function findSessionFolder(sessionsDir: string, sessionId: string): Promise<string | undefined> {
+  for (const project of (await readdir(sessionsDir).catch(ignoreMissing)) ?? []) {
+    const folder = join(sessionsDir, project);
+    const sessions = await readdir(folder).catch(ignoreMissing);
+    if (sessions?.includes(sessionId) === true) return join(folder, sessionId);
+  }
+  return undefined;
+}
+
+async function assertWorkingDirectory(cwd: string): Promise<void> {
+  if (!isAbsolute(cwd)) {
+    throw RequestError.invalidParams({ cwd }, `cwd must be an absolute path: ${cwd}`);
+  }
+  const directory = await stat(cwd).catch(ignoreMissing);
+  if (directory?.isDirectory() === true) return;
+  throw RequestError.invalidParams({ cwd }, `cwd is not an existing directory: ${cwd}`);
+}
+
+async function realpathOrUndefined(path: string): Promise<string | undefined> {
+  try {
+    return await realpath(path);
+  } catch {
+    return undefined;
+  }
+}
+
+async function summariesInDirectory(items: readonly SessionSummary[], cwd: string): Promise<readonly SessionSummary[]> {
+  const target = await realpathOrUndefined(cwd);
+  if (target === undefined) return filterSessionSummariesByCwd(items, cwd);
+  const aliases = new Set<string>();
+  await Promise.all([...new Set(items.flatMap((item) => item.cwd ?? []))].map(async (dir) => {
+    const resolved = await realpathOrUndefined(dir);
+    if (resolved !== undefined && sameDir(resolved, target)) aliases.add(dir);
+  }));
+  return items.filter((item) => item.cwd === undefined || sameDir(item.cwd, cwd) || aliases.has(item.cwd));
+}
+
 export function filterSessionSummariesByCwd(
   items: readonly SessionSummary[],
   cwd: string | undefined,
 ): readonly SessionSummary[] {
   if (cwd === undefined) return items;
-  return items.filter((s) => s.cwd === undefined || s.cwd === cwd);
+  return items.filter((s) => s.cwd === undefined || sameDir(s.cwd, cwd));
 }
 
-/**
- * Project a wire {@link SessionSummary} into the ACP {@link SessionInfo}
- * shape used by `session/list`.
- */
+async function assertAdditionalDirectories(
+  dirs: readonly string[] | undefined,
+  saved: readonly string[] = [],
+): Promise<void> {
+  for (const dir of dirs ?? []) {
+    if (!isAbsolute(dir)) {
+      throw RequestError.invalidParams({ additionalDirectory: dir }, `additionalDirectories must be absolute paths: ${dir}`);
+    }
+    if (saved.some((savedDir) => sameDir(savedDir, dir))) continue;
+    const isDirectory = await stat(dir).then((entry) => entry.isDirectory(), () => false);
+    if (!isDirectory) {
+      throw RequestError.invalidParams({ additionalDirectory: dir }, `additionalDirectories must name existing directories: ${dir}`);
+    }
+  }
+}
+
 function sessionSummaryToSessionInfo(summary: SessionSummary): SessionInfo {
   let updatedAt: string | null = null;
   if (typeof summary.updatedAt === 'number' && Number.isFinite(summary.updatedAt)) {
@@ -760,5 +791,6 @@ function sessionSummaryToSessionInfo(summary: SessionSummary): SessionInfo {
     cwd: summary.cwd ?? '',
     title,
     updatedAt,
+    ...(summary.additionalDirs === undefined ? {} : { additionalDirectories: [...summary.additionalDirs] }),
   };
 }

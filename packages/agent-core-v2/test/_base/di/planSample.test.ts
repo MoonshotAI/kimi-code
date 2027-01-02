@@ -9,7 +9,7 @@ import { Scope } from '#/_base/di/scope';
 import { Service } from '#/_base/di/service';
 import { LifecycleScope } from '#/app/scopes';
 import { ConfigSectionContribution } from '#/app/config/configSectionContributions';
-import { AgentProfileContribution } from '#/app/agentProfileCatalog/agentProfileContribution';
+import { AgentProfileContribution } from '#/features/agentProfile/catalog/agentProfileContribution';
 import { AgentToolContribution } from '#/agent/toolRegistry/toolContribution';
 import { EventStateContribution } from '#/state/stateContribution';
 

@@ -4,20 +4,20 @@ import { join } from 'node:path';
 
 import {
   IConfigService,
-  IModelCatalog,
   IOAuthService,
   IProviderDiscoveryService,
-  type IModelCatalog as IModelCatalogType,
+  type IProviderCatalogService as IProviderCatalogServiceType,
   type IOAuthService as IOAuthServiceType,
   type IProviderDiscoveryService as IProviderDiscoveryServiceType,
   type ModelCatalogConfig,
   type ScopeSeed,
 } from '@moonshot-ai/agent-core-v2';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { type RunningServer, startServer } from '../src/start';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 import { authHeaders } from './helpers/auth';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 
 interface Envelope<T> {
   code: number;
@@ -59,46 +59,69 @@ const CATALOG_TOML = [
 
 describe('server-v2 /api/v1 model/provider catalog', () => {
   let server: RunningServer | undefined;
+  let active: RunningServer | undefined;
+  const alts: RunningServer[] = [];
   let home: string | undefined;
   let base: string;
 
-  beforeEach(async () => {
+  beforeAll(async () => {
     home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-model-catalog-'));
-    process.env['KIMI_CODE_MODEL_CATALOG_REFRESH_ON_START'] = '0';
-    process.env['KIMI_CODE_MODEL_CATALOG_REFRESH_INTERVAL_MS'] = '0';
-  });
-
-  afterEach(async () => {
-    if (server !== undefined) {
-      await server.close();
-      server = undefined;
-    }
-    if (home !== undefined) {
-      await rm(home, { recursive: true, force: true });
-      home = undefined;
-    }
-    delete process.env['KIMI_CODE_MODEL_CATALOG_REFRESH_ON_START'];
-    delete process.env['KIMI_CODE_MODEL_CATALOG_REFRESH_INTERVAL_MS'];
-  });
-
-  async function boot(toml?: string, seeds?: ScopeSeed): Promise<void> {
-    if (toml !== undefined) {
-      await writeFile(join(home as string, 'config.toml'), toml, 'utf-8');
-    }
     server = await startServer({
       hostIdentity: TEST_HOST_IDENTITY,
       host: '127.0.0.1',
       port: 0,
       homeDir: home,
       logLevel: 'silent',
-      seeds,
     });
+    active = server;
     base = `http://127.0.0.1:${server.port}`;
+  });
+
+  afterEach(async () => {
+    for (const alt of alts.splice(0)) {
+      await alt.close();
+    }
+    active = server;
+    base = `http://127.0.0.1:${(server as RunningServer).port}`;
+  });
+
+  afterAll(async () => {
+    if (server !== undefined) {
+      await server.close();
+      server = undefined;
+      active = undefined;
+    }
+    if (home !== undefined) {
+      await rm(home, { recursive: true, force: true });
+      home = undefined;
+    }
+  });
+
+  async function boot(toml?: string, seeds?: ScopeSeed): Promise<void> {
+    if (toml !== undefined) {
+      await writeFile(join(home as string, 'config.toml'), toml, 'utf-8');
+    }
+    if (seeds !== undefined) {
+      const alt = await startServer({
+        hostIdentity: TEST_HOST_IDENTITY,
+        host: '127.0.0.1',
+        port: 0,
+        homeDir: home,
+        logLevel: 'silent',
+        seeds,
+      });
+      alts.push(alt);
+      active = alt;
+    } else {
+      await (server as RunningServer).core.accessor.get(IConfigService).reload();
+      active = server;
+    }
+    base = `http://127.0.0.1:${(active as RunningServer).port}`;
   }
 
   async function getJson<T>(path: string): Promise<{ status: number; body: Envelope<T> }> {
     const res = await fetch(`${base}${path}`, {
-      headers: authHeaders(server as RunningServer),
+      headers: authHeaders(active as RunningServer),
     } as never);
     return { status: res.status, body: (await res.json()) as Envelope<T> };
   }
@@ -110,7 +133,7 @@ describe('server-v2 /api/v1 model/provider catalog', () => {
     const res = await fetch(`${base}${path}`, {
       method: 'POST',
       headers: authHeaders(
-        server as RunningServer,
+        active as RunningServer,
         body === undefined ? {} : { 'content-type': 'application/json' },
       ),
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -130,20 +153,51 @@ describe('server-v2 /api/v1 model/provider catalog', () => {
         display_name: 'Kimi K2',
         max_context_size: 131072,
         capabilities: ['thinking'],
+        fold: false,
       },
       {
         provider: 'kimi',
         model: 'turbo',
         display_name: 'Kimi Turbo',
         max_context_size: 32768,
+        fold: false,
       },
       {
         provider: 'openai',
         model: 'gpt4o',
         display_name: 'gpt-4o',
         max_context_size: 128000,
+        fold: false,
       },
     ]);
+  });
+
+  it('returns fold true from config over GET /models and defaults omitted fold to false', async () => {
+    await boot(CATALOG_TOML.replace('model = "kimi-turbo"\n', 'model = "kimi-turbo"\nfold = true\n'));
+    const { status, body } = await getJson<{
+      items: Array<{ model: string; fold: boolean }>;
+    }>('/api/v1/models');
+    expect(status).toBe(200);
+    expect(body.data.items.map((item) => [item.model, item.fold])).toEqual([
+      ['k2', false],
+      ['turbo', true],
+      ['gpt4o', false],
+    ]);
+  });
+
+  it('returns model upgrade metadata from config', async () => {
+    await boot(
+      `${CATALOG_TOML}\n[models.k2.upgrade]\nmodel = "turbo"\nmigration_markdown = "Use {model_to}"\nretirement_at = "2030-01-01T00:00:00Z"\n`,
+    );
+    const { status, body } = await getJson<{
+      items: Array<{ model: string; upgrade?: unknown }>;
+    }>('/api/v1/models');
+    expect(status).toBe(200);
+    expect(body.data.items.find((item) => item.model === 'k2')?.upgrade).toEqual({
+      model: 'turbo',
+      migration_markdown: 'Use {model_to}',
+      retirement_at: '2030-01-01T00:00:00Z',
+    });
   });
 
   it('lists models without refreshing providers', async () => {
@@ -153,7 +207,7 @@ describe('server-v2 /api/v1 model/provider catalog', () => {
       failed: [],
     }));
     const seeds = [
-      [IModelCatalog, catalogStub()],
+      [IProviderCatalogService, catalogStub()],
       [IProviderDiscoveryService, discoveryStub(refreshProviderModels)],
     ] as unknown as ScopeSeed;
     await boot(CATALOG_TOML, seeds);
@@ -217,6 +271,7 @@ describe('server-v2 /api/v1 model/provider catalog', () => {
         model: 'turbo',
         display_name: 'Kimi Turbo',
         max_context_size: 32768,
+        fold: false,
       },
     });
 
@@ -258,19 +313,23 @@ describe('server-v2 /api/v1 model/provider catalog', () => {
     expect(body.data).toEqual({ changed: [], unchanged: [], failed: [] });
   });
 
-  function catalogStub(): IModelCatalogType {
+  function catalogStub(): IProviderCatalogServiceType {
     return {
       _serviceBrand: undefined,
+      ready: Promise.resolve(),
+      onDidChangeProviders: () => ({ dispose: () => {} }),
+      onDidChangeDefaultProvider: () => ({ dispose: () => {} }),
+      onDidChangeModels: () => ({ dispose: () => {} }),
+      onDidChangeDefaultModel: () => ({ dispose: () => {} }),
+      loadProviderConfigs: () => {},
+      loadModelRecords: () => {},
+      listProviderConfigs: () => ({}),
+      listModelRecords: () => ({}),
+      getProviderConfig: () => undefined,
+      getModelRecord: () => undefined,
+      getDefaultProviderId: () => undefined,
+      getDefaultModelId: () => undefined,
       get: () => {
-        throw new Error('unused');
-      },
-      getRequester: () => {
-        throw new Error('unused');
-      },
-      inspect: () => {
-        throw new Error('unused');
-      },
-      ping: async () => {
         throw new Error('unused');
       },
       findByName: () => [],
@@ -282,13 +341,18 @@ describe('server-v2 /api/v1 model/provider catalog', () => {
       setDefaultModel: async () => {
         throw new Error('unused');
       },
-    };
+    } as unknown as IProviderCatalogServiceType;
   }
 
   function discoveryStub(
     refreshProviderModels: IProviderDiscoveryServiceType['refreshProviderModels'],
   ): IProviderDiscoveryServiceType {
-    return { _serviceBrand: undefined, refreshProviderModels };
+    return {
+      _serviceBrand: undefined,
+      onDidRetireModel: () => ({ dispose: () => {} }),
+      refreshProviderModels,
+      retiredModelReplacement: () => undefined,
+    };
   }
 
   function oauthStub(
@@ -296,6 +360,8 @@ describe('server-v2 /api/v1 model/provider catalog', () => {
   ): IOAuthServiceType {
     return {
       _serviceBrand: undefined,
+      onDidChangeIdentity: () => ({ dispose: () => {} }),
+      notifyIdentityChanged: () => {},
       startLogin: async () => {
         throw new Error('unused');
       },
@@ -310,9 +376,16 @@ describe('server-v2 /api/v1 model/provider catalog', () => {
       refreshOAuthProviderModels,
       getManagedUsage: async () => ({ kind: 'error' as const, message: 'unused' }),
       getManagedUserInfo: async () => ({ kind: 'error' as const, message: 'unused' }),
+      listManagedWorkspaces: async () => ({ kind: 'error' as const, message: 'unused' }),
+      switchManagedWorkspace: async () => ({ kind: 'error' as const, message: 'unused' }),
+      listQuotaResetCards: async () => ({ kind: 'error' as const, message: 'unused' }),
+      getQuotaResetCardEligibility: async () => ({ kind: 'error' as const, message: 'unused' }),
+      useQuotaResetCard: async () => ({ kind: 'error' as const, message: 'unused' }),
       resolveTokenProvider: () => undefined,
       getCachedAccessToken: async () => undefined,
+      resolveIdentity: async () => null,
       getRegion: () => 'mainland-cn',
+      getRegionAsync: async () => 'mainland-cn',
     };
   }
 
@@ -389,6 +462,20 @@ describe('server-v2 /api/v1 model/provider catalog', () => {
     const { body } = await postJson('/api/v1/providers/foo:bogus', {});
     expect(body.code).toBe(40001);
     expect(refreshProviderModels).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['/api/v1/models/turbo', 'unsupported action: turbo'],
+    ['/api/v1/models/turbo:', 'unsupported action: turbo:'],
+    ['/api/v1/models/turbo:archive', 'unsupported action: turbo:archive'],
+    ['/api/v1/providers:export', 'unsupported action: :export'],
+  ])('refuses POST %s and keeps the default model', async (path, reason) => {
+    await boot(CATALOG_TOML);
+
+    const { body } = await postJson(path, {});
+
+    expect(body).toMatchObject({ code: 40001, msg: reason, data: null });
+    expect((await getJson<{ default_model: string }>('/api/v1/config')).body.data.default_model).toBe('k2');
   });
 
   it('loads the [model_catalog] config section from TOML', async () => {

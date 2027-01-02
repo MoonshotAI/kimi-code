@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
 import {
-  existsSync,
   mkdirSync,
   readFileSync,
   readdirSync,
@@ -10,14 +9,12 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { createRequire } from 'node:module';
-import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, relative, resolve, win32 as pathWin32 } from 'node:path';
-import { join as joinPosix } from 'pathe';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
 import { KIMI_BUILD_INFO } from '#/cli/build-info';
+import { getNativeCacheBase, type CacheBaseOptions } from './cache-base';
+import { markCacheUsed, pruneOtherVersionCaches, type PruneResult } from './cache-prune';
 import {
-  KAP_SEARCH_WORKER_ASSET,
-  MINIDB_TEXT_BUILD_WORKER_ASSET,
   NATIVE_ASSET_MANIFEST_VERSION as MANIFEST_VERSION,
   buildManifestKey,
 } from '../../scripts/native/manifest.mjs';
@@ -37,15 +34,10 @@ export interface NativeAssetPackage {
   readonly files: readonly NativeAssetFile[];
 }
 
-export interface NativeRuntimeAssetFile extends NativeAssetFile {
-  readonly key: string;
-}
-
 export interface NativeAssetManifest {
   readonly version: typeof NATIVE_ASSET_MANIFEST_VERSION;
   readonly target: string;
   readonly packages: readonly NativeAssetPackage[];
-  readonly runtimeFiles: readonly NativeRuntimeAssetFile[];
 }
 
 export interface NativeAssetSource {
@@ -53,13 +45,9 @@ export interface NativeAssetSource {
   getRawAsset(assetKey: string): ArrayBuffer | ArrayBufferView | Buffer | string;
 }
 
-export interface NativeAssetOptions {
+export interface NativeAssetOptions extends CacheBaseOptions {
   readonly source?: NativeAssetSource | null;
   readonly manifest?: NativeAssetManifest | null;
-  readonly cacheBase?: string;
-  readonly env?: NodeJS.ProcessEnv;
-  readonly platform?: NodeJS.Platform;
-  readonly homeDir?: string;
   readonly version?: string;
 }
 
@@ -184,11 +172,6 @@ export function validateNativeAssetManifest(
   if (!Array.isArray(manifestPackages)) {
     throw new TypeError('Invalid native asset manifest: packages must be an array');
   }
-  const manifestRuntimeFiles = manifest['runtimeFiles'];
-  if (!Array.isArray(manifestRuntimeFiles)) {
-    throw new TypeError('Invalid native asset manifest: runtimeFiles must be an array');
-  }
-
   const assetKeys = new Set<string>();
   const relativePaths = new Set<string>();
   const packageNames = new Set<string>();
@@ -214,26 +197,10 @@ export function validateNativeAssetManifest(
     };
   });
 
-  const runtimeKeys = new Set<string>();
-  const runtimeFiles = manifestRuntimeFiles.map((value, index): NativeRuntimeAssetFile => {
-    const label = `runtimeFiles[${index}]`;
-    const raw = manifestObject(value, label);
-    const key = manifestString(raw['key'], `${label}.key`);
-    if (runtimeKeys.has(key)) {
-      throw new Error(`Invalid native asset manifest: duplicate runtime key ${key}`);
-    }
-    runtimeKeys.add(key);
-    return {
-      ...validateAssetFile(raw, label, assetKeys, relativePaths),
-      key,
-    };
-  });
-
   return {
     version: NATIVE_ASSET_MANIFEST_VERSION,
     target,
     packages,
-    runtimeFiles,
   };
 }
 
@@ -244,11 +211,6 @@ function resolveAssetPath(cacheRoot: string, relativePath: string): string {
     throw new Error(`Native asset path escapes cache root: ${relativePath}`);
   }
   return path;
-}
-
-function optionalEnvValue(env: NodeJS.ProcessEnv, key: string): string | null {
-  const value = env[key];
-  return typeof value === 'string' && value.length > 0 ? value : null;
 }
 
 function sanitizeSegment(value: string): string {
@@ -276,27 +238,6 @@ export function getEmbeddedNativeAssetManifest(
   const parsed: unknown = JSON.parse(toBuffer(raw).toString('utf-8'));
   validateNativeAssetManifest(parsed, target);
   return parsed as NativeAssetManifest;
-}
-
-export function getNativeCacheBase(options: NativeAssetOptions = {}): string {
-  if (options.cacheBase !== undefined) return options.cacheBase;
-
-  const env = options.env ?? process.env;
-  const platform = options.platform ?? process.platform;
-  const home = options.homeDir ?? homedir();
-
-  const cacheDirEnv = optionalEnvValue(env, 'KIMI_CODE_CACHE_DIR');
-  if (cacheDirEnv !== null) return cacheDirEnv;
-
-  if (platform === 'darwin') return joinPosix(home, 'Library', 'Caches', 'kimi-code');
-  if (platform === 'win32') {
-    const localAppData = optionalEnvValue(env, 'LOCALAPPDATA');
-    return localAppData !== null
-      ? pathWin32.join(localAppData, 'kimi-code')
-      : pathWin32.join(home, 'AppData', 'Local', 'kimi-code', 'Cache');
-  }
-
-  return joinPosix(optionalEnvValue(env, 'XDG_CACHE_HOME') ?? joinPosix(home, '.cache'), 'kimi-code');
 }
 
 export function getNativeAssetCacheRoot(
@@ -360,21 +301,28 @@ function ensureEntryFile(cacheRoot: string): void {
   );
 }
 
-export function ensureNativeAssetTree(options: NativeAssetOptions = {}): string | null {
+function resolveNativeManifest(options: NativeAssetOptions): {
+  source: NativeAssetSource;
+  rawManifest: NativeAssetManifest;
+  manifest: NativeAssetManifest;
+} | null {
   const source = options.source ?? getSeaAssetSource();
   if (source === null) return null;
 
   const rawManifest =
     options.manifest ?? getEmbeddedNativeAssetManifest(source, currentTarget());
   if (rawManifest === null) return null;
-  const manifest = validateNativeAssetManifest(rawManifest);
+  return { source, rawManifest, manifest: validateNativeAssetManifest(rawManifest) };
+}
+
+export function ensureNativeAssetTree(options: NativeAssetOptions = {}): string | null {
+  const resolved = resolveNativeManifest(options);
+  if (resolved === null) return null;
+  const { source, rawManifest, manifest } = resolved;
 
   const cacheRoot = getNativeAssetCacheRoot(rawManifest, options);
   const sourceKeys = new Set(source.getAssetKeys());
-  const files = [
-    ...manifest.packages.flatMap((pkg) => pkg.files),
-    ...manifest.runtimeFiles,
-  ];
+  const files = manifest.packages.flatMap((pkg) => pkg.files);
   for (const file of files) {
     if (!sourceKeys.has(file.assetKey)) {
       throw new Error(`Native asset is missing: ${file.assetKey}`);
@@ -392,64 +340,19 @@ export function ensureNativeAssetTree(options: NativeAssetOptions = {}): string 
   return cacheRoot;
 }
 
-export function getNativeRuntimeFile(
-  key: string,
-  options: NativeAssetOptions = {},
-): string | null {
-  const source = options.source ?? getSeaAssetSource();
-  if (source === null) return null;
-
-  const rawManifest =
-    options.manifest ?? getEmbeddedNativeAssetManifest(source, currentTarget());
-  if (rawManifest === null) return null;
-  const manifest = validateNativeAssetManifest(rawManifest);
-
-  const file = manifest.runtimeFiles.find((entry) => entry.key === key);
-  if (file === undefined) return null;
-
-  const cacheRoot = ensureNativeAssetTree({ ...options, source, manifest: rawManifest });
-  return cacheRoot === null ? null : resolveAssetPath(cacheRoot, file.relativePath);
-}
-
-export function getMinidbTextBuildWorkerFile(
-  options: NativeAssetOptions = {},
-): string | null {
-  return getNativeRuntimeFile(MINIDB_TEXT_BUILD_WORKER_ASSET.key, options);
-}
-
-export function getKapSearchWorkerFile(options: NativeAssetOptions = {}): string | null {
-  return getNativeRuntimeFile(KAP_SEARCH_WORKER_ASSET.key, options);
-}
-
 export function getNativePackageRoot(
   packageName: string,
   options: NativeAssetOptions = {},
 ): string | null {
-  const source = options.source ?? getSeaAssetSource();
-  if (source === null) return null;
-
-  const rawManifest =
-    options.manifest ?? getEmbeddedNativeAssetManifest(source, currentTarget());
-  if (rawManifest === null) return null;
-  const manifest = validateNativeAssetManifest(rawManifest);
+  const resolved = resolveNativeManifest(options);
+  if (resolved === null) return null;
+  const { source, rawManifest, manifest } = resolved;
 
   const pkg = manifest.packages.find((entry) => entry.name === packageName);
   if (pkg === undefined) return null;
 
   const cacheRoot = ensureNativeAssetTree({ ...options, source, manifest: rawManifest });
   return cacheRoot === null ? null : resolveAssetPath(cacheRoot, pkg.root);
-}
-
-export function hasNativePackage(packageName: string, manifest: NativeAssetManifest): boolean {
-  return manifest.packages.some((pkg) => pkg.name === packageName);
-}
-
-export function nativeAssetCacheExists(
-  packageName: string,
-  options: NativeAssetOptions = {},
-): boolean {
-  const root = getNativePackageRoot(packageName, options);
-  return root !== null && existsSync(root);
 }
 
 export interface CleanupOptions {
@@ -465,17 +368,6 @@ export interface CleanupResult {
   readonly errors: Array<{ path: string; error: unknown }>;
 }
 
-/**
- * Remove stale native asset cache directories for the current (version, target).
- *
- * Keeps:
- *   - the currentRoot (passed in by caller)
- *   - the most recently modified sibling (defensive: in case currentRoot calc changed)
- *
- * Deletes all other sibling <manifest-hash> directories. Other versions and
- * other targets are never touched. Errors per-entry are collected and returned
- * (never throw — this is fire-and-forget background work).
- */
 export function cleanupStaleNativeCache(options: CleanupOptions): CleanupResult {
   const { cacheBase, version, target, currentRoot } = options;
   const targetDir = join(cacheBase, 'native', version, target);
@@ -502,10 +394,7 @@ export function cleanupStaleNativeCache(options: CleanupOptions): CleanupResult 
 
   if (siblings.length === 0) return result;
 
-  // sort newest first
   siblings.sort((a, b) => b.mtimeMs - a.mtimeMs);
-  // Defensive: keep the most recently modified sibling that is not currentRoot
-  // so a previously-written cache survives in case currentRoot calc changed.
   const mostRecentOther = siblings.find((entry) => entry.path !== currentRoot)?.path;
   const keepSet = new Set<string>(
     mostRecentOther === undefined ? [currentRoot] : [currentRoot, mostRecentOther],
@@ -527,10 +416,6 @@ export function cleanupStaleNativeCache(options: CleanupOptions): CleanupResult 
   return result;
 }
 
-/**
- * Convenience: discover currentRoot from embedded manifest + run cleanup.
- * Safe to call without args from main.ts startup. Returns null if not in SEA mode.
- */
 export function cleanupStaleNativeCacheForCurrent(
   options: NativeAssetOptions = {},
 ): CleanupResult | null {
@@ -551,4 +436,19 @@ export function cleanupStaleNativeCacheForCurrent(
     target: manifest.target,
     currentRoot,
   });
+}
+
+export async function pruneOtherVersionCachesForCurrent(
+  options: NativeAssetOptions = {},
+): Promise<PruneResult | null> {
+  const source = options.source ?? getSeaAssetSource();
+  if (source === null) return null;
+  const manifest = options.manifest ?? getEmbeddedNativeAssetManifest(source, currentTarget());
+  if (manifest === null) return null;
+
+  const cacheBase = getNativeCacheBase(options);
+  const version = sanitizeSegment(options.version ?? KIMI_BUILD_INFO.version ?? 'dev');
+  const target = sanitizeSegment(manifest.target);
+  markCacheUsed(join(cacheBase, 'native', version, target));
+  return pruneOtherVersionCaches({ cacheBase, version, target });
 }

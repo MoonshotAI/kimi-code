@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { useRequest } from "ahooks";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { IconSearch, IconDots, IconTrash, IconCheck } from "@tabler/icons-react";
 import { Input } from "@/components/ui/input";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -14,6 +14,9 @@ import { toast } from "./ui/sonner";
 interface SessionListProps {
   onClose: () => void;
 }
+
+const KIMI_SESSIONS_KEY = ["kimiSessions"] as const;
+const NO_SESSIONS: SessionInfo[] = [];
 
 function formatRelativeDate(timestamp: number): string {
   const diff = Date.now() - timestamp;
@@ -32,7 +35,7 @@ interface SessionItemProps {
   isSelected: boolean;
   onSelect: () => void;
   onDelete: () => void;
-  dirLabel: string | null; // null = current dir, string = relative path
+  dirLabel: string | null;
 }
 
 function SessionItem({ session, isSelected, onSelect, onDelete, dirLabel }: SessionItemProps) {
@@ -86,13 +89,16 @@ export function SessionList({ onClose }: SessionListProps) {
   const [isDeleting, setIsDeleting] = useState(false);
   const [pendingSession, setPendingSession] = useState<SessionInfo | null>(null);
 
-  const { data: kimiSessions = [], loading, mutate } = useRequest(() => bridge.getAllKimiSessions());
+  const queryClient = useQueryClient();
+  const { data: kimiSessions = NO_SESSIONS, isPending: loading } = useQuery({
+    queryKey: KIMI_SESSIONS_KEY,
+    queryFn: () => bridge.getAllKimiSessions(),
+  });
 
   const getWorkDirLabel = (sessionWorkDir: string): string | null => {
     const activeWorkDir = currentWorkDir || workspaceRoot;
     if (sessionWorkDir === activeWorkDir) return null;
     if (!workspaceRoot) return sessionWorkDir;
-    // Show (root) for workspace root, relative path for subdirs
     if (sessionWorkDir === workspaceRoot) {
       return "/";
     }
@@ -111,7 +117,6 @@ export function SessionList({ onClose }: SessionListProps) {
   const handleSelect = async (session: SessionInfo) => {
     console.log("[SessionList] Loading session:", session.id);
 
-    // If streaming, show confirmation dialog
     if (isStreaming) {
       setPendingSession(session);
       return;
@@ -122,7 +127,6 @@ export function SessionList({ onClose }: SessionListProps) {
 
   const doLoadSession = async (session: SessionInfo) => {
     try {
-      // Switch workDir if session is from a different directory
       const activeWorkDir = currentWorkDir || workspaceRoot;
       if (session.workDir !== activeWorkDir) {
         const newWorkDir = session.workDir === workspaceRoot ? null : session.workDir;
@@ -157,7 +161,7 @@ export function SessionList({ onClose }: SessionListProps) {
         await startNewConversation();
       }
 
-      mutate((prev) => prev?.filter((s) => s.id !== deleteTarget.id) || []);
+      queryClient.setQueryData<SessionInfo[]>(KIMI_SESSIONS_KEY, (prev) => prev?.filter((s) => s.id !== deleteTarget.id) ?? []);
     } catch (error) {
       console.error("[SessionList] Failed to delete session:", error);
       toast.error(`Unable to delete the conversation: ${error instanceof Error ? error.message : String(error)}`);

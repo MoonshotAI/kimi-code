@@ -1,245 +1,489 @@
-// apps/vis/server/src/lib/agent-record-types.ts
-// Single source of truth: engine shapes come from agent-core-v2 directly.
-// Do NOT add local interfaces that duplicate upstream shapes — the only
-// exceptions are the legacy records below, which v2 never writes but old
-// (v1-written / pre-migration) wires still contain on disk.
+import type { ContentPart, Message, ToolCall } from '@moonshot-ai/core/llm/message';
+import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 
-export type {
-  ContextMessage,
-  LoopRecordedEvent,
-  Message,
-  ContentPart,
-  ToolCall,
-  TokenUsage,
-  PermissionMode,
-  PromptOrigin,
-  CronTask,
-} from '@moonshot-ai/agent-core-v2';
-export { WIRE_PROTOCOL_VERSION } from '@moonshot-ai/agent-core-v2/wire/migration/migration';
-export type {
-  AgentTaskInfo as BackgroundTaskInfo,
-  AgentTaskStatus as BackgroundTaskStatus,
-} from '@moonshot-ai/agent-core-v2';
-export type { SubagentTaskInfo as AgentBackgroundTaskInfo } from '@moonshot-ai/agent-core-v2';
-export type { ProcessTaskInfo as ProcessBackgroundTaskInfo } from '@moonshot-ai/agent-core-v2/agent/tools/os/bash/process-task';
-export type { QuestionTaskInfo as QuestionBackgroundTaskInfo } from '@moonshot-ai/agent-core-v2/agent/tools/ask-user-question/question-background-task';
-
-import type {
-  AgentTaskInfo as BackgroundTaskInfo,
-  CronAddPayload,
-  CronCursorPayload,
-  CronDeletePayload,
-  CronTask,
-  FullCompactionBegin,
-  FullCompactionCancel,
-  FullCompactionComplete,
-  GoalClear,
-  GoalCreate,
-  GoalForked,
-  GoalUpdate,
-  InteractionRequestEvent,
-  InteractionResolvedEvent,
-  InterruptionReminderRecorded,
-  LlmRequest,
-  LlmToolsSnapshot,
-  McpToolsDiscovered,
-  PlanModeCancel,
-  PlanModeEnter,
-  PlanModeExit,
-  PlanRevision,
-  PluginSessionStartEvent,
-  PromptAborted,
-  PromptAccepted,
-  PromptCompleted,
-  PromptSteered,
-  TaskStarted,
-  TaskTerminated,
-  TaskWaitDelivered,
-  TokenCountingMeasured,
-  TokenCountingRebased,
-  TokenCountingTruncated,
-  TokenCountingTurnRecorded,
-  ToolsRegisterUserTool,
-  ToolsUnregisterUserTool,
-} from '@moonshot-ai/agent-core-v2';
-import type {
-  ContextAppendLoopEvent,
-  ContextAppendMessage,
-  ContextApplyCompactionPayload,
-  ContextClear,
-  ContextUndo,
-} from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextEvents';
-import type { TurnCancel, TurnEnded, TurnPrompt, TurnSteer } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
-import type { TurnStepInterrupted } from '@moonshot-ai/agent-core-v2/agent/loop/turnEvents';
-import type { TurnStepRetrying } from '@moonshot-ai/agent-core-v2/agent/stepRetry/stepRetryService';
-import type { UsageRecord } from '@moonshot-ai/agent-core-v2/agent/usage/usageOps';
-import type {
-  ConfigUpdate,
-  ProfileBind,
-  ToolsResetActiveTools,
-  ToolsSetActiveTools,
-} from '@moonshot-ai/agent-core-v2/agent/profile/profileOps';
-import type { PermissionSetMode } from '@moonshot-ai/agent-core-v2/agent/permissionMode/permissionModeOps';
-import type { PermissionRecordApprovalResult } from '@moonshot-ai/agent-core-v2/agent/permissionRules/permissionRulesOps';
-import type { RuntimeSetBinding } from '@moonshot-ai/agent-core-v2/agent/runtimeBinding/runtimeBindingOps';
-import type { SwarmModeEnter, SwarmModeExit } from '@moonshot-ai/agent-core-v2/features/swarm/swarmOps';
-import type { TowerModeEnter, TowerModeExit } from '@moonshot-ai/agent-core-v2/features/tower/towerOps';
-import type {
-  StaleGuardCleared,
-  StaleGuardRecorded,
-} from '@moonshot-ai/agent-core-v2/features/staleGuard/staleGuardOps';
-import type { ToolsUpdateStore } from '@moonshot-ai/agent-core-v2/features/todo/todoOps';
-
-/** A wire record with v2's literal `type` discriminant restored. v2 declares
- *  records as Event2 class + payload interface mergings whose `type` field is
- *  the widened `string`; intersecting with the literal keeps the union below
- *  discriminated. `time` stays optional because pre-1.5 wires may lack it. */
-type WireRecordOf<T extends string, E> = E extends unknown
-  ? Omit<E, 'type' | 'time' | 'serialize'> & { readonly type: T; readonly time?: number }
-  : never;
-
-/** v1-only durable record: dropped from v2 (`token_counting.*` carries the
- *  context-window fill now), but old wires still contain it. */
-export interface ContextUpdateTokenCountRecord {
-  readonly type: 'context.update_token_count';
-  readonly tokenCount: number;
-  readonly time?: number;
+export interface CronTask {
+  readonly id: string;
+  readonly cron: string;
+  readonly prompt: string;
+  readonly createdAt: number;
+  readonly recurring?: boolean;
+  readonly lastFiredAt?: number;
+  readonly tags?: Readonly<Record<string, string>>;
 }
 
-/** v1-only durable record: v2 has no micro-compaction, but old wires still
- *  contain it. */
-export interface MicroCompactionApplyRecord {
-  readonly type: 'micro_compaction.apply';
-  readonly cutoff: number;
-  readonly time?: number;
+export type BackgroundTaskStatus = 'running' | 'completed' | 'failed' | 'timed_out' | 'killed' | 'lost';
+
+interface BackgroundTaskInfoBase {
+  readonly taskId: string;
+  readonly description: string;
+  readonly status: BackgroundTaskStatus;
+  readonly detached?: boolean;
+  readonly startedAt: number;
+  readonly endedAt: number | null;
+  readonly stopReason?: string;
+  readonly terminalNotificationSuppressed?: boolean;
+  readonly resumeReminded?: boolean;
+  readonly timeoutMs?: number;
 }
 
-/** The wire file header record. Declared locally (rather than via v2's
- *  `WireMetadataRecord`) so the union member keeps concrete field types —
- *  the upstream interface carries an index signature that would widen
- *  `protocol_version` / `created_at` to `unknown`. */
-export interface WireMetadataHeader {
-  readonly type: 'metadata';
-  readonly protocol_version: string;
-  readonly created_at: number;
-  readonly time?: number;
+export interface ProcessBackgroundTaskInfo extends BackgroundTaskInfoBase {
+  readonly kind: 'process';
+  readonly command: string;
+  readonly pid: number;
+  readonly exitCode: number | null;
+  readonly outputMayGrow?: boolean;
+  readonly stopCode?: string;
+  readonly parentToolCallId?: string;
 }
 
-/**
- * The wire record union vis projects: every durable record kind v2 can write
- * (the wire-manifest inventory) plus the v1-only legacy kinds above, which
- * survive in old wires unchanged (the migration chain never drops records).
- * The union keeps the context projector's exhaustiveness check covering every
- * record a wire file can hold.
- */
-export type AgentRecord =
-  | WireMetadataHeader
-  | WireRecordOf<'config.update', ConfigUpdate>
-  | WireRecordOf<'context.append_loop_event', ContextAppendLoopEvent>
-  | WireRecordOf<'context.append_message', ContextAppendMessage>
-  | WireRecordOf<'context.apply_compaction', ContextApplyCompactionPayload>
-  | WireRecordOf<'context.clear', ContextClear>
-  | WireRecordOf<'context.undo', ContextUndo>
-  | WireRecordOf<'cron.add', CronAddPayload>
-  | WireRecordOf<'cron.cursor', CronCursorPayload>
-  | WireRecordOf<'cron.delete', CronDeletePayload>
-  | WireRecordOf<'forked', GoalForked>
-  | WireRecordOf<'full_compaction.begin', FullCompactionBegin>
-  | WireRecordOf<'full_compaction.cancel', FullCompactionCancel>
-  | WireRecordOf<'full_compaction.complete', FullCompactionComplete>
-  | WireRecordOf<'goal.clear', GoalClear>
-  | WireRecordOf<'goal.create', GoalCreate>
-  | WireRecordOf<'goal.update', GoalUpdate>
-  | WireRecordOf<'interaction.request', InteractionRequestEvent>
-  | WireRecordOf<'interaction.resolved', InteractionResolvedEvent>
-  | WireRecordOf<'interruptionReminder.recorded', InterruptionReminderRecorded>
-  | WireRecordOf<'llm.request', LlmRequest>
-  | WireRecordOf<'llm.tools_snapshot', LlmToolsSnapshot>
-  | WireRecordOf<'mcp.tools_discovered', McpToolsDiscovered>
-  | WireRecordOf<'permission.record_approval_result', PermissionRecordApprovalResult>
-  | WireRecordOf<'permission.set_mode', PermissionSetMode>
-  | WireRecordOf<'plan_mode.cancel', PlanModeCancel>
-  | WireRecordOf<'plan_mode.enter', PlanModeEnter>
-  | WireRecordOf<'plan_mode.exit', PlanModeExit>
-  | WireRecordOf<'plan.revision', PlanRevision>
-  | WireRecordOf<'plugin.session_start', PluginSessionStartEvent>
-  | WireRecordOf<'profile.bind', ProfileBind>
-  | WireRecordOf<'prompt.aborted', PromptAborted>
-  | WireRecordOf<'prompt.accepted', PromptAccepted>
-  | WireRecordOf<'prompt.completed', PromptCompleted>
-  | WireRecordOf<'prompt.steered', PromptSteered>
-  | WireRecordOf<'runtime.set_binding', RuntimeSetBinding>
-  | WireRecordOf<'staleGuard.cleared', StaleGuardCleared>
-  | WireRecordOf<'staleGuard.recorded', StaleGuardRecorded>
-  | WireRecordOf<'swarm_mode.enter', SwarmModeEnter>
-  | WireRecordOf<'swarm_mode.exit', SwarmModeExit>
-  | WireRecordOf<'task.started', TaskStarted>
-  | WireRecordOf<'task.terminated', TaskTerminated>
-  | WireRecordOf<'task.waitDelivered', TaskWaitDelivered>
-  | WireRecordOf<'token_counting.measured', TokenCountingMeasured>
-  | WireRecordOf<'token_counting.rebased', TokenCountingRebased>
-  | WireRecordOf<'token_counting.truncated', TokenCountingTruncated>
-  | WireRecordOf<'token_counting.turn_recorded', TokenCountingTurnRecorded>
-  | WireRecordOf<'tools.register_user_tool', ToolsRegisterUserTool>
-  | WireRecordOf<'tools.reset_active_tools', ToolsResetActiveTools>
-  | WireRecordOf<'tools.set_active_tools', ToolsSetActiveTools>
-  | WireRecordOf<'tools.unregister_user_tool', ToolsUnregisterUserTool>
-  | WireRecordOf<'tools.update_store', ToolsUpdateStore>
-  | WireRecordOf<'tower_mode.enter', TowerModeEnter>
-  | WireRecordOf<'tower_mode.exit', TowerModeExit>
-  | WireRecordOf<'turn.cancel', TurnCancel>
-  | WireRecordOf<'turn.ended', TurnEnded>
-  | WireRecordOf<'turn.prompt', TurnPrompt>
-  | WireRecordOf<'turn.steer', TurnSteer>
-  | WireRecordOf<'turn.step.interrupted', TurnStepInterrupted>
-  | WireRecordOf<'turn.step.retrying', TurnStepRetrying>
-  | WireRecordOf<'usage.record', UsageRecord>
-  | ContextUpdateTokenCountRecord
-  | MicroCompactionApplyRecord;
+export interface AgentBackgroundTaskInfo extends BackgroundTaskInfoBase {
+  readonly kind: 'agent';
+  readonly agentId?: string;
+  readonly subagentType?: string;
+  readonly parentToolCallId?: string;
+  readonly model?: string;
+  readonly thinkingEffort?: string;
+  readonly stopCode?: string;
+}
 
-/** Extract one record kind from the union. */
+export interface QuestionBackgroundTaskInfo extends BackgroundTaskInfoBase {
+  readonly kind: 'question';
+  readonly questionCount: number;
+  readonly toolCallId?: string;
+}
+
+export type BackgroundTaskInfo = ProcessBackgroundTaskInfo | AgentBackgroundTaskInfo | QuestionBackgroundTaskInfo;
+
+export type { ContentPart, Message, TokenUsage, ToolCall };
+export type { ContentPart as CoreContentPart } from '@moonshot-ai/core/llm/message';
+
+export type PermissionMode = 'manual' | 'yolo' | 'auto';
+
+export interface PromptOrigin {
+  readonly kind: string;
+  readonly [key: string]: unknown;
+}
+
+export type ContextMessage = Message & {
+  readonly origin?: PromptOrigin;
+  readonly id?: string;
+  readonly isError?: boolean;
+  readonly note?: string;
+  readonly partial?: boolean;
+};
+
+export type LoopRecordedEvent =
+  | { readonly type: 'step.begin'; readonly uuid: string; readonly turnId: string; readonly step: number; readonly [key: string]: string | number | boolean | null | undefined }
+  | {
+      readonly type: 'step.end';
+      readonly uuid: string;
+      readonly turnId: string;
+      readonly step: number;
+      readonly finishReason?: string;
+      readonly providerFinishReason?: string;
+      readonly rawFinishReason?: string;
+      readonly usage?: TokenUsage;
+      readonly llmFirstTokenLatencyMs?: number;
+      readonly llmStreamDurationMs?: number;
+      readonly llmRequestBuildMs?: number;
+      readonly llmServerFirstTokenMs?: number;
+      readonly llmServerDecodeMs?: number;
+      readonly llmClientConsumeMs?: number;
+      readonly llmClientBlockedMs?: number;
+      readonly [key: string]: unknown;
+    }
+  | {
+      readonly type: 'content.part';
+      readonly uuid: string;
+      readonly turnId: string;
+      readonly step: number;
+      readonly stepUuid: string;
+      readonly block?: number;
+      readonly part: ContentPart;
+      readonly startedAt?: number;
+      readonly durationMs?: number;
+      readonly [key: string]: unknown;
+    }
+  | {
+      readonly type: 'tool.call';
+      readonly uuid: string;
+      readonly turnId: string;
+      readonly step: number;
+      readonly stepUuid: string;
+      readonly toolCallId: string;
+      readonly name: string;
+      readonly args?: unknown;
+      readonly display?: unknown;
+      readonly [key: string]: unknown;
+    }
+  | {
+      readonly type: 'tool.result';
+      readonly parentUuid?: string;
+      readonly toolCallId: string;
+      readonly result: {
+        readonly output: string | ContentPart[];
+        readonly isError?: boolean;
+        readonly note?: string;
+        readonly message?: string;
+        readonly [key: string]: unknown;
+      };
+      readonly [key: string]: unknown;
+    };
+
+export interface ExportSessionManifest {
+  readonly sessionId?: string;
+  readonly workspaceDir?: string;
+  readonly kimiCodeVersion?: string;
+  readonly wireProtocolVersion?: string;
+  readonly os?: string;
+  readonly nodejsVersion?: string;
+  readonly installSource?: string;
+  readonly sessionFirstActivity?: string;
+  readonly sessionLastActivity?: string;
+  readonly exportedAt?: string;
+  readonly desktopLogPath?: string;
+  readonly webLogPath?: string;
+  readonly desktopVersion?: string;
+  readonly shellEnv?: unknown;
+  readonly [key: string]: unknown;
+}
+
+export type DiagnosticRecord<T extends string> = {
+  readonly type: T;
+  readonly time?: number;
+  readonly agentId?: string;
+  readonly event?: LoopRecordedEvent;
+  readonly message?: ContextMessage;
+  readonly input?: ContentPart[];
+  readonly content?: ContentPart[];
+  readonly protocol_version?: string;
+  readonly created_at?: number;
+  readonly agentsMdFiles?: Readonly<Record<string, string>> | null;
+  readonly skillsHash?: string | null;
+  readonly subagentNames?: readonly string[] | null;
+  readonly models?: Readonly<Record<string, unknown>>;
+  readonly activeToolNames?: readonly string[];
+  readonly names?: readonly string[];
+  readonly authorization?: readonly unknown[];
+  readonly callDecisions?: Readonly<Record<string, unknown>>;
+  readonly toolName?: string;
+  readonly toolCallId?: string;
+  readonly decision?: string;
+  readonly scope?: string;
+  readonly result?: {
+    readonly decision?: string;
+    readonly scope?: string;
+    readonly selectedLabel?: string;
+    readonly feedback?: string;
+    readonly [key: string]: unknown;
+  };
+  readonly sessionApprovalRule?: string;
+  readonly selectedLabel?: string;
+  readonly feedback?: string;
+  readonly serverName?: string;
+  readonly transport?: string;
+  readonly error?: string;
+  readonly enabledNames?: readonly string[];
+  readonly collisions?: readonly string[];
+  readonly added?: readonly string[];
+  readonly removed?: readonly string[];
+  readonly stopReason?: string;
+  readonly durationMs?: number;
+  readonly info?: BackgroundTaskInfo;
+  readonly name?: string;
+  readonly key?: string;
+  readonly value?: unknown;
+  readonly risk?: string;
+  readonly action?: string;
+  readonly turnId?: number;
+  readonly step?: number;
+  readonly source?: string;
+  readonly instruction?: string;
+  readonly kind?: string;
+  readonly thinkingKeep?: string | number;
+  readonly droppedCount?: number;
+  readonly resolution?: string;
+  readonly promptId?: string;
+  readonly keys?: readonly string[];
+  readonly swarmIndex?: number;
+  readonly subagentId?: string;
+  readonly subagentName?: string;
+  readonly resultSummary?: string;
+  readonly environmentId?: string;
+  readonly cwd?: string;
+  readonly path?: string;
+  readonly version?: number;
+  readonly length?: number;
+  readonly projection?: string;
+  readonly provider?: string;
+  readonly temperature?: number;
+  readonly topP?: number;
+  readonly maxTokens?: number;
+  readonly reasoningEffort?: string;
+  readonly maxOutputTokens?: number;
+  readonly continuation?: string;
+  readonly nextAttempt?: number;
+  readonly maxAttempts?: number;
+  readonly errorName?: string;
+  readonly errorMessage?: string;
+  readonly bytes?: number;
+  readonly toolsHash?: string;
+  readonly systemPromptHash?: string;
+  readonly turnStep?: string;
+  readonly attempt?: number;
+  readonly messageCount?: number;
+  readonly betaApi?: string | number | boolean;
+  readonly protocol?: string;
+  readonly modelPool?: { readonly models: Readonly<Record<string, unknown>> } | null;
+  readonly origin?: PromptOrigin;
+  readonly summary?: unknown;
+  readonly contextSummary?: string;
+  readonly compactedCount?: number;
+  readonly count?: number;
+  readonly keptUserMessageCount?: number;
+  readonly legacyTail?: boolean;
+  readonly tokensBefore?: number;
+  readonly tokensAfter?: number;
+  readonly tokenCount?: number;
+  readonly tokens?: number;
+  readonly usageScope?: 'session' | 'turn' | 'prediction';
+  readonly usage?: TokenUsage;
+  readonly model?: string;
+  readonly environmentDisclosure?: { readonly cwd: string };
+  readonly modelAlias?: string;
+  readonly profileName?: string;
+  readonly thinkingEffort?: string;
+  readonly thinkingLevel?: string;
+  readonly systemPrompt?: string;
+  readonly mode?: PermissionMode;
+  readonly id?: string;
+  readonly cutoff?: number;
+  readonly goalId?: string;
+  readonly objective?: string;
+  readonly completionCriterion?: string;
+  readonly status?: string;
+  readonly actor?: string;
+  readonly reason?: string;
+  readonly tokensUsed?: number;
+  readonly turnsUsed?: number;
+  readonly wallClockMs?: number;
+  readonly trigger?: string;
+  readonly tools?: ReadonlyArray<{ readonly name: string; readonly [key: string]: unknown }>;
+  readonly hash?: string;
+  readonly task?: CronTask;
+  readonly ids?: unknown;
+  readonly lastFiredAt?: unknown;
+  readonly [key: string]: unknown;
+};
+
+export type KnownRecordType =
+  | 'metadata'
+  | 'auto_review.ancestry_recorded'
+  | 'auto_review.decision'
+  | 'changeNotifier.snapshot'
+  | 'config.update'
+  | 'context.append_loop_event'
+  | 'context.append_message'
+  | 'context.apply_compaction'
+  | 'context.clear'
+  | 'context.undo'
+  | 'cron.add'
+  | 'cron.cursor'
+  | 'cron.delete'
+  | 'file_history.checkpoint'
+  | 'file_history.tracked'
+  | 'forked'
+  | 'full_compaction.begin'
+  | 'full_compaction.cancel'
+  | 'full_compaction.complete'
+  | 'goal.clear'
+  | 'goal.create'
+  | 'goal.update'
+  | 'interaction.request'
+  | 'interaction.resolved'
+  | 'interruptionReminder.recorded'
+  | 'interruptionReminder.requested'
+  | 'llm.request'
+  | 'llm.tools_snapshot'
+  | 'mcp.server_failed'
+  | 'mcp.server_failure_resolved'
+  | 'mcp.tools_discovered'
+  | 'tool_select.initialized'
+  | 'tool_select.tools_changed'
+  | 'permission.record_approval_result'
+  | 'permission.set_mode'
+  | 'plan_mode.cancel'
+  | 'plan_mode.enter'
+  | 'plan_mode.exit'
+  | 'plan.revision'
+  | 'plugin.session_start'
+  | 'profile.bind'
+  | 'prompt.aborted'
+  | 'prompt.accepted'
+  | 'prompt.completed'
+  | 'prompt.steered'
+  | 'environment.set_binding'
+  | 'subagent.cancelled'
+  | 'subagent.completed'
+  | 'subagent.failed'
+  | 'subagent.spawned'
+  | 'subagent.started'
+  | 'swarm_mode.enter'
+  | 'swarm_mode.exit'
+  | 'task.started'
+  | 'task.terminated'
+  | 'task.waitDelivered'
+  | 'token_counting.measured'
+  | 'token_counting.rebased'
+  | 'token_counting.truncated'
+  | 'token_counting.turn_recorded'
+  | 'tools.register_user_tool'
+  | 'tools.reset_active_tools'
+  | 'tools.set_active_tools'
+  | 'tools.settled'
+  | 'tools.unregister_user_tool'
+  | 'tools.update_store'
+  | 'tower_mode.enter'
+  | 'tower_mode.exit'
+  | 'turn.cancel'
+  | 'turn.ended'
+  | 'turn.prompt'
+  | 'turn.steer'
+  | 'turn.step.interrupted'
+  | 'turn.step.retrying'
+  | 'usage.record'
+  | 'context.update_token_count'
+  | 'micro_compaction.apply'
+  | 'staleGuard.recorded'
+  | 'staleGuard.cleared';
+
+export type AgentRecord = {
+  [K in KnownRecordType]:
+    K extends 'context.append_loop_event'
+      ? DiagnosticRecord<K> & { readonly event: LoopRecordedEvent }
+      : K extends 'turn.prompt' | 'turn.steer'
+        ? DiagnosticRecord<K> & { readonly input: ContentPart[]; readonly origin: PromptOrigin }
+        : K extends 'usage.record'
+          ? DiagnosticRecord<K> & { readonly usage: TokenUsage }
+          : K extends 'tools.settled' | 'llm.tools_snapshot' | 'mcp.tools_discovered' | 'tool_select.initialized' | 'tool_select.tools_changed'
+            ? DiagnosticRecord<K> & {
+                readonly tools: ReadonlyArray<{ readonly name: string; readonly [key: string]: unknown }>;
+                readonly hash: string;
+              } & (K extends 'mcp.tools_discovered'
+                ? { readonly enabledNames: readonly string[] }
+                : K extends 'tool_select.tools_changed'
+                  ? { readonly added: readonly string[]; readonly removed: readonly string[] }
+                  : unknown)
+            : K extends 'cron.add'
+              ? DiagnosticRecord<K> & { readonly task: CronTask }
+              : K extends 'cron.delete'
+                ? DiagnosticRecord<K> & { readonly ids: string[] }
+                : K extends 'cron.cursor'
+                  ? DiagnosticRecord<K> & { readonly id: string; readonly lastFiredAt: number }
+                  : K extends 'turn.ended'
+                    ? DiagnosticRecord<K> & {
+                        readonly turnId: number;
+                        readonly reason: 'completed' | 'cancelled' | 'failed' | 'blocked';
+                      }
+                    : K extends 'context.update_token_count'
+                      ? DiagnosticRecord<K> & { readonly tokenCount: number }
+                      : K extends 'token_counting.measured' | 'token_counting.truncated' | 'token_counting.rebased' | 'token_counting.turn_recorded'
+                        ? DiagnosticRecord<K> & { readonly tokens: number }
+                        : K extends 'profile.bind'
+                          ? DiagnosticRecord<K> & { readonly thinkingEffort: string; readonly systemPrompt: string }
+                          : K extends 'plan_mode.enter'
+                            ? DiagnosticRecord<K> & { readonly id: string }
+                            : K extends 'metadata'
+                              ? DiagnosticRecord<K> & { readonly protocol_version: string; readonly created_at: number }
+                              : K extends 'context.append_message'
+                                ? DiagnosticRecord<K> & { readonly message: ContextMessage }
+                                : K extends 'tools.set_active_tools' | 'tools.reset_active_tools'
+                                  ? DiagnosticRecord<K> & { readonly names: readonly string[] }
+                                  : K extends 'auto_review.ancestry_recorded'
+                                    ? DiagnosticRecord<K> & { readonly authorization: readonly unknown[]; readonly callDecisions: Readonly<Record<string, unknown>> }
+                                    : K extends 'auto_review.decision'
+                                      ? DiagnosticRecord<K> & { readonly toolName: string; readonly toolCallId: string; readonly decision: string }
+                                      : K extends 'permission.record_approval_result'
+                                        ? DiagnosticRecord<K> & {
+                                            readonly toolCallId: string;
+                                            readonly result: {
+                                              readonly decision: string;
+                                              readonly scope?: string;
+                                              readonly selectedLabel?: string;
+                                              readonly feedback?: string;
+                                              readonly [key: string]: unknown;
+                                            };
+                                          }
+                                        : K extends 'task.started' | 'task.terminated'
+                                          ? DiagnosticRecord<K> & { readonly info: BackgroundTaskInfo }
+                                          : K extends 'task.waitDelivered'
+                                            ? DiagnosticRecord<K> & { readonly keys: readonly string[] }
+                                            : K extends 'prompt.steered'
+                                              ? DiagnosticRecord<K> & { readonly content: ContentPart[] }
+                                              : K extends 'full_compaction.begin'
+                                                ? DiagnosticRecord<K> & { readonly source: string }
+                                                : DiagnosticRecord<K>;
+}[KnownRecordType];
+
+export interface ProjectedMessage {
+  lineNo: number;
+  time?: number;
+  source: 'append_message' | 'compaction_summary' | 'undo' | 'clear';
+  message: ContextMessage;
+  toolStepUuids: string[];
+  undo?: { count: number; removedMessageCount: number };
+  compaction?: { compactedCount: number; tokensBefore?: number; tokensAfter?: number };
+}
+
+export interface UsageTotals {
+  byScope: { session: TokenUsage; turn: TokenUsage; prediction: TokenUsage };
+  byModel: Record<string, TokenUsage>;
+}
+
+export interface ConfigSnapshot {
+  cwd?: string;
+  modelAlias?: string;
+  profileName?: string;
+  thinkingEffort?: string;
+  systemPrompt?: string;
+}
+
+export interface GoalSnapshot {
+  goalId: string;
+  objective: string;
+  completionCriterion?: string;
+  status?: string;
+  actor?: string;
+  reason?: string;
+  tokensUsed?: number;
+  turnsUsed?: number;
+  wallClockMs?: number;
+}
+
+export interface ContextProjection {
+  messages: ProjectedMessage[];
+  usage: UsageTotals;
+  contextTokens: number;
+  config: ConfigSnapshot;
+  permission: { mode: PermissionMode | null };
+  planMode: { active: boolean; id?: string };
+  goal: GoalSnapshot | null;
+  swarm: { active: boolean; trigger?: string };
+}
+
 export type AgentRecordOf<K extends AgentRecord['type']> = Extract<
   AgentRecord,
   { readonly type: K }
 >;
 
-/**
- * `manifest.json` shape inside a `/export-debug-zip` bundle. Structural
- * mirror of the engine's `ExportSessionManifest`, which is not re-exported
- * from the package entry. All fields optional-tolerant because the manifest
- * comes from another machine / kimi-code version.
- */
-export interface ImportManifest {
-  sessionId?: string;
-  exportedAt?: string;
-  kimiCodeVersion?: string;
-  wireProtocolVersion?: string;
-  os?: string;
-  nodejsVersion?: string;
-  sessionFirstActivity?: string;
-  sessionLastActivity?: string;
-  title?: string;
-  workspaceDir?: string;
-  sessionLogPath?: string;
-  globalLogPath?: string;
-  installSource?: string;
-  shellEnv?: unknown;
-}
+export type ImportManifest = Partial<ExportSessionManifest>;
 
-/** vis-side bookkeeping for one imported bundle, written to
- *  `imported/<importId>/import-meta.json`. */
 export interface ImportInfo {
-  /** vis-generated id (`imp_…`); also the session id the UI addresses. */
   importId: string;
-  /** ISO time the zip was imported into vis. */
   importedAt: string;
-  /** Original uploaded file name, when known. */
   originalName: string | null;
-  /** Parsed `manifest.json`, when present and readable. */
   manifest: ImportManifest | null;
 }
-
-// ── vis-only DTOs ──────────────────────────────────────────────────────────
 
 export interface ApiError {
   error: string;
@@ -272,9 +516,7 @@ export interface SessionSummary {
   mainWireRecordCount: number;
   wireProtocolVersion: string | null;
   health: SessionHealth;
-  /** True for sessions imported from a debug zip (under `<home>/imported/`). */
   imported: boolean;
-  /** Export/import provenance for imported sessions; null for local ones. */
   importMeta: ImportInfo | null;
 }
 
@@ -282,49 +524,27 @@ export interface AgentInfo {
   agentId: string;
   type: 'main' | 'sub' | 'independent';
   parentAgentId: string | null;
+  profileName: string | null;
   homedir: string;
   wireExists: boolean;
   wireRecordCount: number;
   wireProtocolVersion: string | null;
-  /** Per-item swarm work label persisted by the engine for swarm-spawned
-   *  sub-agents (`AgentMeta.swarmItem`, or `AgentMeta.labels.swarmItem` on
-   *  v2-written sessions). `null` when the agent is not a swarm item or when
-   *  the value cannot be recovered (e.g. disk-only inventory of a session
-   *  with a corrupt `state.json`). */
   swarmItem: string | null;
 }
 
 export interface SessionDetail {
   sessionId: string;
-  /** Canonical on-disk session directory. Routes derive agent wire paths
-   *  from this rather than the mutable `homedir` field inside `state.json`,
-   *  which can drift after fork/rename. */
   sessionDir: string;
   workDir: string;
-  state: unknown; // 原样透传，前端按 state.json 真实形状渲染
+  state: unknown;
   agents: AgentInfo[];
-  /** True for sessions imported from a debug zip. */
   imported: boolean;
-  /** Export/import provenance for imported sessions; null for local ones. */
   importMeta: ImportInfo | null;
 }
 
-/** One line of `wire.jsonl` after vis has parsed (and possibly migrated)
- *  it. `lineNo` is internal plumbing — used as a stable React key, for
- *  "jump to line" navigation, and for pairing events — and MUST NOT be
- *  rendered as part of the record body. The detail panel surfaces it via
- *  the row header, not inside the JSON view. */
 export interface WireEntry {
-  /** 1-indexed line number in the underlying `wire.jsonl` file. */
   lineNo: number;
-  /** The record as projected by vis: JSON-parsed AND run through the
-   *  upstream migration chain. Every consumer reads from this. */
   data: AgentRecord;
-  /** The record exactly as written on disk: `JSON.parse` of the line,
-   *  with NO migration and NO vis annotations. Equal to `data` for
-   *  current-protocol records; diverges when a migration applied (e.g.
-   *  nested `toolCalls[*].function.name` → flat `name` on v1.0 wires).
-   *  Used by the detail panel to show "as written vs as projected". */
   raw: unknown;
 }
 
@@ -346,20 +566,10 @@ export interface AgentTreeResponse {
   tree: AgentNode[];
 }
 
-// ── background tasks & cron ─────────────────────────────────────────────────
-
-/** A persisted background task plus vis-derived `output.log` metadata.
- *  `task` is the normalized engine shape; the size/exists fields let the
- *  UI badge how much output a task produced and offer a "view log" affordance
- *  without first fetching the (potentially large) log body. */
 export interface BackgroundTaskEntry {
   task: BackgroundTaskInfo;
-  /** Which agent persisted this task — tasks live under the spawning agent's
-   *  homedir (`<session>/agents/<agentId>/tasks`), not the session root. */
   agentId: string;
-  /** Total byte size of the task's `output.log` (0 when absent). */
   outputSizeBytes: number;
-  /** Whether an `output.log` file exists for this task. */
   outputExists: boolean;
 }
 
@@ -368,22 +578,13 @@ export interface BackgroundTasksResponse {
   tasks: BackgroundTaskEntry[];
 }
 
-/** One byte-window of a task's `output.log`. Byte-level (not line-level)
- *  paging mirrors how the log is stored on disk, so arbitrarily large logs
- *  can be paged without loading the whole file. */
 export interface TaskOutputResponse {
   sessionId: string;
   taskId: string;
-  /** Byte offset this window starts at. */
   offset: number;
-  /** Byte offset immediately after this window; pass as the next `offset`
-   *  to page forward without drift. */
   nextOffset: number;
-  /** Total byte size of the log on disk. */
   size: number;
-  /** UTF-8 decoded window content. */
   content: string;
-  /** True when this window reaches the end of the log. */
   eof: boolean;
 }
 
@@ -392,37 +593,24 @@ export interface CronTasksResponse {
   cron: CronTask[];
 }
 
-// ── imported sessions & logs ────────────────────────────────────────────────
-
-/** Result of importing a debug zip. */
 export interface ImportResult {
-  /** The `imp_…` id the UI uses to address the imported session. */
   sessionId: string;
   importMeta: ImportInfo;
 }
 
-/** One parsed line of a diagnostic log. */
 export interface LogLine {
-  /** 1-indexed line number in the source log. */
   lineNo: number;
-  /** ISO timestamp parsed from the line prefix, or null if unparseable. */
   time: string | null;
-  /** Log level (INFO / WARN / ERROR / DEBUG / …), uppercased, or null. */
   level: string | null;
-  /** The human message between the level and the structured fields. */
-  message: string;
-  /** Parsed trailing `key=value` fields. */
+  message: string | null;
   fields: Record<string, string>;
-  /** The original line, verbatim. */
   raw: string;
 }
 
 export interface LogsResponse {
   sessionId: string;
   which: 'session' | 'global';
-  /** Which logs exist on disk for this session. */
   available: { session: boolean; global: boolean };
   lines: LogLine[];
-  /** True when the log was longer than the served cap and got truncated. */
   truncated: boolean;
 }

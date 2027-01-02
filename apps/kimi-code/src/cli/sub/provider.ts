@@ -1,30 +1,10 @@
-/**
- * `kimi provider` sub-command — non-interactive provider management.
- *
- * Mirrors the TUI `/provider` flow (apps/kimi-code/src/tui/commands/provider.ts)
- * for the custom-registry path so users can import an api.json document, drop
- * a provider, or inspect what is configured without launching the TUI.
- *
- * `add` writes the same `source = { kind: 'apiJson', url, apiKey }` blob the
- * TUI does; the next launch's `refreshAllProviderModels`
- * (apps/kimi-code/src/tui/utils/refresh-providers.ts) groups by URL, retries
- * available API-key candidates, and re-fetches the model list, so periodic
- * refresh is automatic.
- */
-
-import {
-  applyCustomRegistryProvider,
-  CustomRegistryApiError,
-  fetchCustomRegistry,
-  type CustomRegistrySource,
-  type ManagedKimiConfigShape,
-} from '@moonshot-ai/kimi-code-oauth';
 import {
   applyCatalogProvider,
   catalogProviderModels,
   CatalogFetchError,
+  RegistryImportError,
+  type ImportCustomRegistryResult,
   createKimiHarness,
-  createKimiHarnessV2,
   DEFAULT_CATALOG_URL,
   resolveCatalogImport,
   type Catalog,
@@ -34,10 +14,9 @@ import {
 } from '@moonshot-ai/kimi-code-sdk';
 import type { Command } from 'commander';
 
-import { createKimiCodeHostIdentity, createKimiCodeUserAgent } from '#/cli/version';
+import { createKimiCodeHostIdentity, createKimiCodeUserAgent } from '#/cli/host-identity';
+import { CLI_CLIENT_KIND } from '#/constant/app';
 import { fetchCatalogOrBuiltIn } from '#/utils/catalog-fetch';
-
-import { isKimiV2Enabled } from '../experimental-v2';
 
 interface WritableLike {
   write(chunk: string): boolean;
@@ -78,12 +57,6 @@ export async function handleProviderAdd(
   opts: AddOptions,
 ): Promise<void> {
   const apiKey = resolveApiKey(opts.apiKey, deps.env);
-  if (apiKey === undefined) {
-    deps.stderr.write(
-      'Missing API key. Pass --api-key <key> or set KIMI_REGISTRY_API_KEY.\n',
-    );
-    deps.exit(1);
-  }
 
   const trimmedUrl = url.trim();
   if (trimmedUrl.length === 0) {
@@ -91,62 +64,44 @@ export async function handleProviderAdd(
     deps.exit(1);
   }
 
-  const source: CustomRegistrySource = {
-    kind: 'apiJson',
-    url: trimmedUrl,
-    apiKey,
-  };
-
   const harness = deps.getHarness();
   await harness.ensureConfigFile();
 
-  let entries: Awaited<ReturnType<typeof fetchCustomRegistry>>;
+  let result: ImportCustomRegistryResult;
   try {
-    entries = await fetchCustomRegistry(source, { userAgent: createKimiCodeUserAgent() });
+    result = await harness.importCustomRegistry({
+      url: trimmedUrl,
+      apiKey,
+      setDefaultWhenUnset: false,
+    });
   } catch (error) {
-    const suffix = error instanceof CustomRegistryApiError ? ` (HTTP ${String(error.status)})` : '';
+    if (!(error instanceof RegistryImportError) || error.phase === 'apply') throw error;
+    if (error.phase === 'empty') {
+      deps.stderr.write(`Registry at ${trimmedUrl} contained no usable providers.\n`);
+      deps.exit(1);
+    }
+    const suffix = error.status === undefined ? '' : ` (HTTP ${String(error.status)})`;
     deps.stderr.write(`Failed to fetch registry${suffix}: ${errorMessage(error)}\n`);
+    if (apiKey === undefined && (error.status === 401 || error.status === 403)) {
+      deps.stderr.write(
+        'This registry requires authentication — pass --api-key <key> or set KIMI_REGISTRY_API_KEY.\n',
+      );
+    }
     deps.exit(1);
   }
 
-  const entryList = Object.values(entries);
-  if (entryList.length === 0) {
-    deps.stderr.write(`Registry at ${trimmedUrl} contained no usable providers.\n`);
-    deps.exit(1);
-  }
-
-  // `harness.removeProvider` reloads the config from disk on each call (see
-  // `core-impl.ts removeKimiProvider`), so calling it inside the apply loop
-  // would discard providers we already applied in memory but have not yet
-  // persisted. Drop every stale id up front in a single batch instead, then
-  // apply against the resulting fresh config.
-  let config = await harness.getConfig();
-  const staleIds = entryList
-    .filter((entry) => config.providers[entry.id] !== undefined)
-    .map((entry) => entry.id);
-  for (const id of staleIds) {
-    config = await harness.removeProvider(id);
-  }
-
-  const addedProviderIds: string[] = [];
-  let modelCount = 0;
-  for (const entry of entryList) {
-    applyCustomRegistryProvider(asManaged(config), entry, source);
-    addedProviderIds.push(entry.id);
-    modelCount += Object.keys(entry.models).length;
-  }
-
-  await harness.setConfig({
-    providers: config.providers,
-    models: config.models,
-  });
-
+  const count = result.providers.length;
   deps.stdout.write(
-    `Imported ${String(addedProviderIds.length)} provider${addedProviderIds.length === 1 ? '' : 's'} ` +
-      `(${String(modelCount)} model${modelCount === 1 ? '' : 's'}) from ${trimmedUrl}:\n`,
+    `Imported ${String(count)} provider${count === 1 ? '' : 's'} ` +
+      `(${String(result.modelsImported)} model${result.modelsImported === 1 ? '' : 's'}) from ${trimmedUrl}:\n`,
   );
-  for (const id of addedProviderIds) {
-    deps.stdout.write(`  - ${id}\n`);
+  for (const provider of result.providers) {
+    deps.stdout.write(`  - ${provider.id}\n`);
+  }
+  for (const [id, envName] of Object.entries(result.credentialEnv)) {
+    deps.stdout.write(
+      `provider "${id}" declares credential env var "${envName}" — set api_key_env under [provider_registries] in config.toml to use it\n`,
+    );
   }
 }
 
@@ -196,7 +151,7 @@ export async function handleProviderList(
   for (const id of providerIds) {
     const provider = config.providers[id]!;
     const aliases = modelsByProvider.get(id) ?? [];
-    const sourceLabel = providerSourceLabel(provider);
+    const sourceLabel = providerSourceLabel(provider, config.providerRegistries);
     deps.stdout.write(
       `${id}  type=${provider.type}  models=${String(aliases.length)}  source=${sourceLabel}\n`,
     );
@@ -206,11 +161,6 @@ export async function handleProviderList(
   }
 }
 
-/**
- * Fetches the models.dev-style public catalog and lists providers, or — when
- * `providerId` is given — drills into one provider and lists its models. This
- * mirrors the discovery half of the TUI "Known third-party provider" flow.
- */
 export async function handleCatalogList(
   deps: ProviderDeps,
   providerId: string | undefined,
@@ -292,11 +242,6 @@ export async function handleCatalogList(
   }
 }
 
-/**
- * Imports a known provider from the models.dev catalog by id. Unlike
- * `provider add` (which expects a custom api.json), this command relies on
- * the catalog's normalized metadata to fill in context limits and capabilities.
- */
 export async function handleCatalogAdd(
   deps: ProviderDeps,
   providerId: string,
@@ -369,11 +314,6 @@ export async function handleCatalogAdd(
 
   let config = await harness.getConfig();
 
-  // Capture defaults BEFORE `removeProvider`, because that call clears
-  // `defaultModel` when it points at one of this provider's aliases (see
-  // `core-impl.ts removeKimiProvider`). Without this, re-importing an
-  // already-configured provider would lose the user's previously-set default
-  // even when `--default-model` is not supplied.
   const previousDefaultModel = config.defaultModel;
   const previousThinking = config.thinking;
 
@@ -381,9 +321,6 @@ export async function handleCatalogAdd(
     config = await harness.removeProvider(providerId);
   }
 
-  // `applyCatalogProvider` always overwrites both `defaultModel` and
-  // `[thinking]`. The values we pass here are temporary; we restore
-  // a consistent state in the post-apply block below.
   applyCatalogProvider(config, {
     providerId,
     wire,
@@ -394,12 +331,6 @@ export async function handleCatalogAdd(
     thinking: false,
   });
 
-  // Resolve the final `defaultModel`:
-  //   - If the caller asked for one, `applyCatalogProvider` already set it.
-  //   - Else, restore the previous default ONLY when its alias still resolves
-  //     after the catalog refresh; the catalog may have dropped the old
-  //     model, in which case restoring would point default_model at a
-  //     non-existent alias and break the next session.
   if (opts.defaultModel === undefined) {
     const stillResolves =
       previousDefaultModel !== undefined &&
@@ -407,11 +338,6 @@ export async function handleCatalogAdd(
     config.defaultModel = stillResolves ? previousDefaultModel : undefined;
   }
 
-  // Always restore `[thinking]` from what was there before — including
-  // `undefined`. Persisting `enabled: false` when the user never set it would
-  // make `resolveThinkingEffort` (agent-core/src/agent/config/thinking.ts) treat
-  // it as an explicit "off" request and silently disable thinking, even for
-  // thinking-capable models.
   config.thinking = previousThinking;
 
   await harness.setConfig({
@@ -456,10 +382,6 @@ export function registerProviderCommand(parent: Command, deps?: Partial<Provider
     .command('provider')
     .description('Manage LLM providers non-interactively.');
 
-  // Last-resort boundary: handlers report expected failures themselves, but
-  // anything that escapes (e.g. a config write rejected because config.toml
-  // is invalid) must end as a one-line error + exit 1, not an unhandled
-  // rejection dumping a stack trace.
   const runAction = async (
     resolved: ResolvedProviderDeps,
     run: () => Promise<void>,
@@ -477,7 +399,10 @@ export function registerProviderCommand(parent: Command, deps?: Partial<Provider
   provider
     .command('add <url>')
     .description('Import every provider listed in a custom registry (api.json).')
-    .option('--api-key <key>', 'Registry API key. Falls back to KIMI_REGISTRY_API_KEY.')
+    .option(
+      '--api-key <key>',
+      'Registry API key. Falls back to KIMI_REGISTRY_API_KEY; omit both for public registries.',
+    )
     .action(async (url: string, options: { apiKey?: string }) => {
       const resolved = resolveDeps(deps);
       await runAction(resolved, () => handleProviderAdd(resolved, url, { apiKey: options.apiKey }));
@@ -563,18 +488,13 @@ function resolveDeps(overrides: Partial<ProviderDeps> = {}): ResolvedProviderDep
     getHarness:
       overrides.getHarness ??
       (() => {
-        // Same engine gate as the TUI's `/provider` flow: the SDK's v2-backed
-        // harness by default, the legacy agent-core harness when
-        // KIMI_CODE_LEGACY_FLAG is set.
-        harness ??= (isKimiV2Enabled() ? createKimiHarnessV2 : createKimiHarness)({ identity });
+        harness ??= createKimiHarness({ identity, clientKind: CLI_CLIENT_KIND });
         return harness;
       }),
     stdout: overrides.stdout ?? process.stdout,
     stderr: overrides.stderr ?? process.stderr,
     env: overrides.env ?? process.env,
     exit: overrides.exit ?? ((code: number) => process.exit(code)),
-    // The v2 harness boots an engine whose watchers hold the event loop open;
-    // close it so a one-shot command can exit. No-op for injected harnesses.
     close: async () => {
       await harness?.close();
     },
@@ -588,16 +508,12 @@ function resolveApiKey(flag: string | undefined, env: NodeJS.ProcessEnv): string
   return undefined;
 }
 
-function asManaged(config: KimiConfig): ManagedKimiConfigShape {
-  return config as unknown as ManagedKimiConfigShape;
-}
-
-function providerSourceLabel(provider: KimiConfig['providers'][string]): string {
-  const source = provider.source;
-  if (source !== undefined) {
-    if (source['kind'] === 'apiJson' && typeof source['url'] === 'string') {
-      return `apiJson(${source['url']})`;
-    }
+function providerSourceLabel(
+  provider: KimiConfig['providers'][string],
+  registries: KimiConfig['providerRegistries'],
+): string {
+  if (provider.registry !== undefined) {
+    return `apiJson(${registries?.[provider.registry]?.url ?? provider.registry})`;
   }
   if (provider.oauth !== undefined) return 'oauth';
   return 'inline';

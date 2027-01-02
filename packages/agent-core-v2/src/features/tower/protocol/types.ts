@@ -7,9 +7,13 @@ export interface TowerRosterEntry {
   readonly kind: TowerAgentKind;
   readonly missionId?: string;
   readonly reviewTarget?: string;
+  readonly reviewTargetTip?: string;
+  readonly reviewMissionId?: string;
   readonly worktree?: string;
   readonly branch?: string;
   readonly spawnedAt: string;
+  readonly lastInboxReadAt?: string;
+  readonly inboxAckIds?: string[];
   readonly diedAt?: string;
   readonly deathStatus?: string;
   readonly deathReason?: string;
@@ -28,11 +32,17 @@ export type TowerMissionStatus =
   | 'merged'
   | 'abandoned';
 
-export type TowerMissionKind = 'build' | 'survey';
+export type TowerMissionKind = 'build' | 'survey' | 'artifact';
 
 export interface TowerMissionTask {
   text: string;
   done: boolean;
+  dropped?: boolean;
+}
+
+export interface TowerRebaseWaiver {
+  readonly fromCommit: string;
+  readonly toCommit: string;
 }
 
 export interface TowerMission {
@@ -44,9 +54,14 @@ export interface TowerMission {
   readonly branch: string;
   readonly worktree: string;
   spawnBase?: string;
-  readonly deps: readonly string[];
+  deps: string[];
+  lastRebase?: TowerRebaseWaiver;
+  rebaseWaivers?: TowerRebaseWaiver[];
+  completionTip?: string;
+  keyArtifacts?: string[];
   status: TowerMissionStatus;
   owner?: string;
+  context?: string;
   tasks: TowerMissionTask[];
   notes: string[];
   blockers: string[];
@@ -57,7 +72,9 @@ export interface TowerState {
   readonly base: string;
   readonly mode: 'branch' | 'pr';
   readonly createdAt: string;
+  recoveredAt?: string;
   sessionId?: string;
+  inboxAckIds?: string[];
   roster: TowerRoster;
   missions: TowerMission[];
 }
@@ -77,9 +94,13 @@ export interface TowerReviewInfo {
   readonly reviewedCommit: string;
   readonly date: string;
   readonly file: string;
+  readonly mtimeMs: number;
+  readonly seq?: number;
+  readonly mission?: string;
 }
 
 export interface TowerInboxItem {
+  readonly messageId: string;
   readonly file: string;
   readonly from: string;
   readonly to: string;

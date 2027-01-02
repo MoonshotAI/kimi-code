@@ -1,9 +1,11 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import {
   bootstrap,
+  drainLogCloses,
+  drainSessionIndexMirror,
   type ITelemetryAppender,
   ITelemetryService,
   IOAuthToolkit,
@@ -14,7 +16,8 @@ import {
   type ScopeSeed,
   TelemetryService,
 } from '@moonshot-ai/agent-core-v2';
-import { readKimiDeviceId } from '@moonshot-ai/kimi-code-oauth';
+import { readKimiDeviceId } from '@moonshot-ai/kimi-code-account';
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { initializeServerTelemetry, shutdownServerTelemetry } from '../src/services/telemetry';
@@ -29,10 +32,15 @@ describe('server telemetry', () => {
 
   afterEach(async () => {
     vi.unstubAllGlobals();
-    core?.dispose();
-    core = undefined;
+    if (core !== undefined) {
+      core.dispose();
+      await core.instantiation.disposeAsync();
+      core = undefined;
+    }
+    await drainSessionIndexMirror();
+    await drainLogCloses();
     if (home !== undefined) {
-      await rm(home, { recursive: true, force: true });
+      await removeDirectory(home);
       home = undefined;
     }
   });
@@ -82,7 +90,7 @@ describe('server telemetry', () => {
     vi.stubGlobal('fetch', cloudFetch);
     const hostEvents: string[] = [];
     const hostAppender: ITelemetryAppender = {
-      track: (event) => hostEvents.push(event),
+      track: (record) => hostEvents.push(record.event),
     };
     const hostTelemetry = new TelemetryService();
     hostTelemetry.addAppender(hostAppender);
@@ -90,16 +98,16 @@ describe('server telemetry', () => {
     const telemetry = await initializeServerTelemetry(app, home as string);
     const service = app.accessor.get(ITelemetryService);
 
-    service.track('server_probe');
+    service.track2('session_ended', { reason: 'exit' });
 
-    expect(hostEvents).toEqual(['server_probe']);
+    expect(hostEvents).toEqual(['session_ended']);
 
     await shutdownServerTelemetry(telemetry);
-    service.track('host_after_server_shutdown');
+    service.track2('session_ended', { reason: 'archive' });
     await service.flush();
 
     expect(cloudFetch).toHaveBeenCalledOnce();
-    expect(hostEvents).toEqual(['server_probe', 'host_after_server_shutdown']);
+    expect(hostEvents).toEqual(['session_ended', 'session_ended']);
   });
 
   it('returns at the deadline when cloud delivery never settles', async () => {
@@ -109,7 +117,7 @@ describe('server telemetry', () => {
     } as unknown as IOAuthToolkit;
     const app = await bootCore(undefined, undefined, [[IOAuthToolkit, auth]]);
     const telemetry = await initializeServerTelemetry(app, home as string);
-    app.accessor.get(ITelemetryService).track('server_probe');
+    app.accessor.get(ITelemetryService).track2('session_ended', { reason: 'exit' });
 
     await expect(shutdownServerTelemetry(telemetry, Date.now())).resolves.toBeUndefined();
   });

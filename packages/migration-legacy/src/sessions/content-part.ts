@@ -33,14 +33,24 @@ export function normalizeContentPart(part: unknown): NormalizedContentPart {
     case 'video':
       return convertMediaPart('video', 'video_url', 'videoUrl', p);
 
+    case 'image_url':
+      return convertMediaPart('image', 'image_url', 'imageUrl', asMediaRecord(p['image_url']));
+    case 'audio_url':
+      return convertMediaPart('audio', 'audio_url', 'audioUrl', asMediaRecord(p['audio_url']));
+    case 'video_url':
+      return convertMediaPart('video', 'video_url', 'videoUrl', asMediaRecord(p['video_url']));
+
     default:
       return { type: 'text', text: `[unsupported content: ${JSON.stringify(part)}]` };
   }
 }
 
-/** Safely coerce an unknown value to string for text fields. Avoids
- * `[object Object]` from accidental object stringification — those become
- * JSON instead. Strings pass through unchanged; null/undefined → ''. */
+function asMediaRecord(value: unknown): Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
 function coerceToString(v: unknown): string {
   if (typeof v === 'string') return v;
   if (v === null || v === undefined) return '';
@@ -64,7 +74,6 @@ function convertMediaPart(
   if (typeof url !== 'string' || url.length === 0) {
     return { type: 'text', text: `[${kind} missing url]` };
   }
-  // If url is a local file path (no scheme) and file is gone, mark expired.
   if (!/^[a-z]+:\/\//i.test(url) && url.startsWith('/') && !existsSync(url)) {
     return { type: 'text', text: `[${kind} expired]` };
   }

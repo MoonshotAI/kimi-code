@@ -22,7 +22,7 @@ All sessions are saved under `$KIMI_CODE_HOME/sessions/` (default: `~/.kimi-code
 ```
 
 - `state.json`: session metadata such as title and creation time.
-- `agents/*/wire.jsonl`: the agent event stream, used for session recovery and replay. It also carries a request trace — the tool schemas, request parameters, and MCP tool listings sent to the model — for debugging.
+- `agents/*/wire.jsonl`: the agent event stream, used for session recovery and replay. Resuming a session restores the agent's initial tool schemas from its recorded baseline. It also carries a request trace — the tool schemas, request parameters, and MCP tool listings sent to the model — for debugging.
 
 ::: warning
 Do not manually edit files inside the `sessions/` directory — doing so may prevent sessions from being restored correctly.
@@ -50,6 +50,8 @@ kimi --session abc123
 kimi --session
 ```
 
+When a session is being restored, the TUI shows progress while it attempts the session's recorded environment connection.
+
 ::: warning
 `--continue` and `--session` are mutually exclusive.
 :::
@@ -58,7 +60,7 @@ kimi --session
 
 You can manage sessions without leaving the terminal. The following slash commands are available only when the agent is idle:
 
-- **`/new`** (alias `/clear`): switch to a new session, discarding the current context.
+- **`/new`** (alias `/clear`): switch to a new session in the current environment, discarding the conversation. The environment and its working directory stay; only the context is cleared.
 - **`/sessions`** (alias `/resume`): browse and resume a previous session.
 - **`/fork`**: fork the current session (see below).
 - **`/title <text>`** (alias `/rename`): set a session title for easier identification; without arguments, displays the current title.
@@ -67,21 +69,25 @@ You can manage sessions without leaving the terminal. The following slash comman
 
 As a conversation grows, Kimi Code CLI automatically compresses the message history when the context approaches the window limit, freeing up token space. You can also trigger compression manually at any time:
 
-```
+```text
 /compact
 ```
 
+When space allows, Kimi Code CLI summarizes the earlier conversation and keeps the latest completed step and its tool results intact after the summary. If there is too little room for both the step and your new message, Kimi Code CLI includes the step in the summary and gives your message priority.
+
 You can pass a hint to tell the model what to prioritize when compressing:
 
-```
+```text
 /compact Keep the discussion about database migrations
 ```
+
+Typing `/compact` while the agent is busy schedules it to run right after the current turn finishes, before queued messages. While a compaction is already scheduled, repeating `/compact` keeps the same reservation and a new instruction updates it; once compaction starts, another `/compact` is refused until it finishes. If the context was auto-compacted after the request, a `/compact` without an instruction is skipped, while one with an instruction still runs.
 
 ## Forking a session
 
 To explore a new direction without disrupting the current conversation, use `/fork`:
 
-```
+```text
 /fork
 ```
 
@@ -115,6 +121,20 @@ In the web UI, `/export` downloads the current session as a diagnostic ZIP. It i
 ::: tip
 Exported files may contain code, command output, and file paths that are sensitive. Review the content before sharing.
 :::
+
+## Importing sessions from Claude Code and Codex
+
+To continue work you started in Claude Code or Codex, import those sessions as regular Kimi Code sessions:
+
+```sh
+kimi import-sessions
+```
+
+Inside the TUI, `/import-sessions` opens the same page. Choose the last 15 days (the default) or the last 30 days. Each run imports at most the newest 100 sessions. Sessions imported before, and sessions whose project folder no longer exists, are skipped.
+
+Imported sessions return to the workspace of their original project folder and keep their title and last activity time: run `kimi` in that folder and use `/sessions` to find them, marked `[Claude Code]` or `[Codex]`. An imported session starts with one message that holds the imported conversation, with tool calls and results as short text notes, together with where the conversation came from and where its complete history is saved. It includes as many recent turns as fit while leaving room to keep working before the context is compacted; the complete history and a copy of the original session files are saved with the session, so the agent can look up earlier details.
+
+Conversion runs locally: the original session files are not changed and no model is called.
 
 ## Next steps
 

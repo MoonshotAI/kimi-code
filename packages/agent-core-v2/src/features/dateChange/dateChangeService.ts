@@ -1,52 +1,50 @@
-import { assign, fromCallback, setup } from 'xstate';
-
 import { createDecorator, IInstantiationService } from '#/_base/di/instantiation';
-import {
-  AgentActorService,
-  type AgentActorContext,
-  type AgentActorRestoreEvent,
-} from '#/agent/actorService/agentActorService';
-import { IAgentProfileService } from '#/agent/profile/profile';
-import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import { Disposable } from '#/_base/di/lifecycle';
+import { sameDir } from '#/_base/utils/workdir-slug';
+import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
+import { IAgentLoopService } from '#/agent/loop/loop';
+import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
+import { reminderOriginOf } from '#/features/reminder/hashStateFold';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
-import type {
-  ContextInjectionContext,
-  ContextInjectionResult,
-} from '#/features/reminder/types';
+import type { ReminderFold } from '#/features/reminder/types';
+import { IAgentWorkdirMoveService } from '#/features/worktree/agent/workdirMove';
 import { IHostClock } from '#/os/interface/hostClock';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
-import { IEventDispatcher } from '#/state/eventDispatcher';
 
 import type { DateInjectionDisclosure } from './dateChange';
-import { pickDisclosureBaseline } from './disclosureBaseline';
 
 const DATE_CHANGE_INJECTION_VARIANT = 'date_change';
 
-interface DateDisclosure {
+interface DateBaseline {
   readonly localDate: string;
   readonly timeZone: string;
-  readonly renderGeneration: number;
 }
 
-interface DateChangeActorContext {
-  readonly seed: DateDisclosure | undefined;
-  readonly runtime: AgentActorContext<null>;
+interface DateChangeFoldState {
+  readonly last?: DateBaseline;
 }
 
-interface DateChangeDiscloseEvent {
-  readonly type: 'dateChange.disclose';
-  readonly seed: DateDisclosure;
+let cachedLocalDateFormat: { readonly timeZone: string; readonly format: Intl.DateTimeFormat } | undefined;
+
+function localDateFormat(timeZone: string): Intl.DateTimeFormat {
+  if (cachedLocalDateFormat?.timeZone !== timeZone) {
+    cachedLocalDateFormat = {
+      timeZone,
+      format: new Intl.DateTimeFormat('en-US', {
+        timeZone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }),
+    };
+  }
+  return cachedLocalDateFormat.format;
 }
 
-function currentDateDisclosure(clock: IHostClock): Omit<DateDisclosure, 'renderGeneration'> {
+function currentDateDisclosure(clock: IHostClock): { readonly localDate: string; readonly timeZone: string } {
   const date = clock.now();
   const timeZone = clock.timeZone();
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(date);
+  const parts = localDateFormat(timeZone).formatToParts(date);
   const part = (type: Intl.DateTimeFormatPartTypes): string =>
     parts.find((candidate) => candidate.type === type)?.value ?? '';
   return {
@@ -55,96 +53,31 @@ function currentDateDisclosure(clock: IHostClock): Omit<DateDisclosure, 'renderG
   };
 }
 
-const dateChangeInjection = fromCallback(({
-  input,
-}: {
-  input: {
-    readonly runtime: AgentActorContext<null>;
+function baselineFromDisclosure(disclosure: unknown): DateBaseline | undefined {
+  if (disclosure === undefined || disclosure === null || typeof disclosure !== 'object') {
+    return undefined;
+  }
+  const candidate = disclosure as Partial<DateInjectionDisclosure>;
+  if (typeof candidate.localDate !== 'string' || typeof candidate.timeZone !== 'string') {
+    return undefined;
+  }
+  return {
+    localDate: candidate.localDate,
+    timeZone: candidate.timeZone,
   };
-}) => {
-  const runtime = input.runtime;
-  const reminder = runtime.get(IAgentReminderService);
-  const profile = runtime.get(IAgentProfileService);
-  const clock = runtime.get(IHostClock);
-  const sessionContext = runtime.get(ISessionContext);
-  const belongsToCurrentCwd = (): boolean => {
-    const environment = profile.data().environmentDisclosure;
-    return !(
-      environment !== undefined &&
-      environment.cwd !== '' &&
-      environment.cwd !== sessionContext.cwd
-    );
-  };
-  const registration = reminder.register<DateInjectionDisclosure>(
-    DATE_CHANGE_INJECTION_VARIANT,
-    ({
-      lastDisclosure,
-    }: ContextInjectionContext<DateInjectionDisclosure>): ContextInjectionResult<DateInjectionDisclosure> | undefined => {
-      const profileData = profile.data();
-      if (!belongsToCurrentCwd()) return undefined;
-      const renderGeneration = profileData.renderGeneration ?? 0;
-      const current = currentDateDisclosure(clock);
-      const seed = runtime.getLogicState<DateChangeActorContext>().seed;
-      const baseline = pickDisclosureBaseline<DateDisclosure>(lastDisclosure, seed);
-      if (baseline !== undefined && baseline.localDate !== current.localDate) {
-        return {
-          content: `The date has changed. Today's date is now ${current.localDate}. Rely on this reminder over any earlier date statement for the current date. DO NOT mention this to the user explicitly.`,
-          disclosure: {
-            kind: 'date',
-            renderGeneration,
-            localDate: current.localDate,
-            timeZone: current.timeZone,
-          },
-        };
-      }
-      if (lastDisclosure !== undefined) return undefined;
-      if (seed === undefined) {
-        runtime.send({
-          type: 'dateChange.disclose',
-          seed: { ...current, renderGeneration },
-        });
-      }
-      return {
-        content: `Today's date is ${current.localDate}. The current date is restated in a reminder whenever it changes; rely on the latest such reminder for the current date. DO NOT mention this to the user explicitly.`,
-        disclosure: {
-          kind: 'date',
-          renderGeneration,
-          localDate: current.localDate,
-          timeZone: current.timeZone,
-        },
-      };
-    },
-  );
-  return () => { registration.dispose(); };
-});
+}
 
-const dateChangeActorLogic = setup({
-  types: {} as {
-    context: DateChangeActorContext;
-    input: AgentActorContext<null>;
-    events: DateChangeDiscloseEvent | AgentActorRestoreEvent;
+const dateChangeFold: ReminderFold<DateChangeFoldState> = {
+  initial: () => ({}),
+  reduce: (state, message) => {
+    const origin = reminderOriginOf(message);
+    if (origin?.kind === 'compaction_summary') return {};
+    if (origin?.kind !== 'injection' || origin.variant !== DATE_CHANGE_INJECTION_VARIANT) return state;
+    const candidate = baselineFromDisclosure(origin.disclosure);
+    if (candidate === undefined) return state;
+    return { last: candidate };
   },
-  actors: { dateChangeInjection },
-}).createMachine({
-  context: ({ input }) => ({ seed: undefined, runtime: input }),
-  initial: 'beforeRestore',
-  states: {
-    beforeRestore: {
-      on: { 'runtime.restore': 'active' },
-    },
-    active: {
-      invoke: {
-        src: 'dateChangeInjection',
-        input: ({ context }) => ({ runtime: context.runtime }),
-      },
-    },
-  },
-  on: {
-    'dateChange.disclose': {
-      actions: assign({ seed: ({ event }) => event.seed }),
-    },
-  },
-});
+};
 
 export interface IAgentDateChangeService {
   readonly _serviceBrand: undefined;
@@ -152,15 +85,82 @@ export interface IAgentDateChangeService {
 
 export const IAgentDateChangeService = createDecorator<IAgentDateChangeService>('agentDateChangeService');
 
-export class AgentDateChangeService extends AgentActorService<null> implements IAgentDateChangeService {
+export class AgentDateChangeService extends Disposable implements IAgentDateChangeService {
   declare readonly _serviceBrand: undefined;
 
   constructor(
-    @IEventDispatcher dispatcher: IEventDispatcher,
-    @IAgentScopeContext scopeContext: IAgentScopeContext,
-    @IInstantiationService instantiation: IInstantiationService,
+    @IAgentReminderService reminder: IAgentReminderService,
+    @IAgentLoopService private readonly loop: IAgentLoopService,
+    @IHostClock private readonly clock: IHostClock,
+    @ISessionContext private readonly sessionContext: ISessionContext,
+    @IInstantiationService private readonly instantiation: IInstantiationService,
   ) {
-    super(dispatcher, scopeContext, instantiation);
-    this.attachActor(dateChangeActorLogic, { id: 'dateChange' });
+    super();
+    this._register(
+      reminder.registerState<DateChangeFoldState>(
+        DATE_CHANGE_INJECTION_VARIANT,
+        dateChangeFold,
+        async (state, { signal }) => {
+          signal?.throwIfAborted();
+          return this.compute(state);
+        },
+      ),
+    );
+  }
+
+  private compute(state: DateChangeFoldState) {
+    if (!this.belongsToCurrentCwd()) return undefined;
+    const current = currentDateDisclosure(this.clock);
+    const baseline = state.last;
+    const disclosure: DateInjectionDisclosure = {
+      kind: 'date',
+      renderGeneration: 0,
+      localDate: current.localDate,
+      timeZone: current.timeZone,
+    };
+    if (
+      baseline !== undefined &&
+      (baseline.localDate !== current.localDate || baseline.timeZone !== current.timeZone)
+    ) {
+      return {
+        content: `The date has changed. Today's date is now ${current.localDate}, in the local client machine's timezone (${current.timeZone}). Rely on this reminder over any earlier date statement for the current date. DO NOT mention this to the user explicitly.`,
+        disclosure,
+      };
+    }
+    if (baseline !== undefined) return undefined;
+    return {
+      content: `Today's date is ${current.localDate}, in the local client machine's timezone (${current.timeZone}). The current date is restated in a reminder whenever it changes; rely on the latest such reminder for the current date. DO NOT mention this to the user explicitly.`,
+      disclosure,
+    };
+  }
+
+  private belongsToCurrentCwd(): boolean {
+    const environment = this.loop.data().environmentDisclosure;
+    if (environment === undefined || environment.cwd === '') return true;
+    const currentBinding = (() => {
+      try {
+        return this.instantiation.invokeFunction((accessor) =>
+          accessor.get(IAgentEnvironmentBindingService).current,
+        );
+      } catch {
+        return undefined;
+      }
+    })();
+    const originCwd = (() => {
+      if ((currentBinding?.environmentId ?? LOCAL_ENVIRONMENT_ID) !== LOCAL_ENVIRONMENT_ID) {
+        return undefined;
+      }
+      try {
+        return this.instantiation.invokeFunction((accessor) =>
+          accessor.get(IAgentWorkdirMoveService).originCwd,
+        );
+      } catch {
+        return undefined;
+      }
+    })();
+    if (originCwd !== undefined && sameDir(environment.cwd, originCwd)) {
+      return true;
+    }
+    return sameDir(environment.cwd, currentBinding?.cwd ?? this.sessionContext.cwd);
   }
 }

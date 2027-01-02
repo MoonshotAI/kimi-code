@@ -1,7 +1,7 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
 import { Input } from "../src/components/input.ts";
-import { visibleWidth } from "../src/utils.ts";
+import { stripTerminalSequences, visibleWidth } from "../src/utils.ts";
 
 describe("Input component", () => {
 	it("submits value including backslash on Enter", () => {
@@ -34,7 +34,68 @@ describe("Input component", () => {
 		assert.strictEqual(input.getValue(), "\\x");
 	});
 
+	it("gets and sets cursor position with clamping and grapheme alignment without changing setValue", () => {
+		const preserved = new Input();
+		preserved.setValue("hello");
+		assert.strictEqual(preserved.getCursor(), 0);
+		preserved.handleInput("\x7f");
+		assert.strictEqual(preserved.getValue(), "hello");
+
+		const ascii = new Input();
+		ascii.setValue("hello");
+		ascii.setCursor(2);
+		assert.strictEqual(ascii.getCursor(), 2);
+		ascii.handleInput("\x7f");
+		assert.strictEqual(ascii.getValue(), "hllo");
+		assert.strictEqual(ascii.getCursor(), 1);
+		ascii.setCursor(99);
+		assert.strictEqual(ascii.getCursor(), 4);
+		ascii.setCursor(-5);
+		assert.strictEqual(ascii.getCursor(), 0);
+		ascii.setCursor(Number.NaN);
+		assert.strictEqual(ascii.getCursor(), 0);
+		ascii.setCursor(Number.POSITIVE_INFINITY);
+		assert.strictEqual(ascii.getCursor(), 4);
+		ascii.handleInput("\x7f");
+		assert.strictEqual(ascii.getValue(), "hll");
+
+		const unicode = new Input();
+		unicode.setValue("你好🙂a");
+		unicode.setCursor(3);
+		assert.strictEqual(unicode.getCursor(), 2);
+		unicode.setCursor(unicode.getValue().length);
+		assert.strictEqual(unicode.getCursor(), 5);
+		unicode.handleInput("\x7f");
+		assert.strictEqual(unicode.getValue(), "你好🙂");
+		unicode.handleInput("\x7f");
+		assert.strictEqual(unicode.getValue(), "你好");
+
+		const combining = new Input();
+		combining.setValue("e\u0301x");
+		combining.setCursor(1);
+		assert.strictEqual(combining.getCursor(), 0);
+		combining.setCursor(2);
+		assert.strictEqual(combining.getCursor(), 2);
+	});
+
 	describe("render", () => {
+		it("supports a custom prompt and styled placeholder", () => {
+			const input = new Input({
+				prompt: "",
+				placeholder: "Find transcript",
+				placeholderStyle: (text) => `\x1b[2m${text}\x1b[22m`,
+			});
+			input.focused = true;
+
+			const [empty] = input.render(20);
+			assert.ok(empty?.includes("\x1b[2m"));
+			assert.strictEqual(stripTerminalSequences(empty ?? "").trimEnd(), "Find transcript");
+
+			input.handleInput("n");
+			const [populated] = input.render(20);
+			assert.strictEqual(stripTerminalSequences(populated ?? "").trimEnd(), "n");
+		});
+
 		it("does not overflow with wide CJK and fullwidth text", () => {
 			const width = 93;
 			const cases = [

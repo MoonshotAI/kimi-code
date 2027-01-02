@@ -1,46 +1,37 @@
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
 import {
-  ToolAccesses,
-  type ExecutableToolContext,
-  type ExecutableToolResult,
-  type ToolExecution,
-} from '#/tool/toolContract';
+  failedToolReturn,
+  syntheticToolFailure,
+  textToolReturn,
+  type AgentToolPrepared,
+} from '#/agent/toolExecutor/toolPrepared';
+import { ToolAccesses } from '#/tool/toolContract';
 import { Error2, ErrorCodes } from '#/errors';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { IConfigService } from '#/app/config/config';
-import { IFlagService } from '#/app/flag/flag';
 import { ISessionSwarmService, type SessionSwarmTask } from '#/features/swarm/session/sessionSwarm';
-import { IAgentProfileService } from '#/agent/profile/profile';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentSwarmService } from '#/features/swarm/agent/swarm';
 import { resolveSwarmTimeoutMs } from '#/features/swarm/configSection';
-import { ISessionSubagentService } from '#/session/subagent/subagent';
-import {
-  FORK_EXPERIMENTAL_UNAVAILABLE,
-  FORK_WITH_RESUME_UNAVAILABLE,
-  forkIncompatibility,
-  type SubagentSpawnPlan,
-} from '#/session/subagent/spawn';
-import { SUBAGENT_FORK_FLAG_ID } from '#/session/subagent/flag';
-import {
-  buildSubagentModelDescriptions,
-  exposesSubagentModelChoice,
-  stripSubagentForkParameter,
-  stripSubagentModelParameter,
-} from '#/session/subagent/configSection';
+import { ISessionSubagentService } from '#/features/subagent/session/subagent';
+import type { SubagentSpawnPlan } from '#/features/subagent/session/spawn';
 import {
   AgentSwarmToolInputSchema,
   IAgentSwarmTool,
   MAX_AGENT_SWARM_SUBAGENTS,
   PROMPT_TEMPLATE_PLACEHOLDER,
+  SWARM_RESUME_ONLY_WITH_MODEL_UNAVAILABLE,
   type AgentSwarmToolInput,
 } from './agent-swarm';
 import AGENT_SWARM_DESCRIPTION from './agent-swarm.md?raw';
-import AGENT_SWARM_FORK_DESCRIPTION from './agent-swarm-fork.md?raw';
 
 const DEFAULT_SUBAGENT_TYPE = 'coder';
 
+const SWARM_MODE_OFF_MESSAGE =
+  'Swarm mode is off, so AgentSwarm did not run and no subagents were started. Only the user can turn swarm mode on; do not call AgentSwarm again until they do. If the user asked for a swarm, tell them swarm mode is off and that they can turn it on with /swarm, or run /swarm <task> to start the task as a swarm. Otherwise, continue without AgentSwarm and do not mention swarm mode.';
+
 const AGENT_SWARM_PARAMETERS = toInputJsonSchema(AgentSwarmToolInputSchema);
-const AGENT_SWARM_PARAMETERS_NO_MODEL = stripSubagentModelParameter(AGENT_SWARM_PARAMETERS);
 
 interface AgentSwarmSpawnSpec {
   readonly kind: 'spawn';
@@ -65,6 +56,7 @@ interface SwarmRunResult {
   readonly status: 'completed' | 'failed' | 'aborted';
   readonly state?: 'started' | 'not_started';
   readonly result?: string;
+  readonly stopReason?: string;
   readonly error?: string;
 }
 
@@ -73,12 +65,7 @@ export class AgentSwarmTool implements IAgentSwarmTool {
   readonly name = 'AgentSwarm' as const;
 
   get parameters(): Record<string, unknown> {
-    const parameters = exposesSubagentModelChoice(this.config, this.flags)
-      ? AGENT_SWARM_PARAMETERS
-      : AGENT_SWARM_PARAMETERS_NO_MODEL;
-    return this.flags.enabled(SUBAGENT_FORK_FLAG_ID)
-      ? parameters
-      : stripSubagentForkParameter(parameters);
+    return AGENT_SWARM_PARAMETERS;
   }
 
   private readonly callerAgentId: string;
@@ -88,56 +75,44 @@ export class AgentSwarmTool implements IAgentSwarmTool {
     @IAgentScopeContext scopeContext: IAgentScopeContext,
     @IAgentSwarmService private readonly swarmMode: IAgentSwarmService,
     @IConfigService private readonly config: IConfigService,
-    @IFlagService private readonly flags: IFlagService,
     @ISessionSubagentService private readonly subagents: ISessionSubagentService,
-    @IAgentProfileService private readonly profile: IAgentProfileService,
   ) {
     this.callerAgentId = scopeContext.agentId;
   }
 
   get description(): string {
-    let description = AGENT_SWARM_DESCRIPTION;
-    if (this.flags.enabled(SUBAGENT_FORK_FLAG_ID)) {
-      description += `\n\n${AGENT_SWARM_FORK_DESCRIPTION}`;
-    }
-    const modelLines = buildSubagentModelDescriptions(
-      this.config,
-      this.flags,
-      this.profile.data().modelAlias,
-    );
-    return modelLines === undefined ? description : `${description}\n\n${modelLines}`;
+    return AGENT_SWARM_DESCRIPTION;
   }
 
-  resolveExecution(args: AgentSwarmToolInput): ToolExecution {
+  prepare({ args }: ToolPrepareContext<AgentSwarmToolInput>): ToolPreparation<AgentToolPrepared> {
+    if (!this.swarmMode.isActive) {
+      return syntheticToolFailure(SWARM_MODE_OFF_MESSAGE, { approvalRule: this.name });
+    }
     const agentCount = (args.items?.length ?? 0) + Object.keys(args.resume_agent_ids ?? {}).length;
     return {
-      accesses: ToolAccesses.all(),
-      description: `Launching agent swarm: ${args.description}`,
-      display: {
-        kind: 'agent_call',
-        agent_name: `swarm (${agentCount} subagents)`,
-        prompt: args.description,
+      type: 'execute',
+      prepared: {
+        accesses: ToolAccesses.all(),
+        description: `Launching agent swarm: ${args.description}`,
+        display: {
+          kind: 'agent_call',
+          agent_name: `swarm (${agentCount} subagents)`,
+          prompt: args.description,
+        },
+        approvalRule: this.name,
       },
-      approvalRule: this.name,
-      execute: (ctx) => this.execution(args, ctx),
     };
   }
 
-  private async execution(
-    args: AgentSwarmToolInput,
-    context: ExecutableToolContext,
-  ): Promise<ExecutableToolResult> {
+  async execute(
+    ctx: ToolExecuteContext<AgentSwarmToolInput, AgentToolContext, AgentToolFields, AgentToolPrepared>,
+  ): Promise<ToolReturn> {
+    if (!this.swarmMode.isActive) return failedToolReturn(SWARM_MODE_OFF_MESSAGE);
     try {
-      this.swarmMode.enter('tool');
-      const result = await this.runSwarm(args, context.signal, context.toolCallId);
-      return {
-        output: result,
-      };
+      const result = await this.runSwarm(ctx.args, ctx.signal, ctx.call.id);
+      return textToolReturn(result);
     } catch (error) {
-      return {
-        output: error instanceof Error ? error.message : String(error),
-        isError: true,
-      };
+      return failedToolReturn(error instanceof Error ? error.message : String(error));
     }
   }
 
@@ -146,29 +121,15 @@ export class AgentSwarmTool implements IAgentSwarmTool {
     signal: AbortSignal,
     toolCallId: string,
   ): Promise<string> {
-    const fork = args.fork === true;
-    if (fork && !this.flags.enabled(SUBAGENT_FORK_FLAG_ID)) {
-      throw new Error2(ErrorCodes.VALIDATION_FAILED, FORK_EXPERIMENTAL_UNAVAILABLE);
-    }
-    if (fork && Object.keys(args.resume_agent_ids ?? {}).length > 0) {
-      throw new Error2(ErrorCodes.VALIDATION_FAILED, FORK_WITH_RESUME_UNAVAILABLE);
+    if ((args.items?.length ?? 0) === 0 && args.model !== undefined) {
+      throw new Error2(ErrorCodes.VALIDATION_FAILED, SWARM_RESUME_ONLY_WITH_MODEL_UNAVAILABLE);
     }
     let plan: SubagentSpawnPlan | undefined;
     if ((args.items?.length ?? 0) > 0) {
-      if (fork) {
-        const incompatible = forkIncompatibility(
-          { subagent_type: args.subagent_type, model: args.model },
-          this.profile.data(),
-        );
-        if (incompatible !== undefined) {
-          throw new Error2(ErrorCodes.VALIDATION_FAILED, incompatible);
-        }
-      }
       plan = await this.subagents.planSpawn({
         callerAgentId: this.callerAgentId,
         profileName: args.subagent_type,
         model: args.model,
-        fork,
       });
     }
     const profileName = plan?.profileName ?? DEFAULT_SUBAGENT_TYPE;
@@ -301,7 +262,7 @@ function renderSwarmResults(results: readonly SwarmRunResult[]): string {
   const failed = results.filter((result) => result.status === 'failed').length;
   const aborted = results.filter((result) => result.status === 'aborted').length;
   const shouldRenderResumeHint =
-    results.some((result) => result.status !== 'completed') &&
+    results.some((result) => result.status !== 'completed' || result.stopReason !== undefined) &&
     results.some((result) => result.agentId !== undefined);
   const lines = [
     '<agent_swarm_result>',
@@ -319,9 +280,11 @@ function renderSwarmResults(results: readonly SwarmRunResult[]): string {
     const mode = result.spec.kind === 'resume' ? ' mode="resume"' : '';
     const item = result.spec.item === undefined ? '' : ` item="${escapeXmlAttribute(result.spec.item)}"`;
     const state = result.state === undefined ? '' : ` state="${result.state}"`;
+    const stopReason =
+      result.stopReason === undefined ? '' : ` stop_reason="${escapeXmlAttribute(result.stopReason)}"`;
     const body = result.status === 'completed' ? (result.result ?? '') : (result.error ?? 'unknown error');
     lines.push(
-      `<subagent${mode}${agentId}${item}${state} outcome="${result.status}">${body}</subagent>`,
+      `<subagent${mode}${agentId}${item}${state} outcome="${result.status}"${stopReason}>${body}</subagent>`,
     );
   }
 

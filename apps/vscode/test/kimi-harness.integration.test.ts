@@ -1,14 +1,7 @@
-/**
- * Scenario: the VS Code host and another Node SDK client share one in-process Kimi home.
- * Responsibilities: outbound host identity, config/session interoperability, MCP credential/edit compatibility, and terminal provider failures.
- * Wiring: KimiRuntime, KimiHarness, core, storage, and HTTP provider adapter are real; only the remote provider is local.
- * The runtime harness follows the extension engine decision (v2 by default, the legacy v1 under KIMI_CODE_LEGACY_FLAG).
- * Run: pnpm --filter kimi-code exec vitest run test/kimi-harness.integration.test.ts
- */
-
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeDirectory, slashPathOf } from "@moonshot-ai/testkit/fixtures";
 
 import {
   createKimiHarness,
@@ -29,9 +22,13 @@ vi.mock("vscode", () => ({
 }));
 
 import {
-  createFakeProviderHarness,
-  type FakeProviderHarness,
-} from "../../../packages/kosong/test/e2e/fake-provider-harness";
+  held,
+  httpError,
+  say,
+  startFakeModel,
+  type FakeModel,
+  type Lane,
+} from "@moonshot-ai/testkit/model";
 import { Events, Methods } from "../shared/bridge";
 import {
   MCP_SECRET_MASK,
@@ -43,7 +40,6 @@ import { chatHandlers } from "../src/handlers/chat.handler";
 import { mcpHandlers } from "../src/handlers/mcp.handler";
 import { parseHostSlashCommand, runHostSlashCommand } from "../src/handlers/slash-command";
 import type { HandlerContext } from "../src/handlers/types";
-import { VSCodeSettings } from "../src/config/vscode-settings";
 import { KimiRuntime } from "../src/runtime/kimi-runtime";
 import type { SessionRuntime } from "../src/runtime/session-runtime";
 
@@ -64,7 +60,8 @@ interface LogRecord {
 interface RuntimeRig {
   readonly homeDir: string;
   readonly workDir: string;
-  readonly provider: FakeProviderHarness;
+  readonly provider: FakeModel;
+  readonly replies: Lane;
   readonly runtime: KimiRuntime;
   readonly broadcasts: BroadcastRecord[];
   readonly logs: LogRecord[];
@@ -93,7 +90,8 @@ async function createRuntimeRig(extraAliases: readonly string[] = []): Promise<R
   const workDir = join(rootDir, "workspace");
   await Promise.all([mkdir(homeDir), mkdir(workDir)]);
 
-  const provider = await createFakeProviderHarness();
+  const provider = await startFakeModel();
+  const replies = provider.route("vscode", () => true);
   let providerOpen = true;
   const closeProvider = async (): Promise<void> => {
     if (!providerOpen) return;
@@ -101,16 +99,13 @@ async function createRuntimeRig(extraAliases: readonly string[] = []): Promise<R
     await provider.close();
   };
 
-  await writeProviderConfig(homeDir, `${provider.baseUrl}/v1`, extraAliases);
+  await writeProviderConfig(homeDir, provider.baseUrl, extraAliases);
   const version = await readExtensionVersion();
   const broadcasts: BroadcastRecord[] = [];
   const logs: LogRecord[] = [];
   const runtime = new KimiRuntime({
     version,
     homeDir,
-    // The dual-engine CI matrix reruns this suite with KIMI_CODE_LEGACY_FLAG=1;
-    // the vscode mock above keeps the setting itself at its default.
-    useAgentCoreV1: VSCodeSettings.useAgentCoreV1,
     broadcast: (event: string, data: unknown, webviewId?: string) => {
       broadcasts.push({ event, data, webviewId });
     },
@@ -125,9 +120,13 @@ async function createRuntimeRig(extraAliases: readonly string[] = []): Promise<R
       await runtime.dispose();
     } finally {
       try {
-        await closeProvider();
+        provider.verify();
       } finally {
-        await rm(rootDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        try {
+          await closeProvider();
+        } finally {
+          await removeDirectory(rootDir);
+        }
       }
     }
   });
@@ -136,6 +135,7 @@ async function createRuntimeRig(extraAliases: readonly string[] = []): Promise<R
     homeDir,
     workDir,
     provider,
+    replies,
     runtime,
     broadcasts,
     logs,
@@ -155,7 +155,7 @@ async function createPlainHarness(homeDir: string): Promise<KimiHarness> {
 
 async function createMcpHandlerRig(): Promise<McpHandlerRig> {
   const homeDir = await mkdtemp(join(tmpdir(), "kimi-vscode-mcp-handler-"));
-  cleanups.push(() => rm(homeDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  cleanups.push(() => removeDirectory(homeDir));
   const harness = await createPlainHarness(homeDir);
   const broadcasts: BroadcastRecord[] = [];
   const logs: LogRecord[] = [];
@@ -173,20 +173,12 @@ async function getMcpServers(rig: McpHandlerRig): Promise<MCPServerConfig[]> {
   return mcpHandlers[Methods.GetMCPServers]!(undefined, mcpHandlerContext(rig)) as Promise<MCPServerConfig[]>;
 }
 
-/**
- * `harness.listMcpServers()` without the management-plane tags (`source` /
- * `origin` / `mutable`) — these tests assert the stored config payload only.
- */
 async function listStoredMcpServers(rig: McpHandlerRig): Promise<unknown[]> {
   return (await rig.harness.listMcpServers()).map(
     ({ source: _source, origin: _origin, mutable: _mutable, ...entry }) => entry,
   );
 }
 
-/**
- * The Webview payload minus the management-plane tags — most handler tests
- * assert the config payload only; the tags have their own passthrough test.
- */
 function stripMcpTags(servers: MCPServerConfig[]): unknown[] {
   return servers.map(
     ({ source: _source, origin: _origin, mutable: _mutable, ...entry }) => entry,
@@ -254,57 +246,19 @@ max_attempts_per_step = 1
   );
 }
 
-function routeSuccessfulPrompt(provider: FakeProviderHarness): void {
-  provider.route("POST", "/v1/chat/completions", async (_request, reply) => {
-    await reply.sseJson(200, [
-      completionChunk({ content: "mock response" }),
-      completionChunk({}, "stop"),
-    ]);
-  });
+function scriptRejectedRequest(rig: RuntimeRig): void {
+  rig.replies.script(
+    httpError(400, { message: "mock request rejected", type: "invalid_request_error" }),
+  );
 }
 
-function routeBadRequest(provider: FakeProviderHarness): void {
-  provider.route("POST", "/v1/chat/completions", async (_request, reply) => {
-    await reply.json(400, {
-      error: {
-        message: "mock request rejected",
-        type: "invalid_request_error",
-      },
-    });
-  });
-}
-
-function routeBlockedPrompt(provider: FakeProviderHarness): {
-  readonly started: Promise<void>;
+function scriptBlockedReply(rig: RuntimeRig): {
+  readonly started: Promise<unknown>;
   readonly release: () => void;
 } {
-  let markStarted!: () => void;
-  let release!: () => void;
-  const started = new Promise<void>((resolve) => {
-    markStarted = resolve;
-  });
-  const blocked = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  provider.route("POST", "/v1/chat/completions", async (_request, reply) => {
-    markStarted();
-    await blocked;
-    await reply.sseJson(200, [completionChunk({ content: "late response" }), completionChunk({}, "stop")]);
-  });
-  return { started, release };
-}
-
-function completionChunk(
-  delta: Record<string, unknown>,
-  finishReason: string | null = null,
-): Record<string, unknown> {
-  return {
-    id: "chatcmpl-vscode-test",
-    object: "chat.completion.chunk",
-    created: 1,
-    model: "mock-model",
-    choices: [{ index: 0, delta, finish_reason: finishReason }],
-  };
+  rig.replies.script(held("blocked-reply", say("late response")));
+  const hold = rig.provider.hold("blocked-reply");
+  return { started: hold.reached(), release: () => hold.release() };
 }
 
 async function openRuntimeSession(rig: RuntimeRig, sessionId?: string, yoloMode = false) {
@@ -406,14 +360,41 @@ describe("VS Code Kimi harness integration (shares one in-process SDK home)", ()
     ]);
   });
 
+  it("omits skills restricted to specific client scopes from the slash commands", async () => {
+    const commands = await configHandlers[Methods.GetSlashCommands]!(undefined, {
+      workDir: "/workspace",
+      harness: {
+        listWorkspaceSkills: async () => [
+          { name: "tui-only", description: "TUI only", path: "/skills/tui-only", source: "builtin", type: "inline", scopes: ["tui"] },
+          { name: "web-only", description: "Web only", path: "/skills/web-only", source: "builtin", type: "inline", scopes: ["web"] },
+          { name: "unrestricted", description: "Unrestricted", path: "/skills/unrestricted", source: "builtin", type: "inline" },
+        ],
+      },
+      logError: () => undefined,
+    } as unknown as HandlerContext);
+
+    expect((commands as Array<{ name: string }>).map((command) => command.name)).toEqual([
+      "init",
+      "compact",
+      "clear",
+      "yolo",
+      "auto",
+      "plan",
+      "add-dir",
+      "export",
+      "import",
+      "skill:unrestricted",
+    ]);
+  });
+
   it("sends the package version in User-Agent when VS Code prompts the provider", async () => {
     const rig = await createRuntimeRig();
-    routeSuccessfulPrompt(rig.provider);
+    rig.replies.script(say("mock response"));
     const session = await openRuntimeSession(rig);
 
     await expect(session.prompt("hello")).resolves.toEqual({ status: "finished" });
 
-    expect(rig.provider.requests[0]?.headers["user-agent"]).toBe(
+    expect(rig.provider.requests()[0]?.headers["user-agent"]).toBe(
       `kimi-code-vscode/${rig.version}`,
     );
   });
@@ -497,7 +478,7 @@ describe("VS Code Kimi harness integration (shares one in-process SDK home)", ()
         transport: "http",
         url: "https://example.test/mcp",
         source: "global",
-        origin: join(rig.homeDir, "mcp.json"),
+        origin: slashPathOf(join(rig.homeDir, "mcp.json")),
         mutable: true,
       },
     ]);
@@ -506,7 +487,7 @@ describe("VS Code Kimi harness integration (shares one in-process SDK home)", ()
   it("keeps project-layer servers in the list refreshed after every mutation", async () => {
     const rig = await createMcpHandlerRig();
     const project = await mkdtemp(join(tmpdir(), "kimi-vscode-mcp-project-"));
-    cleanups.push(() => rm(project, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+    cleanups.push(() => removeDirectory(project));
     await mkdir(join(project, ".git"), { recursive: true });
     await writeFile(
       join(project, ".mcp.json"),
@@ -518,9 +499,8 @@ describe("VS Code Kimi harness integration (shares one in-process SDK home)", ()
     const call = <T>(handler: string, params: unknown) =>
       mcpHandlers[handler]!(params, ctx) as Promise<T>;
 
-    // The initial workspace-aware list shows the project entry as read-only,
-    // and every mutation's refreshed list keeps showing it (the mutation RPCs
-    // return a cwd-less list, so the handler must re-list with the workspace).
+    await rig.harness.trustWorkspace(project);
+
     const assertList = (servers: MCPServerConfig[]): void => {
       const projectEntry = servers.find((server) => server.name === "project-api");
       expect(projectEntry).toMatchObject({ mutable: false, url: "https://example.test/project" });
@@ -1129,7 +1109,7 @@ describe("VS Code Kimi harness integration (shares one in-process SDK home)", ()
         },
       ],
     });
-    expect(rig.provider.requests).toHaveLength(0);
+    expect(rig.provider.requests()).toHaveLength(0);
     expect(streamEvents(rig.broadcasts)).toContainEqual({
       type: "TurnBegin",
       payload: { user_input: "/import notes.md", forkable: true },
@@ -1147,11 +1127,16 @@ describe("VS Code Kimi harness integration (shares one in-process SDK home)", ()
 
     expect(runtime.id).toBe(sessionId);
     await expect(runtime.session.getContext()).resolves.toEqual({ history: [], tokenCount: 0 });
+
+    await rig.runtime.detachView("view-1");
+    const reopened = await openRuntimeSession(rig, sessionId);
+    expect(reopened.id).toBe(sessionId);
+    expect((await reopened.session.getContext()).history).toEqual([]);
   });
 
   it("applies the composer-submitted model before the turn starts", async () => {
     const rig = await createRuntimeRig(["vscode-alt"]);
-    routeSuccessfulPrompt(rig.provider);
+    rig.replies.script(say("mock response"));
     const runtime = await openRuntimeSession(rig);
 
     const result = await chatHandlers[Methods.StreamChat]!(
@@ -1174,21 +1159,25 @@ describe("VS Code Kimi harness integration (shares one in-process SDK home)", ()
     await expect(runtime.session.getStatus()).resolves.toMatchObject({ planMode: true });
     await expect(runSlash(runtime, "/plan off")).resolves.toBe(true);
     await expect(runtime.session.getStatus()).resolves.toMatchObject({ planMode: false });
-    expect(rig.provider.requests).toHaveLength(0);
+    expect(rig.provider.requests()).toHaveLength(0);
   });
 
-  it("keeps a slash-added directory after VS Code closes and resumes the session", async () => {
+  it("loads a slash-added directory again when VS Code reopens that session, and in no other session", async () => {
     const rig = await createRuntimeRig();
     const additionalDir = join(rig.workDir, "directory with spaces");
     await mkdir(additionalDir);
     const runtime = await openRuntimeSession(rig);
 
     await expect(runSlash(runtime, `/add-dir "${additionalDir}"`)).resolves.toBe(true);
+    expect(runtime.session.summary?.additionalDirs).toContain(slashPathOf(additionalDir));
     const sessionId = runtime.id;
+    await rig.runtime.detachView("view-1");
+    const other = await openRuntimeSession(rig);
+    expect(other.session.summary?.additionalDirs).toEqual([]);
     await rig.runtime.detachView("view-1");
     const resumed = await openRuntimeSession(rig, sessionId);
 
-    expect(resumed.session.summary?.additionalDirs).toContain(additionalDir);
+    expect(resumed.session.summary?.additionalDirs).toEqual([slashPathOf(additionalDir)]);
   });
 
   it("rejects an invalid plan subcommand without leaving the runtime busy", async () => {
@@ -1204,14 +1193,13 @@ describe("VS Code Kimi harness integration (shares one in-process SDK home)", ()
 
   it("fails a prompt sent while a turn is running without disturbing the active turn", async () => {
     const rig = await createRuntimeRig();
-    const blocked = routeBlockedPrompt(rig.provider);
+    const blocked = scriptBlockedReply(rig);
     const runtime = await openRuntimeSession(rig);
     const first = runtime.prompt("first message");
     await blocked.started;
 
     await expect(runtime.prompt("concurrent message")).resolves.toEqual({ status: "failed" });
 
-    // The rejection surfaces as a mid-turn warning; the active turn is untouched.
     expect(runtime.isBusy).toBe(true);
     expect(streamEvents(rig.broadcasts)).toContainEqual(
       expect.objectContaining({ type: "error", terminal: false }),
@@ -1222,9 +1210,35 @@ describe("VS Code Kimi harness integration (shares one in-process SDK home)", ()
     expect(runtime.isBusy).toBe(false);
   });
 
+  it("stays busy while a message inserted into the running answer is worked on", async () => {
+    const rig = await createRuntimeRig();
+    rig.replies.script(
+      held("first-answer", say(["Looking ", "around"]), 1),
+      held("inserted-answer", say("Done")),
+    );
+    const ctx = streamChatContext(rig);
+    const first = chatHandlers[Methods.StreamChat]?.({ content: "Look around", model: MODEL_ALIAS, effort: "off" }, ctx);
+    await rig.provider.hold("first-answer").reached();
+
+    await chatHandlers[Methods.SteerChat]?.({ content: "Fix the build first" }, ctx);
+    await rig.provider.hold("inserted-answer").reached();
+    await first;
+
+    const progress = () =>
+      streamEvents(rig.broadcasts)
+        .map((event) => (event as { type: string }).type)
+        .filter((type) => ["TurnBegin", "TurnContinue", "StepInterrupted", "stream_complete"].includes(type));
+    expect(ctx.getSession()?.isBusy).toBe(true);
+    expect(progress()).toEqual(["TurnBegin", "stream_complete", "TurnContinue"]);
+
+    rig.provider.hold("inserted-answer").release();
+    await ctx.getSession()?.whenIdle();
+    expect(progress().at(-1)).toBe("stream_complete");
+  });
+
   it("stops a running init command without surfacing its late result", async () => {
     const rig = await createRuntimeRig();
-    const blocked = routeBlockedPrompt(rig.provider);
+    const blocked = scriptBlockedReply(rig);
     const runtime = await openRuntimeSession(rig);
     const command = runSlash(runtime, "/init");
     await blocked.started;
@@ -1239,7 +1253,7 @@ describe("VS Code Kimi harness integration (shares one in-process SDK home)", ()
 
   it("stops a running manual compaction through the compaction cancellation API", async () => {
     const rig = await createRuntimeRig();
-    const blocked = routeBlockedPrompt(rig.provider);
+    const blocked = scriptBlockedReply(rig);
     const runtime = await openRuntimeSession(rig);
     await runtime.session.importContext("Enough prior context to compact.", "file 'prior.md'");
     const command = runSlash(runtime, "/compact keep decisions");
@@ -1254,7 +1268,7 @@ describe("VS Code Kimi harness integration (shares one in-process SDK home)", ()
 
   it("keeps the host action busy until manual compaction completes", async () => {
     const rig = await createRuntimeRig();
-    routeSuccessfulPrompt(rig.provider);
+    rig.replies.script(say("Compacted summary."));
     const runtime = await openRuntimeSession(rig);
     await runtime.session.importContext("Enough prior context to compact.", "file 'prior.md'");
 
@@ -1285,6 +1299,25 @@ describe("VS Code Kimi harness integration (shares one in-process SDK home)", ()
     await runSlash(runtime, "/afk");
     expect(runtime.legacyApprovalFlags).toEqual({ yolo: true, afk: false });
     await expect(runtime.session.getStatus()).resolves.toMatchObject({ permission: "yolo" });
+  });
+
+  it.each([
+    ["darwin", "Reads run automatically, as do file edits in a Git repository; everything else asks first."],
+    ["win32", "Reads run automatically; everything else asks first."],
+  ])("says what still runs without asking on %s when /yolo is turned off", async (system, description) => {
+    const rig = await createRuntimeRig();
+    const runtime = await openRuntimeSession(rig);
+    await runSlash(runtime, "/yolo");
+
+    const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    Object.defineProperty(process, "platform", { ...platform, value: system });
+    try {
+      await runSlash(runtime, "/yolo");
+    } finally {
+      Object.defineProperty(process, "platform", platform);
+    }
+
+    expect(JSON.stringify(streamEvents(rig.broadcasts))).toContain(`You only die once! ${description}`);
   });
 
   it("applies the global yolo setting when a closed VS Code session reopens", async () => {
@@ -1375,7 +1408,7 @@ describe("VS Code Kimi harness integration (shares one in-process SDK home)", ()
 
   it("settles the prompt as failed when the provider returns 400", async () => {
     const rig = await createRuntimeRig();
-    routeBadRequest(rig.provider);
+    scriptRejectedRequest(rig);
     const session = await openRuntimeSession(rig);
 
     await expect(session.prompt("reject this request")).resolves.toEqual({ status: "failed" });
@@ -1388,20 +1421,8 @@ describe("VS Code Kimi harness integration (shares one in-process SDK home)", ()
 
   it("accepts a new prompt after a provider 400 ends the previous turn", async () => {
     const rig = await createRuntimeRig();
-    let calls = 0;
-    rig.provider.route("POST", "/v1/chat/completions", async (_request, reply) => {
-      calls += 1;
-      if (calls === 1) {
-        await reply.json(400, {
-          error: { message: "mock request rejected", type: "invalid_request_error" },
-        });
-        return;
-      }
-      await reply.sseJson(200, [
-        completionChunk({ content: "recovered" }),
-        completionChunk({}, "stop"),
-      ]);
-    });
+    scriptRejectedRequest(rig);
+    rig.replies.script(say("recovered"));
     const session = await openRuntimeSession(rig);
     await session.prompt("first request");
 
@@ -1410,7 +1431,7 @@ describe("VS Code Kimi harness integration (shares one in-process SDK home)", ()
 
   it("does not expose the provider token when reporting a provider 400", async () => {
     const rig = await createRuntimeRig();
-    routeBadRequest(rig.provider);
+    scriptRejectedRequest(rig);
     const session = await openRuntimeSession(rig);
 
     await session.prompt("reject this request");
@@ -1420,7 +1441,7 @@ describe("VS Code Kimi harness integration (shares one in-process SDK home)", ()
 
   it("keeps the provider's 400 detail in the extension-host log", async () => {
     const rig = await createRuntimeRig();
-    routeBadRequest(rig.provider);
+    scriptRejectedRequest(rig);
     const session = await openRuntimeSession(rig);
 
     await session.prompt("reject this request");

@@ -4,10 +4,12 @@ import type {
   MigrationScope,
   SessionsSummary,
 } from './types.js';
+import { join } from 'node:path';
 import { migrateConfigStep } from './steps/config.js';
 import { migrateMcpStep } from './steps/mcp.js';
 import { migrateUserHistoryStep } from './steps/user-history.js';
 import { migrateSkillsStep } from './steps/skills.js';
+import { migratePlansStep } from './steps/plans.js';
 import { migrateSessionsStep } from './sessions/index.js';
 import { writeReport } from './report.js';
 import { writeMigrationErrorsLog } from './migration-errors-log.js';
@@ -26,6 +28,7 @@ export interface RunMigrationInput {
   readonly scope: MigrationScope;
   readonly source: string;
   readonly target: string;
+  readonly plansSourceDir?: string;
   readonly migratorVersion?: string;
   readonly onProgress?: (msg: string) => void;
   readonly onSessionProgress?: (done: number, total: number) => void;
@@ -51,13 +54,15 @@ export async function runMigration(input: RunMigrationInput): Promise<MigrationR
         wroteTuiSibling: false,
         migratedHooks: 0,
         droppedHooks: 0,
+        sourceUnreadable: false,
+        deviceIdCopied: false,
         siblingContents: { providers: [], models: [], hooks: 0 },
       };
   log('config done');
 
   const mcp = input.scope.mcp
     ? await migrateMcpStep({ sourceHome: input.source, targetHome: input.target })
-    : { mergedServers: [], keptNewForConflicts: [], droppedServers: [], wroteSiblingDueToConflict: false };
+    : { mergedServers: [], keptNewForConflicts: [], droppedServers: [], wroteSiblingDueToConflict: false, sourceUnreadable: false };
   log('mcp done');
 
   const userHistory = input.scope.userHistory
@@ -66,7 +71,10 @@ export async function runMigration(input: RunMigrationInput): Promise<MigrationR
   log('user-history done');
 
   const skills = input.scope.skills
-    ? await migrateSkillsStep({ sourceHome: input.source, targetHome: input.target })
+    ? await migrateSkillsStep({
+        sourceHome: input.plan.skillsSourceHome ?? input.source,
+        targetHome: input.target,
+      })
     : { copied: 0, skippedExisting: 0 };
   log('skills done');
 
@@ -79,7 +87,17 @@ export async function runMigration(input: RunMigrationInput): Promise<MigrationR
     : emptyConfigOnlySessions();
   log('sessions done');
 
+  const plans = input.scope.sessions
+    ? await migratePlansStep({ targetHome: input.target, plansSourceDir: input.plansSourceDir })
+    : { copied: 0, skippedExisting: 0 };
+  log('plans done');
+
   const completedAt = new Date().toISOString();
+
+  const plansCopiedNotice =
+    plans.copied > 0
+      ? `${plans.copied} plan file(s) copied to ${join(input.target, 'plans')} — plain copies, not wired into plan mode; reuse or delete them as you see fit.`
+      : null;
 
   const report: MigrationReport = {
     startedAt,
@@ -92,6 +110,7 @@ export async function runMigration(input: RunMigrationInput): Promise<MigrationR
       mcp,
       userHistory,
       skills,
+      plans,
       sessions,
     },
     notices: {
@@ -100,14 +119,12 @@ export async function runMigration(input: RunMigrationInput): Promise<MigrationR
       detectedPlugins: input.plan.detectedPlugins,
       configConflictNotice: config.wroteSiblingDueToConflict ? CONFIG_CONFLICT_NOTICE : null,
       tuiConflictNotice: config.wroteTuiSibling ? TUI_CONFLICT_NOTICE : null,
+      plansCopiedNotice,
     },
   };
 
   await writeReport(input.target, report);
 
-  // Append this run's outcome (per-session diagnostics on failure, a marker
-  // on success) to `migration-errors.log` — append-only cross-run record so a
-  // user can share one log covering every retry attempt.
   await writeMigrationErrorsLog(input.target, {
     startedAt,
     failures: sessions.sessionsFailed,
@@ -121,10 +138,12 @@ export async function runMigration(input: RunMigrationInput): Promise<MigrationR
     sessions,
   };
 
-  // Do not suppress a later retry when session data could not be inspected or
-  // migrated. Successful marker persistence remains best-effort: the data and
-  // report are already complete, so a marker write failure must not reject.
-  if (sessions.sessionsFailed.length === 0) {
+  const scopeComplete =
+    sessions.sessionsFailed.length === 0 &&
+    sessions.sessionsConflicts.length === 0 &&
+    !(input.scope.config && config.sourceUnreadable) &&
+    !(input.scope.mcp && mcp.sourceUnreadable);
+  if (scopeComplete) {
     try {
       const existingMarker = await readMarker(input.source);
       if (existingMarker === undefined) {
@@ -144,9 +163,7 @@ export async function runMigration(input: RunMigrationInput): Promise<MigrationR
           targetPath: input.target,
         });
       }
-    } catch {
-      // best-effort — see comment above
-    }
+    } catch {}
   }
 
   return report;

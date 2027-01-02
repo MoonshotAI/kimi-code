@@ -1,6 +1,6 @@
 import { ErrorCodes, Error2 } from '#/errors';
 import type { McpServerSseConfig } from './config-schema';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { McpSdkClient as Client } from './client-sdk';
 import type { OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
 import { SSEClientTransport, SseError } from '@modelcontextprotocol/sdk/client/sse.js';
 
@@ -8,13 +8,14 @@ import {
   buildRequestOptions,
   KIMI_MCP_CLIENT_NAME,
   KIMI_MCP_CLIENT_VERSION,
+  listMcpTools,
   MCP_LIVENESS_PROBE_TIMEOUT_MS,
-  toMcpToolDefinition,
+  McpToolListChangeSource,
   toMcpToolResult,
-  type UnexpectedCloseListener,
-  type UnexpectedCloseReason,
+  type SessionEvidence,
+  type SessionEvidenceListener,
 } from './client-shared';
-import { buildMcpRemoteHeaders } from './client-remote';
+import { buildMcpRemoteHeaders, classifyRemoteStartupError } from './client-remote';
 import { createMcpOAuthFetch } from './oauth/provider';
 import type { MCPClient, MCPToolDefinition, MCPToolResult } from './types';
 
@@ -28,21 +29,22 @@ export interface SseMcpClientOptions {
   readonly oauthProvider?: OAuthClientProvider;
 }
 
-export class SseMcpClient implements MCPClient {
-  private readonly client: Client;
+export class SseMcpClient extends McpToolListChangeSource implements MCPClient {
+  protected readonly client: Client;
   private readonly transport: SSEClientTransport;
   private readonly startupTimeoutMs?: number;
   private readonly toolCallTimeoutMs?: number;
   private started = false;
-  private closed = false;
-  private ready = false;
+  protected closed = false;
+  protected ready = false;
   private hooksInstalled = false;
-  private unexpectedCloseListener: UnexpectedCloseListener | undefined;
+  private sessionEvidenceListener: SessionEvidenceListener | undefined;
   private lastTransportError: Error | undefined;
-  private pendingUnexpectedClose: UnexpectedCloseReason | undefined;
-  private unexpectedCloseFired = false;
+  private pendingSessionEvidence: SessionEvidence | undefined;
+  private sessionEvidenceFired = false;
 
-  constructor(config: McpServerSseConfig, options: SseMcpClientOptions = {}) {
+  constructor(private readonly config: McpServerSseConfig, options: SseMcpClientOptions = {}) {
+    super();
     const envLookup = options.envLookup ?? ((name) => process.env[name]);
     const headers = buildMcpRemoteHeaders(config, envLookup);
 
@@ -73,7 +75,7 @@ export class SseMcpClient implements MCPClient {
       );
     } catch (error) {
       await this.closeStartedClient();
-      throw error;
+      throw classifyRemoteStartupError(this.config, error);
     }
     if (this.closed) {
       await this.closeStartedClient();
@@ -88,21 +90,17 @@ export class SseMcpClient implements MCPClient {
     await this.closeStartedClient();
   }
 
-  onUnexpectedClose(listener: UnexpectedCloseListener): void {
-    this.unexpectedCloseListener = listener;
-    const pending = this.pendingUnexpectedClose;
+  onSessionEvidence(listener: SessionEvidenceListener): void {
+    this.sessionEvidenceListener = listener;
+    const pending = this.pendingSessionEvidence;
     if (pending !== undefined) {
-      this.pendingUnexpectedClose = undefined;
+      this.pendingSessionEvidence = undefined;
       listener(pending);
     }
   }
 
-  async listTools(): Promise<MCPToolDefinition[]> {
-    const result = await this.client.listTools(
-      undefined,
-      buildRequestOptions(this.startupTimeoutMs, undefined),
-    );
-    return result.tools.map(toMcpToolDefinition);
+  listTools(): Promise<MCPToolDefinition[]> {
+    return listMcpTools(this.client, this.startupTimeoutMs);
   }
 
   async callTool(
@@ -131,26 +129,26 @@ export class SseMcpClient implements MCPClient {
     this.client.onclose = () => {
       if (this.closed) return;
       if (!this.ready) return;
-      this.fireUnexpectedClose({ error: this.lastTransportError });
+      this.fireSessionEvidence({ kind: 'hard', reason: { error: this.lastTransportError } });
     };
     this.client.onerror = (error) => {
       this.lastTransportError = error;
       if (this.closed) return;
       if (!this.ready) return;
       if (isTerminalSseTransportError(error)) {
-        this.fireUnexpectedClose({ error });
+        this.fireSessionEvidence({ kind: 'hard', reason: { error } });
       }
     };
   }
 
-  private fireUnexpectedClose(reason: UnexpectedCloseReason): void {
-    if (this.unexpectedCloseFired) return;
-    this.unexpectedCloseFired = true;
-    const listener = this.unexpectedCloseListener;
+  private fireSessionEvidence(evidence: SessionEvidence): void {
+    if (this.sessionEvidenceFired) return;
+    this.sessionEvidenceFired = true;
+    const listener = this.sessionEvidenceListener;
     if (listener !== undefined) {
-      listener(reason);
+      listener(evidence);
     } else {
-      this.pendingUnexpectedClose = reason;
+      this.pendingSessionEvidence = evidence;
     }
   }
 }

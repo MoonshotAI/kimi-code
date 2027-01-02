@@ -1,39 +1,23 @@
-/**
- * Builds the line content for the `/goal` status box. The lines are rendered
- * inside a {@link UsagePanelComponent} (the same bordered box as `/usage`), so
- * this module only owns the goal-specific layout:
- *
- *   ▌ <objective> (blockquote left-trail, wrapped)
- *   ▌ ✓ <completion criterion>
- *
- *   Status     complete — <reason>        (terminal goals only)
- *   Running    4m 12s
- *   Turns      7
- *   Tokens     128.4k
- *   Stop       after 20 turns (7/20)      (or a dim "no stop condition" note)
- */
-
-import {
-  Text,
-  truncateToWidth,
-  visibleWidth,
-  wrapTextWithAnsi,
-  type Component,
-} from '@moonshot-ai/pi-tui';
+import { Text, truncateToWidth, visibleWidth, wrapTextWithAnsi } from '@moonshot-ai/pi-tui';
+import { Box, DOM_ELEMENT, type DomComponent, type TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
 import type { GoalSnapshot, GoalStatus } from '@moonshot-ai/kimi-code-sdk';
 
-import { MESSAGE_INDENT } from '#/tui/constant/rendering';
+import { DECORATION, multiLine } from '#/tui/components/dialogs/dialog-elements';
+import { MESSAGE_INDENT, WIDTH_BEFORE_LAYOUT } from '#/tui/constant/rendering';
 import { STATUS_BULLET } from '#/tui/constant/symbols';
+import { t } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import type { ColorToken } from '#/tui/theme';
+import { padEndToWidth } from '#/tui/utils/text-width';
 import { formatTokenCount } from '#/utils/usage/usage-format';
-import { formatGoalElapsed } from './goal-format';
-import { UsagePanelComponent } from './usage-panel';
+import { formatGoalElapsed, goalStatusName } from './goal-format';
+import { renderUsagePanel, styledPanelLine, UsagePanelComponent, type PanelPart } from './usage-panel';
 
 const WRAP_WIDTH = 72;
 const MAX_OBJECTIVE_LINES = 6;
 const MAX_CRITERION_LINES = 3;
 const LABEL_WIDTH = 11;
+const PANEL_CHROME_WIDTH = 6;
 
 function renderLifecycleLine(label: string, width: number): string[] {
   if (width <= 0) return [''];
@@ -49,53 +33,90 @@ function renderLifecycleLine(label: string, width: number): string[] {
   ];
 }
 
-/**
- * The "Goal set" confirmation shown after `/goal <objective>`. The objective is
- * rendered as the following user prompt, so this message only marks the state
- * change in the transcript.
- */
-export class GoalSetMessageComponent implements Component {
+function bulletColumn(tone: ColorToken): TextBlock {
+  return multiLine(STATUS_BULLET, {
+    width: MESSAGE_INDENT.length,
+    flexShrink: 0,
+    ...DECORATION,
+    bold: true,
+    color: themeColor(tone),
+  });
+}
+
+class GoalLifecycleMessage extends Box implements DomComponent {
+  constructor(private readonly label: string) {
+    super();
+    Object.assign(this.style, { flexDirection: 'row', paddingTop: 1 });
+    this.append(
+      bulletColumn('primary'),
+      multiLine(label, { flexGrow: 1, flexBasis: 0, bold: true, color: themeColor('primary') }),
+    );
+  }
+
   invalidate(): void {}
 
   render(width: number): string[] {
-    return renderLifecycleLine('Goal set', width);
+    return renderLifecycleLine(this.label, width);
+  }
+
+  [DOM_ELEMENT](): Box {
+    return this;
   }
 }
 
-export class UpcomingGoalAddedMessageComponent implements Component {
-  invalidate(): void {}
+export class GoalSetMessageComponent extends GoalLifecycleMessage {
+  constructor() {
+    super(t({ en: 'Goal set', zh: '目标已设定' }));
+  }
+}
 
-  render(width: number): string[] {
-    return renderLifecycleLine(
-      'Upcoming goal added. It will start after the current goal is complete.',
-      width,
+export class UpcomingGoalAddedMessageComponent extends GoalLifecycleMessage {
+  constructor() {
+    super(
+      t({
+        en: 'Upcoming goal added. It will start after the current goal is complete.',
+        zh: '已添加后续目标，当前目标完成后自动开始。',
+      }),
     );
   }
 }
 
-export class GoalCompletionMessageComponent implements Component {
-  constructor(private readonly message: string) {}
+export class GoalCompletionMessageComponent extends Box implements DomComponent {
+  private readonly headline: string;
+  private readonly details: string;
+
+  constructor(message: string) {
+    super();
+    const [headline = '', ...details] = message.trim().split(/\r?\n/);
+    this.headline = headline;
+    this.details = details.join('\n').trim();
+    const body = new Box();
+    Object.assign(body.style, { flexGrow: 1, flexBasis: 0 });
+    body.append(multiLine(this.headline, { bold: true, color: themeColor('success') }));
+    if (this.details.length > 0) body.append(multiLine(this.details, { color: themeColor('textDim') }));
+    Object.assign(this.style, { flexDirection: 'row', paddingTop: 1 });
+    this.append(bulletColumn('success'), body);
+    this.hidden = this.headline.length === 0;
+  }
 
   invalidate(): void {}
 
   render(width: number): string[] {
-    const [headline = '', ...details] = this.message.trim().split(/\r?\n/);
-    if (headline.length === 0) return [];
+    if (this.headline.length === 0) return [];
 
     const bullet = currentTheme.boldFg('success', STATUS_BULLET);
     const bulletWidth = visibleWidth(STATUS_BULLET);
     const contentWidth = Math.max(1, width - bulletWidth);
     const lines: string[] = [''];
 
-    const headlineText = new Text(currentTheme.boldFg('success', headline), 0, 0);
+    const headlineText = new Text(currentTheme.boldFg('success', this.headline), 0, 0);
     const headlineLines = headlineText.render(contentWidth);
     for (let i = 0; i < headlineLines.length; i += 1) {
       lines.push((i === 0 ? bullet : MESSAGE_INDENT) + headlineLines[i]);
     }
 
-    const detailText = details.join('\n').trim();
-    if (detailText.length > 0) {
-      const detailLines = new Text(currentTheme.fg('textDim', detailText), 0, 0).render(
+    if (this.details.length > 0) {
+      const detailLines = new Text(currentTheme.fg('textDim', this.details), 0, 0).render(
         contentWidth,
       );
       for (const line of detailLines) {
@@ -105,95 +126,147 @@ export class GoalCompletionMessageComponent implements Component {
 
     return lines;
   }
-}
 
-export class GoalStatusMessageComponent implements Component {
-  constructor(private readonly goal: GoalSnapshot) {}
-
-  invalidate(): void {}
-
-  render(width: number): string[] {
-    const panelContentWidth = Math.max(1, width - 6);
-    const panel = new UsagePanelComponent(
-      () => buildGoalReportLines(this.goal, panelContentWidth),
-      'primary',
-      goalPanelTitle(this.goal),
-    );
-    return ['', ...panel.render(width)];
+  [DOM_ELEMENT](): Box {
+    return this;
   }
 }
 
-/** Box title, e.g. ` Goal · active `. */
+export class GoalStatusMessageComponent extends Box implements DomComponent {
+  private readonly panel: UsagePanelComponent;
+  private wrapWidth = goalPanelWrapWidth(WIDTH_BEFORE_LAYOUT);
+
+  constructor(private readonly goal: GoalSnapshot) {
+    super();
+    this.panel = new UsagePanelComponent(
+      () => goalReportParts(this.goal, this.wrapWidth),
+      'primary',
+      goalPanelTitle(goal),
+    );
+    this.style.paddingTop = 1;
+    this.append(this.panel);
+  }
+
+  invalidate(): void {}
+
+  setLayoutWidth(width: number): void {
+    const wrapWidth = goalPanelWrapWidth(width);
+    if (wrapWidth === this.wrapWidth) return;
+    this.wrapWidth = wrapWidth;
+    this.panel.invalidate();
+  }
+
+  render(width: number): string[] {
+    const lines = buildGoalReportLines(this.goal, goalPanelWrapWidth(width));
+    return ['', ...renderUsagePanel(lines, width, 'primary', goalPanelTitle(this.goal))];
+  }
+
+  [DOM_ELEMENT](): Box {
+    return this;
+  }
+}
+
+function goalPanelWrapWidth(width: number): number {
+  return Math.max(1, width - PANEL_CHROME_WIDTH);
+}
+
 export function goalPanelTitle(goal: GoalSnapshot): string {
-  return ` Goal · ${goal.status} `;
+  const status = goalStatusName(goal.status);
+  return t({ en: ` Goal · ${status} `, zh: ` 目标 · ${status} ` });
 }
 
 export function buildGoalReportLines(goal: GoalSnapshot, wrapWidth: number = WRAP_WIDTH): string[] {
+  return goalReportParts(goal, wrapWidth).map(styledPanelLine);
+}
+
+function goalReportParts(goal: GoalSnapshot, wrapWidth: number): PanelPart[][] {
   const statusColor = statusToken(goal.status);
-  const bar = (s: string) => currentTheme.fg(statusColor, s);
-  const value = (s: string) => currentTheme.fg('text', s);
-  const muted = (s: string) => currentTheme.fg('textDim', s);
-  // `complete` is the terminal outcome (the completion card); everything else
-  // (active / paused / blocked) is a persisted, resumable goal that still shows
-  // its stop condition. A reason is worth surfacing for stopped / complete states.
+  const bar: PanelPart[] = [
+    { text: '▌', tone: statusColor, ...DECORATION },
+    { text: ' ', ...DECORATION },
+  ];
+  const value = (text: string): PanelPart => ({ text, tone: 'text' });
+  const muted = (text: string): PanelPart => ({ text, tone: 'textDim' });
   const isComplete = goal.status === 'complete';
   const reason = goal.terminalReason;
   const showReason =
     (goal.status === 'paused' && reason !== undefined) || goal.status === 'blocked' || isComplete;
-  const lines: string[] = [];
+  const lines: PanelPart[][] = [];
 
-  // Condition as a blockquote left-trail. Reserve the visible "▌ " prefix before
-  // wrapping so the panel doesn't clip rows that exactly fit the panel interior.
   const blockquoteWrapWidth = Math.max(1, wrapWidth - visibleWidth('▌ '));
   for (const line of wrap(goal.objective, blockquoteWrapWidth, MAX_OBJECTIVE_LINES)) {
-    lines.push(`${bar('▌')} ${value(line)}`);
+    lines.push([...bar, value(line)]);
   }
   if (goal.completionCriterion !== undefined) {
     for (const line of wrap(`✓ ${goal.completionCriterion}`, blockquoteWrapWidth, MAX_CRITERION_LINES)) {
-      lines.push(`${bar('▌')} ${muted(line)}`);
+      lines.push([...bar, muted(line)]);
     }
   }
-  lines.push('');
+  lines.push([]);
 
-  const row = (label: string, val: string): string => `${muted(label.padEnd(LABEL_WIDTH))}${val}`;
+  const row = (label: string, ...parts: PanelPart[]): PanelPart[] => [
+    muted(padEndToWidth(label, LABEL_WIDTH)),
+    ...parts,
+  ];
 
   if (showReason) {
+    const label = t({ en: 'Status', zh: '状态' });
+    const status: PanelPart = { text: goalStatusName(goal.status), tone: statusColor };
     lines.push(
-      row(
-        'Status',
-        currentTheme.fg(statusColor, goal.status) +
-          (reason !== undefined ? muted(` — ${reason}`) : ''),
-      ),
+      reason === undefined
+        ? row(label, status)
+        : row(label, status, muted(t({ en: ` — ${reason}`, zh: `：${reason}` }))),
     );
   }
-  lines.push(row('Running', value(formatGoalElapsed(goal.wallClockMs))));
-  lines.push(row('Turns', value(`${goal.turnsUsed}`)));
-  lines.push(row('Tokens', value(formatTokenCount(goal.tokensUsed))));
+  lines.push(row(t({ en: 'Running', zh: '用时' }), value(formatGoalElapsed(goal.wallClockMs))));
+  lines.push(row(t({ en: 'Turns', zh: '轮数' }), value(`${goal.turnsUsed}`)));
+  lines.push(row(t({ en: 'Tokens', zh: 'Token' }), value(formatTokenCount(goal.tokensUsed))));
   if (!isComplete) {
     const stop = formatStopRow(goal);
     lines.push(
       stop !== null
-        ? row('Stop', value(stop))
-        : muted('No stop condition — runs until evaluated complete.'),
+        ? row(t({ en: 'Stop', zh: '停止条件' }), value(stop))
+        : [
+            muted(
+              t({
+                en: 'No stop condition — runs until evaluated complete.',
+                zh: '没有停止条件，会一直运行到判定完成。',
+              }),
+            ),
+          ],
     );
   }
   return lines;
 }
 
-/** The configured hard stop(s), or null when the goal is unbounded. */
 function formatStopRow(goal: GoalSnapshot): string | null {
   const { budget } = goal;
   const parts: string[] = [];
   if (budget.turnBudget !== null) {
-    parts.push(`after ${budget.turnBudget} turns (${goal.turnsUsed}/${budget.turnBudget})`);
+    parts.push(
+      t({
+        en: `after ${budget.turnBudget} turns (${goal.turnsUsed}/${budget.turnBudget})`,
+        zh: `满 ${budget.turnBudget} 轮（${goal.turnsUsed}/${budget.turnBudget}）`,
+      }),
+    );
   }
   if (budget.tokenBudget !== null) {
-    parts.push(`at ${formatTokenCount(budget.tokenBudget)} tokens`);
+    parts.push(
+      t({
+        en: `at ${formatTokenCount(budget.tokenBudget)} tokens`,
+        zh: `满 ${formatTokenCount(budget.tokenBudget)} token`,
+      }),
+    );
   }
   if (budget.wallClockBudgetMs !== null) {
-    parts.push(`after ${formatGoalElapsed(budget.wallClockBudgetMs)}`);
+    parts.push(
+      t({
+        en: `after ${formatGoalElapsed(budget.wallClockBudgetMs)}`,
+        zh: `满 ${formatGoalElapsed(budget.wallClockBudgetMs)}`,
+      }),
+    );
   }
-  return parts.length > 0 ? parts.join(', ') : null;
+  return parts.length > 0 ? parts.join(t({ en: ', ', zh: '，或' })) : null;
 }
 
 function statusToken(status: GoalStatus): ColorToken {
@@ -209,7 +282,6 @@ function statusToken(status: GoalStatus): ColorToken {
   }
 }
 
-/** Word-wrap to `width`, capped at `maxLines` (last line gets an ellipsis when clipped). */
 function wrap(text: string, width: number, maxLines: number): string[] {
   const safeWidth = Math.max(1, width);
   const lines = wrapTextWithAnsi(text.replaceAll(/\s+/g, ' ').trim(), safeWidth);

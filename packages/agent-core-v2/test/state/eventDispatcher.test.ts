@@ -1,8 +1,9 @@
-/* oxlint-disable typescript-eslint/no-unsafe-declaration-merging, eslint-plugin-import/namespace -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
+/* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
 import { SyncDescriptor } from '#/_base/di/descriptors';
+import type { CollectionView } from '#/_base/di/collection';
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { TestInstantiationService } from '#/_base/di/test';
 import {
@@ -10,24 +11,58 @@ import {
   setUnexpectedErrorHandler,
 } from '#/_base/errors/unexpectedError';
 import { BugIndicatingError } from '#/_base/errors/errors';
+import { ILogService } from '#/_base/log/log';
 import { AgentSpaceImpl } from '#/agent/agentContext/agentSpace';
-import '#/agent/contextMemory/conversationTime';
+import { ContextAppendMessage, ContextApplyCompaction, ContextClear } from '#/agent/contextMemory/contextFoldEvents';
 import { IAgentBlobService } from '#/agent/blob/agentBlobService';
+import { LoopJournal } from '#/agent/loop/journal';
+class TestTurnPrompt extends AgentEvent2<{ agentId: string; input: readonly { type: 'text'; text: string }[]; origin: { kind: 'user' }; trigger?: string; promptId?: string; turnId?: number }> {
+  static override readonly type = 'test.turn_prompt';
+  static override readonly durable = true;
+  static override readonly schema = z.object({
+    agentId: z.string(),
+    input: z.array(z.object({ type: z.literal('text'), text: z.string() })),
+    origin: z.object({ kind: z.literal('user') }),
+    trigger: z.string().optional(),
+    promptId: z.string().optional(),
+    turnId: z.number().optional(),
+  });
+}
+interface TestTurnPrompt {
+  readonly agentId: string;
+  readonly input: readonly { type: 'text'; text: string }[];
+  readonly origin: { kind: 'user' };
+  readonly trigger?: string;
+  readonly promptId?: string;
+  readonly turnId?: number;
+}
+
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';
 import { IEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
-import { Event2, event2FromRecord } from '#/app/event/event2';
-import { IEventDispatcher } from '#/state/eventDispatcher';
+import { AgentEvent2, Event2, event2FromRecord } from '#/app/event/event2';
+import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
+import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
+import { IFileSystemStorageService } from '#/persistence/interface/storage';
+import { AgentModel, type AgentModelDefinition } from '#/state/agentModel';
+import { IEventDispatcher, type DurableAgentRuntimeParticipant } from '#/state/eventDispatcher';
 import { CycleError, EventDispatcherService } from '#/state/eventDispatcherService';
+import type { EventStateContributionRecord } from '#/state/stateContribution';
+import { SubagentSpawned, SubagentStarted, SubagentCompleted, SubagentFailed, SubagentCancelled } from '#/features/subagent/session/mirrorAgentRun';
 import { defineState } from '#/state/state';
+import { decode1xRecords, decodeLoopState1x } from '#/wire/v1x/index';
 import { IWireService } from '#/wire/wire';
 import type { WireRecord } from '#/wire/record';
 
+import { registerAppendLogStore } from '../persistence/appendLog';
+import { noopLogger, registerTestAgentWire, registerTestEventDispatcher, testWireScope } from '../wire/stubs';
+
 const noopBlob: IAgentBlobService = {
   _serviceBrand: undefined,
-  offloadParts: async (parts) => parts,
+  dehydrateParts: (parts) => ({ parts, blobs: [] }),
+  writeBlobs: async () => {},
   loadParts: async (parts) => parts,
   isBlobRef: () => false,
 };
@@ -36,13 +71,45 @@ function stubWireJournal(journal: WireRecord[]): IWireService {
   return {
     _serviceBrand: undefined,
     seal: async () => {},
+    open: async () => {},
+    ensureOpened: async () => {},
     appendRecord: (record) => {
+      journal.push(record as WireRecord);
+    },
+    append: (record) => {
       journal.push(record as WireRecord);
     },
     readJournal: async function* () {
       for (const record of journal) yield record;
     },
-    flush: async () => {},
+    readRestoreChains: () => ({ restorable: [...journal], journal: [...journal] }),
+    readRestorableChain: () => [...journal],
+    readJournalChain: () => [...journal],
+    readTaskRestore: async () => {
+      const tasks = journal.filter((record) => record.type.startsWith('task.'));
+      return { restorable: tasks, journal: tasks };
+    },
+    readHumanChain: () => [],
+    readLoopChain: () => [],
+    readHumanJournal: () => [],
+    read: async function* () {
+      for (const record of journal) yield record;
+    },
+    readRaw: async function* () {
+      for (const record of journal) yield record;
+    },
+    journalRef: { tree: 'stub', branch: 'main' },
+    switchBranch: async () => {
+      throw new Error('stubWireJournal.switchBranch is not implemented');
+    },
+    branches: () => ['main'],
+    nextSeq: () => journal.length + 1,
+    settled: async () => {},
+    flush: async () => {}, drainPersisted: async () => {},
+    lineCount: () => journal.length,
+    lastContextClearLine: () => undefined,
+    journalPath: () => undefined,
+    externallyModified: () => false,
   };
 }
 
@@ -74,6 +141,8 @@ interface CounterSet extends z.infer<typeof CounterSet.schema> {}
 
 class FailingEvent extends Event2<Record<string, never>> {
   static override readonly type = 'state.test.failing';
+  static override readonly durable = true;
+  static override readonly schema = z.object({});
 }
 
 class PingEvent extends Event2<Record<string, never>> {
@@ -129,6 +198,13 @@ class UndoEvent extends Event2<{ count: number }> {
 }
 interface UndoEvent extends z.infer<typeof UndoEvent.schema> {}
 
+class ClearEvent extends Event2<Record<string, never>> {
+  static override readonly type = 'state.test.clear';
+  static override readonly durable = true;
+  static override readonly schema = z.object({});
+}
+interface ClearEvent extends z.infer<typeof ClearEvent.schema> {}
+
 const checkpointedKey = defineState(
   'state.test.checkpointed',
   (): CheckpointedState => ({ items: [] }),
@@ -136,12 +212,7 @@ const checkpointedKey = defineState(
   .on(ItemAdd, (s, e) => {
     s.items.push(e.item);
   })
-  .on(AnchorEvent, (s, e, ctx) => {
-    ctx.checkpoint();
-  })
-  .on(UndoEvent, (s, e, ctx) => {
-    ctx.undoToCheckpoint(e.count);
-  });
+  .on(AnchorEvent, () => {});
 
 let disposables: DisposableStore;
 let ix: TestInstantiationService;
@@ -150,9 +221,18 @@ let agentState: IAgentStateService;
 let bus: IEventBus;
 let journal: WireRecord[];
 
+function replayServices(): TestInstantiationService {
+  const replay = disposables.add(new TestInstantiationService());
+  replay.set(ILogService, noopLogger);
+  replay.set(IAgentScopeContext, makeAgentScopeContext({ agentId: 'main', agentScope: 'agents/main' }));
+  return replay;
+}
+
 beforeEach(() => {
   disposables = new DisposableStore();
   ix = disposables.add(new TestInstantiationService());
+  ix.set(ILogService, noopLogger);
+  ix.set(IAgentScopeContext, makeAgentScopeContext({ agentId: 'main', agentScope: 'agents/main' }));
   ix.set(IEventBus, new SyncDescriptor(EventBusService));
   ix.set(IAgentBlobService, noopBlob);
   bus = ix.get(IEventBus);
@@ -170,6 +250,24 @@ beforeEach(() => {
 afterEach(() => disposables.dispose());
 
 describe('EventDispatcherService', () => {
+  it('persists subagent lifecycle facts and replays them without publishing or rerunning work', async () => {
+    const seen: string[] = [];
+    disposables.add(bus.subscribe((event) => seen.push(event.type)));
+    const events = [
+      new SubagentSpawned({ subagentId: 'child', subagentName: 'explore', parentAgentId: 'main', callerAgentId: 'main', parentToolCallId: 'swarm-a', swarmIndex: 2, runInBackground: false }, 1000),
+      new SubagentStarted({ subagentId: 'child' }, 1100),
+      new SubagentCompleted({ subagentId: 'child', resultSummary: 'done' }, 1200),
+      new SubagentFailed({ subagentId: 'other', error: 'failed' }, 1300),
+      new SubagentCancelled({ subagentId: 'cancelled' }, 1400),
+    ];
+    for (const event of events) await dispatcher.dispatch(event);
+    expect(journal).toEqual(events.map((event) => event.serialize()));
+    expect(seen).toEqual(events.map((event) => event.type));
+    await dispatcher.restore();
+    expect(seen).toHaveLength(events.length);
+    expect(journal).toHaveLength(events.length);
+  });
+
   it('folds a durable event into state and appends the serialized record', async () => {
     await dispatcher.dispatch(new CounterAdd({ by: 3 }));
 
@@ -190,6 +288,76 @@ describe('EventDispatcherService', () => {
     await dispatcher.dispatch(new CounterAdd({ by: 5 }));
 
     expect(order).toEqual(['changed:5']);
+  });
+
+  it('runs commit listeners after fold and wire append while queueing reentrant dispatches before drain', async () => {
+    const order: string[] = [];
+    disposables.add(bus.subscribe(CounterChanged, (event) => order.push(`bus:changed:${event.value}`)));
+    const subscription = dispatcher.onDidCommit(CounterAdd, (event) => {
+      order.push(`commit:${event.by}:${agentState.get(counterKey).value}:${journal.map((r) => r.type).join(',')}`);
+      void dispatcher.dispatch(new CounterSet({ value: 100 }));
+    });
+
+    expect(() => dispatcher.onDidCommit(PingEvent, () => {})).toThrow(BugIndicatingError);
+
+    await dispatcher.dispatch(new CounterAdd({ by: 5 }));
+    expect(order).toEqual(['commit:5:5:state.test.counter.add', 'bus:changed:5']);
+    expect(journal.map((record) => record.type)).toEqual([
+      'state.test.counter.add',
+      'state.test.counter.set',
+    ]);
+    expect(agentState.get(counterKey).value).toBe(100);
+
+    order.length = 0;
+    subscription.dispose();
+    await dispatcher.dispatch(new CounterAdd({ by: 2 }));
+    expect(order).toEqual(['bus:changed:102']);
+
+    order.length = 0;
+    const replaySubscription = dispatcher.onDidCommit(CounterAdd, () => order.push('replay-commit'));
+    await dispatcher.restore();
+    expect(order).toEqual([]);
+    replaySubscription.dispose();
+  });
+
+  it('runs dispatch listeners after the queue drains and outside the dispatching critical section', async () => {
+    const order: string[] = [];
+    const subscription = dispatcher.onDidDispatch(CounterAdd, (event) => {
+      order.push(`didDispatch:${event.by}:${journal.map((r) => r.type).join(',')}`);
+      void dispatcher.dispatch(new CounterSet({ value: 200 })).then(() => {
+        order.push(`nested:${agentState.get(counterKey).value}`);
+      });
+    });
+    dispatcher.onDidCommit(CounterAdd, () => {
+      order.push('commit');
+      void dispatcher.dispatch(new CounterSet({ value: 100 }));
+    });
+
+    expect(() => dispatcher.onDidDispatch(PingEvent, () => {})).toThrow(BugIndicatingError);
+
+    await dispatcher.dispatch(new CounterAdd({ by: 5 }));
+    await Promise.resolve();
+    expect(order).toEqual([
+      'commit',
+      `didDispatch:5:state.test.counter.add,state.test.counter.set`,
+      'nested:200',
+    ]);
+    expect(journal.map((record) => record.type)).toEqual([
+      'state.test.counter.add',
+      'state.test.counter.set',
+      'state.test.counter.set',
+    ]);
+
+    order.length = 0;
+    subscription.dispose();
+    await dispatcher.dispatch(new CounterAdd({ by: 1 }));
+    expect(order).toEqual(['commit']);
+
+    order.length = 0;
+    const replaySubscription = dispatcher.onDidDispatch(CounterAdd, () => order.push('replay-dispatch'));
+    await dispatcher.restore();
+    expect(order).toEqual([]);
+    replaySubscription.dispose();
   });
 
   it('does not publish or persist non-observable transient events', async () => {
@@ -285,47 +453,6 @@ describe('EventDispatcherService', () => {
     });
   });
 
-  it('records patch history and rolls back with undo(patchId)', async () => {
-    await dispatcher.dispatch(new CounterAdd({ by: 1 }));
-    await dispatcher.dispatch(new CounterAdd({ by: 2 }));
-    await dispatcher.dispatch(new CounterAdd({ by: 4 }));
-
-    const history = dispatcher.history(counterKey);
-    expect(history).toHaveLength(3);
-    expect(history.map((entry) => entry.eventType)).toEqual([
-      'state.test.counter.add',
-      'state.test.counter.add',
-      'state.test.counter.add',
-    ]);
-    expect(history[1]!.patches).toEqual([{ op: 'replace', path: ['value'], value: 3 }]);
-
-    dispatcher.undo(counterKey, history[1]!.id);
-    expect(agentState.get(counterKey).value).toBe(1);
-    expect(dispatcher.history(counterKey)).toHaveLength(1);
-  });
-
-  it('drives the checkpoint protocol: checkpoint markers, depth, undoToCheckpoint', async () => {
-    await dispatcher.dispatch(new ItemAdd({ item: 'a' }));
-    await dispatcher.dispatch(new AnchorEvent({}));
-    await dispatcher.dispatch(new ItemAdd({ item: 'b' }));
-    await dispatcher.dispatch(new AnchorEvent({}));
-    await dispatcher.dispatch(new ItemAdd({ item: 'c' }));
-
-    expect(agentState.get(checkpointedKey).items).toEqual(['a', 'b', 'c']);
-    expect(dispatcher.checkpointDepth(checkpointedKey)).toBe(2);
-
-    await dispatcher.dispatch(new UndoEvent({ count: 1 }));
-    expect(agentState.get(checkpointedKey).items).toEqual(['a', 'b']);
-    expect(dispatcher.checkpointDepth(checkpointedKey)).toBe(1);
-
-    await dispatcher.dispatch(new UndoEvent({ count: 1 }));
-    expect(agentState.get(checkpointedKey).items).toEqual(['a']);
-    expect(dispatcher.checkpointDepth(checkpointedKey)).toBe(0);
-
-    await dispatcher.dispatch(new UndoEvent({ count: 1 }));
-    expect(agentState.get(checkpointedKey).items).toEqual(['a']);
-  });
-
   it('restores silently from the journal: folds run, nothing published or appended', async () => {
     await dispatcher.dispatch(new ItemAdd({ item: 'x' }));
     await dispatcher.dispatch(new AnchorEvent({}));
@@ -335,7 +462,7 @@ describe('EventDispatcherService', () => {
     const seen: string[] = [];
     disposables.add(bus.subscribe((event) => seen.push(event.type)));
 
-    const ix2 = disposables.add(new TestInstantiationService());
+    const ix2 = replayServices();
     ix2.set(IEventBus, new SyncDescriptor(EventBusService));
     ix2.set(IAgentBlobService, noopBlob);
     const replayJournal = [...records];
@@ -349,30 +476,114 @@ describe('EventDispatcherService', () => {
     await replayed.restore();
 
     expect(replayedState.get(checkpointedKey).items).toEqual(['x', 'y']);
-    expect(replayed.checkpointDepth(checkpointedKey)).toBe(1);
     expect(seen).toEqual([]);
     expect(replayJournal).toEqual(records);
+  });
 
-    await replayed.dispatch(new UndoEvent({ count: 1 }));
-    expect(replayedState.get(checkpointedKey).items).toEqual(['x']);
+  it('keeps live dispatch immediate during initial restore and includes it in replay', async () => {
+    const replay = new ItemAdd({ item: 'replay' }).serialize();
+    const wire = stubWireJournal(journal);
+    wire.readRestoreChains = () => ({
+      restorable: [replay, ...journal],
+      journal: [replay, ...journal],
+    });
+    const ix2 = replayServices();
+    ix2.set(IEventBus, new SyncDescriptor(EventBusService));
+    ix2.set(IAgentBlobService, noopBlob);
+    ix2.set(IWireService, wire);
+    ix2.set(IAgentStateService, new AgentStateService());
+    ix2.set(IEventDispatcher, new SyncDescriptor(EventDispatcherService));
+    const restoringDispatcher = ix2.get(IEventDispatcher);
+    const restoringState = ix2.get(IAgentStateService);
+    restoringState.contributeState(counterKey);
+    restoringState.contributeState(otherKey);
+    restoringState.contributeState(checkpointedKey);
+    const restoring = restoringDispatcher.restore();
+    expect(restoringDispatcher.restorePhase).toBe('restoring');
+    const live = restoringDispatcher.dispatch(new ItemAdd({ item: 'live' }));
+    let settled = false;
+    void live.then(() => {
+      settled = true;
+    });
+    await live;
+    expect(settled).toBe(true);
+
+    await restoring;
+    expect(restoringState.get(checkpointedKey).items).toEqual(['replay', 'live']);
+  });
+
+  it('rebuilds partially replayed state from scratch on rerun after a fold failure', async () => {
+    journal.push(new ItemAdd({ item: 'a' }).serialize(), new FailingEvent({}).serialize());
+
+    await expect(dispatcher.restore()).rejects.toThrow('fold failure');
+    expect(agentState.get(checkpointedKey).items).toEqual(['a']);
+
+    journal.length = 0;
+    journal.push(new ItemAdd({ item: 'b' }).serialize());
+    await dispatcher.restore();
+    expect(agentState.get(checkpointedKey).items).toEqual(['b']);
+    expect(Object.isFrozen(agentState.get(checkpointedKey))).toBe(true);
+  });
+
+  it('freezes replayed state after restore while leaving untouched keys unfrozen', async () => {
+    journal.push(
+      new ItemAdd({ item: 'a' }).serialize(),
+    );
+
+    const ix2 = replayServices();
+    ix2.set(IEventBus, new SyncDescriptor(EventBusService));
+    ix2.set(IAgentBlobService, noopBlob);
+    ix2.set(IWireService, stubWireJournal([...journal]));
+    ix2.set(IAgentStateService, new AgentStateService());
+    ix2.set(IEventDispatcher, new SyncDescriptor(EventDispatcherService));
+    const replayed = ix2.get(IEventDispatcher);
+    const replayedState = ix2.get(IAgentStateService);
+    replayedState.contributeState(counterKey);
+    replayedState.contributeState(otherKey);
+    replayedState.contributeState(checkpointedKey);
+
+    await replayed.restore();
+
+    const state = replayedState.get(checkpointedKey);
+    expect(state.items).toEqual(['a']);
+    expect(Object.isFrozen(state)).toBe(true);
+    expect(Object.isFrozen(state.items)).toBe(true);
+    const other = replayedState.get(otherKey);
+    expect(Object.isFrozen(other)).toBe(true);
+    expect(Object.isFrozen(other.seen)).toBe(false);
   });
 
   it('skips unknown and malformed records during restore and reports them', async () => {
     const errors: unknown[] = [];
     setUnexpectedErrorHandler((error) => errors.push(error));
     try {
-      const ix2 = disposables.add(new TestInstantiationService());
+      const ix2 = replayServices();
       ix2.set(IEventBus, new SyncDescriptor(EventBusService));
       ix2.set(IAgentBlobService, noopBlob);
       ix2.set(
         IWireService,
         stubWireJournal([
           { type: 'state.test.unknown', value: 1, time: 1 },
+          { type: 'staleGuard.recorded', path: '/tmp/a.txt', mtimeMs: 111, time: 1 },
+          { type: 'staleGuard.cleared', time: 1 },
           { type: 'state.test.item.add', item: 42, time: 2 },
           { type: 'state.test.item.add', item: 'ok', time: 3 },
         ]),
       );
       ix2.set(IAgentStateService, new AgentStateService());
+      const restoreLog: { level: string; message: string; payload?: unknown }[] = [];
+      const capturingLogger: ILogService = {
+        _serviceBrand: undefined,
+        level: 'debug',
+        error: () => {},
+        warn: (message, payload) => restoreLog.push({ level: 'warn', message, payload }),
+        info: () => {},
+        debug: () => {},
+        child: () => capturingLogger,
+        setLevel: () => {},
+        flush: async () => {},
+      };
+      ix2.stub(ILogService, capturingLogger);
       ix2.set(IEventDispatcher, new SyncDescriptor(EventDispatcherService));
       const replayed = ix2.get(IEventDispatcher);
       const replayedState = ix2.get(IAgentStateService);
@@ -381,7 +592,15 @@ describe('EventDispatcherService', () => {
       await replayed.restore();
 
       expect(replayedState.get(checkpointedKey).items).toEqual(['ok']);
-      expect(errors).toHaveLength(2);
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toMatchObject({ code: 'wire.unknown_record' });
+      expect(restoreLog.map((entry) => entry.message)).toEqual([
+        "Unknown wire record type 'state.test.unknown' skipped during restore",
+      ]);
+      expect(restoreLog[0]?.payload).toMatchObject({
+        code: 'wire.unknown_record',
+        type: 'state.test.unknown',
+      });
     } finally {
       resetUnexpectedErrorHandler();
     }
@@ -416,30 +635,108 @@ describe('EventDispatcherService', () => {
     }).toThrow();
   });
 
-  it('rolls back every registry and fold index change when a late contribution fails', async () => {
+  it('rolls back every registry and fold index change when a late contribution fails during catch-up', async () => {
+    await dispatcher.dispatch(new CounterAdd({ by: 13 }));
     await dispatcher.restore();
     const lateKey = defineState('state.test.late', () => 0)
       .replayable({ schema: z.number() })
-      .on(CounterAdd, (state, event) => state + event.by);
+      .on(CounterAdd, (state, event) => {
+        if (event.by === 13) throw new Error('late fold failure');
+        return state + event.by;
+      });
 
-    expect(() => agentState.contributeState(lateKey)).toThrow(BugIndicatingError);
+    expect(() => agentState.contributeState(lateKey)).toThrow('late fold failure');
     expect(agentState.has(lateKey)).toBe(false);
     expect(agentState.replayableKeys()).not.toContain(lateKey);
     await expect(dispatcher.dispatch(new CounterAdd({ by: 2 }))).resolves.toBeUndefined();
-    expect(agentState.get(counterKey).value).toBe(2);
+    expect(agentState.get(counterKey).value).toBe(15);
   });
 
-  it('rolls back a replayable contribution while restore is running', async () => {
+  it('replays history into replayable states contributed during restore and from restore hooks', async () => {
+    journal.push(new CounterAdd({ by: 3 }).serialize());
     const restore = dispatcher.restore();
-    const lateKey = defineState('state.test.late.mid', () => 0)
+    const midKey = defineState('state.test.late.mid', () => 0)
       .replayable({ schema: z.number() })
       .on(CounterAdd, (state, event) => state + event.by);
+    agentState.contributeState(midKey);
 
-    expect(() => agentState.contributeState(lateKey)).toThrow(BugIndicatingError);
-    expect(agentState.has(lateKey)).toBe(false);
-    expect(agentState.replayableKeys()).not.toContain(lateKey);
+    const hookKey = defineState('state.test.late.hook', () => 0)
+      .replayable({ schema: z.number() })
+      .on(CounterAdd, (state, event) => state + event.by);
+    dispatcher.afterRestore('test-late-key', () => {
+      agentState.contributeState(hookKey);
+      expect(agentState.get(hookKey)).toBe(3);
+    });
+
     await restore;
-    await expect(dispatcher.dispatch(new CounterAdd({ by: 2 }))).resolves.toBeUndefined();
+    expect(agentState.get(midKey)).toBe(3);
+    expect(agentState.get(hookKey)).toBe(3);
+    await dispatcher.dispatch(new CounterAdd({ by: 2 }));
+    expect(agentState.get(midKey)).toBe(5);
+    expect(agentState.get(hookKey)).toBe(5);
+  });
+
+  it('folds late undoable and cumulative states identically to batch replay across restore and live events', async () => {
+    const isolated = disposables.add(new TestInstantiationService());
+    isolated.set(IEventBus, new SyncDescriptor(EventBusService));
+    isolated.set(IAgentBlobService, noopBlob);
+    isolated.set(IWireService, stubWireJournal([]));
+    isolated.set(IAgentScopeContext, makeAgentScopeContext({ agentId: 'main', agentScope: 'agents/main' }));
+    const scopedState = new AgentStateService();
+    isolated.set(IAgentStateService, scopedState);
+    isolated.set(ILogService, noopLogger);
+    isolated.set(IEventDispatcher, new SyncDescriptor(EventDispatcherService));
+    const scoped = isolated.get(IEventDispatcher);
+
+    const prompt = (text: string) => new TestTurnPrompt({
+      agentId: 'main',
+      input: [{ type: 'text', text }],
+      origin: { kind: 'user' },
+    });
+    const makeUndoableKey = (name: string) => defineState(name, (): CheckpointedState => ({ items: [] }))
+      .replayable({ schema: z.object({ items: z.array(z.string()) }) })
+      .undoable()
+      .on(ItemAdd, (s, e) => {
+        s.items.push(e.item);
+      });
+    const makeCumulativeKey = (name: string) => defineState(name, (): CheckpointedState => ({ items: [] }))
+      .replayable({ schema: z.object({ items: z.array(z.string()) }) })
+      .on(ItemAdd, (s, e) => {
+        s.items.push(e.item);
+      });
+
+    await scoped.dispatch(prompt('a'));
+    await scoped.dispatch(new ItemAdd({ item: 'a' }));
+    await scoped.dispatch(prompt('b'));
+    await scoped.dispatch(new ItemAdd({ item: 'b' }));
+
+    const batchUndoable = makeUndoableKey('state.test.batch.undoable');
+    const batchCumulative = makeCumulativeKey('state.test.batch.cumulative');
+    scopedState.contributeState(batchUndoable);
+    scopedState.contributeState(batchCumulative);
+    await scoped.restore();
+    await scoped.dispatch(new ItemAdd({ item: 'live-1' }));
+
+    const lateUndoable = makeUndoableKey('state.test.late.undoable');
+    const lateCumulative = makeCumulativeKey('state.test.late.cumulative');
+    scopedState.contributeState(lateUndoable);
+    scopedState.contributeState(lateCumulative);
+
+    expect(scopedState.get(lateUndoable)).toEqual(scopedState.get(batchUndoable));
+    expect(scopedState.get(lateUndoable)).toEqual({ items: ['a', 'b', 'live-1'] });
+    expect(scopedState.get(lateCumulative)).toEqual(scopedState.get(batchCumulative));
+    expect(scopedState.get(lateCumulative)).toEqual({ items: ['a', 'b', 'live-1'] });
+    expect(Object.isFrozen(scopedState.get(lateUndoable))).toBe(true);
+    expect(Object.isFrozen(scopedState.get(lateCumulative))).toBe(true);
+
+    await scoped.restore();
+    expect(scopedState.get(lateUndoable)).toEqual(scopedState.get(batchUndoable));
+    expect(scopedState.get(lateUndoable)).toEqual({ items: ['a', 'b', 'live-1'] });
+    expect(scopedState.get(lateCumulative)).toEqual(scopedState.get(batchCumulative));
+
+    await scoped.dispatch(new ItemAdd({ item: 'after-rerun' }));
+    expect(scopedState.get(lateUndoable)).toEqual(scopedState.get(batchUndoable));
+    expect(scopedState.get(lateUndoable)).toEqual({ items: ['a', 'b', 'live-1', 'after-rerun'] });
   });
 
   it('rejects a duplicate durable participant id without replacing the first attachment', () => {
@@ -460,38 +757,69 @@ describe('EventDispatcherService', () => {
     expect(() => dispatcher.attach({ ...participant })).not.toThrow();
   });
 
-  it('runs runtime attachments through the shared checkpoint and undo pipeline', async () => {
+  it('resolves context fold events during cold restore while ignoring retired loop protocol records', async () => {
+    const records: WireRecord[] = [
+      { type: 'turn.steer', agentId: 'main', input: [{ type: 'text', text: 'steer' }], origin: { kind: 'user' }, turnId: 0, time: 1 },
+      new ContextApplyCompaction({ agentId: 'main', summary: 'summary', compactedCount: 2 }).serialize(),
+      new ContextClear({ agentId: 'main' }).serialize(),
+      { type: 'context.undo', agentId: 'main', count: 1, time: 2 },
+    ];
+    const ix2 = replayServices();
+    ix2.set(IEventBus, new SyncDescriptor(EventBusService));
+    ix2.set(IAgentBlobService, noopBlob);
+    ix2.set(IWireService, stubWireJournal(records));
+    ix2.set(IAgentStateService, new AgentStateService());
+    ix2.set(IEventDispatcher, new SyncDescriptor(EventDispatcherService));
+    const replayed = ix2.get(IEventDispatcher);
+    const seen: string[] = [];
+    replayed.attach({
+      id: 'runtime.test.protocol-classes',
+      events: [ContextApplyCompaction, ContextClear],
+      undoable: false,
+      transition: (_draft: { seen: string[] }, event) => {
+        _draft.seen.push(event.type);
+      },
+      getState: () => ({ seen }),
+      commit: (next) => { seen.splice(0, seen.length, ...next.seen); },
+    });
+    await replayed.restore();
+    expect(seen).toEqual(['context.apply_compaction', 'context.clear']);
+  });
+
+  it('brackets every restore pass with the replay hooks of runtime participants, failed passes included', async () => {
+    journal.push(new ItemAdd({ item: 'a' }).serialize());
+    const calls: string[] = [];
     let state: CheckpointedState = { items: [] };
     dispatcher.attach({
-      id: 'runtime.test.checkpointed',
-      events: [ItemAdd, AnchorEvent, UndoEvent],
+      id: 'runtime.test.replay-hooks',
+      events: [ItemAdd],
       undoable: true,
-      transition: (draft, event, ctx) => {
+      transition: (draft, event) => {
         if (event instanceof ItemAdd) draft.items.push(event.item);
-        if (event instanceof AnchorEvent) ctx.checkpoint();
-        if (event instanceof UndoEvent) ctx.undoToCheckpoint(event.count);
+      },
+      onWillReplay: () => {
+        calls.push(`will:${state.items.join(',')}`);
+      },
+      onDidReplay: (replayed, { ok }) => {
+        calls.push(`did:${ok}:${replayed.items.join(',')}`);
+        state = ok ? { items: [...replayed.items, 'settled'] } : replayed;
       },
       getState: () => state,
       commit: (next) => { state = next; },
     });
 
-    await dispatcher.dispatch(new ItemAdd({ item: 'a' }));
-    await dispatcher.dispatch(new AnchorEvent({}));
-    await dispatcher.dispatch(new ItemAdd({ item: 'b' }));
+    await dispatcher.restore();
+    expect(calls).toEqual(['did:true:a']);
+    expect(state.items).toEqual(['a', 'settled']);
 
-    expect(state.items).toEqual(['a', 'b']);
-    expect(dispatcher.modelCheckpointDepths()).toContainEqual({
-      id: 'runtime.test.checkpointed',
-      depth: 1,
-    });
+    journal.push(new ItemAdd({ item: 'b' }).serialize());
+    await dispatcher.restore();
+    expect(calls).toEqual(['did:true:a', 'will:a,settled', 'did:true:a,b']);
+    expect(state.items).toEqual(['a', 'b', 'settled']);
 
-    await dispatcher.dispatch(new UndoEvent({ count: 1 }));
-
-    expect(state.items).toEqual(['a']);
-    expect(dispatcher.modelCheckpointDepths()).toContainEqual({
-      id: 'runtime.test.checkpointed',
-      depth: 0,
-    });
+    journal.push(new FailingEvent({}).serialize());
+    await expect(dispatcher.restore()).rejects.toThrow('fold failure');
+    expect(calls.slice(3)).toEqual(['will:a,b,settled', 'did:false:a,b']);
   });
 
   it('replays journal history into a late-attached participant and folds live events after', async () => {
@@ -501,75 +829,224 @@ describe('EventDispatcherService', () => {
     await dispatcher.restore();
 
     let state: CheckpointedState = { items: [] };
-    await dispatcher.attachLate({
+    dispatcher.attach({
       id: 'runtime.test.late',
       events: [ItemAdd, AnchorEvent, UndoEvent],
       undoable: true,
-      transition: (draft, event, ctx) => {
+      transition: (draft: CheckpointedState, event: unknown) => {
         if (event instanceof ItemAdd) draft.items.push(event.item);
-        if (event instanceof AnchorEvent) ctx.checkpoint();
-        if (event instanceof UndoEvent) ctx.undoToCheckpoint(event.count);
       },
       getState: () => state,
-      commit: (next) => { state = next; },
+      commit: (next: CheckpointedState) => { state = next; },
     });
 
     expect(state.items).toEqual(['a', 'b']);
-    expect(dispatcher.modelCheckpointDepths()).toContainEqual({
-      id: 'runtime.test.late',
-      depth: 1,
-    });
 
     await dispatcher.dispatch(new ItemAdd({ item: 'c' }));
     expect(state.items).toEqual(['a', 'b', 'c']);
-
-    await dispatcher.dispatch(new UndoEvent({ count: 1 }));
-    expect(state.items).toEqual(['a']);
   });
 
-  it('queues live dispatch during a late attach and drains it after the catch-up', async () => {
+  it('registers a late-attached participant before its replay completion callback dispatches', async () => {
     await dispatcher.dispatch(new ItemAdd({ item: 'history' }));
     await dispatcher.restore();
 
     let state: CheckpointedState = { items: [] };
-    const participant = {
+    dispatcher.attach({
+      id: 'runtime.test.late-did-replay-dispatch',
+      events: [ItemAdd],
+      undoable: false,
+      transition: (draft: CheckpointedState, event: unknown) => {
+        if (event instanceof ItemAdd) draft.items.push(event.item);
+      },
+      onDidReplay: (_replayed, { ok }) => {
+        if (ok) void dispatcher.dispatch(new ItemAdd({ item: 'from-did-replay' }));
+      },
+      getState: () => state,
+      commit: (next: CheckpointedState) => { state = next; },
+    });
+
+    expect(state.items).toEqual(['history', 'from-did-replay']);
+  });
+
+  it('defers synchronous dispatch during late participant replay and commit until after indexing', async () => {
+    await dispatcher.dispatch(new ItemAdd({ item: 'history' }));
+    await dispatcher.restore();
+
+    let state: CheckpointedState = { items: [] };
+    let dispatchedFromCommit = false;
+    dispatcher.attach({
+      id: 'runtime.test.late-reentrant',
+      events: [ItemAdd],
+      undoable: false,
+      transition: (draft: CheckpointedState, event: unknown) => {
+        if (!(event instanceof ItemAdd)) return;
+        draft.items.push(event.item);
+        if (event.item === 'history') void dispatcher.dispatch(new ItemAdd({ item: 'from-transition' }));
+      },
+      commit: (next: CheckpointedState) => {
+        state = next;
+        if (dispatchedFromCommit || next.items.length === 0) return;
+        dispatchedFromCommit = true;
+        void dispatcher.dispatch(new ItemAdd({ item: 'from-commit' }));
+      },
+      getState: () => state,
+    });
+
+    expect(state.items).toEqual(['history', 'from-transition', 'from-commit']);
+    expect(journal.map((record) => record['item'])).toEqual(['history', 'from-transition', 'from-commit']);
+  });
+
+  it('rejects reentrant dispatches queued during a failed late replay without indexing the participant', async () => {
+    journal.push(new ItemAdd({ item: 'a' }).serialize(), new ItemAdd({ item: 'b' }).serialize());
+    await dispatcher.restore();
+
+    let queued: Promise<void> | undefined;
+    const outcomes: boolean[] = [];
+    const attachFailed = () => dispatcher.attach({
+      id: 'runtime.test.late-reentrant-failure',
+      events: [ItemAdd],
+      undoable: false,
+      transition: (_draft: CheckpointedState, event: unknown) => {
+        if (!(event instanceof ItemAdd)) return;
+        if (event.item === 'a') queued = dispatcher.dispatch(new ItemAdd({ item: 'queued' }));
+        if (event.item === 'b') throw new Error('late replay boom');
+      },
+      onDidReplay: (_state, { ok }) => {
+        outcomes.push(ok);
+      },
+      getState: () => ({ items: [] }),
+      commit: () => {},
+    });
+
+    expect(attachFailed).toThrow('late replay boom');
+    await expect(queued).rejects.toThrow('late replay boom');
+    expect(outcomes).toEqual([false]);
+    expect(journal.map((record) => record['item'])).toEqual(['a', 'b']);
+
+    await dispatcher.dispatch(new ItemAdd({ item: 'after-failure' }));
+    expect(journal.map((record) => record['item'])).toEqual(['a', 'b', 'after-failure']);
+  });
+
+  it('defers synchronous dispatch during post-restore state contribution until after indexing', async () => {
+    await dispatcher.dispatch(new ItemAdd({ item: 'history' }));
+    await dispatcher.restore();
+
+    const lateKey = defineState('state.test.late.reentrant', (): CheckpointedState => ({ items: [] }))
+      .replayable({ schema: z.object({ items: z.array(z.string()) }) })
+      .on(ItemAdd, (s, e) => {
+        s.items.push(e.item);
+        if (e.item === 'history') void dispatcher.dispatch(new ItemAdd({ item: 'from-state-fold' }));
+      });
+    agentState.contributeState(lateKey);
+
+    expect(agentState.get(lateKey).items).toEqual(['history', 'from-state-fold']);
+    expect(journal.map((record) => record['item'])).toEqual(['history', 'from-state-fold']);
+  });
+
+  it('catches up a post-restore attach synchronously including prior post-restore live events', async () => {
+    await dispatcher.dispatch(new ItemAdd({ item: 'history' }));
+    await dispatcher.restore();
+    await dispatcher.dispatch(new ItemAdd({ item: 'before-attach' }));
+
+    let state: CheckpointedState = { items: [] };
+    dispatcher.attach({
       id: 'runtime.test.late-gated',
-      events: [ItemAdd] as const,
+      events: [ItemAdd],
       undoable: false,
       transition: (draft: CheckpointedState, event: unknown) => {
         if (event instanceof ItemAdd) draft.items.push(event.item);
       },
       getState: () => state,
       commit: (next: CheckpointedState) => { state = next; },
-    };
-    const late = dispatcher.attachLate(participant);
-    const live = dispatcher.dispatch(new ItemAdd({ item: 'live' }));
-    await late;
-    await live;
+    });
+    expect(state.items).toEqual(['history', 'before-attach']);
 
-    expect(state.items).toEqual(['history', 'live']);
+    await dispatcher.dispatch(new ItemAdd({ item: 'live' }));
+    expect(state.items).toEqual(['history', 'before-attach', 'live']);
   });
 
-  it('rejects late attach before restore and keeps sync attach rejected after restore', async () => {
-    const participant = {
-      id: 'runtime.test.late-phase',
-      events: [] as const,
-      undoable: false,
-      transition: () => {},
-      getState: () => 0,
-      commit: () => {},
+  it('replays a long journal without copying accumulated state per record: one working copy and one commit per participant, at restore and when attached late', async () => {
+    const length = 300;
+    for (let index = 0; index < length; index++) journal.push(new ItemAdd({ item: `item-${index}` }).serialize());
+    const watch = (id: string) => {
+      let state: CheckpointedState = { items: [] };
+      const workingCopies = new Set<unknown>();
+      let commits = 0;
+      return {
+        participant: {
+          id,
+          events: [ItemAdd],
+          undoable: false,
+          transition: (draft: CheckpointedState, event: unknown) => {
+            workingCopies.add(draft);
+            if (event instanceof ItemAdd) draft.items.push(event.item);
+          },
+          getState: () => state,
+          commit: (next: CheckpointedState) => {
+            commits++;
+            state = next;
+          },
+        },
+        replay: () => ({ items: state.items.length, workingCopies: workingCopies.size, commits }),
+      };
     };
+    const atRestore = watch('runtime.test.long.restore');
+    const attachedLate = watch('runtime.test.long.late');
 
-    await expect(dispatcher.attachLate({ ...participant })).rejects.toThrow(
-      /late-attached while the event dispatcher is in phase 'new'/,
-    );
-
+    dispatcher.attach(atRestore.participant);
     await dispatcher.restore();
+    dispatcher.attach(attachedLate.participant);
 
-    expect(() => dispatcher.attach({ ...participant })).toThrow(
-      /must attach before restore/,
+    expect(atRestore.replay()).toEqual({ items: length, workingCopies: 1, commits: 1 });
+    expect(attachedLate.replay()).toEqual({ items: length, workingCopies: 1, commits: 1 });
+  });
+
+  it('attaches participants before, during, and after restore with identical state, and rejects attach after dispose', async () => {
+    journal.push(new ItemAdd({ item: 'a' }).serialize(), new ItemAdd({ item: 'b' }).serialize());
+    const makeParticipant = (id: string) => {
+      let state: CheckpointedState = { items: [] };
+      return {
+        participant: {
+          id,
+          events: [ItemAdd],
+          undoable: false,
+          transition: (draft: CheckpointedState, event: unknown) => {
+            if (event instanceof ItemAdd) draft.items.push(event.item);
+          },
+          getState: () => state,
+          commit: (next: CheckpointedState) => { state = next; },
+        },
+        read: () => state,
+      };
+    };
+    const before = makeParticipant('runtime.test.phase.before');
+    const during = makeParticipant('runtime.test.phase.during');
+    const inHook = makeParticipant('runtime.test.phase.hook');
+    const after = makeParticipant('runtime.test.phase.after');
+
+    dispatcher.attach(before.participant);
+    dispatcher.afterRestore('test-attach-in-hook', () => {
+      dispatcher.attach(inHook.participant);
+    });
+    const restoring = dispatcher.restore();
+    dispatcher.attach(during.participant);
+    await restoring;
+    dispatcher.attach(after.participant);
+
+    for (const entry of [before, during, inHook, after]) {
+      expect(entry.read()).toEqual({ items: ['a', 'b'] });
+      expect(Object.isFrozen(entry.read())).toBe(true);
+    }
+
+    await dispatcher.dispatch(new ItemAdd({ item: 'c' }));
+    for (const entry of [before, during, inHook, after]) {
+      expect(entry.read()).toEqual({ items: ['a', 'b', 'c'] });
+    }
+
+    (dispatcher as EventDispatcherService).dispose();
+    expect(() => dispatcher.attach(makeParticipant('runtime.test.phase.disposed').participant)).toThrow(
+      /attached to a disposed event dispatcher/,
     );
-    await expect(dispatcher.attachLate({ ...participant })).resolves.toBeDefined();
   });
 
   it('does not own AgentSpace teardown', () => {
@@ -582,6 +1059,7 @@ describe('EventDispatcherService', () => {
     isolated.set(IWireService, stubWireJournal([]));
     isolated.set(IAgentScopeContext, scope);
     isolated.set(IAgentStateService, new AgentStateService());
+    isolated.set(ILogService, noopLogger);
     isolated.set(IEventDispatcher, new SyncDescriptor(EventDispatcherService));
     isolated.get(IEventDispatcher);
 
@@ -590,7 +1068,7 @@ describe('EventDispatcherService', () => {
     expect(kill).not.toHaveBeenCalled();
   });
 
-  it('withdraws a disposed replayable contribution from dispatcher folds and history', async () => {
+  it('withdraws a disposed replayable contribution from dispatcher folds', async () => {
     const removableKey = defineState('state.test.removable', () => 0)
       .replayable({ schema: z.number() })
       .on(CounterAdd, (state, event) => state + event.by);
@@ -599,14 +1077,345 @@ describe('EventDispatcherService', () => {
 
     await dispatcher.dispatch(new CounterAdd({ by: 2 }));
     expect(agentState.get(removableKey)).toBe(2);
-    expect(dispatcher.history(removableKey)).toHaveLength(1);
 
     contribution.dispose();
 
     expect(agentState.has(removableKey)).toBe(false);
     expect(agentState.replayableKeys()).not.toContain(removableKey);
-    expect(dispatcher.history(removableKey)).toEqual([]);
     await expect(dispatcher.dispatch(new CounterAdd({ by: 3 }))).resolves.toBeUndefined();
     expect(agentState.get(counterKey).value).toBe(5);
+  });
+
+  it('replays late state keys and participants from a real WireService replica while ignoring direct-written loop journal records', async () => {
+    const isolated = disposables.add(new TestInstantiationService());
+    const storage = new InMemoryStorageService();
+    isolated.stub(IFileSystemStorageService, storage);
+    registerAppendLogStore(isolated);
+    isolated.set(IEventBus, new SyncDescriptor(EventBusService));
+    const log = isolated.get(IAppendLogStore);
+    const wire = registerTestAgentWire(isolated, testWireScope('wire', 'late-replica'), { log, storage });
+    const scoped = registerTestEventDispatcher(isolated);
+    const states = isolated.get(IAgentStateService);
+    const loopJournal = new LoopJournal(wire, 'test-agent', scoped);
+
+    interface ReplicaSummary {
+      roles: string[];
+      counter: number;
+    }
+    const initialSummary = (): ReplicaSummary => ({ roles: [], counter: 0 });
+    const foldSummary = (s: ReplicaSummary, event: unknown): void => {
+      if (event instanceof ContextAppendMessage) s.roles.push(event.message.role);
+      if (event instanceof CounterAdd) s.counter += event.by;
+    };
+    const makeKey = (name: string) => defineState(name, initialSummary)
+      .replayable({ schema: z.object({ roles: z.array(z.string()), counter: z.number() }) })
+      .on(ContextAppendMessage, foldSummary)
+      .on(CounterAdd, foldSummary);
+    const makeParticipant = (id: string) => {
+      let state = initialSummary();
+      const participant: DurableAgentRuntimeParticipant<ReplicaSummary> = {
+        id,
+        events: [ContextAppendMessage, CounterAdd],
+        undoable: false,
+        getState: () => state,
+        commit: (next) => { state = next; },
+        transition: foldSummary,
+      };
+      return { participant, read: () => state };
+    };
+
+    const earlyKey = makeKey('state.test.replica.early');
+    const earlyParticipant = makeParticipant('runtime.test.replica.early');
+    states.contributeState(earlyKey);
+    scoped.attach(earlyParticipant.participant);
+
+    await wire.seal();
+    await wire.open();
+    await scoped.restore();
+
+    loopJournal.append({
+      type: 'turn.started', promptIds: [],
+      turnId: 0,
+      trigger: 'normal',
+    });
+    loopJournal.append({ type: 'message.appended', turnId: 0, source: 'normal', message: { role: 'user', content: [{ type: 'text', text: 'hi' }] } });
+    loopJournal.append({ type: 'step.started', turnId: 0, step: 1, stepId: 'step-1' });
+    loopJournal.append({
+      type: 'message.appended',
+      turnId: 0,
+      step: 1,
+      source: 'llm',
+      message: { role: 'assistant', content: [{ type: 'text', text: 'hello' }], toolCalls: [] },
+    });
+    await scoped.dispatch(new CounterAdd({ by: 5 }));
+    await wire.flush();
+
+    const lateKey = makeKey('state.test.replica.late');
+    const lateParticipant = makeParticipant('runtime.test.replica.late');
+    states.contributeState(lateKey);
+    scoped.attach(lateParticipant.participant);
+
+    expect(states.get(lateKey)).toEqual(states.get(earlyKey));
+    expect(states.get(lateKey)).toEqual({ roles: ['user'], counter: 5 });
+    expect(lateParticipant.read()).toEqual(earlyParticipant.read());
+    expect(lateParticipant.read()).toEqual(states.get(earlyKey));
+    expect(Object.isFrozen(states.get(lateKey))).toBe(true);
+    expect(Object.isFrozen(lateParticipant.read())).toBe(true);
+
+    loopJournal.append({ type: 'step.ended', turnId: 0, step: 1, outcome: { type: 'done' } });
+    await scoped.dispatch(new CounterAdd({ by: 2 }));
+    expect(states.get(lateKey)).toEqual(states.get(earlyKey));
+    expect(states.get(lateKey)).toEqual({ roles: ['user'], counter: 7 });
+    expect(lateParticipant.read()).toEqual(states.get(earlyKey));
+  });
+
+  it('replays history into an Agent model materialized after restore and folds the triggering event once', async () => {
+    const emptyView = <T,>(): CollectionView<T> => ({
+      items: [],
+      records: [],
+      onDidChange: () => ({ dispose: () => {} }),
+    });
+    class LateItemsModel extends AgentModel<CheckpointedState> {
+      constructor(context: ConstructorParameters<typeof AgentModel<CheckpointedState>>[0]) {
+        super(context);
+        this.on(ItemAdd, (event) => {
+          this.state.items.push(event.item);
+        });
+      }
+    }
+    const definition: AgentModelDefinition<CheckpointedState, LateItemsModel> = {
+      id: 'test.late-items-model',
+      model: LateItemsModel,
+      state: { initial: () => ({ items: [] }), schema: z.object({ items: z.array(z.string()) }) },
+      events: [ItemAdd],
+      undoable: false,
+    };
+    const modelView: CollectionView<AgentModelDefinition<any, any>> = {
+      items: [definition],
+      records: [],
+      onDidChange: () => ({ dispose: () => {} }),
+    };
+    const records: WireRecord[] = [];
+    const scope = makeAgentScopeContext({ agentId: 'main', agentScope: 'agents/main' });
+    const space = scope.agentContext.space as AgentSpaceImpl;
+    const wire = stubWireJournal(records);
+    const bus = new EventBusService();
+    const scoped = new EventDispatcherService(
+      wire,
+      bus,
+      scope,
+      new AgentStateService(),
+      noopLogger as ILogService,
+      emptyView<EventStateContributionRecord>(),
+      modelView,
+    );
+    try {
+      await scoped.dispatch(new ItemAdd({ item: 'before-restore' }));
+      await scoped.restore();
+      await scoped.dispatch(new ItemAdd({ item: 'after-restore' }));
+
+      const readItems = () => space.use(definition, (model) => model._state().items);
+      expect(readItems()).toEqual(['before-restore', 'after-restore']);
+
+      await scoped.dispatch(new ItemAdd({ item: 'next' }));
+      expect(readItems()).toEqual(['before-restore', 'after-restore', 'next']);
+    } finally {
+      scoped.dispose();
+    }
+  });
+
+  it('defers synchronous dispatch during post-restore Agent model catch-up until after indexing', async () => {
+    const emptyView = <T,>(): CollectionView<T> => ({
+      items: [],
+      records: [],
+      onDidChange: () => ({ dispose: () => {} }),
+    });
+    class ReentrantLateModel extends AgentModel<CheckpointedState> {
+      constructor(context: ConstructorParameters<typeof AgentModel<CheckpointedState>>[0]) {
+        super(context);
+        this.on(ItemAdd, (event) => {
+          this.state.items.push(event.item);
+          if (event.item === 'history') void scoped.dispatch(new ItemAdd({ item: 'from-model-applier' }));
+        });
+      }
+    }
+    const definition: AgentModelDefinition<CheckpointedState, ReentrantLateModel> = {
+      id: 'test.reentrant-late-model',
+      model: ReentrantLateModel,
+      state: { initial: () => ({ items: [] }), schema: z.object({ items: z.array(z.string()) }) },
+      events: [ItemAdd],
+      undoable: false,
+    };
+    let modelItems: AgentModelDefinition<any, any>[] = [];
+    let notifyModelsChanged: ((change: { added: AgentModelDefinition<any, any>[]; removed: AgentModelDefinition<any, any>[] }) => void) | undefined;
+    const modelView: CollectionView<AgentModelDefinition<any, any>> = {
+      get items() {
+        return modelItems;
+      },
+      records: [],
+      onDidChange: (listener) => {
+        notifyModelsChanged = listener;
+        return { dispose: () => {} };
+      },
+    };
+    const records: WireRecord[] = [];
+    const scope = makeAgentScopeContext({ agentId: 'main', agentScope: 'agents/main' });
+    const space = scope.agentContext.space as AgentSpaceImpl;
+    const scoped = new EventDispatcherService(
+      stubWireJournal(records),
+      new EventBusService(),
+      scope,
+      new AgentStateService(),
+      noopLogger as ILogService,
+      emptyView<EventStateContributionRecord>(),
+      modelView,
+    );
+    try {
+      await scoped.dispatch(new ItemAdd({ item: 'history' }));
+      await scoped.restore();
+
+      modelItems = [definition];
+      notifyModelsChanged?.({ added: [definition], removed: [] });
+      const items = space.use(definition, (model) => model._state().items);
+      expect(items).toEqual(['history', 'from-model-applier']);
+      expect(records.map((record) => record['item'])).toEqual(['history', 'from-model-applier']);
+    } finally {
+      scoped.dispose();
+    }
+  });
+
+  describe('afterRestore', () => {
+    it('runs tasks concurrently without registration-order blocking', async () => {
+      const order: string[] = [];
+      let unblockFirst!: () => void;
+      const secondStarted = new Promise<void>((resolve) => { unblockFirst = resolve; });
+      dispatcher.afterRestore('first', async () => {
+        order.push('first:start');
+        await secondStarted;
+        order.push('first:end');
+      });
+      dispatcher.afterRestore('second', () => {
+        order.push('second:start');
+        unblockFirst();
+        order.push('second:end');
+      });
+
+      await dispatcher.restore();
+
+      expect(order).toEqual(['first:start', 'second:start', 'second:end', 'first:end']);
+    });
+
+    it('preserves synchronous wire order and runs tasks only on the first restore', async () => {
+      dispatcher.afterRestore('write-a', () => dispatcher.dispatch(new CounterAdd({ by: 1 })));
+      dispatcher.afterRestore('write-b', () => dispatcher.dispatch(new CounterAdd({ by: 2 })));
+
+      await dispatcher.restore();
+      expect(journal.map((record) => record['by'])).toEqual([1, 2]);
+
+      await dispatcher.restore();
+      expect(journal).toHaveLength(2);
+    });
+
+    it('rejects duplicate ids before restore and skips disposed registrations', async () => {
+      const calls: string[] = [];
+      const first = dispatcher.afterRestore('dup', () => { calls.push('first'); });
+      expect(() => dispatcher.afterRestore('dup', () => { calls.push('second'); })).toThrow(BugIndicatingError);
+
+      first.dispose();
+      dispatcher.afterRestore('dup', () => { calls.push('third'); });
+      await dispatcher.restore();
+
+      expect(calls).toEqual(['third']);
+    });
+
+    it('rejects registrations once the after-restore barrier has started', async () => {
+      dispatcher.afterRestore('during-barrier', () => {
+        expect(() => dispatcher.afterRestore('too-late-in-barrier', () => {})).toThrow(BugIndicatingError);
+      });
+      await dispatcher.restore();
+      expect(() => dispatcher.afterRestore('after-restore', () => {})).toThrow(BugIndicatingError);
+    });
+
+    it('fails restore after all barrier tasks settle and rejects registrations once failed', async () => {
+      let releaseSlow!: () => void;
+      const slowGate = new Promise<void>((resolve) => { releaseSlow = resolve; });
+      let slowFinished = false;
+      dispatcher.afterRestore('failing', async () => {
+        throw new Error('barrier failure');
+      });
+      dispatcher.afterRestore('slow', async () => {
+        await slowGate;
+        slowFinished = true;
+      });
+
+      const restore = dispatcher.restore();
+      const rejection = expect(restore).rejects.toThrow('barrier failure');
+      releaseSlow();
+      await rejection;
+
+      expect(slowFinished).toBe(true);
+      expect(dispatcher.restorePhase).toBe('failed');
+      expect(() => dispatcher.afterRestore('after-failed', () => {})).toThrow(BugIndicatingError);
+    });
+
+    it('rejects registration after the dispatcher is disposed', () => {
+      (dispatcher as EventDispatcherService).dispose();
+      expect(() => dispatcher.afterRestore('disposed', () => {})).toThrow(/disposed event dispatcher/);
+    });
+  });
+
+  describe('legacy context.undo consistency', () => {
+    it('rolls back both history and undoable domain state on paired agent.switched and neither on unpaired context.undo', async () => {
+      const undoableCounterKey = defineState('state.test.undoable.counter', () => ({ value: 0 })).replayable({
+        schema: z.object({ value: z.number() }),
+      })
+        .undoable()
+        .on(CounterAdd, (s, e) => {
+          s.value += e.by;
+        });
+      const baseRecords: WireRecord[] = [
+        new TestTurnPrompt({ agentId: 'main', input: [{ type: 'text', text: 'first' }], trigger: 'normal', origin: { kind: 'user' }, promptId: 'p0', turnId: 0 }).serialize(),
+        { type: 'context.append_message', agentId: 'main', message: { role: 'user', content: [{ type: 'text', text: 'first' }], id: 'p0', origin: { kind: 'user' } } },
+        new CounterAdd({ by: 10 }).serialize(),
+        new TestTurnPrompt({ agentId: 'main', input: [{ type: 'text', text: 'second' }], trigger: 'normal', origin: { kind: 'user' }, promptId: 'p1', turnId: 1 }).serialize(),
+        { type: 'context.append_message', agentId: 'main', message: { role: 'user', content: [{ type: 'text', text: 'second' }], id: 'p1', origin: { kind: 'user' } } },
+        new CounterAdd({ by: 20 }).serialize(),
+      ];
+
+      const runRestore = async (records: WireRecord[]) => {
+        const ix = disposables.add(replayServices());
+        const storage = new InMemoryStorageService();
+        ix.stub(IFileSystemStorageService, storage);
+        registerAppendLogStore(ix);
+        ix.set(IEventBus, new SyncDescriptor(EventBusService));
+        const log = ix.get(IAppendLogStore);
+        const wire = registerTestAgentWire(ix, testWireScope('wire', `undo-consistency-${Math.random()}`), { log, storage });
+        for (const record of records) wire.appendRecord(record);
+        await wire.flush();
+        await wire.open();
+        const target = registerTestEventDispatcher(ix);
+        const store = ix.get(IAgentStateService);
+        store.contributeState(undoableCounterKey);
+        await target.restore();
+        const history = decodeLoopState1x(decode1xRecords([
+          { type: 'metadata', protocol_version: '1.5', min_protocol_version: '1.5', created_at: 1 },
+          ...records,
+        ])).input.messages.map((message) =>
+          message.role === 'user' ? message.content.map((part) => (part.type === 'text' ? part.text : '')).join('') : message.role,
+        );
+        return { history, counter: store.get(undoableCounterKey).value };
+      };
+
+      const unpaired = await runRestore([...baseRecords, { type: 'context.undo', agentId: 'main', count: 1, time: 1 }]);
+      expect(unpaired).toEqual({ history: ['first', 'second'], counter: 30 });
+
+      const paired = await runRestore([
+        ...baseRecords,
+        { type: 'agent.switched', agentId: 'main', branch: 'b1', reason: 'undo', base: { branch: 'main', line: 4 }, turns: 1, legacyUndoLine: 9 },
+        { type: 'context.undo', agentId: 'main', count: 1, time: 1 },
+        { type: 'context.undone', agentId: 'main', turns: 1, fromTurnId: 1 },
+      ]);
+      expect(paired).toEqual({ history: ['first'], counter: 10 });
+    });
   });
 });

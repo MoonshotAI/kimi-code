@@ -1,10 +1,20 @@
-// apps/vis/server/test/lib/context-projector.test.ts
 import { describe, it, expect, afterEach } from 'vitest';
-import { estimateTokensForMessages } from '@moonshot-ai/agent-core-v2/kosong/contract/tokens';
+import { estimateMessagesTokens as estimateTokensForMessages } from '@moonshot-ai/core/llm/context-usage';
+import { buildCompactionContinuationText } from '@moonshot-ai/agent-core-v2/agent/contextMemory/compactionHandoff';
 import { buildSessionFixture } from '../fixtures/build';
 import { projectContext } from '../../src/lib/context-projector';
 import { readAgentWire } from '../../src/lib/wire-reader';
 import { join } from 'node:path';
+
+function turnPrompt(text: string, promptId = text) {
+  return {
+    type: 'turn.prompt' as const,
+    input: [{ type: 'text' as const, text }],
+    origin: { kind: 'user' as const },
+    promptId,
+    trigger: 'normal' as const,
+  };
+}
 
 describe('context-projector', () => {
   let cleanup: (() => Promise<void>) | null = null;
@@ -14,20 +24,34 @@ describe('context-projector', () => {
     const { sessionDir, cleanup: c } = await buildSessionFixture('sample-main');
     cleanup = c;
     const wire = await readAgentWire(join(sessionDir, 'agents', 'main', 'wire.jsonl'));
-    const proj = projectContext(wire.records);
+    const proj = projectContext([
+      ...wire.records,
+      {
+        lineNo: wire.records.length + 1,
+        data: {
+          type: 'usage.record',
+          agentId: 'main',
+          model: 'kimi-k2',
+          usage: { inputOther: 7, output: 2, inputCacheRead: 1, inputCacheCreation: 3 },
+          usageScope: 'prediction',
+        },
+        raw: {},
+      },
+    ]);
 
     expect(proj.messages).toHaveLength(2);
     expect(proj.messages[0]!.message.role).toBe('user');
-    // The assistant message is reconstructed from step.begin/content.part/step.end,
-    // not from a separate `context.append_message` (the engine never emits one).
     expect(proj.messages[1]!.message.role).toBe('assistant');
     expect(proj.messages[1]!.message.content).toEqual([{ type: 'text', text: 'hello' }]);
 
     expect(proj.usage.byScope.turn).toEqual({
       inputOther: 10, output: 5, inputCacheRead: 0, inputCacheCreation: 0,
     });
+    expect(proj.usage.byScope.prediction).toEqual({
+      inputOther: 7, output: 2, inputCacheRead: 1, inputCacheCreation: 3,
+    });
     expect(proj.usage.byModel['kimi-k2']).toEqual({
-      inputOther: 10, output: 5, inputCacheRead: 0, inputCacheCreation: 0,
+      inputOther: 17, output: 7, inputCacheRead: 1, inputCacheCreation: 3,
     });
 
     expect(proj.config.systemPrompt).toBe('You are Kimi.');
@@ -71,27 +95,34 @@ describe('context-projector', () => {
         raw: {},
       },
       {
+        lineNo: 4.5,
+        data: {
+          type: 'context.append_loop_event' as const,
+          event: {
+            type: 'content.part' as const,
+            uuid: 'c2', turnId: 't1', step: 0, stepUuid: 's1',
+            part: {
+              type: 'image_url' as const,
+              imageUrl: { url: 'data:image/png;base64,AAA' },
+            },
+          },
+        },
+        raw: {},
+      },
+      {
         lineNo: 5,
         data: {
           type: 'context.append_loop_event' as const,
           event: {
             type: 'tool.call' as const,
             uuid: 'tc1', turnId: 't1', step: 0, stepUuid: 's1',
-            toolCallId: 'call_1', name: 'LS', args: '{"path":"/"}',
+            toolCallId: 'call_1', name: 'LS', args: { path: '/' },
           },
         },
         raw: {},
       },
       {
         lineNo: 6,
-        data: {
-          type: 'context.append_loop_event' as const,
-          event: { type: 'step.end' as const, uuid: 's1', turnId: 't1', step: 0 },
-        },
-        raw: {},
-      },
-      {
-        lineNo: 7,
         data: {
           type: 'context.append_loop_event' as const,
           event: {
@@ -103,6 +134,14 @@ describe('context-projector', () => {
         },
         raw: {},
       },
+      {
+        lineNo: 7,
+        data: {
+          type: 'context.append_loop_event' as const,
+          event: { type: 'step.end' as const, uuid: 's1', turnId: 't1', step: 0 },
+        },
+        raw: {},
+      },
     ];
 
     const proj = projectContext(entries as any);
@@ -110,22 +149,119 @@ describe('context-projector', () => {
 
     expect(proj.messages[0]!.message.role).toBe('user');
 
-    expect(proj.messages[1]!.message.role).toBe('assistant');
-    expect(proj.messages[1]!.message.content).toEqual([{ type: 'text', text: 'Let me check' }]);
-    expect(proj.messages[1]!.message.toolCalls).toEqual([
+    const assistant = proj.messages[1]!.message;
+    if (assistant.role !== 'assistant') throw new Error('expected assistant message');
+    expect(assistant.content).toEqual([
+      { type: 'text', text: 'Let me check' },
+      { type: 'image_url', imageUrl: { url: 'data:image/png;base64,AAA' } },
+    ]);
+    expect(assistant.toolCalls).toEqual([
       { type: 'function', id: 'call_1', name: 'LS', arguments: '{"path":"/"}' },
     ]);
-    // The assistant message was opened by step.begin (line 3), so its
-    // anchor lineNo is that of step.begin even though content/toolCalls
-    // were appended later.
     expect(proj.messages[1]!.lineNo).toBe(3);
     expect(proj.messages[1]!.toolStepUuids).toEqual(['s1']);
 
-    expect(proj.messages[2]!.message.role).toBe('tool');
-    expect(proj.messages[2]!.message.toolCallId).toBe('call_1');
-    expect(proj.messages[2]!.message.content).toEqual([
+    const tool = proj.messages[2]!.message;
+    if (tool.role !== 'tool') throw new Error('expected tool message');
+    expect(tool.toolCallId).toBe('call_1');
+    expect(tool.content).toEqual([
       { type: 'text', text: 'file1.txt\nfile2.txt' },
     ]);
+  });
+
+  it('drops a vacuous assistant when a step ends without output', () => {
+    const entries = [
+      { lineNo: 1, data: { type: 'context.append_loop_event' as const,
+          event: { type: 'step.begin' as const, uuid: 's1' } }, raw: {} },
+      { lineNo: 2, data: { type: 'context.append_loop_event' as const,
+          event: { type: 'step.end' as const, uuid: 's1' } }, raw: {} },
+    ];
+
+    expect(projectContext(entries as any).messages).toEqual([]);
+  });
+
+  it.each(['interrupted', 'error'] as const)(
+    'seals a %s step immediately and keeps it beside the next attempt',
+    (finishReason) => {
+      const entries: Array<{ lineNo: number; data: Record<string, unknown>; raw: object }> = [
+        { lineNo: 1, data: { type: 'context.append_loop_event' as const,
+            event: { type: 'step.begin' as const, uuid: 's1' } }, raw: {} },
+        { lineNo: 2, data: { type: 'context.append_loop_event' as const,
+            event: { type: 'content.part' as const, stepUuid: 's1',
+              part: { type: 'text' as const, text: 'partial' } } }, raw: {} },
+        { lineNo: 3, data: { type: 'context.append_loop_event' as const,
+            event: { type: 'step.end' as const, uuid: 's1', finishReason } }, raw: {} },
+      ];
+
+      const interrupted = projectContext(entries as any);
+      expect(interrupted.messages).toHaveLength(1);
+      expect(interrupted.messages[0]!.message.partial).toBeUndefined();
+
+      entries.push(
+        { lineNo: 4, data: { type: 'context.append_loop_event' as const,
+            event: { type: 'step.begin' as const, uuid: 's2' } }, raw: {} },
+        { lineNo: 5, data: { type: 'context.append_loop_event' as const,
+            event: { type: 'content.part' as const, stepUuid: 's2',
+              part: { type: 'text' as const, text: 'recovered' } } }, raw: {} },
+        { lineNo: 6, data: { type: 'context.append_loop_event' as const,
+            event: { type: 'step.end' as const, uuid: 's2' } }, raw: {} },
+      );
+      const recovered = projectContext(entries as any);
+      expect(recovered.messages.map((message) => message.message.partial)).toEqual([
+        undefined,
+        undefined,
+      ]);
+      expect(recovered.messages.map((message) => message.message.content[0])).toMatchObject([
+        { text: 'partial' },
+        { text: 'recovered' },
+      ]);
+    },
+  );
+
+  it('closes a pending tool call with an interrupted result at step end', () => {
+    const entries = [
+      { lineNo: 1, data: { type: 'context.append_loop_event' as const,
+          event: { type: 'step.begin' as const, uuid: 's1' } }, raw: {} },
+      { lineNo: 2, data: { type: 'context.append_loop_event' as const,
+          event: { type: 'tool.call' as const, stepUuid: 's1', toolCallId: 'c1',
+            name: 'Bash', args: {} } }, raw: {} },
+      { lineNo: 3, data: { type: 'context.append_loop_event' as const,
+          event: { type: 'step.end' as const, uuid: 's1' } }, raw: {} },
+    ];
+
+    const proj = projectContext(entries as any);
+    expect(proj.messages.map((message) => message.message.role)).toEqual(['assistant', 'tool']);
+    expect(proj.messages[1]!.message).toMatchObject({ toolCallId: 'c1', isError: true });
+    expect(proj.messages[1]!.message.content[0]).toMatchObject({
+      text: expect.stringContaining('interrupted before its result was recorded'),
+    });
+    expect(proj.messages[1]!.lineNo).toBeLessThan(3);
+  });
+
+  it('defers appended messages until a pending tool result arrives while preserving line metadata', () => {
+    const entries = [
+      { lineNo: 1, data: { type: 'context.append_loop_event' as const,
+          event: { type: 'step.begin' as const, uuid: 's1' } }, raw: {} },
+      { lineNo: 2, data: { type: 'context.append_loop_event' as const,
+          event: { type: 'tool.call' as const, stepUuid: 's1', toolCallId: 'c1',
+            name: 'Read', args: { path: '/tmp/a' } } }, raw: {} },
+      { lineNo: 3, data: { type: 'context.append_message' as const,
+          message: { role: 'user' as const, content: [{ type: 'text' as const, text: 'reminder' }],
+            toolCalls: [], origin: { kind: 'injection' as const, variant: 'test' } } }, raw: {} },
+      { lineNo: 4, data: { type: 'context.append_loop_event' as const,
+          event: { type: 'tool.result' as const, toolCallId: 'c1', result: { output: 'ok' } } }, raw: {} },
+      { lineNo: 5, data: { type: 'context.append_loop_event' as const,
+          event: { type: 'step.end' as const, uuid: 's1' } }, raw: {} },
+    ];
+
+    const proj = projectContext(entries as any);
+    expect(proj.messages.map((message) => message.message.role)).toEqual([
+      'assistant',
+      'tool',
+      'user',
+    ]);
+    expect(proj.messages[2]!.message.content[0]).toMatchObject({ text: 'reminder' });
+    expect(proj.messages[2]!.lineNo).toBe(3);
   });
 
   it('does not reset contextTokens on a zero-usage step.end', () => {
@@ -133,31 +269,17 @@ describe('context-projector', () => {
       { lineNo: 1, data: { type: 'context.append_loop_event', event: { type: 'step.begin', uuid: 's1', turnId: 'T', step: 0 } }, raw: {} },
       { lineNo: 2, data: { type: 'context.append_loop_event', event: { type: 'step.end', uuid: 's1', turnId: 'T', step: 0, usage: { inputOther: 100, output: 20, inputCacheRead: 80, inputCacheCreation: 0 } } }, raw: {} },
       { lineNo: 3, data: { type: 'context.append_loop_event', event: { type: 'step.begin', uuid: 's2', turnId: 'T', step: 1 } }, raw: {} },
-      // content-filtered response: usage all zero — must NOT reset the fill to 0.
       { lineNo: 4, data: { type: 'context.append_loop_event', event: { type: 'step.end', uuid: 's2', turnId: 'T', step: 1, finishReason: 'filtered', usage: { inputOther: 0, output: 0, inputCacheRead: 0, inputCacheCreation: 0 } } }, raw: {} },
     ];
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const proj = projectContext(entries as any);
-    expect(proj.contextTokens).toBe(200); // step1 fill 200, kept across the zero step
+    expect(proj.contextTokens).toBe(200);
   });
-
-  // ---- Fix G: tool.result content must match what the model saw ---------------
-  // The engine's `ContextMemory.appendLoopEvent` (`tool.result` case) stores
-  // `createToolMessage(toolCallId, toolResultOutputForModel(event.result))`, NOT
-  // the raw `event.result.output`. `toolResultOutputForModel`
-  // (`packages/agent-core-v2/src/agent/contextMemory/`) normalizes
-  // error / empty outputs with sentinel strings. The projector must replicate
-  // that normalization so the model-view shows the content the model actually
-  // received for failed / empty tool calls.
 
   const TOOL_ERROR_STATUS = '<system>ERROR: Tool execution failed.</system>';
   const TOOL_EMPTY_STATUS = '<system>Tool output is empty.</system>';
   const TOOL_EMPTY_ERROR_STATUS =
     '<system>ERROR: Tool execution failed. Tool output is empty.</system>';
 
-  /** Build a minimal wire fixture: one assistant step with a tool call, then a
-   *  `tool.result` loop event carrying `result`. Returns the projected tool
-   *  message (last entry). */
   const projectToolResult = (result: unknown) => {
     const entries = [
       {
@@ -184,7 +306,12 @@ describe('context-projector', () => {
         lineNo: 3,
         data: {
           type: 'context.append_loop_event' as const,
-          event: { type: 'step.end' as const, uuid: 's1', turnId: 't1', step: 0 },
+          event: {
+            type: 'tool.result' as const,
+            parentUuid: 'tc1',
+            toolCallId: 'call_1',
+            result,
+          },
         },
         raw: {},
       },
@@ -192,12 +319,7 @@ describe('context-projector', () => {
         lineNo: 4,
         data: {
           type: 'context.append_loop_event' as const,
-          event: {
-            type: 'tool.result' as const,
-            parentUuid: 'tc1',
-            toolCallId: 'call_1',
-            result,
-          },
+          event: { type: 'step.end' as const, uuid: 's1', turnId: 't1', step: 0 },
         },
         raw: {},
       },
@@ -208,7 +330,7 @@ describe('context-projector', () => {
 
   it('tool.result: error string output is prefixed with the error sentinel', () => {
     const msg = projectToolResult({ output: 'boom: file not found', isError: true });
-    expect(msg.role).toBe('tool');
+    if (msg.role !== 'tool') throw new Error('expected tool message');
     expect(msg.toolCallId).toBe('call_1');
     expect(msg.isError).toBe(true);
     expect(msg.content).toEqual([
@@ -217,8 +339,6 @@ describe('context-projector', () => {
   });
 
   it('tool.result: error string starting with ERROR: still gets the wrapped status', () => {
-    // The <system>-wrapped status is the harness verdict; the tool's own
-    // "ERROR:" text is data, so the status is added unconditionally.
     const text = 'ERROR: already wrapped\ndetails here';
     const msg = projectToolResult({ output: text, isError: true });
     expect(msg.content).toEqual([{ type: 'text', text: `${TOOL_ERROR_STATUS}\n${text}` }]);
@@ -278,18 +398,31 @@ describe('context-projector', () => {
       { lineNo: 4, data: { type: 'context.append_message' as const, message: { role: 'user' as const, content: [{ type: 'text' as const, text: 'new' }], toolCalls: [] } }, raw: {} },
     ];
     const proj = projectContext(entries as any);
-    // Model view: a legacy record (no keptUserMessageCount) rebuilds the
-    // history as `[summary, ...history.slice(compactedCount)]` — 'old' is
-    // compacted away — then the new prompt is appended.
     expect(proj.messages.map((m) => m.source)).toEqual([
       'compaction_summary', 'append_message',
     ]);
-    // The compaction summary is a user message (the engine's own
-    // representation), not a synthetic system message.
     expect(proj.messages[0]!.message.role).toBe('user');
     expect(proj.messages[0]!.message.origin).toEqual({ kind: 'compaction_summary' });
     expect(proj.messages[0]!.message.content[0]).toMatchObject({ text: 'old stuff' });
     expect(proj.messages[1]!.message.content[0]).toMatchObject({ text: 'new' });
+  });
+
+  it('ignores a malformed compaction record like core-v2 restore', () => {
+    const entries = [
+      { lineNo: 1, data: { type: 'context.append_message' as const,
+          message: { role: 'user' as const, content: [{ type: 'text' as const, text: 'before' }], toolCalls: [] } }, raw: {} },
+      { lineNo: 2, data: { type: 'context.apply_compaction' as const,
+          summary: 'missing compactedCount' }, raw: {} },
+      { lineNo: 3, data: { type: 'context.append_message' as const,
+          message: { role: 'user' as const, content: [{ type: 'text' as const, text: 'after' }], toolCalls: [] } }, raw: {} },
+    ];
+
+    const projection = projectContext(entries as any);
+
+    expect(projection.messages.map((message) => message.message.content[0])).toMatchObject([
+      { text: 'before' },
+      { text: 'after' },
+    ]);
   });
 
   it('uses contextSummary only for the model view and raw summary for full history', () => {
@@ -301,8 +434,6 @@ describe('context-projector', () => {
     ];
 
     const model = projectContext(entries as any);
-    // Legacy record (no keptUserMessageCount): the pre-compaction prompt is
-    // compacted away, the model sees only the prefixed summary.
     expect(model.messages.map((m) => m.message.content[0])).toMatchObject([
       { text: 'prefixed summary' },
     ]);
@@ -327,24 +458,24 @@ describe('context-projector', () => {
           keptUserMessageCount: 2 }, raw: {} },
     ];
     const proj = projectContext(entries as any);
-    // [m0, m1, summary] — real user prompts are kept verbatim, the assistant
-    // tail is dropped.
-    expect(proj.messages).toHaveLength(3);
+    expect(proj.messages).toHaveLength(4);
     expect(proj.messages.map((m) => m.source)).toEqual([
-      'append_message', 'append_message', 'compaction_summary',
+      'append_message', 'append_message', 'compaction_summary', 'append_message',
     ]);
     expect(proj.messages[0]!.message.content[0]).toMatchObject({ text: 'm0' });
     expect(proj.messages[1]!.message.content[0]).toMatchObject({ text: 'm1' });
     expect(proj.messages[2]!.compaction).toEqual({ compactedCount: 3, tokensBefore: 100, tokensAfter: 10 });
     expect(proj.messages[2]!.message.content[0]).toMatchObject({ text: 'sum' });
+    expect(proj.messages[3]!.message.origin).toEqual({
+      kind: 'injection',
+      variant: 'compaction_continuation',
+    });
+    expect(proj.messages[3]!.message.content[0]).toMatchObject({
+      text: buildCompactionContinuationText(),
+    });
   });
 
   it('apply_compaction mirrors the legacy verbatim tail for records without keptUserMessageCount (model)', () => {
-    // A pre-rework record has no keptUserMessageCount. the engine's restore keeps
-    // the old `[summary, ...history.slice(compactedCount)]` tail (assistant/tool
-    // included), so the model view must do the same instead of applying the new
-    // kept-user selection — otherwise it would hide the assistant tail the resumed
-    // agent still has, and surface a pre-compaction user message the agent dropped.
     const entries = [
       { lineNo: 1, data: { type: 'context.append_message' as const,
           message: { role: 'user' as const, content: [{ type: 'text' as const, text: 'u0 (compacted away)' }], toolCalls: [], origin: { kind: 'user' as const } } }, raw: {} },
@@ -354,13 +485,11 @@ describe('context-projector', () => {
           message: { role: 'user' as const, content: [{ type: 'text' as const, text: 'u2 (tail)' }], toolCalls: [], origin: { kind: 'user' as const } } }, raw: {} },
       { lineNo: 4, data: { type: 'context.append_message' as const,
           message: { role: 'assistant' as const, content: [{ type: 'text' as const, text: 'a3 (tail)' }], toolCalls: [] } }, raw: {} },
-      // Legacy record: no keptUserMessageCount, compactedCount(2) < history(4).
       { lineNo: 5, data: { type: 'context.apply_compaction' as const,
           summary: 'sum', compactedCount: 2, tokensBefore: 100, tokensAfter: 10 }, raw: {} },
     ];
 
     const model = projectContext(entries as any);
-    // [summary, u2, a3] — the verbatim tail beyond compactedCount, summary first.
     expect(model.messages.map((m) => m.source)).toEqual([
       'compaction_summary', 'append_message', 'append_message',
     ]);
@@ -369,10 +498,10 @@ describe('context-projector', () => {
     ]);
   });
 
-  it('apply_compaction splits an oversized user pool into head + elision marker + tail (model)', () => {
-    const first = `FIRST ${'a'.repeat(4_000)}`; // ~1k tokens
-    const middle = 'b'.repeat(88_000); // ~22k tokens, over the 20k budget on its own
-    const last = `LAST ${'c'.repeat(4_000)}`; // ~1k tokens
+  it('apply_compaction splits an oversized user pool into head + elision marker + tail without partial user fragments (model)', () => {
+    const first = `FIRST ${'a'.repeat(4_000)}`;
+    const middle = 'b'.repeat(88_000);
+    const last = `LAST ${'c'.repeat(4_000)}`;
     const entries = [
       { lineNo: 1, data: { type: 'context.append_message' as const,
           message: { role: 'user' as const, content: [{ type: 'text' as const, text: first }], toolCalls: [], origin: { kind: 'user' as const } } }, raw: {} },
@@ -382,31 +511,29 @@ describe('context-projector', () => {
           message: { role: 'user' as const, content: [{ type: 'text' as const, text: last }], toolCalls: [], origin: { kind: 'user' as const } } }, raw: {} },
       { lineNo: 4, data: { type: 'context.apply_compaction' as const,
           summary: 'sum', compactedCount: 3, tokensBefore: 24_000, tokensAfter: 20_000,
-          keptUserMessageCount: 4, keptHeadUserMessageCount: 2 }, raw: {} },
+          keptUserMessageCount: 2, keptHeadUserMessageCount: 1, retentionStrategy: 'head-tail-v1' }, raw: {} },
     ];
 
     const proj = projectContext(entries as any);
-    // [FIRST, head slice of middle, marker, tail slice of middle, LAST, summary]
-    // — mirrors the engine's selectCompactionUserMessages + elision marker.
-    expect(proj.messages).toHaveLength(6);
+    expect(proj.messages).toHaveLength(5);
     const texts = proj.messages.map((m) =>
       m.message.content.map((p: any) => (p.type === 'text' ? p.text : '')).join(''),
     );
     expect(texts[0]).toBe(first);
-    expect(/^b+$/.test(texts[1]!)).toBe(true);
-    expect(middle.startsWith(texts[1]!)).toBe(true);
-    expect(proj.messages[2]!.message.origin).toEqual({
+    expect(proj.messages[1]!.message.origin).toEqual({
       kind: 'injection',
       variant: 'compaction_elision',
     });
-    expect(texts[2]).toContain('<system-reminder>');
-    expect(/^b+$/.test(texts[3]!)).toBe(true);
-    expect(middle.endsWith(texts[3]!)).toBe(true);
-    expect(texts[4]).toBe(last);
-    expect(proj.messages[5]!.source).toBe('compaction_summary');
-    // Synthesized entries (the head slice of the same message that anchors the
-    // tail, and the marker) get fractional lineNos so keys stay unique.
-    expect(new Set(proj.messages.map((m) => m.lineNo)).size).toBe(6);
+    expect(texts[1]).toContain('<system-reminder>');
+    expect(texts.some((text) => /^b+$/.test(text))).toBe(false);
+    expect(texts[2]).toBe(last);
+    expect(proj.messages[3]!.source).toBe('compaction_summary');
+    expect(proj.messages[4]!.message.origin).toEqual({
+      kind: 'injection',
+      variant: 'compaction_continuation',
+    });
+    expect(texts[4]).toBe(buildCompactionContinuationText());
+    expect(new Set(proj.messages.map((m) => m.lineNo)).size).toBe(5);
   });
 
   it('apply_compaction drops shell/local-command/background messages in model mode only', () => {
@@ -430,10 +557,10 @@ describe('context-projector', () => {
 
     const model = projectContext(entries as any);
     expect(model.messages.map((m) => m.source)).toEqual([
-      'append_message', 'compaction_summary', 'append_message',
+      'append_message', 'compaction_summary', 'append_message', 'append_message',
     ]);
     expect(model.messages.map((m) => m.message.content[0])).toMatchObject([
-      { text: 'real user' }, { text: 'sum' }, { text: 'new' },
+      { text: 'real user' }, { text: 'sum' }, { text: buildCompactionContinuationText() }, { text: 'new' },
     ]);
 
     const full = projectContext(entries as any, 'full');
@@ -448,27 +575,14 @@ describe('context-projector', () => {
     ]);
   });
 
-  // ---- Fix ④: UI-only markers must not offset the engine history indices ------
-  // the engine computes compactedCount (and the micro-compaction cutoff) as
-  // indices into _history, which NEVER contains the synthetic 'undo'/'clear'
-  // markers we push into our messages array. So index-based ops must count ONLY
-  // real history entries (append_message + compaction_summary), skipping
-  // 'undo'/'clear' markers.
-
   it('apply_compaction keeps user messages across a preceding undo marker (model)', () => {
     const userMsg = (text: string) => ({
       role: 'user' as const, content: [{ type: 'text' as const, text }], toolCalls: [],
       origin: { kind: 'user' as const },
     });
-    // Step 1: append u1, u2 then undo(1) → removes u2, leaves [u1, <undo marker>].
-    // Step 2: append u3, u4 → array is [u1, <undo marker>, u3, u4].
-    // History entries (the engine _history, which has NO marker) are the three
-    // real user prompts [u1, u3, u4]. Compaction keeps all of them (they fit the
-    // budget) and appends the summary, dropping only the synthetic undo marker.
-    // This pins that the marker does not offset the kept-user selection — a naive
-    // array-slice would have retained the wrong prompts.
     const entries = [
       { lineNo: 1, data: { type: 'context.append_message' as const, message: userMsg('u1') }, raw: {} },
+      { lineNo: 2, data: turnPrompt('u2'), raw: {} },
       { lineNo: 2, data: { type: 'context.append_message' as const, message: userMsg('u2') }, raw: {} },
       { lineNo: 3, data: { type: 'context.undo' as const, count: 1 }, raw: {} },
       { lineNo: 4, data: { type: 'context.append_message' as const, message: userMsg('u3') }, raw: {} },
@@ -478,12 +592,12 @@ describe('context-projector', () => {
           keptUserMessageCount: 3 }, raw: {} },
     ];
     const proj = projectContext(entries as any);
-    // Correct: [u1, u3, u4, summary]. The marker is gone, all real prompts kept.
     expect(proj.messages.map((m) => m.source)).toEqual([
-      'append_message', 'append_message', 'append_message', 'compaction_summary',
+      'append_message', 'append_message', 'append_message', 'compaction_summary', 'append_message',
     ]);
     expect(proj.messages.map((m) => m.message.content[0])).toMatchObject([
       { text: 'u1' }, { text: 'u3' }, { text: 'u4' }, { text: 'sum' },
+      { text: buildCompactionContinuationText() },
     ]);
   });
 
@@ -496,19 +610,9 @@ describe('context-projector', () => {
       role: 'user' as const, content: [{ type: 'text' as const, text }], toolCalls: [],
       origin: { kind: 'user' as const },
     });
-    // Step 1: append tool c0, user u1 then undo(1) → removes u1, leaves
-    //   [c0, <undo marker>].
-    // Step 2: append tool c1 → array is [c0, <undo marker>, c1].
-    // History entries (no marker) are [c0, c1]. A micro cutoff=2 means "blank the
-    // first 2 HISTORY entries" → both c0 AND c1 must be blanked.
-    //
-    // The naive array-index pass (i < cutoff=2 over the messages array) would
-    // blank array index 0 (c0) and index 1 (the undo marker — a no-op since it is
-    // not a tool message), then STOP before reaching c1 at array index 2, leaving
-    // c1 WRONGLY un-blanked. This pins the history-aware behaviour and FAILS
-    // against the naive array-index pass.
     const entries = [
       { lineNo: 1, data: { type: 'context.append_message' as const, message: toolMsg('c0', bigText) }, raw: {} },
+      { lineNo: 2, data: turnPrompt('u1'), raw: {} },
       { lineNo: 2, data: { type: 'context.append_message' as const, message: userMsg('u1') }, raw: {} },
       { lineNo: 3, data: { type: 'context.undo' as const, count: 1 }, raw: {} },
       { lineNo: 4, data: { type: 'context.append_message' as const, message: toolMsg('c1', bigText) }, raw: {} },
@@ -516,7 +620,6 @@ describe('context-projector', () => {
     ];
     const proj = projectContext(entries as any);
     expect(proj.messages.map((m) => m.source)).toEqual(['append_message', 'undo', 'append_message']);
-    // Both real tool results are within the first 2 history entries → both blanked.
     expect(proj.messages[0]!.message.content).toEqual([{ type: 'text', text: '[Old tool result content cleared]' }]);
     expect(proj.messages[2]!.message.content).toEqual([{ type: 'text', text: '[Old tool result content cleared]' }]);
   });
@@ -530,11 +633,11 @@ describe('context-projector', () => {
       { lineNo: 1, data: { type: 'context.append_message' as const, message: userMsg('u1') }, raw: {} },
       { lineNo: 2, data: { type: 'context.append_message' as const,
           message: { role: 'assistant' as const, content: [{ type: 'text' as const, text: 'a1' }], toolCalls: [] } }, raw: {} },
+      { lineNo: 3, data: turnPrompt('u2'), raw: {} },
       { lineNo: 3, data: { type: 'context.append_message' as const, message: userMsg('u2') }, raw: {} },
       { lineNo: 4, data: { type: 'context.undo' as const, count: 1 }, raw: {} },
     ];
     const proj = projectContext(entries as any);
-    // count=1 removes u2 (the last real user prompt). u1 + a1 remain, then an undo marker.
     expect(proj.messages.map((m) => m.source)).toEqual(['append_message', 'append_message', 'undo']);
     expect(proj.messages[0]!.message.content[0]).toMatchObject({ text: 'u1' });
     expect(proj.messages[1]!.message.content[0]).toMatchObject({ text: 'a1' });
@@ -542,46 +645,163 @@ describe('context-projector', () => {
     expect(proj.messages[2]!.lineNo).toBe(4);
   });
 
-  it('context.undo keeps injection messages inside the undo window (skip, not remove)', () => {
+  it('context.undo removes injection messages owned by the undone prompt inside the undo window', () => {
     const userMsg = (text: string) => ({
-      role: 'user' as const, content: [{ type: 'text' as const, text }], toolCalls: [],
+      id: text, role: 'user' as const, content: [{ type: 'text' as const, text }], toolCalls: [],
       origin: { kind: 'user' as const },
     });
-    const injectionMsg = (text: string) => ({
+    const injectionMsg = (text: string, ownerPromptId: string) => ({
       role: 'user' as const, content: [{ type: 'text' as const, text }], toolCalls: [],
-      origin: { kind: 'injection' as const },
+      origin: { kind: 'injection' as const, ownerPromptId },
     });
-    // Layout: [u1, a1, u2, INJECTION, a2]. undo(1) walks from the end:
-    //   a2  → removed (non-injection)
-    //   INJECTION → skipped (kept), NOT counted
-    //   u2  → removed, real user prompt → count(1) reached → stop.
-    // The injection sits INSIDE the undo window (between the trailing real user
-    // prompt u2 and the cutoff) and must SURVIVE; u2 and a2 around it are gone.
     const entries = [
       { lineNo: 1, data: { type: 'context.append_message' as const, message: userMsg('u1') }, raw: {} },
       { lineNo: 2, data: { type: 'context.append_message' as const,
           message: { role: 'assistant' as const, content: [{ type: 'text' as const, text: 'a1' }], toolCalls: [] } }, raw: {} },
+      { lineNo: 3, data: turnPrompt('u2'), raw: {} },
       { lineNo: 3, data: { type: 'context.append_message' as const, message: userMsg('u2') }, raw: {} },
-      { lineNo: 4, data: { type: 'context.append_message' as const, message: injectionMsg('inj') }, raw: {} },
+      { lineNo: 4, data: { type: 'context.append_message' as const, message: injectionMsg('inj', 'u2') }, raw: {} },
       { lineNo: 5, data: { type: 'context.append_message' as const,
           message: { role: 'assistant' as const, content: [{ type: 'text' as const, text: 'a2' }], toolCalls: [] } }, raw: {} },
       { lineNo: 6, data: { type: 'context.undo' as const, count: 1 }, raw: {} },
     ];
     const proj = projectContext(entries as any);
-    // u1, a1 remain; the injection survives in place; u2 + a2 removed; undo marker last.
     expect(proj.messages.map((m) => m.source)).toEqual([
-      'append_message', 'append_message', 'append_message', 'undo',
+      'append_message', 'append_message', 'undo',
     ]);
     expect(proj.messages[0]!.message.content[0]).toMatchObject({ text: 'u1' });
     expect(proj.messages[1]!.message.content[0]).toMatchObject({ text: 'a1' });
-    expect(proj.messages[2]!.message.origin).toEqual({ kind: 'injection' });
-    expect(proj.messages[2]!.message.content[0]).toMatchObject({ text: 'inj' });
-    // removedMessageCount counts only the removed (non-skipped) messages: u2 + a2 = 2.
+    expect(proj.messages[2]!.undo).toEqual({ count: 1, removedMessageCount: 3 });
+  });
+
+  it('context.undo includes a prompt-owned injection immediately before its prompt', () => {
+    const entries = [
+      { lineNo: 1, data: { type: 'context.append_message' as const, message: {
+          id: 'p1', role: 'user' as const,
+          content: [{ type: 'text' as const, text: 'u1' }], toolCalls: [],
+          origin: { kind: 'user' as const },
+        } }, raw: {} },
+      { lineNo: 2, data: { type: 'context.append_message' as const, message: {
+          role: 'user' as const,
+          content: [{ type: 'text' as const, text: 'owned reminder' }], toolCalls: [],
+          origin: { kind: 'injection' as const, variant: 'prompt-context', ownerPromptId: 'p2' },
+        } }, raw: {} },
+      { lineNo: 2.5, data: turnPrompt('u2', 'p2'), raw: {} },
+      { lineNo: 3, data: { type: 'context.append_message' as const, message: {
+          id: 'p2', role: 'user' as const,
+          content: [{ type: 'text' as const, text: 'u2' }], toolCalls: [],
+          origin: { kind: 'user' as const },
+        } }, raw: {} },
+      { lineNo: 4, data: { type: 'context.append_message' as const, message: {
+          role: 'assistant' as const,
+          content: [{ type: 'text' as const, text: 'a2' }], toolCalls: [],
+        } }, raw: {} },
+      { lineNo: 5, data: { type: 'context.undo' as const, count: 1 }, raw: {} },
+    ];
+
+    const proj = projectContext(entries as any);
+    expect(proj.messages.map((message) => message.source)).toEqual(['append_message', 'undo']);
+    expect(proj.messages[0]!.message.content[0]).toMatchObject({ text: 'u1' });
+    expect(proj.messages[1]!.undo).toEqual({ count: 1, removedMessageCount: 3 });
+  });
+
+  it('context.undo in model mode retains surviving ownerPromptId injections written inside the undone turn window', () => {
+    const entries = [
+      { lineNo: 1, data: turnPrompt('u1', 'p1'), raw: {} },
+      { lineNo: 2, data: { type: 'context.append_message' as const, message: {
+          id: 'p1', role: 'user' as const, content: [{ type: 'text' as const, text: 'u1' }], toolCalls: [], origin: { kind: 'user' as const },
+        } }, raw: {} },
+      { lineNo: 3, data: { type: 'context.append_message' as const, message: {
+          role: 'assistant' as const, content: [{ type: 'text' as const, text: 'a1' }], toolCalls: [],
+        } }, raw: {} },
+      { lineNo: 4, data: turnPrompt('u2', 'p2'), raw: {} },
+      { lineNo: 5, data: { type: 'context.append_message' as const, message: {
+          id: 'p2', role: 'user' as const, content: [{ type: 'text' as const, text: 'u2' }], toolCalls: [], origin: { kind: 'user' as const },
+        } }, raw: {} },
+      { lineNo: 6, data: { type: 'context.append_message' as const, message: {
+          role: 'user' as const, content: [{ type: 'text' as const, text: 'late reminder for p1' }], toolCalls: [],
+          origin: { kind: 'injection' as const, ownerPromptId: 'p1' },
+        } }, raw: {} },
+      { lineNo: 7, data: { type: 'context.append_message' as const, message: {
+          role: 'assistant' as const, content: [{ type: 'text' as const, text: 'a2' }], toolCalls: [],
+        } }, raw: {} },
+      { lineNo: 8, data: { type: 'context.undo' as const, count: 1 }, raw: {} },
+    ];
+    const proj = projectContext(entries as any, 'model');
+    expect(proj.messages.map((m) => m.source)).toEqual(['append_message', 'append_message', 'append_message', 'undo']);
+    expect(proj.messages.slice(0, 3).map((m) => m.message.content[0])).toEqual([
+      { type: 'text', text: 'u1' },
+      { type: 'text', text: 'a1' },
+      { type: 'text', text: 'late reminder for p1' },
+    ]);
     expect(proj.messages[3]!.undo).toEqual({ count: 1, removedMessageCount: 2 });
   });
 
+  it('context.undo in model mode keeps engine counts across mixed bare and agent.switched undos', () => {
+    const user = (id: string, text: string) => ({ type: 'context.append_message' as const, message: {
+      id, role: 'user' as const, content: [{ type: 'text' as const, text }], toolCalls: [], origin: { kind: 'user' as const },
+    } });
+    const assistant = (text: string) => ({ type: 'context.append_message' as const, message: {
+      role: 'assistant' as const, content: [{ type: 'text' as const, text }], toolCalls: [],
+    } });
+    const entries = [
+      { lineNo: 1, data: turnPrompt('u1', 'p1'), raw: {} },
+      { lineNo: 2, data: user('p1', 'u1'), raw: {} },
+      { lineNo: 3, data: assistant('a1'), raw: {} },
+      { lineNo: 4, data: turnPrompt('u2', 'p2'), raw: {} },
+      { lineNo: 5, data: user('p2', 'u2'), raw: {} },
+      { lineNo: 6, data: assistant('a2'), raw: {} },
+      { lineNo: 7, data: { type: 'context.undo' as const, count: 1 }, raw: {} },
+      { lineNo: 8, data: turnPrompt('u3', 'p3'), raw: {} },
+      { lineNo: 9, data: user('p3', 'u3'), raw: {} },
+      { lineNo: 10, data: assistant('a3'), raw: {} },
+      { lineNo: 11, data: { type: 'turn.ended' as const, turnId: 2, reason: 'completed' as const }, raw: {} },
+      { lineNo: 12, data: {
+          type: 'agent.switched' as const, branch: 'b1', reason: 'undo',
+          base: { branch: 'main', line: 8 }, turns: 1, legacyUndoLine: 13,
+        }, raw: {} },
+      { lineNo: 13, data: { type: 'context.undo' as const, count: 1 }, raw: {} },
+      { lineNo: 14, data: { type: 'context.undone' as const, turns: 1, fromTurnId: 2 }, raw: {} },
+      { lineNo: 15, data: turnPrompt('u4', 'p4'), raw: {} },
+      { lineNo: 16, data: user('p4', 'u4'), raw: {} },
+      { lineNo: 17, data: assistant('a4'), raw: {} },
+    ];
+    const proj = projectContext(entries as any, 'model');
+    const undos = proj.messages.filter((m) => m.source === 'undo').map((m) => m.undo);
+    expect(undos).toEqual([{ count: 1, removedMessageCount: 2 }, { count: 1, removedMessageCount: 2 }]);
+    expect(proj.messages.filter((m) => m.source === 'append_message').map((m) => m.message.content[0])).toEqual([
+      { type: 'text', text: 'u1' }, { type: 'text', text: 'a1' },
+      { type: 'text', text: 'u4' }, { type: 'text', text: 'a4' },
+    ]);
+  });
+
+  it('context.apply_compaction after a bare context.undo compacts only the surviving engine context', () => {
+    const entries = [
+      { lineNo: 1, data: turnPrompt('u1', 'p1'), raw: {} },
+      { lineNo: 2, data: { type: 'context.append_message' as const, message: {
+          id: 'p1', role: 'user' as const, content: [{ type: 'text' as const, text: 'keep me' }], toolCalls: [], origin: { kind: 'user' as const },
+        } }, raw: {} },
+      { lineNo: 3, data: { type: 'context.append_message' as const, message: {
+          role: 'assistant' as const, content: [{ type: 'text' as const, text: 'keep answer' }], toolCalls: [],
+        } }, raw: {} },
+      { lineNo: 4, data: turnPrompt('u2', 'p2'), raw: {} },
+      { lineNo: 5, data: { type: 'context.append_message' as const, message: {
+          id: 'p2', role: 'user' as const, content: [{ type: 'text' as const, text: 'drop me' }], toolCalls: [], origin: { kind: 'user' as const },
+        } }, raw: {} },
+      { lineNo: 6, data: { type: 'context.append_message' as const, message: {
+          role: 'assistant' as const, content: [{ type: 'text' as const, text: 'drop answer' }], toolCalls: [],
+        } }, raw: {} },
+      { lineNo: 7, data: { type: 'context.undo' as const, count: 1 }, raw: {} },
+      { lineNo: 8, data: { type: 'context.apply_compaction' as const, summary: 'summary of kept', keptUserMessageCount: 0, compactedCount: 2, tokensBefore: 100, tokensAfter: 10 }, raw: {} },
+    ];
+    const proj = projectContext(entries as any, 'model');
+    expect(proj.messages.some((m) => m.source === 'compaction_summary')).toBe(true);
+    expect(JSON.stringify(proj.messages)).not.toContain('drop me');
+    expect(JSON.stringify(proj.messages)).not.toContain('drop answer');
+  });
+
   it('micro_compaction.apply blanks tool-result content before the cutoff', () => {
-    const bigText = 'x'.repeat(2000); // comfortably above the 100-token min
+    const bigText = 'x'.repeat(2000);
     const toolMsg = (id: string, text: string) => ({
       role: 'tool' as const, content: [{ type: 'text' as const, text }], toolCalls: [], toolCallId: id,
     });
@@ -591,15 +811,11 @@ describe('context-projector', () => {
       { lineNo: 3, data: { type: 'micro_compaction.apply' as const, cutoff: 1 }, raw: {} },
     ];
     const proj = projectContext(entries as any);
-    // index 0 < cutoff(1) and is a large tool message → blanked; index 1 kept.
     expect(proj.messages[0]!.message.content).toEqual([{ type: 'text', text: '[Old tool result content cleared]' }]);
     expect(proj.messages[1]!.message.content[0]).toMatchObject({ text: bigText });
   });
 
   it('micro_compaction.apply counts think parts toward the min-content gate', () => {
-    // A tool result dominated by a large `think` part (tiny text) must clear the
-    // min-content gate and be blanked — mirroring the engine's token estimator,
-    // which counts both text and think parts.
     const entries = [
       { lineNo: 1, data: { type: 'context.append_message' as const, message: {
           role: 'tool' as const, toolCallId: 'c0', toolCalls: [],
@@ -615,10 +831,6 @@ describe('context-projector', () => {
   });
 
   it('micro_compaction.apply weights non-ASCII (CJK) chars as full tokens', () => {
-    // ~150 CJK chars. Under a naive chars/4 estimate this is ~38 tokens (< 100
-    // gate → NOT blanked, the bug). the engine counts each non-ASCII char as a
-    // full token → ~150 tokens (>= gate → blanked). Assert it IS blanked, so a
-    // Chinese-heavy tool result diverges from the engine no longer.
     const cjk = '中'.repeat(150);
     const entries = [
       { lineNo: 1, data: { type: 'context.append_message' as const, message: {
@@ -644,7 +856,6 @@ describe('context-projector', () => {
       { lineNo: 5, data: { type: 'context.append_message' as const, message: toolMsg('n1', bigText) }, raw: {} },
     ];
     const proj = projectContext(entries as any);
-    // clear() ran reset() → cutoff back to 0, so the new tool messages must NOT be blanked.
     expect(proj.messages).toHaveLength(2);
     expect(proj.messages[0]!.message.content[0]).toMatchObject({ text: bigText });
     expect(proj.messages[1]!.message.content[0]).toMatchObject({ text: bigText });
@@ -663,8 +874,6 @@ describe('context-projector', () => {
       { lineNo: 4, data: { type: 'context.append_message' as const, message: toolMsg('n0', bigText) }, raw: {} },
     ];
     const proj = projectContext(entries as any);
-    // applyCompaction() ran reset() → cutoff back to 0. Result: [summary, n0].
-    // n0 must NOT be blanked.
     expect(proj.messages).toHaveLength(2);
     expect(proj.messages[0]!.source).toBe('compaction_summary');
     expect(proj.messages[1]!.message.content[0]).toMatchObject({ text: bigText });
@@ -679,25 +888,16 @@ describe('context-projector', () => {
       role: 'user' as const, content: [{ type: 'text' as const, text }], toolCalls: [],
       origin: { kind: 'user' as const },
     });
-    // Layout: [tool c0, user u1, tool c2]. cutoff=3 covers all three. undo(1)
-    // removes the trailing real user prompt u1 AND the messages after it (c2),
-    // walking from the end: c2 (removed, not a user prompt), u1 (removed, user
-    // prompt → count reached). Remaining: [c0, undo-marker]. The cutoff must be
-    // clamped to min(3, postLen) so a LATER appended tool message is not blanked
-    // by the stale large cutoff.
     const entries = [
       { lineNo: 1, data: { type: 'context.append_message' as const, message: toolMsg('c0', bigText) }, raw: {} },
+      { lineNo: 2, data: turnPrompt('u1'), raw: {} },
       { lineNo: 2, data: { type: 'context.append_message' as const, message: userMsg('u1') }, raw: {} },
       { lineNo: 3, data: { type: 'context.append_message' as const, message: toolMsg('c2', bigText) }, raw: {} },
       { lineNo: 4, data: { type: 'micro_compaction.apply' as const, cutoff: 3 }, raw: {} },
       { lineNo: 5, data: { type: 'context.undo' as const, count: 1 }, raw: {} },
-      // appended AFTER undo: index 2 in the final list ([c0, undo-marker, n0]).
       { lineNo: 6, data: { type: 'context.append_message' as const, message: toolMsg('n0', bigText) }, raw: {} },
     ];
     const proj = projectContext(entries as any);
-    // After undo: [c0, undo-marker]; then n0 appended → [c0, undo-marker, n0].
-    // Clamp made cutoff = min(3, 2) = 2, so n0 (index 2) is NOT blanked.
-    // c0 (index 0 < 2) IS still blanked (the still-valid prefix).
     expect(proj.messages.map((m) => m.source)).toEqual(['append_message', 'undo', 'append_message']);
     expect(proj.messages[0]!.message.content).toEqual([{ type: 'text', text: '[Old tool result content cleared]' }]);
     expect(proj.messages[2]!.message.content[0]).toMatchObject({ text: bigText });
@@ -712,48 +912,21 @@ describe('context-projector', () => {
       role: 'user' as const, content: [{ type: 'text' as const, text }], toolCalls: [],
       origin: { kind: 'user' as const },
     });
-    // A PRIOR undo must leave a surviving marker so that, at a LATER undo's clamp,
-    // the array length exceeds the history-entry count by that marker. the engine
-    // clamps against `_history.length` (NO markers); clamping against
-    // `messages.length` here would be one too high and wrongly blank a later
-    // tool result.
-    //
-    // Trace (model mode):
-    //   1. append u1, u2 → [u1, u2]
-    //   2. undo(1) removes u2 → [u1] then pushes marker → [u1, <undo#1>]
-    //   3. append u3 → [u1, <undo#1>, u3]
-    //   4. micro_compaction cutoff=5 (large) → microCutoff=5
-    //   5. undo(1) removes u3 (cutoff index 2); the <undo#1> marker at index 1
-    //      SURVIVES (1 < 2) → [u1, <undo#1>]. Clamp:
-    //        - buggy  min(5, messages.length=2) = 2
-    //        - fixed  min(5, historyCount=1)    = 1   (u1 is history; marker is not)
-    //      then push <undo#2> → [u1, <undo#1>, <undo#2>]
-    //   6. append big tool n0 → [u1, <undo#1>, <undo#2>, n0]
-    //
-    // Final blanking iterates history entries only (markers skipped). n0 is at
-    // history index 1 (only u1 precedes it as a history entry). It is blanked iff
-    // historyIndex(1) < microCutoff:
-    //   - buggy  microCutoff=2 → 1 < 2 → n0 WRONGLY blanked
-    //   - fixed  microCutoff=1 → 1 >= 1 → pass breaks → n0 preserved
-    // So this is RED (n0 blanked) under the messages.length clamp and GREEN under
-    // the history-count clamp.
     const entries = [
       { lineNo: 1, data: { type: 'context.append_message' as const, message: userMsg('u1') }, raw: {} },
+      { lineNo: 2, data: turnPrompt('u2'), raw: {} },
       { lineNo: 2, data: { type: 'context.append_message' as const, message: userMsg('u2') }, raw: {} },
       { lineNo: 3, data: { type: 'context.undo' as const, count: 1 }, raw: {} },
+      { lineNo: 4, data: turnPrompt('u3'), raw: {} },
       { lineNo: 4, data: { type: 'context.append_message' as const, message: userMsg('u3') }, raw: {} },
       { lineNo: 5, data: { type: 'micro_compaction.apply' as const, cutoff: 5 }, raw: {} },
       { lineNo: 6, data: { type: 'context.undo' as const, count: 1 }, raw: {} },
-      // appended AFTER the second undo, at history index 1.
       { lineNo: 7, data: { type: 'context.append_message' as const, message: toolMsg('n0', bigText) }, raw: {} },
     ];
     const proj = projectContext(entries as any);
     expect(proj.messages.map((m) => m.source)).toEqual([
       'append_message', 'undo', 'undo', 'append_message',
     ]);
-    // u1 (history index 0 < cutoff) is blanked-eligible but is a user message, so
-    // unchanged. n0 (history index 1) must NOT be blanked: its original content
-    // is preserved, not replaced by the cleared marker.
     expect(proj.messages[3]!.message.content).toEqual([{ type: 'text', text: bigText }]);
   });
 
@@ -788,7 +961,7 @@ describe('context-projector', () => {
             usage: { inputOther: 10, output: 5, inputCacheRead: 2, inputCacheCreation: 3 } } }, raw: {} },
     ];
     const proj = projectContext(entries as any);
-    expect(proj.contextTokens).toBe(20); // 10+5+2+3, absolute (not summed across usage.record)
+    expect(proj.contextTokens).toBe(20);
   });
 
   it('uses context.update_token_count as the latest absolute context-token snapshot', () => {
@@ -801,11 +974,6 @@ describe('context-projector', () => {
     expect(proj.contextTokens).toBe(42);
   });
 
-  // ---- Fix ②: contextTokens updates on clear / compaction lifecycle events ---
-  // the engine ContextMemory sets _tokenCount on clear() (→ 0) and
-  // applyCompaction(result) (→ result.tokensAfter), not only on step.end. These
-  // are derived state, so they apply identically in both projection modes.
-
   for (const mode of ['model', 'full'] as const) {
     it(`resets contextTokens to 0 after a context.clear (mode=${mode})`, () => {
       const entries = [
@@ -814,7 +982,6 @@ describe('context-projector', () => {
         { lineNo: 2, data: { type: 'context.append_loop_event' as const,
             event: { type: 'step.end' as const, uuid: 's1', turnId: 't1', step: 0,
               usage: { inputOther: 10, output: 5, inputCacheRead: 2, inputCacheCreation: 3 } } }, raw: {} },
-        // clear() is the last token-affecting event → contextTokens must be 0.
         { lineNo: 3, data: { type: 'context.clear' as const }, raw: {} },
       ];
       const proj = projectContext(entries as any, mode);
@@ -828,8 +995,6 @@ describe('context-projector', () => {
         { lineNo: 2, data: { type: 'context.append_loop_event' as const,
             event: { type: 'step.end' as const, uuid: 's1', turnId: 't1', step: 0,
               usage: { inputOther: 100, output: 0, inputCacheRead: 0, inputCacheCreation: 0 } } }, raw: {} },
-        // applyCompaction is the last token-affecting event → contextTokens must
-        // be tokensAfter (30), not the pre-compaction step.end snapshot (100).
         { lineNo: 3, data: { type: 'context.apply_compaction' as const,
             summary: 'sum', compactedCount: 0, tokensBefore: 100, tokensAfter: 30 }, raw: {} },
       ];
@@ -837,11 +1002,6 @@ describe('context-projector', () => {
       expect(proj.contextTokens).toBe(30);
     });
   }
-
-  // ---- Full-history mode (Unit 6) -------------------------------------------
-  // In 'full' mode the four destructive lifecycle events insert an inline
-  // marker but do NOT mutate/drop the surrounding message list. 'model' mode
-  // (the default) keeps the existing model's-eye behaviour byte-identical.
 
   it("defaults to 'model' mode when no 2nd arg is passed (keeps recent user messages + summary)", () => {
     const entries = [
@@ -853,11 +1013,9 @@ describe('context-projector', () => {
           summary: 'sum', compactedCount: 2, tokensBefore: 100, tokensAfter: 10,
           keptUserMessageCount: 2 }, raw: {} },
     ];
-    // No 2nd arg → 'model' default: the real user prompts are kept verbatim and
-    // the summary is appended after them.
     const proj = projectContext(entries as any);
     expect(proj.messages.map((m) => m.source)).toEqual([
-      'append_message', 'append_message', 'compaction_summary',
+      'append_message', 'append_message', 'compaction_summary', 'append_message',
     ]);
     expect(proj.messages[0]!.message.content[0]).toMatchObject({ text: 'm0' });
     expect(proj.messages[1]!.message.content[0]).toMatchObject({ text: 'm1' });
@@ -875,9 +1033,6 @@ describe('context-projector', () => {
           message: { role: 'user' as const, content: [{ type: 'text' as const, text: 'm3' }], toolCalls: [] } }, raw: {} },
     ];
     const proj = projectContext(entries as any, 'full');
-    // m0, m1 are KEPT (not dropped), then the summary marker is appended inline,
-    // then the post-compaction tail (m3). Contrast the model-mode test above
-    // which drops the first compactedCount messages.
     expect(proj.messages.map((m) => m.source)).toEqual([
       'append_message', 'append_message', 'compaction_summary', 'append_message',
     ]);
@@ -897,12 +1052,11 @@ describe('context-projector', () => {
       { lineNo: 1, data: { type: 'context.append_message' as const, message: userMsg('u1') }, raw: {} },
       { lineNo: 2, data: { type: 'context.append_message' as const,
           message: { role: 'assistant' as const, content: [{ type: 'text' as const, text: 'a1' }], toolCalls: [] } }, raw: {} },
+      { lineNo: 3, data: turnPrompt('u2'), raw: {} },
       { lineNo: 3, data: { type: 'context.append_message' as const, message: userMsg('u2') }, raw: {} },
       { lineNo: 4, data: { type: 'context.undo' as const, count: 1 }, raw: {} },
     ];
     const proj = projectContext(entries as any, 'full');
-    // All three messages are KEPT, then an undo marker is appended. The
-    // removedMessageCount still reflects what WOULD have been removed (u2 → 1).
     expect(proj.messages.map((m) => m.source)).toEqual([
       'append_message', 'append_message', 'append_message', 'undo',
     ]);
@@ -922,7 +1076,6 @@ describe('context-projector', () => {
           message: { role: 'user' as const, content: [{ type: 'text' as const, text: 'b' }], toolCalls: [] } }, raw: {} },
     ];
     const proj = projectContext(entries as any, 'full');
-    // 'a' KEPT, then a 'clear' marker, then 'b' — not emptied.
     expect(proj.messages.map((m) => m.source)).toEqual(['append_message', 'clear', 'append_message']);
     expect(proj.messages[0]!.message.content[0]).toMatchObject({ text: 'a' });
     expect(proj.messages[1]!.source).toBe('clear');
@@ -931,7 +1084,7 @@ describe('context-projector', () => {
   });
 
   it("full mode does NOT blank the tool result on micro-compaction (shows original content)", () => {
-    const bigText = 'x'.repeat(2000); // comfortably above the 100-token min
+    const bigText = 'x'.repeat(2000);
     const toolMsg = (id: string, text: string) => ({
       role: 'tool' as const, content: [{ type: 'text' as const, text }], toolCalls: [], toolCallId: id,
     });
@@ -941,8 +1094,6 @@ describe('context-projector', () => {
       { lineNo: 3, data: { type: 'micro_compaction.apply' as const, cutoff: 1 }, raw: {} },
     ];
     const proj = projectContext(entries as any, 'full');
-    // In 'model' mode index 0 would be blanked; in 'full' mode the original
-    // content is preserved.
     expect(proj.messages[0]!.message.content[0]).toMatchObject({ text: bigText });
     expect(proj.messages[1]!.message.content[0]).toMatchObject({ text: bigText });
   });
@@ -1003,9 +1154,6 @@ describe('context-projector', () => {
     const bubble = proj.messages.at(-1)!;
     expect(bubble.source).toBe('compaction_summary');
     expect(bubble.message.content[0]).toMatchObject({ text: 'compacted so far' });
-    // No tokensAfter on the record → the engine's fallback: an estimate over
-    // the reconstructed shape (here just the summary bubble), NOT the stale
-    // pre-compaction 7777.
     const expected = estimateTokensForMessages([bubble.message]);
     expect(proj.contextTokens).toBe(expected);
     expect(proj.contextTokens).not.toBe(7777);
@@ -1015,9 +1163,6 @@ describe('context-projector', () => {
   });
 
   it('apply_compaction replays a legacy tail even when compactedCount covers the whole history', () => {
-    // Legacy-tail rule (no keptUserMessageCount) is unconditional on how
-    // compactedCount compares to the current history length — the engine's
-    // restore is always `[summary, ...history.slice(compactedCount)]`.
     const entries = [
       { lineNo: 1, data: { type: 'context.append_message' as const,
           message: { role: 'user' as const, content: [{ type: 'text' as const, text: 'u1' }], toolCalls: [], origin: { kind: 'user' as const } } }, raw: {} },
@@ -1043,7 +1188,6 @@ describe('context-projector', () => {
           keptUserMessageCount: 1, legacyTail: true }, raw: {} },
     ];
     const proj = projectContext(entries as any);
-    // Verbatim tail [summary, a2], not the kept-user selection.
     expect(proj.messages.map((m) => m.source)).toEqual(['compaction_summary', 'append_message']);
     expect(proj.messages[1]!.message.content[0]).toMatchObject({ text: 'a2 (tail)' });
     expect(proj.contextTokens).toBe(5);
@@ -1068,12 +1212,11 @@ describe('context-projector', () => {
       { lineNo: 5, data: { type: 'task.started' as const, agentId: 'main', info: { taskId: 'bash-abc12345', description: 'x', status: 'running' as const, startedAt: 1, endedAt: null } }, raw: {} },
       { lineNo: 6, data: { type: 'cron.add' as const, agentId: 'main', task: { id: '01ARZ3NDEKTSV4RRFFQ69G5FAV', cron: '* * * * *', prompt: 'p', createdAt: 1 } }, raw: {} },
       { lineNo: 7, data: { type: 'plan.revision' as const, agentId: 'main', id: 'plan1', version: 2, key: 'k', sha256: 's', bytes: 10 }, raw: {} },
-      { lineNo: 8, data: { type: 'runtime.set_binding' as const, agentId: 'main', workspaceId: 'w', runtimeId: 'r' }, raw: {} },
+      { lineNo: 8, data: { type: 'environment.set_binding' as const, agentId: 'main', workspaceId: 'w', environmentId: 'r' }, raw: {} },
       { lineNo: 9, data: { type: 'staleGuard.recorded' as const, path: '/x', mtimeMs: 1 }, raw: {} },
       { lineNo: 10, data: { type: 'interruptionReminder.recorded' as const, agentId: 'main', turnId: 1 }, raw: {} },
     ];
     const proj = projectContext(entries as any);
-    // None of these append messages or move derived context state.
     expect(proj.messages).toEqual([]);
     expect(proj.contextTokens).toBe(0);
     expect(proj.usage.byScope.session).toEqual({

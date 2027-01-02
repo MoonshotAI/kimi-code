@@ -6,11 +6,9 @@ import {
   type ExitPlanModeInput,
 } from '#/features/plan/tools/exit-plan-mode/exit-plan-mode';
 import { ExitPlanModeTool } from '#/features/plan/tools/exit-plan-mode/exitPlanModeTool';
-import type { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
-import type { PermissionMode } from '#/agent/permissionPolicy/types';
-import type { ITelemetryService } from '#/app/telemetry/telemetry';
+import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 
-import { executeTool } from '../../../tools/fixtures/execute-tool';
+import { executeTool, prepareNativeTool, toolResultText } from '../../../tools/fixtures/execute-tool';
 
 const signal = new AbortController().signal;
 
@@ -27,6 +25,7 @@ function planService(): IAgentPlanService {
     cancel: () => {},
     clear: async () => {},
     exit: vi.fn(),
+    resolveFile: async () => undefined,
     recordRevision: async () => {},
     status: async () =>
       ({
@@ -37,30 +36,15 @@ function planService(): IAgentPlanService {
   };
 }
 
-function recordingTelemetry(): ITelemetryService {
-  return {
-    _serviceBrand: undefined,
-    track: vi.fn(),
-    track2: vi.fn(),
-    withContext: () => recordingTelemetry(),
-    setContext: () => {},
-    addAppender: () => ({ dispose: () => {} }),
-    removeAppender: () => {},
-    setAppender: () => {},
-    setEnabled: () => {},
-    flush: () => Promise.resolve(),
-    shutdown: () => Promise.resolve(),
-  };
-}
-
-function permissionMode(mode: PermissionMode = 'auto'): IAgentPermissionModeService {
-  return {
-    _serviceBrand: undefined,
-    mode,
-    setMode: () => {},
-    setModeAndBroadcast: () => {},
-    onDidChangeMode: () => ({ dispose: () => {} }),
-  };
+async function reviewDisplay(
+  service: IAgentPlanService,
+  args: ExitPlanModeInput,
+): Promise<ToolInputDisplay | undefined> {
+  const preparation = await prepareNativeTool(new ExitPlanModeTool(service), args);
+  if (preparation?.type !== 'execute') {
+    throw new Error('expected an executable ExitPlanMode preparation');
+  }
+  return preparation.prepared.display;
 }
 
 describe('ExitPlanMode options schema', () => {
@@ -138,125 +122,50 @@ describe('ExitPlanMode options schema', () => {
   });
 });
 
-describe('ExitPlanMode option output', () => {
+describe('ExitPlanMode review display', () => {
   it('treats a single option as plain plan approval', async () => {
-    const exit = vi.fn();
-    const telemetry = recordingTelemetry();
+    const display = await reviewDisplay(planService(), {
+      options: [{ label: 'Approach A', description: 'Only path' }],
+    });
 
-    const result = await executeTool(
-      new ExitPlanModeTool(
-        { ...planService(), exit },
-        permissionMode(),
-        telemetry,
-      ),
-      {
-        turnId: 7,
-        toolCallId: 'call_exit_plan',
-        args: { options: [{ label: 'Approach A', description: 'Only path' }] },
-        signal,
-      },
-    );
-
-    expect(exit).toHaveBeenCalledTimes(1);
-    expect(result.isError).toBeFalsy();
-    expect(result.output).toContain('Exited plan mode');
-  });
-
-  it('marks the direct-execution output as auto-approved, not user-reviewed, in auto mode', async () => {
-    const telemetry = recordingTelemetry();
-
-    const result = await executeTool(
-      new ExitPlanModeTool(planService(), permissionMode('auto'), telemetry),
-      {
-        turnId: 7,
-        toolCallId: 'call_exit_plan_auto',
-        args: {},
-        signal,
-      },
-    );
-
-    expect(result.isError).toBeFalsy();
-    expect(result.output).toContain('## Plan (auto-approved, not user-reviewed):');
-    expect(result.output).not.toContain('## Approved Plan:');
-    expect(result.output).toContain('the user has NOT explicitly approved it');
-    expect(result.output).toContain('# Plan');
-  });
-
-  it('keeps the user-approved output when a rule lets the call through outside auto mode', async () => {
-    const telemetry = recordingTelemetry();
-
-    const result = await executeTool(
-      new ExitPlanModeTool(planService(), permissionMode('manual'), telemetry),
-      {
-        turnId: 7,
-        toolCallId: 'call_exit_plan_rule',
-        args: {},
-        signal,
-      },
-    );
-
-    expect(result.isError).toBeFalsy();
-    expect(result.output).toContain('## Approved Plan:');
-    expect(result.output).not.toContain('auto-approved');
-    expect(telemetry.track2).toHaveBeenCalledWith('plan_resolved', {
-      outcome: 'approved',
+    expect(display).toEqual({
+      kind: 'plan_review',
+      plan: '# Plan',
+      path: '/tmp/kimi-plan.md',
     });
   });
 
-  it('returns success without a "User feedback:" prefix when revise has no feedback', async () => {
-    const telemetry = recordingTelemetry();
+  it('offers two or more options to the reviewer', async () => {
+    const display = await reviewDisplay(planService(), { options });
 
-    const result = await executeTool(
-      new ExitPlanModeTool(planService(), permissionMode(), telemetry),
-      {
-        turnId: 7,
-        toolCallId: 'call_exit_plan',
-        args: { options },
-        signal,
-      },
-    );
-
-    expect(result.isError).toBeFalsy();
-    expect(result.output).not.toContain('User feedback:');
+    expect(display).toEqual({
+      kind: 'plan_review',
+      plan: '# Plan',
+      path: '/tmp/kimi-plan.md',
+      options,
+    });
   });
 
   it('records a revision once per submission when the review display resolves', async () => {
     const recordRevision = vi.fn(async () => {});
     const service: IAgentPlanService = { ...planService(), recordRevision };
 
-    const result = await executeTool(
-      new ExitPlanModeTool(service, permissionMode(), recordingTelemetry()),
-      {
-        turnId: 7,
-        toolCallId: 'call_exit_record',
-        args: {},
-        signal,
-      },
-    );
+    const display = await reviewDisplay(service, {});
 
-    expect(result.isError).toBeFalsy();
+    expect(display?.kind).toBe('plan_review');
     expect(recordRevision).toHaveBeenCalledTimes(1);
   });
 
-  it('still submits when revision recording fails', async () => {
+  it('still builds the review display when revision recording fails', async () => {
     const recordRevision = vi.fn(async () => {
       throw new Error('disk full');
     });
     const service: IAgentPlanService = { ...planService(), recordRevision };
 
-    const result = await executeTool(
-      new ExitPlanModeTool(service, permissionMode(), recordingTelemetry()),
-      {
-        turnId: 7,
-        toolCallId: 'call_exit_record_failure',
-        args: {},
-        signal,
-      },
-    );
+    const display = await reviewDisplay(service, {});
 
     expect(recordRevision).toHaveBeenCalledTimes(1);
-    expect(result.isError).toBeFalsy();
-    expect(result.output).toContain('Exited plan mode');
+    expect(display?.kind).toBe('plan_review');
   });
 
   it('skips revision recording when the plan content is empty', async () => {
@@ -267,18 +176,118 @@ describe('ExitPlanMode option output', () => {
       status: async () => ({ id: 'test-plan', content: '   ', path: '/tmp/kimi-plan.md' }),
     };
 
+    const result = await executeTool(new ExitPlanModeTool(service), {
+      turnId: 7,
+      toolCallId: 'call_exit_empty',
+      args: {},
+      signal,
+    });
+
+    expect(recordRevision).not.toHaveBeenCalled();
+    expect(result.outcome.type).toBe('failed');
+    expect(toolResultText(result)).toContain('No plan file found');
+  });
+});
+
+describe('ExitPlanMode without a review', () => {
+  it('keeps plan mode active instead of exiting when the plan was not reviewed', async () => {
+    const exit = vi.fn();
+
+    const result = await executeTool(new ExitPlanModeTool({ ...planService(), exit }), {
+      turnId: 7,
+      toolCallId: 'call_exit_unreviewed',
+      args: { options },
+      signal,
+    });
+
+    expect(exit).not.toHaveBeenCalled();
+    expect(result.outcome.type).toBe('failed');
+    const output = toolResultText(result);
+    expect(output).toContain('could not be shown to the user for review');
+    expect(output).not.toContain('## Approved Plan:');
+  });
+
+  it('tells the model that only the user can turn plan mode on when plan mode is off', async () => {
     const result = await executeTool(
-      new ExitPlanModeTool(service, permissionMode(), recordingTelemetry()),
+      new ExitPlanModeTool({ ...planService(), status: async () => null }),
       {
         turnId: 7,
-        toolCallId: 'call_exit_empty',
+        toolCallId: 'call_exit_inactive',
         args: {},
         signal,
       },
     );
 
-    expect(recordRevision).not.toHaveBeenCalled();
-    expect(result.isError).toBe(true);
-    expect(result.output).toContain('No plan file found');
+    expect(result.outcome.type).toBe('failed');
+    const output = toolResultText(result);
+    expect(output).toContain('only be called while plan mode is active');
+    expect(output).toContain('Only the user can turn plan mode on');
+    expect(output).not.toContain('EnterPlanMode');
+  });
+});
+
+describe('ExitPlanMode approved review', () => {
+  it('exits plan mode and returns the approved plan with the chosen option', async () => {
+    const exit = vi.fn();
+
+    const result = await executeTool(new ExitPlanModeTool({ ...planService(), exit }), {
+      turnId: 7,
+      toolCallId: 'call_exit_approved',
+      args: { options },
+      signal,
+      metadata: { planReview: { selectedLabel: 'Approach B' } },
+    });
+
+    expect(exit).toHaveBeenCalledTimes(1);
+    expect(result.outcome).toEqual({ type: 'success' });
+    const output = toolResultText(result);
+    expect(output).toContain('Exited plan mode.');
+    expect(output).toContain('Selected approach: Approach B');
+    expect(output).toContain('Execute ONLY the selected approach');
+    expect(output).toContain('Plan saved to: /tmp/kimi-plan.md');
+    expect(output).toContain('## Approved Plan:\n# Plan');
+  });
+
+  it('returns the approved plan without an option prefix when no label was selected', async () => {
+    const exit = vi.fn();
+
+    const result = await executeTool(new ExitPlanModeTool({ ...planService(), exit }), {
+      turnId: 7,
+      toolCallId: 'call_exit_approved_plain',
+      args: { options },
+      signal,
+      metadata: { planReview: {} },
+    });
+
+    expect(exit).toHaveBeenCalledTimes(1);
+    expect(result.outcome).toEqual({ type: 'success' });
+    const output = toolResultText(result);
+    expect(output).not.toContain('Selected approach:');
+    expect(output).toContain('## Approved Plan:\n# Plan');
+  });
+
+  it('omits the saved-to line when the plan has no path', async () => {
+    const exit = vi.fn();
+
+    const result = await executeTool(
+      new ExitPlanModeTool({
+        ...planService(),
+        exit,
+        status: async () => ({ id: 'test-plan', content: '# Plan', path: null }),
+      }),
+      {
+        turnId: 7,
+        toolCallId: 'call_exit_approved_no_path',
+        args: {},
+        signal,
+        metadata: { planReview: {} },
+      },
+    );
+
+    expect(exit).toHaveBeenCalledTimes(1);
+    expect(result.outcome).toEqual({ type: 'success' });
+    const output = toolResultText(result);
+    expect(output).toContain('## Approved Plan:\n# Plan');
+    expect(output).not.toContain('Plan saved to:');
   });
 });

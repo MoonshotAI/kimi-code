@@ -1,23 +1,51 @@
+import { BugIndicatingError } from '#/_base/errors/errors';
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { Service } from '#/_base/di/service';
 import { ILogService } from '#/_base/log/log';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
-import { IAgentBlobService } from '#/agent/blob/agentBlobService';
+import { IAgentBlobService, type PendingBlob } from '#/agent/blob/agentBlobService';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import type { ContentPart } from '#/kosong/contract/message';
+import type { ContentPart } from '@moonshot-ai/core/llm/message';
+import type { Entry } from '@moonshot-ai/core/store/projection';
+import { createReplica, type MutableReplica } from '@moonshot-ai/core/store/replica';
 import {
   type AppendLogTruncation,
   IAppendLogStore,
 } from '#/persistence/interface/appendLogStore';
 import { IFileSystemStorageService, StorageError, StorageErrors } from '#/persistence/interface/storage';
+import { ISessionLockService } from '#/persistence/interface/sessionLock';
+import { ISessionContext } from '#/session/sessionContext/sessionContext';
 
-import { IWireService } from './wire';
+import { IWireService, type WireRestoreChains, type WireTaskRestore } from './wire';
+import { fromPersistentWireRecord, toPersistentWireRecord } from './v1x/index';
+
+export { fromPersistentWireRecord, toPersistentWireRecord };
 import { WireError, WireErrors } from './errors';
+import { isHumanRecordType, normalizeLegacyTurnSteerRecords } from './human';
+import {
+  type AgentJournalRef,
+  type IAgentJournal,
+  type SwitchedBranch,
+  type SwitchBranchInput,
+} from './journal';
 import { repairWireJournal } from './repair';
 import {
+  activeChain,
+  AGENT_SWITCHED_TYPE,
+  branchForLine,
+  buildUndoSwitchRecords,
+  computeForkLine,
+  MAIN_BRANCH,
+  parseTree,
+  restorableChain,
+  type UndoSwitchRecords,
+  type WireLine,
+  type WireTree,
+} from './tree';
+import {
+  WIRE_MIN_READER_VERSION,
   WIRE_PROTOCOL_VERSION,
+  assertWireReaderVersion,
   isNewerWireVersion,
   migrateV1_4ToV1_5,
   migrateWireRecord,
@@ -27,23 +55,67 @@ import {
 import {
   AGENT_WIRE_RECORD_KEY,
   createWireMetadataRecord,
+  extractLegacyPlanRevisionKey,
   isWireRecord,
   isWireMetadataRecord,
-  type PartsTransformer,
   type RecordDehydrator,
   type WireRecord,
 } from './record';
 
-export class WireService extends Service implements IWireService {
+const LARGE_JOURNAL_BYTES = 8 * 1024 * 1024;
+const SLOW_JOURNAL_LOAD_MS = 1_000;
+
+interface PreparedAppend {
+  readonly persistent: WireRecord;
+  readonly runtime: WireRecord;
+  readonly blobs: readonly PendingBlob[];
+}
+
+interface ScannedRecord {
+  readonly persistent: WireRecord;
+  readonly runtime: WireRecord;
+  readonly rawLine: number;
+}
+
+interface JournalScan {
+  readonly entries: Entry<WireReplicaRecord>[];
+  readonly lines: number;
+  readonly lastClearLine: number | undefined;
+  readonly rewriteRecords: WireRecord[] | undefined;
+  readonly truncation: AppendLogTruncation | undefined;
+}
+
+type WriteTask =
+  | { readonly kind: 'rewrite'; readonly records: WireRecord[]; readonly truncation?: AppendLogTruncation }
+  | { readonly kind: 'append'; readonly item: PreparedAppend };
+
+export class WireService extends Service implements IWireService, IAgentJournal {
   declare readonly _serviceBrand: undefined;
 
   private readonly wireScope: string;
+  private lines = 0;
+  private lastClearLine: number | undefined;
   private readonly agentId: string;
-  private persistQueue: Promise<void> | undefined;
-  private pendingRepair:
-    | { readonly records: WireRecord[]; readonly truncation: AppendLogTruncation }
+  private readonly writeBuffer: WriteTask[] = [];
+  private writeDrain: Promise<void> | undefined;
+  private lastWriteError: Error | undefined;
+  private treeSnapshot: WireTree | undefined;
+  private readonly replica: MutableReplica<WireReplicaRecord> = createReplica<WireReplicaRecord>();
+  private replicaRevision = 0;
+  private restoreChainsCache:
+    | { readonly revision: number; readonly chains: WireRestoreChains }
     | undefined;
-  private persistError: Error | undefined;
+  private restorableChainCache:
+    | { readonly revision: number; readonly records: readonly WireRecord[] }
+    | undefined;
+  private journalChainCache:
+    | { readonly revision: number; readonly records: readonly WireRecord[] }
+    | undefined;
+  private opened = false;
+  private observing = false;
+  private openPromise: Promise<void> | undefined;
+  private appendsDuringScan: PreparedAppend[] | undefined;
+  private readonly reportedDiagnostics = new Set<string>();
 
   constructor(
     @IAgentScopeContext scopeContext: IAgentScopeContext,
@@ -52,69 +124,462 @@ export class WireService extends Service implements IWireService {
     @IFileSystemStorageService private readonly storage: IFileSystemStorageService,
     @ILogService private readonly logger: ILogService,
     @ITelemetryService private readonly telemetry: ITelemetryService,
+    @ISessionLockService private readonly sessionLocks: ISessionLockService,
+    @ISessionContext private readonly sessionContext: ISessionContext,
   ) {
     super();
     this.wireScope = scopeContext.scope();
     this.agentId = scopeContext.agentId;
     this._register(this.log.acquire(this.wireScope, AGENT_WIRE_RECORD_KEY));
+    this._register(
+      this.log.bindWriteGuard(this.wireScope, AGENT_WIRE_RECORD_KEY, () =>
+        !this.observing && this.sessionLocks.tryHold(this.sessionContext.sessionId),
+      ),
+    );
+  }
+
+  get readOnly(): boolean {
+    return this.observing;
+  }
+
+  openReadOnly(): Promise<void> {
+    this.observing = true;
+    return this.open();
+  }
+
+  beginClose(): void {
+    this.observing ||= !this.sessionLocks.tryHold(this.sessionContext.sessionId) || this.externallyModified();
   }
 
   async seal(): Promise<void> {
+    await this.waitForWrites();
     const tolerate = { onTruncate: () => {} };
-    for await (const record of this.log.read(this.wireScope, AGENT_WIRE_RECORD_KEY, tolerate)) {
-      void record;
+    for await (const _record of this.log.read(this.wireScope, AGENT_WIRE_RECORD_KEY, tolerate)) {
       return;
     }
-    this.appendRecordLow(createWireMetadataRecord());
+    this.appendRecord(createWireMetadataRecord());
+    await this.flush();
   }
 
-  appendRecord(record: WireRecord, dehydrate?: RecordDehydrator): void {
-    if (
-      this.pendingRepair === undefined &&
-      dehydrate === undefined &&
-      this.persistQueue === undefined
-    ) {
-      try {
-        this.appendRecordLow(record);
-      } catch (error) {
-        onUnexpectedError(error);
-      }
-      return;
+  async open(): Promise<void> {
+    if (this.openPromise !== undefined) return this.openPromise;
+    const pending = this.scanIntoReplica();
+    this.openPromise = pending;
+    try {
+      await pending;
+    } finally {
+      if (this.openPromise === pending) this.openPromise = undefined;
     }
-    const transform: PartsTransformer = (parts) =>
-      this.blobService.offloadParts(
-        parts as readonly ContentPart[],
-      ) as Promise<readonly unknown[]>;
-    const queued = (this.persistQueue ?? Promise.resolve())
-      .then(async () => {
-        if (this.pendingRepair !== undefined) {
-          await this.repairPendingJournal();
+  }
+
+  private async scanIntoReplica(): Promise<void> {
+    await this.waitForWrites();
+    const startedAt = Date.now();
+    const heapUsedBeforeBytes = process.memoryUsage().heapUsed;
+    const rescan = this.writeBuffer.length > 0 && this.externallyModified();
+    if (!rescan) {
+      await this.drainWriteBuffer();
+    }
+    const deferred: PreparedAppend[] = [];
+    const concurrent: PreparedAppend[] = [];
+    this.appendsDuringScan = concurrent;
+    let scan: JournalScan;
+    try {
+      if (rescan) {
+        for (const task of this.writeBuffer) {
+          if (task.kind !== 'append') continue;
+          if (task.item.blobs.length > 0) await this.blobService.writeBlobs(task.item.blobs);
+          deferred.push({ ...task.item, blobs: [] });
         }
-        const output = dehydrate === undefined ? record : await dehydrate(record, transform);
-        this.appendRecordLow(output);
-      })
-      .catch((error: unknown) => onUnexpectedError(error));
-    this.persistQueue = queued;
-    void queued.then(() => {
-      if (this.persistQueue === queued) this.persistQueue = undefined;
+      }
+      scan = await this.readStableEntries();
+    } catch (error) {
+      for (const item of concurrent) this.appendOpened(item);
+      throw error;
+    } finally {
+      this.appendsDuringScan = undefined;
+    }
+    if (rescan) this.writeBuffer.length = 0;
+    this.replica.reset(scan.entries);
+    this.replicaRevision += 1;
+    this.lines = scan.lines;
+    this.lastClearLine = scan.lastClearLine;
+    this.updateTreeSnapshot(scan.entries.map(runtimeLineOf), this.lines);
+    if (scan.rewriteRecords !== undefined && !this.observing) {
+      this.enqueueWrite({
+        kind: 'rewrite',
+        records: scan.rewriteRecords,
+        truncation: scan.truncation,
+      });
+    }
+    this.opened = true;
+    for (const item of [...deferred, ...concurrent]) {
+      this.appendOpened(item);
+    }
+    if (scan.rewriteRecords !== undefined) {
+      await this.waitForWrites();
+    }
+    this.reportLargeLoad(startedAt, heapUsedBeforeBytes);
+  }
+
+  private reportLargeLoad(startedAt: number, heapUsedBeforeBytes: number): void {
+    const durationMs = Date.now() - startedAt;
+    const bytes = this.journalBytes() ?? 0;
+    if (bytes < LARGE_JOURNAL_BYTES && durationMs < SLOW_JOURNAL_LOAD_MS) return;
+    this.logger.info('wire journal loaded into memory', {
+      agentId: this.agentId,
+      bytes,
+      records: this.lines,
+      durationMs,
+      heapUsedBeforeBytes,
+      heapUsedAfterBytes: process.memoryUsage().heapUsed,
     });
   }
 
+  async ensureOpened(): Promise<void> {
+    if (this.opened && !this.externallyModified()) return;
+    await this.open();
+  }
+
+  private runtimeLines(): WireLine[] {
+    return this.replica.entries().map(runtimeLineOf);
+  }
+
+  private updateTreeSnapshot(entries: readonly WireLine[], lastLine: number): WireTree {
+    const tree = parseTree(entries, lastLine);
+    this.treeSnapshot = tree;
+    this.reportTreeDiagnostics(tree);
+    return tree;
+  }
+
+  appendRecord(record: WireRecord, dehydrate?: RecordDehydrator): void {
+    const blobs: PendingBlob[] = [];
+    const output = dehydrate === undefined
+      ? record
+      : dehydrate(record, (parts) => {
+        const dehydrated = this.blobService.dehydrateParts(parts as readonly ContentPart[]);
+        blobs.push(...dehydrated.blobs);
+        return dehydrated.parts;
+      });
+    const prepared: PreparedAppend = {
+      persistent: toPersistentWireRecord(output),
+      runtime: output,
+      blobs,
+    };
+    if (this.appendsDuringScan !== undefined) {
+      this.appendsDuringScan.push(prepared);
+      return;
+    }
+    this.appendOpened(prepared);
+  }
+
+  private appendOpened(item: PreparedAppend): void {
+    this.lines += 1;
+    this.replica.append(toReplicaEntry(item.persistent, this.lines, item.runtime));
+    this.replicaRevision += 1;
+    if (item.persistent.type === 'context.clear') this.lastClearLine = this.lines;
+    if (this.observing) return;
+    if (item.blobs.length === 0 && this.writeBuffer.length === 0) {
+      this.log.append(this.wireScope, AGENT_WIRE_RECORD_KEY, item.persistent, {
+        onError: onUnexpectedError,
+      });
+      return;
+    }
+    this.enqueueWrite({ kind: 'append', item });
+  }
+
+  private enqueueWrite(task: WriteTask): void {
+    this.writeBuffer.push(task);
+    this.kickWrites();
+  }
+
+  private kickWrites(): void {
+    if (this.writeDrain !== undefined || this.writeBuffer.length === 0) return;
+    this.writeDrain = (async () => {
+      try {
+        while (this.writeBuffer.length > 0) {
+          const head = this.writeBuffer[0]!;
+          if (!await this.runWriteTask(head)) break;
+          if (this.writeBuffer[0] === head) this.writeBuffer.shift();
+        }
+      } catch (error) {
+        this.lastWriteError = error instanceof Error ? error : new Error(String(error), { cause: error });
+        this.logger.error('wire append failed', { agentId: this.agentId, error });
+        try {
+          onUnexpectedError(error);
+        } catch {}
+      } finally {
+        this.writeDrain = undefined;
+      }
+    })();
+  }
+
+  private async runWriteTask(task: WriteTask): Promise<boolean> {
+    if (task.kind === 'append') {
+      if (this.externallyModified()) return false;
+      if (task.item.blobs.length > 0) await this.blobService.writeBlobs(task.item.blobs);
+      if (this.externallyModified()) return false;
+      this.log.append(this.wireScope, AGENT_WIRE_RECORD_KEY, task.item.persistent, {
+        onError: onUnexpectedError,
+      });
+    } else if (task.truncation !== undefined) {
+      await this.repairJournal(task.records, task.truncation);
+    } else {
+      await this.rewriteJournal(task.records);
+    }
+    return true;
+  }
+
+  private async drainWriteBuffer(): Promise<void> {
+    this.kickWrites();
+    await this.waitForWrites();
+    if (this.writeBuffer.length === 0) return;
+    throw this.lastWriteError ?? new WireError(
+      WireErrors.codes.RECORDS_WRITE_FAILED,
+      'Wire journal has unflushed records',
+      { details: { scope: this.wireScope, key: AGENT_WIRE_RECORD_KEY } },
+    );
+  }
+
+  private async waitForWrites(): Promise<void> {
+    while (this.writeDrain !== undefined) {
+      await this.writeDrain;
+    }
+  }
+
   async *readJournal(): AsyncIterable<WireRecord> {
+    await this.ensureOpened();
+    for (const entry of this.replica.entries()) {
+      yield entry.event.persistent;
+    }
+  }
+
+  get journalRef(): AgentJournalRef {
+    return { tree: this.wireScope, branch: this.treeSnapshot?.activeBranch ?? MAIN_BRANCH };
+  }
+
+  append(record: WireRecord, dehydrate?: RecordDehydrator): void {
+    this.appendRecord(record, dehydrate);
+  }
+
+  async *read(): AsyncIterable<WireRecord> {
+    await this.ensureOpened();
+    const entries = this.runtimeLines();
+    const tree = this.updateTreeSnapshot(entries, entries.at(-1)?.line ?? 0);
+    const records = activeChain(entries, tree).map(({ record }) => record);
+    for (const record of normalizeLegacyTurnSteerRecords(records)) yield record;
+  }
+
+  readRaw(): AsyncIterable<WireRecord> {
+    return this.readJournal();
+  }
+
+  readHumanChain(): readonly WireLine[] {
+    const entries = this.replica.entries()
+      .filter((entry) => isHumanRecordType(entry.event.type))
+      .map(runtimeLineOf);
+    const tree = parseTree(entries, this.lines);
+    return restorableChain(entries, tree);
+  }
+
+  readLoopChain(): readonly WireLine[] {
+    if (!this.opened) {
+      throw new BugIndicatingError('WireService.readLoopChain() requires open() first');
+    }
+    const entries = this.replica.entries()
+      .filter((entry) => isHumanRecordType(entry.event.type) || isLoopProfileRecordType(entry.event.type))
+      .map(runtimeLineOf);
+    const tree = parseTree(entries, this.lines);
+    return restorableChain(entries, tree);
+  }
+
+  readHumanJournal(): readonly WireLine[] {
+    return this.replica.entries()
+      .filter((entry) => isHumanRecordType(entry.event.type))
+      .map(runtimeLineOf);
+  }
+
+  readRestoreChains(): WireRestoreChains {
+    if (this.restoreChainsCache?.revision === this.replicaRevision) {
+      return this.restoreChainsCache.chains;
+    }
+    const chains: WireRestoreChains = {
+      restorable: this.readRestorableChain(),
+      journal: this.readJournalChain(),
+    };
+    this.restoreChainsCache = { revision: this.replicaRevision, chains };
+    return chains;
+  }
+
+  readRestorableChain(): readonly WireRecord[] {
+    if (!this.opened) {
+      throw new BugIndicatingError('WireService.readRestorableChain() requires open() first');
+    }
+    if (this.restorableChainCache?.revision === this.replicaRevision) {
+      return this.restorableChainCache.records;
+    }
+    const entries = this.runtimeLines();
+    const tree = this.updateTreeSnapshot(entries, entries.at(-1)?.line ?? 0);
+    const records = normalizeLegacyTurnSteerRecords(restorableChain(entries, tree).map(({ record }) => record));
+    this.restorableChainCache = { revision: this.replicaRevision, records };
+    return records;
+  }
+
+  readJournalChain(): readonly WireRecord[] {
+    if (!this.opened) {
+      throw new BugIndicatingError('WireService.readJournalChain() requires open() first');
+    }
+    if (this.journalChainCache?.revision === this.replicaRevision) {
+      return this.journalChainCache.records;
+    }
+    const records = this.runtimeLines().map(({ record }) => record);
+    this.journalChainCache = { revision: this.replicaRevision, records };
+    return records;
+  }
+
+  async readTaskRestore(): Promise<WireTaskRestore> {
+    await this.ensureOpened();
+    const entries: WireLine[] = [];
+    for (const entry of this.replica.entries()) {
+      const record = entry.event.persistent;
+      if (record.type !== AGENT_SWITCHED_TYPE && !record.type.startsWith('task.')) continue;
+      entries.push({ record, line: entry.seq });
+    }
+    const tree = parseTree(entries, this.lines);
+    return {
+      restorable: restorableChain(entries, tree).map(({ record }) => record),
+      journal: entries.flatMap(({ record }) => (record.type === AGENT_SWITCHED_TYPE ? [] : [record])),
+    };
+  }
+
+  async switchBranch(input: SwitchBranchInput): Promise<SwitchedBranch> {
+    await this.ensureOpened();
+    await this.drainPersisted();
+    if (this.writeBuffer.length > 0) await this.flush();
+    if (this.externallyModified()) {
+      await this.open();
+      if (this.writeBuffer.length > 0) await this.flush();
+    }
+    const entries = this.runtimeLines();
+    const tree = this.updateTreeSnapshot(entries, this.lines);
+    const forkLine = computeForkLine(activeChain(entries, tree), input.turns, tree.pairedLegacyUndoLines);
+    const base = { branch: branchForLine(tree, forkLine), line: forkLine };
+    const branch = `b${tree.edges.length + 1}`;
+    const edgeLine = this.lines + 1;
+    const records = buildUndoSwitchRecords({
+      agentId: this.agentId,
+      branch,
+      reason: input.reason ?? 'undo',
+      base,
+      turns: input.turns,
+      edgeLine,
+      fromTurnId: input.fromTurnId,
+      time: Date.now(),
+    });
+    this.appendRecord(records.switched);
+    this.appendRecord(records.legacyUndo);
+    this.appendRecord(records.undone);
+    await this.flush();
+    await this.assertSwitchTripleAppended(records, edgeLine);
+    this.updateTreeSnapshot(this.runtimeLines(), this.lines);
+    return { branch, base, edgeLine, forkLine };
+  }
+
+  private async assertSwitchTripleAppended(
+    records: UndoSwitchRecords,
+    edgeLine: number,
+  ): Promise<void> {
+    const expected = [records.switched, records.legacyUndo, records.undone];
+    const placed: WireRecord[] = [];
+    let total = 0;
+    const tolerate = { onTruncate: () => {} };
+    for await (const record of this.log.read<WireRecord>(
+      this.wireScope,
+      AGENT_WIRE_RECORD_KEY,
+      tolerate,
+    )) {
+      total += 1;
+      if (total >= edgeLine && total < edgeLine + expected.length) placed.push(record);
+    }
+    const matches =
+      placed.length === expected.length &&
+      placed.every((record, index) => recordsMatch(record, expected[index]!));
+    if (matches) return;
+    throw new WireError(
+      WireErrors.codes.RECORDS_WRITE_FAILED,
+      'Wire journal changed while the undo switch triple was appended',
+      { details: { scope: this.wireScope, lines: total, edgeLine } },
+    );
+  }
+
+  private reportTreeDiagnostics(tree: WireTree): void {
+    for (const line of tree.diagnostics.malformedSwitchLines) {
+      const key = `line:${String(line)}`;
+      if (this.reportedDiagnostics.has(key)) continue;
+      this.reportedDiagnostics.add(key);
+      onUnexpectedError(
+        new WireError(
+          WireErrors.codes.WIRE_UNKNOWN_RECORD,
+          'Malformed agent.switched record ignored during tree projection',
+          { details: { scope: this.wireScope, type: AGENT_SWITCHED_TYPE, line } },
+        ),
+      );
+    }
+    for (const branch of tree.diagnostics.duplicateBranches) {
+      const key = `branch:${branch}`;
+      if (this.reportedDiagnostics.has(key)) continue;
+      this.reportedDiagnostics.add(key);
+      onUnexpectedError(
+        new WireError(
+          WireErrors.codes.WIRE_UNKNOWN_RECORD,
+          `Duplicate agent.switched branch '${branch}' ignored during tree projection`,
+          { details: { scope: this.wireScope, type: AGENT_SWITCHED_TYPE, branch } },
+        ),
+      );
+    }
+  }
+
+  branches(): readonly string[] {
+    const tree = this.treeSnapshot;
+    if (tree === undefined) return [MAIN_BRANCH];
+    return tree.segments.map((segment) => segment.branch);
+  }
+
+  nextSeq(): number {
+    return this.lines + 1;
+  }
+
+  settled(): Promise<void> {
+    return this.drainPersisted();
+  }
+
+  private async readStableEntries(): Promise<JournalScan> {
     let truncation: AppendLogTruncation | undefined;
     const source = this.log.read<WireRecord>(this.wireScope, AGENT_WIRE_RECORD_KEY, {
+      adoptRevision: true,
       onTruncate: (info) => {
         truncation = info;
       },
     });
     let migrations: readonly WireMigration[] = [];
-    let rewrittenRecords: WireRecord[] | undefined;
+    let needsRewrite = false;
     let newerWireVersion = false;
     let recordIndex = 0;
+    let rawLine = 0;
     let hasRecords = false;
-    let legacyPlanRevisionMigrated = false;
+    let lastClearRaw: number | undefined;
+    let lastClearIndex: number | undefined;
+    const scanned: ScannedRecord[] = [];
+    const push = (persistent: WireRecord, runtime: WireRecord, line: number): void => {
+      scanned.push({ persistent, runtime, rawLine: line });
+      if (persistent.type === 'context.clear') {
+        lastClearRaw = line;
+        lastClearIndex = scanned.length;
+      }
+    };
 
     for await (const candidate of source) {
+      rawLine++;
       const sourceRecord: unknown = candidate;
       if (!isWireRecord(sourceRecord)) {
         this.reportSkippedRecord(undefined, recordIndex, true);
@@ -124,20 +589,25 @@ export class WireService extends Service implements IWireService {
       if (!hasRecords) {
         hasRecords = true;
         if (sourceRecord.type !== 'metadata') {
-          rewrittenRecords = [createWireMetadataRecord()];
+          needsRewrite = true;
           migrations = [migrateV1_4ToV1_5];
+          const envelope = createWireMetadataRecord();
+          push(envelope, fromPersistentWireRecord(envelope), rawLine);
         } else if (!isWireMetadataRecord(sourceRecord)) {
           throw new StorageError(
             StorageErrors.codes.STORAGE_CORRUPTED,
             'Agent wire metadata is malformed',
             { details: { scope: this.wireScope, key: AGENT_WIRE_RECORD_KEY } },
           );
-        } else if (isNewerWireVersion(sourceRecord.protocol_version)) {
-          newerWireVersion = true;
         } else {
-          migrations = resolveWireMigrations(sourceRecord.protocol_version);
-          if (sourceRecord.protocol_version !== WIRE_PROTOCOL_VERSION) {
-            rewrittenRecords = [];
+          assertWireReaderVersion(sourceRecord.min_protocol_version);
+          if (isNewerWireVersion(sourceRecord.protocol_version)) {
+            newerWireVersion = true;
+          } else {
+            migrations = resolveWireMigrations(sourceRecord.protocol_version);
+            if (sourceRecord.protocol_version !== WIRE_PROTOCOL_VERSION) {
+              needsRewrite = true;
+            }
           }
         }
       }
@@ -152,147 +622,156 @@ export class WireService extends Service implements IWireService {
         : this.normalizePlanRevisionRecord(record, recordIndex);
       if (
         !newerWireVersion &&
+        record.type === 'plan.revision' &&
         normalized !== undefined &&
         'path' in record &&
         !('key' in record)
       ) {
-        legacyPlanRevisionMigrated = true;
+        needsRewrite = true;
       }
       if (normalized === undefined) {
         if (record.type === 'plan.revision') recordIndex++;
         continue;
       }
-      rewrittenRecords?.push(normalized);
-      yield normalized;
-      if (normalized.type !== 'metadata') {
+      const outputRecord =
+        needsRewrite && normalized.type === 'metadata'
+          ? { ...normalized, min_protocol_version: WIRE_MIN_READER_VERSION }
+          : normalized;
+      push(outputRecord, fromPersistentWireRecord(outputRecord), rawLine);
+      if (outputRecord.type !== 'metadata') {
         recordIndex++;
       }
     }
 
-    if (legacyPlanRevisionMigrated && rewrittenRecords === undefined) {
-      rewrittenRecords = await this.rebuildRewriteRecords(migrations, newerWireVersion);
-    }
     if (!hasRecords) {
-      rewrittenRecords = [createWireMetadataRecord()];
+      needsRewrite = true;
+      const envelope = createWireMetadataRecord();
+      push(envelope, fromPersistentWireRecord(envelope), 1);
     }
-    if (truncation !== undefined) {
-      await this.repairJournal(truncation, rewrittenRecords);
-    } else if (rewrittenRecords !== undefined) {
-      await this.log.rewrite(this.wireScope, AGENT_WIRE_RECORD_KEY, rewrittenRecords);
+    if (needsRewrite && !newerWireVersion && scanned[0]?.persistent.type === 'metadata') {
+      const first = scanned[0];
+      const stamped = { ...first.persistent, min_protocol_version: WIRE_MIN_READER_VERSION };
+      scanned[0] = { persistent: stamped, runtime: fromPersistentWireRecord(stamped), rawLine: first.rawLine };
     }
+
+    const compacted = needsRewrite || truncation !== undefined;
+    const entries = scanned.map((item, index) =>
+      toReplicaEntry(item.persistent, compacted ? index + 1 : item.rawLine, item.runtime),
+    );
+    return {
+      entries,
+      lines: compacted ? scanned.length : rawLine,
+      lastClearLine: compacted ? lastClearIndex : lastClearRaw,
+      rewriteRecords: compacted ? scanned.map((item) => item.persistent) : undefined,
+      truncation,
+    };
   }
 
-  private async repairJournal(
-    truncation: AppendLogTruncation,
-    rewrittenRecords: WireRecord[] | undefined,
-  ): Promise<void> {
-    let records: WireRecord[] = rewrittenRecords ?? [];
-    if (rewrittenRecords === undefined) {
-      const tolerate = { onTruncate: () => {} };
-      for await (const record of this.log.read<WireRecord>(
+  lineCount(): number {
+    return this.lines;
+  }
+
+  lastContextClearLine(): number | undefined {
+    return this.lastClearLine;
+  }
+
+  journalPath(): string | undefined {
+    return this.storage.pathFor(this.wireScope, AGENT_WIRE_RECORD_KEY);
+  }
+
+  journalBytes(): number | undefined {
+    return this.storage.sizeSync(this.wireScope, AGENT_WIRE_RECORD_KEY);
+  }
+
+  externallyModified(): boolean {
+    return this.log.externallyModified(this.wireScope, AGENT_WIRE_RECORD_KEY);
+  }
+
+  private async rewriteJournal(records: WireRecord[]): Promise<void> {
+    if (
+      !this.sessionLocks.tryHold(this.sessionContext.sessionId) ||
+      this.externallyModified()
+    ) {
+      throw new WireError(
+        WireErrors.codes.RECORDS_WRITE_FAILED,
+        'Wire journal migration did not complete; record was not appended',
+        { details: { scope: this.wireScope, key: AGENT_WIRE_RECORD_KEY } },
+      );
+    }
+    let failure: { readonly error: unknown } | undefined;
+    await this.log.rewrite(this.wireScope, AGENT_WIRE_RECORD_KEY, records, {
+      onError: (error) => {
+        failure = { error };
+      },
+    });
+    if (failure !== undefined) throw failure.error;
+  }
+
+  private async repairJournal(records: WireRecord[], truncation: AppendLogTruncation): Promise<void> {
+    if (
+      this.sessionLocks.tryHold(this.sessionContext.sessionId) &&
+      !this.externallyModified()
+    ) {
+      const outcome = await repairWireJournal(
+        {
+          appendLog: this.log,
+          storage: this.storage,
+          log: this.logger,
+          telemetry: this.telemetry,
+        },
         this.wireScope,
         AGENT_WIRE_RECORD_KEY,
-        tolerate,
-      )) {
-        records.push(record);
-      }
+        records,
+        truncation,
+      );
+      if (outcome !== 'failed') return;
     }
-    const outcome = await repairWireJournal(
+    throw new WireError(
+      WireErrors.codes.RECORDS_WRITE_FAILED,
+      'Wire journal repair did not complete; record was not appended',
       {
-        appendLog: this.log,
-        storage: this.storage,
-        log: this.logger,
-        telemetry: this.telemetry,
+        details: {
+          scope: this.wireScope,
+          key: AGENT_WIRE_RECORD_KEY,
+          lineNumber: truncation.lineNumber,
+        },
       },
-      this.wireScope,
-      AGENT_WIRE_RECORD_KEY,
-      records,
-      truncation,
     );
-    this.pendingRepair = outcome === 'failed' ? { records, truncation } : undefined;
   }
 
-  private async repairPendingJournal(): Promise<void> {
-    const pending = this.pendingRepair;
-    if (pending === undefined) return;
-    await this.repairJournal(pending.truncation, pending.records);
-    if (this.pendingRepair !== undefined) {
-      const error = new WireError(
-        WireErrors.codes.RECORDS_WRITE_FAILED,
-        'Wire journal repair did not complete; record was not appended',
-        {
-          details: {
-            scope: this.wireScope,
-            key: AGENT_WIRE_RECORD_KEY,
-            lineNumber: pending.truncation.lineNumber,
-          },
-        },
-      );
-      this.persistError = error;
-      throw error;
-    }
+  async drainPersisted(): Promise<void> {
+    await this.openPromise;
+    await this.waitForWrites();
   }
 
   async flush(): Promise<void> {
-    await this.persistQueue;
-    const persistError = this.persistError;
-    this.persistError = undefined;
-    if (persistError !== undefined) throw persistError;
-    await this.log.flush();
-  }
-
-  private async rebuildRewriteRecords(
-    migrations: readonly WireMigration[],
-    newerWireVersion: boolean,
-  ): Promise<WireRecord[]> {
-    const records: WireRecord[] = [];
-    const tolerate = { onTruncate: () => {} };
-    for await (const candidate of this.log.read<WireRecord>(
-      this.wireScope,
-      AGENT_WIRE_RECORD_KEY,
-      tolerate,
-    )) {
-      if (!isWireRecord(candidate)) continue;
-      const migratedRecord = migrateWireRecord(candidate, migrations);
-      const record =
-        !newerWireVersion && migratedRecord.type === 'metadata'
-          ? { ...migratedRecord, protocol_version: WIRE_PROTOCOL_VERSION }
-          : migratedRecord;
-      const normalized = newerWireVersion
-        ? record
-        : this.normalizePlanRevisionRecord(record, 0, false);
-      if (normalized !== undefined) records.push(normalized);
-    }
-    return records;
+    await this.openPromise;
+    await this.drainWriteBuffer();
+    await this.log.flushLog(this.wireScope, AGENT_WIRE_RECORD_KEY);
   }
 
   private normalizePlanRevisionRecord(
     record: WireRecord,
     index: number,
-    report = true,
   ): WireRecord | undefined {
     if (record.type !== 'plan.revision' || 'key' in record) return record;
     if (!('path' in record) || typeof record['path'] !== 'string') {
-      if (report) {
-        this.telemetry.track2('wire_plan_revision_migrated', {
-          record_type: 'plan.revision',
-          legacy_field: 'path',
-          migration_outcome: 'skipped',
-        });
-        this.reportSkippedRecord(record.type, index, true);
-      }
-      return undefined;
-    }
-    const key = extractLegacyPlanRevisionKey(record['path'], this.agentId);
-    if (report) {
       this.telemetry.track2('wire_plan_revision_migrated', {
         record_type: 'plan.revision',
         legacy_field: 'path',
-        migration_outcome: key === undefined ? 'skipped' : 'migrated',
+        migration_outcome: 'skipped',
       });
+      this.reportSkippedRecord(record.type, index, true);
+      return undefined;
     }
+    const key = extractLegacyPlanRevisionKey(record['path'], this.agentId);
+    this.telemetry.track2('wire_plan_revision_migrated', {
+      record_type: 'plan.revision',
+      legacy_field: 'path',
+      migration_outcome: key === undefined ? 'skipped' : 'migrated',
+    });
     if (key === undefined) {
-      if (report) this.reportSkippedRecord(record.type, index, true);
+      this.reportSkippedRecord(record.type, index, true);
       return undefined;
     }
     const { path: _path, ...rest } = record;
@@ -312,34 +791,47 @@ export class WireService extends Service implements IWireService {
       ),
     );
   }
-
-  private appendRecordLow(record: WireRecord): void {
-    this.log.append(this.wireScope, AGENT_WIRE_RECORD_KEY, record, {
-      onError: onUnexpectedError,
-    });
-  }
 }
 
-function extractLegacyPlanRevisionKey(path: string, agentId: string): string | undefined {
-  if (path.includes('\\')) return undefined;
-  const segments = path.split('/');
-  if (
-    segments.length < 8 ||
-    segments[0] !== 'sessions' ||
-    segments[3] !== 'agents' ||
-    segments[4] !== agentId ||
-    segments.slice(1, 3).some((segment) => segment.length === 0 || segment === '.' || segment === '..')
-  ) {
-    return undefined;
-  }
-  const key = segments.slice(5).join('/');
-  return /^plan\/[^/]+\/v[0-9]+\.md$/.test(key) ? key : undefined;
+interface WireReplicaRecord {
+  readonly type: string;
+  readonly persistent: WireRecord;
+  runtime?: WireRecord;
 }
 
-registerScopedService(
-  LifecycleScope.Agent,
-  IWireService,
-  WireService,
-  ScopeActivation.OnScopeCreated,
-  'wire',
-);
+function timeOfRecord(record: WireRecord): number {
+  const time = record['time'] ?? record['created_at'];
+  return typeof time === 'number' ? time : 0;
+}
+
+function toReplicaEntry(
+  persistent: WireRecord,
+  line: number,
+  runtime?: WireRecord,
+): Entry<WireReplicaRecord> {
+  return {
+    seq: line,
+    time: timeOfRecord(persistent),
+    event: { type: persistent.type, persistent, runtime },
+  };
+}
+
+function runtimeLineOf(entry: Entry<WireReplicaRecord>): WireLine {
+  const payload = entry.event;
+  const runtime = payload.runtime ?? fromPersistentWireRecord(payload.persistent);
+  payload.runtime = runtime;
+  return { record: runtime, line: entry.seq };
+}
+
+function isLoopProfileRecordType(type: string): boolean {
+  return type === 'profile.bind' ||
+    type === 'config.update' ||
+    type === 'tools.set_active_tools' ||
+    type === 'tools.reset_active_tools' ||
+    type === 'tools.settled' ||
+    type === 'tool_select.initialized';
+}
+
+function recordsMatch(a: WireRecord, b: WireRecord): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}

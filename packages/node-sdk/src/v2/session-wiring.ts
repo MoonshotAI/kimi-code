@@ -13,46 +13,49 @@
  *   dispatch to listeners inside the emitter's call stack).
  * 2. The approval / question / user-tool bridge: v1's engine calls the
  *   client's `requestApproval` / `requestQuestion` / `toolCall` callbacks
- *   (push), where v2 parks a pending interaction in the session's interaction
- *   kernel and waits for a response (pull). The bridge watches
- *   `onDidChangePending`, feeds each new pending interaction to the client
+ *   (push), where v2 parks a pending interaction in the process-global
+ *   interaction kernel and waits for a response (pull). The bridge watches
+ *   `onDidChangePending`, feeds each new pending interaction of this session
+ *   (matched by its `sessionId` tag) to the client
  *   callback — the base class's own public method, so the v1 semantics (the
  *   no-handler cancellation, the handler-failure error event) are inherited
- *   verbatim — and writes the outcome back through the typed session
- *   services. The kernel's `respond` no-ops on an id that is no longer
+ *   verbatim — and writes the outcome back through the kernel's `respond`.
+ *   The kernel's `respond` no-ops on an id that is no longer
  *   pending, so a late answer after a turn cancellation is safe.
  */
-import type {
-  ApprovalRequest,
-  ApprovalResponse,
-  Event,
-  QuestionRequest,
-  QuestionResult,
-  ToolCallRequest,
-  ToolCallResponse,
-  ToolInputDisplay,
-} from '@moonshot-ai/agent-core';
+import type { Event, ToolInputDisplay } from '../v1-dto';
+import { subscribeLegacyTurnEvents } from '#/v2/legacyTurnProjector';
 import {
   agentContextOf,
+  AgentLoopEvent,
+  INTERACTION_TAG_AGENT_ID,
+  INTERACTION_TAG_SESSION_ID,
   IAgentLifecycleService,
-  IAgentProfileService,
+  IAgentLoopService, ISessionRequestAttributionService,
   IEventBus,
-  ISessionApprovalService,
-  ISessionQuestionService,
+  interactions,
+  isInteractionCancellation,
+  isMissingConfiguredModelError,
   ISessionTokenCountingService,
   ISessionUsageService,
   MAIN_AGENT_ID,
-  listSessionPendingInteractions,
-  onSessionInteractionDidChangePending,
-  onSessionInteractionDidResolve,
-  respondSessionInteraction,
+  toDisposable,
   type Event2,
   type IAgentScopeHandle,
   type IDisposable,
   type Interaction,
   type ISessionScopeHandle,
 } from '@moonshot-ai/agent-core-v2';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 
+import type {
+  ApprovalRequest,
+  ApprovalResponse,
+  QuestionRequest,
+  QuestionResult,
+  ToolCallRequest,
+  ToolCallResponse,
+} from '#/interaction';
 import { translateDomainEvent } from '#/v2/event-mapper';
 
 /**
@@ -71,10 +74,10 @@ export interface SessionEventSink {
 }
 
 /**
- * The v2 approval payload (`agent-core-v2/src/session/approval/approval.ts` —
+ * The v2 approval payload (`agent-core-v2/src/features/interaction/approval.ts` —
  * the package index exports only the service identifier, not the model). A
- * superset of v1's `ApprovalRequest`: the extra id/sessionId/agentId fields
- * are stripped when the handler is fed.
+ * superset of v1's `ApprovalRequest`: the extra id/sessionId fields are
+ * stripped when the handler is fed, while agentId remains available.
  */
 interface ApprovalInteractionPayload {
   readonly id?: string;
@@ -85,9 +88,10 @@ interface ApprovalInteractionPayload {
   readonly toolName: string;
   readonly action: string;
   readonly display: ToolInputDisplay;
+  readonly approvalDetail?: ApprovalRequest['approvalDetail'];
 }
 
-/** The v2 question payload (`agent-core-v2/src/session/question/question.ts`). */
+/** The v2 question payload (`agent-core-v2/src/features/interaction/question.ts`). */
 interface QuestionInteractionPayload {
   readonly id?: string;
   readonly turnId?: number;
@@ -105,9 +109,10 @@ interface UserToolInteractionPayload {
 
 export class SessionEventWiring {
   private readonly disposables: IDisposable[] = [];
-  private readonly agentSubscriptions = new Map<string, IDisposable>();
+  private readonly agentSubscriptions = new Map<string, IDisposable[]>();
   /** Pending interactions already handed to the sink (the kernel re-fires the full pending set on every change). */
   private readonly bridgedInteractionIds = new Set<string>();
+  private readonly approvalWithdrawals = new Map<string, AbortController>();
   private disposed = false;
 
   constructor(
@@ -116,12 +121,20 @@ export class SessionEventWiring {
   ) {
     const manager = session.accessor.get(IAgentLifecycleService);
     this.disposables.push(
-      onSessionInteractionDidChangePending(manager, () => {
-        this.bridgeNewPendingInteractions();
-      }),
-      onSessionInteractionDidResolve(manager, ({ id }) => {
-        this.bridgedInteractionIds.delete(id);
-      }),
+      toDisposable(
+        interactions.onDidChangePending(() => {
+          this.bridgeNewPendingInteractions();
+        }),
+      ),
+      toDisposable(
+        interactions.onDidResolve(({ id, response }) => {
+          this.bridgedInteractionIds.delete(id);
+          this.approvalWithdrawals.get(id)?.abort(
+            isInteractionCancellation(response) ? { decision: 'cancelled' } satisfies ApprovalResponse : response,
+          );
+          this.approvalWithdrawals.delete(id);
+        }),
+      ),
     );
     this.disposables.push(
       manager.onDidCreate((context) => {
@@ -144,8 +157,8 @@ export class SessionEventWiring {
     for (const disposable of this.disposables) {
       disposable.dispose();
     }
-    for (const subscription of this.agentSubscriptions.values()) {
-      subscription.dispose();
+    for (const subscriptions of this.agentSubscriptions.values()) {
+      for (const subscription of subscriptions) subscription.dispose();
     }
     this.agentSubscriptions.clear();
   }
@@ -154,27 +167,42 @@ export class SessionEventWiring {
     if (this.disposed || this.agentSubscriptions.has(agent.id)) return;
     const sessionId = this.session.id;
     const agentId = agent.id;
-    this.agentSubscriptions.set(
-      agentId,
-      agent.accessor.get(IEventBus).subscribe((event) => {
+    const bus = agent.accessor.get(IEventBus);
+    const loop = agent.accessor.get(IAgentLoopService) as IAgentLoopService | undefined;
+    const attribution = agent.accessor.get(ISessionRequestAttributionService) as ISessionRequestAttributionService | undefined;
+    this.agentSubscriptions.set(agentId, [
+      subscribeLegacyTurnEvents(bus, {
+        agentId,
+        snapshot: () => loop?.snapshot(),
+        turnSummary: (turnId) => attribution?.turnSummary(agentId, turnId),
+        onEvent: (event) => {
+          const translated = translateDomainEvent(event, sessionId, agentId);
+          if (translated !== undefined) this.sink.receiveEvent(translated);
+        },
+      }),
+      bus.subscribe((event) => {
+        if (event instanceof AgentLoopEvent || event.type === AgentLoopEvent.type) return;
         const enriched =
           event.type === 'agent.status.updated' ? withStatusSnapshot(agent, event) : event;
         const translated = translateDomainEvent(enriched, sessionId, agentId);
         if (translated !== undefined) this.sink.receiveEvent(translated);
       }),
-    );
+    ]);
   }
 
   private detachAgent(agentId: string): void {
-    const subscription = this.agentSubscriptions.get(agentId);
-    if (subscription === undefined) return;
+    const subscriptions = this.agentSubscriptions.get(agentId);
+    if (subscriptions === undefined) return;
     this.agentSubscriptions.delete(agentId);
-    subscription.dispose();
+    for (const subscription of subscriptions) subscription.dispose();
   }
 
   private bridgeNewPendingInteractions(): void {
     if (this.disposed) return;
-    const pending = listSessionPendingInteractions(this.session.accessor.get(IAgentLifecycleService));
+    const pending = interactions.findAll({
+      resolved: false,
+      tags: { [INTERACTION_TAG_SESSION_ID]: this.session.id },
+    });
     for (const interaction of pending) {
       if (this.bridgedInteractionIds.has(interaction.id)) continue;
       this.bridgedInteractionIds.add(interaction.id);
@@ -201,6 +229,8 @@ export class SessionEventWiring {
    */
   private async bridgeApproval(interaction: Interaction): Promise<void> {
     const payload = interaction.payload as ApprovalInteractionPayload;
+    const withdrawal = new AbortController();
+    this.approvalWithdrawals.set(interaction.id, withdrawal);
     try {
       const response = await this.sink.requestApproval({
         turnId: payload.turnId,
@@ -208,14 +238,13 @@ export class SessionEventWiring {
         toolName: payload.toolName,
         action: payload.action,
         display: payload.display,
+        approvalDetail: payload.approvalDetail,
         sessionId: this.session.id,
-        agentId: payload.agentId ?? interaction.origin.agentId ?? MAIN_AGENT_ID,
+        agentId: payload.agentId ?? interactionAgentId(interaction) ?? MAIN_AGENT_ID,
+        signal: withdrawal.signal,
       });
-      this.session.accessor.get(ISessionApprovalService).decide(interaction.id, response);
-    } catch {
-      // The session scope died mid-bridge (close/reload): the parked engine
-      // request died with it, and `respond` no-ops on an unknown id anyway.
-    }
+      if (this.approvalWithdrawals.delete(interaction.id)) interactions.respond(interaction.id, response);
+    } catch {}
   }
 
   /**
@@ -232,17 +261,10 @@ export class SessionEventWiring {
         toolCallId: payload.toolCallId,
         questions: payload.questions,
         sessionId: this.session.id,
-        agentId: interaction.origin.agentId ?? MAIN_AGENT_ID,
+        agentId: interactionAgentId(interaction) ?? MAIN_AGENT_ID,
       });
-      const questions = this.session.accessor.get(ISessionQuestionService);
-      if (result === null) {
-        questions.dismiss(interaction.id);
-      } else {
-        questions.answer(interaction.id, result);
-      }
-    } catch {
-      // See bridgeApproval.
-    }
+      interactions.respond(interaction.id, result);
+    } catch {}
   }
 
   /**
@@ -258,15 +280,14 @@ export class SessionEventWiring {
         toolCallId: payload.toolCallId,
         args: payload.args,
       });
-      respondSessionInteraction(
-        this.session.accessor.get(IAgentLifecycleService),
-        interaction.id,
-        result,
-      );
-    } catch {
-      // See bridgeApproval.
-    }
+      interactions.respond(interaction.id, result);
+    } catch {}
   }
+}
+
+function interactionAgentId(interaction: Interaction): string | undefined {
+  const value = interaction.tags[INTERACTION_TAG_AGENT_ID];
+  return typeof value === 'string' ? value : undefined;
 }
 
 /**
@@ -281,7 +302,7 @@ export class SessionEventWiring {
  * wire-compatibility concerns.
  */
 function withStatusSnapshot(agent: IAgentScopeHandle, event: Event2<any>): Event2<any> {
-  const profile = agent.accessor.get(IAgentProfileService) as IAgentProfileService | undefined;
+  const profile = agent.accessor.get(IAgentLoopService) as IAgentLoopService | undefined;
   const usageService = agent.accessor.get(ISessionUsageService) as ISessionUsageService | undefined;
   const tokenCounting = agent.accessor.get(ISessionTokenCountingService) as
     | ISessionTokenCountingService
@@ -289,24 +310,46 @@ function withStatusSnapshot(agent: IAgentScopeHandle, event: Event2<any>): Event
   if (profile === undefined || usageService === undefined || tokenCounting === undefined) {
     return event;
   }
-  // Externally reported context size, resolved by the `[token_counting]`
-  // strategy inside the service (`ISessionTokenCountingService.statusSize`).
   const context = agentContextOf(agent);
   const contextTokens = tokenCounting.statusSize(context);
-  const capabilities = profile.getModelCapabilities();
-  const maxContextTokens = capabilities.max_input_tokens ?? capabilities.max_context_tokens;
+  const { modelAlias, maxContextTokens } = readStatusModelContext(agent);
   const contextUsage =
-    Number.isFinite(contextTokens) &&
-    maxContextTokens !== undefined &&
-    Number.isFinite(maxContextTokens) &&
-    maxContextTokens > 0
+    Number.isFinite(contextTokens) && maxContextTokens > 0
       ? contextTokens / maxContextTokens
       : undefined;
   return Object.assign({}, event, {
     usage: usageService.status(context),
     contextTokens,
-    maxContextTokens,
+    maxContextTokens: maxContextTokens > 0 ? maxContextTokens : undefined,
     contextUsage,
-    model: profile.getModel(),
+    model: modelAlias,
   }) as unknown as Event2<any>;
+}
+
+export function readStatusModelContext(agent: IAgentScopeHandle): {
+  readonly modelAlias: string;
+  readonly maxContextTokens: number;
+} {
+  const profile = agent.accessor.get(IAgentLoopService);
+  const modelAlias = profile.getModel();
+  let modelSpec;
+  try {
+    modelSpec = modelAlias === '' ? undefined : profile.resolveModelContext().model;
+  } catch (error) {
+    if (!isMissingConfiguredModelError(error, modelAlias)) {
+      throw error;
+    }
+  }
+  let maxContextTokens = modelSpec?.maxInputSize ?? modelSpec?.maxContextSize ?? 0;
+  if (maxContextTokens === 0) {
+    const catalog = agent.accessor.get(IProviderCatalogService) as IProviderCatalogService | undefined;
+    const defaultModel = catalog?.getDefaultModelId();
+    if (defaultModel !== undefined && defaultModel.length > 0 && catalog !== undefined) {
+      try {
+        const model = catalog.get(defaultModel);
+        maxContextTokens = model.spec.maxInputSize ?? model.spec.maxContextSize ?? 0;
+      } catch {}
+    }
+  }
+  return { modelAlias, maxContextTokens };
 }

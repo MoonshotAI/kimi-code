@@ -1,4 +1,7 @@
-import { ErrorCodes, isKimiError, type PermissionMode } from '@moonshot-ai/kimi-code-sdk';
+import { ErrorCodes, isKimiError } from '@moonshot-ai/kimi-code-sdk/lite';
+
+import { t, type LocalizedText } from '#/tui/i18n';
+import { parseGoalCommand, type ParsedGoalCommand } from '#/utils/goal-command';
 
 import {
   GoalStartPermissionPromptComponent,
@@ -16,6 +19,7 @@ import {
   UpcomingGoalAddedMessageComponent,
 } from '../components/messages/goal-panel';
 import { LLM_NOT_SET_MESSAGE } from '../constant/kimi-tui';
+import { DOCK_APPROVAL_ROWS } from '../constant/rendering';
 import {
   appendGoalQueueItem,
   moveGoalQueueItem,
@@ -25,12 +29,18 @@ import {
   type GoalQueueSnapshot,
 } from '../goal-queue-store';
 import { formatErrorMessage } from '../utils/event-payload';
+import { PERMISSION_MODE_DESCRIPTIONS, PERMISSION_MODE_DISPLAY_NAMES } from '../utils/permission-mode';
+import { isBlockingPromptPending } from '../tui-state';
 import { canRestoreSubmittedInput } from './resolve';
+import { setSessionPermission } from './session-permission';
 import type { SlashCommandHost } from './dispatch';
 
-const MAX_GOAL_OBJECTIVE_LENGTH = 4000;
-const RESUME_GOAL_INPUT = 'Resume the active goal.';
-const START_NEXT_GOAL_NOW_MESSAGE = 'No active goal. Starting this goal now.';
+export { parseGoalCommand, goalObjectiveLengthWarning, type ParsedGoalCommand } from '#/utils/goal-command';
+
+const START_NEXT_GOAL_NOW_MESSAGE: LocalizedText = {
+  en: 'No active goal. Starting this goal now.',
+  zh: '没有进行中的目标，直接开始这个目标。',
+};
 
 type GoalCommandHost = Pick<
   SlashCommandHost,
@@ -39,6 +49,7 @@ type GoalCommandHost = Pick<
   | 'requireSession'
   | 'setAppState'
   | 'showError'
+  | 'showNotice'
   | 'showStatus'
   | 'track'
   | 'mountEditorReplacement'
@@ -52,92 +63,12 @@ export interface GoalStartOptions {
   readonly sendInput?: (objective: string) => void;
 }
 
-export type ParsedGoalCommand =
-  | { readonly kind: 'status' }
-  | { readonly kind: 'pause' }
-  | { readonly kind: 'resume' }
-  | { readonly kind: 'cancel' }
-  | {
-      readonly kind: 'create';
-      readonly objective: string;
-      readonly replace: boolean;
-    }
-  | { readonly kind: 'next-add'; readonly objective: string }
-  | { readonly kind: 'next-manage' }
-  | {
-      readonly kind: 'error';
-      readonly message: string;
-      readonly severity?: 'error' | 'hint';
-      /** Restore the typed `/goal ...` line into the editor so the input is not lost. */
-      readonly restoreInput?: boolean;
-    };
-
-const CONTROL_SUBCOMMANDS = new Set(['pause', 'resume', 'cancel']);
-
-/**
- * Parses the deterministic `/goal` command grammar. Reserved subcommands
- * (`pause`/`resume`/`cancel`/`status`/`replace`) are only honored as the first
- * token; use `/goal -- <objective>` to start a goal whose text begins with one
- * of those words. (`cancel` is the single discard action — it removes the
- * current goal.) Stop conditions are expressed in the objective in natural
- * language (e.g. "…or stop after 20 turns"); the model honors them when it
- * self-audits each turn and reports `complete`/`blocked` via UpdateGoal.
- */
-export function parseGoalCommand(rawArgs: string): ParsedGoalCommand {
-  const args = rawArgs.trim();
-  if (args.length === 0 || args === 'status') return { kind: 'status' };
-
-  const tokens = args.split(/\s+/);
-  const first = tokens[0];
-  if (first === 'next') {
-    return parseNextGoalCommand(tokens);
-  }
-  if (first !== undefined && CONTROL_SUBCOMMANDS.has(first) && tokens.length === 1) {
-    return { kind: first as 'pause' | 'resume' | 'cancel' };
-  }
-
-  let index = 0;
-  let replace = false;
-  if (tokens[index] === 'replace') {
-    replace = true;
-    index += 1;
-  }
-  // `--` ends subcommand parsing so an objective can begin with a reserved word
-  // (e.g. `/goal -- pause the rollout`).
-  if (tokens[index] === '--') {
-    index += 1;
-  }
-
-  const objective = tokens.slice(index).join(' ').trim();
-  if (objective.length === 0) {
-    // A usage hint, not a failure — shown in the same calm style as the other
-    // "nothing to act on" messages (no goal to pause/resume/cancel).
-    return {
-      kind: 'error',
-      severity: 'hint',
-      message: 'Provide a goal objective, e.g. `/goal Ship feature X`.',
-    };
-  }
-  if (objective.length > MAX_GOAL_OBJECTIVE_LENGTH) {
-    return {
-      kind: 'error',
-      restoreInput: true,
-      message: `Goal objective is too long (max ${MAX_GOAL_OBJECTIVE_LENGTH} characters). Put long content in a file and reference the file path.`,
-    };
-  }
-  return { kind: 'create', objective, replace };
-}
-
 export async function handleGoalCommand(host: SlashCommandHost, args: string): Promise<void> {
   const parsed = parseGoalCommand(args);
   switch (parsed.kind) {
     case 'error':
       if (parsed.severity === 'hint') host.showStatus(parsed.message);
       else host.showError(parsed.message);
-      // Give rejected input back so a long hand-typed objective is not
-      // lost — unless the user already moved on (a newer draft or an
-      // opened panel), which is possible after the async lazy-session
-      // creation on the v2 engine.
       if (parsed.restoreInput === true && canRestoreSubmittedInput(host))
         host.restoreInputText(`/goal ${args}`);
       return;
@@ -165,73 +96,6 @@ export async function handleGoalCommand(host: SlashCommandHost, args: string): P
   }
 }
 
-function parseNextGoalCommand(tokens: readonly string[]): ParsedGoalCommand {
-  if (tokens.length === 2 && tokens[1] === 'manage') return { kind: 'next-manage' };
-  let index = 1;
-  if (tokens[index] === '--') index += 1;
-  const objective = tokens.slice(index).join(' ').trim();
-  if (objective.length === 0) {
-    return {
-      kind: 'error',
-      severity: 'hint',
-      message:
-        'Provide an upcoming goal objective, e.g. `/goal next Ship feature X`, or use `/goal next manage`.',
-    };
-  }
-  if (objective.length > MAX_GOAL_OBJECTIVE_LENGTH) {
-    return {
-      kind: 'error',
-      restoreInput: true,
-      message: `Goal objective is too long (max ${MAX_GOAL_OBJECTIVE_LENGTH} characters). Put long content in a file and reference the file path.`,
-    };
-  }
-  return { kind: 'next-add', objective };
-}
-
-/**
- * Live pre-send check for the main editor: when the typed text is a `/goal`
- * create/next command whose objective already exceeds the length limit,
- * returns a warning to show while typing — before anything is submitted or
- * sent to the server. Returns undefined for non-goal input and for control
- * forms (`status`/`pause`/`resume`/`cancel`/`next manage`).
- */
-export function goalObjectiveLengthWarning(text: string): string | undefined {
-  // Submitted text is trimmed before dispatch, so match leading whitespace.
-  const trimmed = text.trimStart();
-  if (!trimmed.startsWith('/goal')) return undefined;
-  const args = trimmed.slice('/goal'.length);
-  // parseSlashInput splits the command name at a literal space only, so a
-  // newline/tab boundary (`/goal⏎…`, `/goalfoo`) is not the goal command.
-  if (args.length > 0 && args.charAt(0) !== ' ') return undefined;
-  const objective = extractGoalObjective(args);
-  if (objective === undefined || objective.length <= MAX_GOAL_OBJECTIVE_LENGTH) return undefined;
-  return `Goal objective is too long (${objective.length}/${MAX_GOAL_OBJECTIVE_LENGTH} characters); put long content in a file and reference the file path.`;
-}
-
-/**
- * Mirrors the parse grammar above: strips `next` / `replace` / `--` and
- * returns the objective text, or undefined when the args form a control
- * command that carries no objective.
- */
-function extractGoalObjective(rawArgs: string): string | undefined {
-  const args = rawArgs.trim();
-  if (args.length === 0 || args === 'status') return undefined;
-  const tokens = args.split(/\s+/);
-  const first = tokens[0];
-  let index = 0;
-  if (first === 'next') {
-    if (tokens.length === 2 && tokens[1] === 'manage') return undefined;
-    index = 1;
-  } else {
-    if (first !== undefined && CONTROL_SUBCOMMANDS.has(first) && tokens.length === 1) {
-      return undefined;
-    }
-    if (tokens[index] === 'replace') index += 1;
-  }
-  if (tokens[index] === '--') index += 1;
-  return tokens.slice(index).join(' ').trim();
-}
-
 async function queueNextGoal(
   host: SlashCommandHost,
   parsed: Extract<ParsedGoalCommand, { kind: 'next-add' }>,
@@ -242,12 +106,17 @@ async function queueNextGoal(
     const { goal } = await session.getGoal();
     hasCurrentGoal = goal !== null;
   } catch (error) {
-    host.showError(`Failed to inspect current goal: ${formatErrorMessage(error)}`);
+    host.showError(
+      t({
+        en: `Failed to inspect current goal: ${formatErrorMessage(error)}`,
+        zh: `读取当前目标失败：${formatErrorMessage(error)}`,
+      }),
+    );
     return;
   }
 
   if (!hasCurrentGoal && !isBusy(host)) {
-    host.showStatus(START_NEXT_GOAL_NOW_MESSAGE);
+    host.showStatus(t(START_NEXT_GOAL_NOW_MESSAGE));
     await createGoal(
       host,
       { kind: 'create', objective: parsed.objective, replace: false },
@@ -270,17 +139,26 @@ async function queueNextGoal(
   host.state.ui.requestRender();
 }
 
+async function loadGoalQueue(host: SlashCommandHost): Promise<GoalQueueSnapshot | undefined> {
+  try {
+    return await readGoalQueue(host.requireSession());
+  } catch (error) {
+    host.showError(
+      t({
+        en: `Failed to load upcoming goals: ${formatErrorMessage(error)}`,
+        zh: `加载后续目标失败：${formatErrorMessage(error)}`,
+      }),
+    );
+    return undefined;
+  }
+}
+
 async function showGoalQueueManager(
   host: SlashCommandHost,
   selectedGoalId?: string,
 ): Promise<void> {
-  let snapshot: GoalQueueSnapshot;
-  try {
-    snapshot = await readGoalQueue(host.requireSession());
-  } catch (error) {
-    host.showError(`Failed to load upcoming goals: ${formatErrorMessage(error)}`);
-    return;
-  }
+  const snapshot = await loadGoalQueue(host);
+  if (snapshot === undefined) return;
 
   host.track('goal_queue_manage');
   host.mountEditorReplacement(
@@ -291,7 +169,12 @@ async function showGoalQueueManager(
         try {
           return await handleGoalQueueManagerAction(host, action);
         } catch (error) {
-          host.showError(`Failed to update upcoming goals: ${formatErrorMessage(error)}`);
+          host.showError(
+            t({
+              en: `Failed to update upcoming goals: ${formatErrorMessage(error)}`,
+              zh: `更新后续目标失败：${formatErrorMessage(error)}`,
+            }),
+          );
           return undefined;
         }
       },
@@ -331,17 +214,12 @@ async function showGoalQueueEditDialog(
   host: SlashCommandHost,
   goalId: string,
 ): Promise<void> {
-  let snapshot: GoalQueueSnapshot;
-  try {
-    snapshot = await readGoalQueue(host.requireSession());
-  } catch (error) {
-    host.showError(`Failed to load upcoming goals: ${formatErrorMessage(error)}`);
-    return;
-  }
+  const snapshot = await loadGoalQueue(host);
+  if (snapshot === undefined) return;
 
   const goal = snapshot.goals.find((item) => item.id === goalId);
   if (goal === undefined) {
-    host.showStatus('Queued goal no longer exists.');
+    host.showStatus(t({ en: 'Queued goal no longer exists.', zh: '这个后续目标已不存在。' }));
     await showGoalQueueManager(host);
     return;
   }
@@ -351,7 +229,12 @@ async function showGoalQueueEditDialog(
       goal,
       onDone: (result) => {
         void handleGoalQueueEditResult(host, result).catch((error: unknown) => {
-          host.showError(`Failed to update upcoming goal: ${formatErrorMessage(error)}`);
+          host.showError(
+            t({
+              en: `Failed to update upcoming goal: ${formatErrorMessage(error)}`,
+              zh: `更新后续目标失败：${formatErrorMessage(error)}`,
+            }),
+          );
         });
       },
     }),
@@ -381,9 +264,8 @@ export async function createGoal(
   rawArgs?: string,
   options: GoalStartOptions = {},
 ): Promise<boolean> {
-  // A goal must be able to start a model turn; refuse to create one otherwise.
   if (host.state.appState.model.trim().length === 0 || host.session === undefined) {
-    host.showError(LLM_NOT_SET_MESSAGE);
+    host.showError(t(LLM_NOT_SET_MESSAGE));
     return false;
   }
 
@@ -407,8 +289,9 @@ function showGoalStartPermissionPrompt(
   const commandText = `/goal ${rawArgs.trim()}`;
   const cancelStart = (): void => {
     host.restoreInputText(commandText);
-    host.showStatus('Goal not started.');
+    host.showStatus(t({ en: 'Goal not started.', zh: '目标未开始。' }));
   };
+  syncGoalStartPrompt(host, true);
   host.mountEditorReplacement(
     new GoalStartPermissionPromptComponent({
       mode: host.state.appState.permissionMode === 'yolo' ? 'yolo' : 'manual',
@@ -421,8 +304,18 @@ function showGoalStartPermissionPrompt(
         void startGoalWithPermission(host, parsed, choice, options);
       },
       onCancel: cancelStart,
+      layout: host.state.dockContainer === undefined ? undefined : { maxBodyRows: DOCK_APPROVAL_ROWS },
     }),
+    () => syncGoalStartPrompt(host, false),
   );
+}
+
+function syncGoalStartPrompt(host: GoalCommandHost, pending: boolean): void {
+  if (host.state.dockContainer === undefined) return;
+  if (pending) host.state.activeDialog = 'goal-start';
+  else if (host.state.activeDialog === 'goal-start') host.state.activeDialog = null;
+  host.state.notifyPanel.setPrompt(isBlockingPromptPending(host.state));
+  host.state.ui.requestRender();
 }
 
 async function startGoalWithPermission(
@@ -435,26 +328,22 @@ async function startGoalWithPermission(
   const switched =
     choice !== previousMode && (choice === 'auto' || choice === 'yolo');
   if (switched) {
-    if (!(await setPermissionForGoal(host, choice))) return;
+    if (!(await setSessionPermission(host, choice))) return;
   }
   const started = await startGoal(host, parsed, options);
-  // The permission switch only exists to run this goal. If creation fails
-  // (e.g. a goal already exists and `replace` was not given), restore the
-  // previous mode so the session is not left more permissive than before.
   if (!started && switched) {
-    await setPermissionForGoal(host, previousMode);
+    await setSessionPermission(host, previousMode);
+    return;
   }
-}
-
-async function setPermissionForGoal(host: GoalCommandHost, mode: PermissionMode): Promise<boolean> {
-  try {
-    await host.requireSession().setPermission(mode);
-  } catch (error) {
-    host.showError(`Failed to set permission mode: ${formatErrorMessage(error)}`);
-    return false;
+  if (switched) {
+    host.showNotice(
+      t({
+        en: `Permission mode: ${t(PERMISSION_MODE_DISPLAY_NAMES[choice])}`,
+        zh: `权限模式：${t(PERMISSION_MODE_DISPLAY_NAMES[choice])}`,
+      }),
+    );
+    host.showStatus(t(PERMISSION_MODE_DESCRIPTIONS[choice]), 'warning');
   }
-  host.setAppState({ permissionMode: mode });
-  return true;
 }
 
 async function startGoal(
@@ -470,7 +359,10 @@ async function startGoal(
   } catch (error) {
     if (isKimiError(error) && error.code === ErrorCodes.GOAL_ALREADY_EXISTS) {
       host.showError(
-        'A goal is already active. Use `/goal replace <objective>` to replace it, or `/goal status` to inspect it.',
+        t({
+          en: 'A goal is already active. Use `/goal replace <objective>` to replace it, or `/goal status` to inspect it.',
+          zh: '已有进行中的目标。用 `/goal replace <目标>` 替换它，或用 `/goal status` 查看。',
+        }),
       );
       return false;
     }
@@ -497,34 +389,38 @@ async function pauseGoal(host: SlashCommandHost): Promise<void> {
     if (isStreaming(host)) await session.cancel();
   } catch (error) {
     if (isKimiError(error) && error.code === ErrorCodes.GOAL_NOT_FOUND) {
-      host.showStatus('No goal to pause.');
+      host.showStatus(t({ en: 'No goal to pause.', zh: '没有可暂停的目标。' }));
       return;
     }
     host.showError(formatErrorMessage(error));
     return;
   }
   host.track('goal_pause');
-  host.showStatus('Goal paused. Use `/goal resume` to continue.');
+  host.showStatus(
+    t({
+      en: 'Goal paused. Use `/goal resume` to continue.',
+      zh: '目标已暂停。运行 `/goal resume` 继续。',
+    }),
+  );
 }
 
 async function resumeGoal(host: SlashCommandHost): Promise<void> {
   if (host.state.appState.model.trim().length === 0 || host.session === undefined) {
-    host.showError(LLM_NOT_SET_MESSAGE);
+    host.showError(t(LLM_NOT_SET_MESSAGE));
     return;
   }
 
   try {
-    await host.requireSession().resumeGoal();
+    await host.requireSession().resumeGoal({ continueIfPaused: true, continueIfBlocked: true });
   } catch (error) {
     if (isKimiError(error) && error.code === ErrorCodes.GOAL_NOT_FOUND) {
-      host.showStatus('No goal to resume.');
+      host.showStatus(t({ en: 'No goal to resume.', zh: '没有可继续的目标。' }));
       return;
     }
     host.showError(formatErrorMessage(error));
     return;
   }
   host.track('goal_resume');
-  host.sendNormalUserInput(RESUME_GOAL_INPUT);
 }
 
 async function cancelGoal(host: SlashCommandHost): Promise<void> {
@@ -534,21 +430,26 @@ async function cancelGoal(host: SlashCommandHost): Promise<void> {
     if (isStreaming(host)) await session.cancel();
   } catch (error) {
     if (isKimiError(error) && error.code === ErrorCodes.GOAL_NOT_FOUND) {
-      host.showStatus('No goal to cancel.');
+      host.showStatus(t({ en: 'No goal to cancel.', zh: '没有可取消的目标。' }));
       return;
     }
     host.showError(formatErrorMessage(error));
     return;
   }
   host.track('goal_cancel');
-  host.showNotice('Goal cancelled.');
+  host.showNotice(t({ en: 'Goal cancelled.', zh: '目标已取消。' }));
 }
 
 async function showGoalStatus(host: SlashCommandHost): Promise<void> {
   const { goal } = await host.requireSession().getGoal();
   host.track('goal_status', { status: goal?.status ?? 'none' });
   if (goal === null) {
-    host.showStatus('No goal set. Start one with `/goal <objective>`.');
+    host.showStatus(
+      t({
+        en: 'No goal set. Start one with `/goal <objective>`.',
+        zh: '还没有目标。运行 `/goal <目标>` 开始。',
+      }),
+    );
     return;
   }
   host.state.transcriptContainer.addChild(

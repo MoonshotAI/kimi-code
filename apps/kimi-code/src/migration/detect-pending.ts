@@ -1,8 +1,3 @@
-/**
- * Pre-TUI detection: decide whether a first-launch migration screen should be
- * shown. Cheap, synchronous-ish, no TTY required. Returns the MigrationPlan to
- * drive the screen, or null when there is nothing to offer.
- */
 import { existsSync } from 'node:fs';
 
 import {
@@ -14,11 +9,8 @@ import {
 export interface DetectPendingInput {
   readonly sourceHome: string;
   readonly targetHome: string;
-  /**
-   * When true, skip the marker-based suppression (`.migrated-to-kimi-code` /
-   * `.skip-migration-from-kimi-cli`). The explicit `kimi migrate` command sets
-   * this so a deliberate invocation always runs regardless of prior runs.
-   */
+  readonly skillsSourceHome?: string;
+  readonly plansSourceHome?: string;
   readonly ignoreMarker?: boolean;
 }
 
@@ -36,21 +28,23 @@ export async function detectPendingMigration(
 
   let plan: MigrationPlan;
   try {
-    plan = await detectMigration({ sourcePath: sourceHome });
+    plan = await detectMigration({
+      sourcePath: sourceHome,
+      skillsSourcePath: input.skillsSourceHome,
+      plansSourcePath: input.plansSourceHome,
+    });
   } catch {
-    // Detection failure must never block startup; skip the screen.
     return null;
   }
 
-  // OAuth credentials are deliberately not migrated, so an install whose
-  // only data is `credentials/*.json` has nothing to offer — kimi-code's own
-  // /login flow will pick up the auth conversation when the user first uses
-  // the app. Treat oauth-only as "nothing to migrate".
   const nothingToMigrate =
     plan.totalSessions === 0 &&
     !plan.hasConfig &&
     !plan.hasMcp &&
-    !plan.hasUserHistory;
+    !plan.hasUserHistory &&
+    !plan.hasSkills &&
+    !plan.hasPlans &&
+    (plan.sessionScanFailures?.length ?? 0) === 0;
   if (nothingToMigrate) return null;
 
   return plan;

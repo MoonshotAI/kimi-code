@@ -5,7 +5,7 @@ import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import { oneDark, oneLight } from "react-syntax-highlighter/dist/esm/styles/prism";
-import { useRequest } from "ahooks";
+import { useQuery } from "@tanstack/react-query";
 import { IconVideo } from "@tabler/icons-react";
 import type { Components } from "react-markdown";
 import { parseSegments, parseColorSegments, extractPaths, checkFilesExist, hasColors, isLocalPath } from "@/lib/text-enrichment";
@@ -37,13 +37,13 @@ function ColorSwatch({ color }: { color: string }) {
   return <span className="inline-block size-2.75 rounded-sm align-middle mr-0.5 mb-0.5" style={{ backgroundColor: color }} />;
 }
 
-export function FileLink({ path, display }: { path: string; display: string }) {
+export function FileLink({ path, display, line, column }: { path: string; display: string; line?: number; column?: number }) {
   const onClick = useCallback(
     (e: React.MouseEvent) => {
       e.preventDefault();
-      void bridge.openFile(path);
+      void bridge.openFile(path, line, column);
     },
-    [path],
+    [path, line, column],
   );
   return (
     <button type="button" className="hover:text-zinc-900 dark:hover:text-white hover:underline cursor-pointer break-all text-left" onClick={onClick}>
@@ -82,7 +82,7 @@ function EnrichedText({ text, fileMap }: { text: string; fileMap: Record<string,
           );
         }
         if (seg.type === "file") {
-          return <FileLink key={i} path={seg.path} display={seg.value} />;
+          return <FileLink key={i} path={seg.path} display={seg.value} line={seg.line} column={seg.column} />;
         }
         return <span key={i}>{seg.value}</span>;
       })}
@@ -99,7 +99,6 @@ function enrichChildren(children: React.ReactNode, fileMap: Record<string, boole
       return child;
     }
 
-    // 跳过链接和代码块（但不跳过行内 code，因为会在 code 组件中单独处理）
     if (typeof child.type === "string" && ["a", "pre"].includes(child.type)) {
       return child;
     }
@@ -112,8 +111,9 @@ function enrichChildren(children: React.ReactNode, fileMap: Record<string, boole
 }
 
 function LocalImage({ src, alt, onPreview }: { src: string; alt?: string; onPreview: (uri: string) => void }) {
-  const { data } = useRequest(() => bridge.getImageDataUri(src), {
-    cacheKey: `local-image:${src}`,
+  const { data } = useQuery({
+    queryKey: ["localImage", src],
+    queryFn: () => bridge.getImageDataUri(src),
     staleTime: 10000,
   });
 
@@ -162,13 +162,6 @@ const CodeBlock = memo(function CodeBlock({ code, language, enableHighlight, sty
   );
 });
 
-// FIX: Replaced unwrapSingleParagraph with unwrapParagraphs.
-// The old version only stripped <p> when it was the sole child of <li>.
-// In "loose lists" (items separated by blank lines) with nested sub-lists,
-// ReactMarkdown produces [<p>, <ul>] as children — two elements — so the
-// old single-child check failed and the inner <p mb-2> was kept, adding
-// unwanted vertical spacing inside list items.
-// This version strips <p> wrappers from ALL children, regardless of count.
 function unwrapParagraphs(children: React.ReactNode): React.ReactNode {
   return React.Children.map(children, (child) => {
     if (React.isValidElement(child) && child.type === "p") {
@@ -184,7 +177,6 @@ export const Markdown = memo(function Markdown({ content, className, enableEnric
   const [previewSrc, setPreviewSrc] = useState<string | null>(null);
 
   useEffect(() => {
-    // When enableEnrichment is false, skip enrichment process
     if (!enableEnrichment || !content) {
       setFileMap({});
       return;

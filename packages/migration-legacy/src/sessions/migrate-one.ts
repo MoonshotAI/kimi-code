@@ -1,19 +1,23 @@
-import { existsSync } from 'node:fs';
-import { readFile, mkdir, rm, stat, utimes } from 'node:fs/promises';
-import { join } from 'node:path';
+import { constants, existsSync } from 'node:fs';
+import { access, lstat, mkdir, mkdtemp, opendir, readFile, rename, rm, stat, utimes } from 'node:fs/promises';
+import { dirname, join, relative } from 'node:path';
 
-import { OldSessionStateSchema, type OldSessionState } from '../kimi-cli-schema.js';
+import type { OldSessionState } from '../kimi-cli-schema.js';
+import { readTodoItems } from '@moonshot-ai/agent-core-v2/features/todo/todoItem';
 import { targetSessionsDir } from '../paths.js';
 import { computeWorkdirBucket } from './workdir-bucket.js';
 import { closeDanglingToolCalls } from './close-tool-calls.js';
 import {
   analyzeContextContent,
+  extractLastUsageTokenCount,
   translateContextLines,
   type NormalizedMessage,
 } from './translator.js';
+import { readMergedSessionState, type LegacySessionRef } from './source.js';
 import { writeMainAgentWire } from './wire-writer.js';
 import { writeSessionState } from './state-writer.js';
 import { extractToolCallDisplays } from './tool-call-display.js';
+import { buildSubagentTaskRecords, migrateLegacySubagents } from './subagents.js';
 
 export type MigrateOneResult =
   | { readonly outcome: 'migrated'; readonly targetDir: string }
@@ -23,52 +27,42 @@ export type MigrateOneResult =
   | { readonly outcome: 'failed'; readonly reason: string };
 
 export interface MigrateOneInput {
-  readonly sourceSessionDir: string;
-  readonly oldSessionUuid: string;
+  readonly source: LegacySessionRef;
   readonly workdirPath: string;
   readonly targetHome: string;
 }
 
 export async function migrateOneSession(input: MigrateOneInput): Promise<MigrateOneResult> {
   const bucket = computeWorkdirBucket(input.workdirPath);
-  const targetDir = join(targetSessionsDir(input.targetHome), bucket, `ses_${input.oldSessionUuid}`);
+  const targetDir = join(targetSessionsDir(input.targetHome), bucket, `ses_${input.source.uuid}`);
 
-  if (existsSync(targetDir)) {
+  const resuming = existsSync(targetDir);
+  if (resuming) {
     const cls = await classifyExistingTarget(targetDir);
-    // A dir we wrote ourselves on a previous run — idempotent re-run.
     if (cls === 'imported') {
       return { outcome: 'already-migrated', targetDir };
     }
-    // A real, unrelated kimi-code session occupies the path — a true conflict.
     if (cls === 'foreign') {
       return { outcome: 'conflict', targetDir };
     }
-    // 'debris': `state.json` is absent or corrupt — a prior migration was
-    // killed mid-write. Treat it as stale and re-migrate, rather than
-    // stranding this session under a permanent conflict on every future run.
-    await rm(targetDir, { recursive: true, force: true });
   }
 
-  let oldState: Partial<OldSessionState> = {};
-  try {
-    const stateText = await readFile(join(input.sourceSessionDir, 'state.json'), 'utf-8');
-    oldState = OldSessionStateSchema.parse(JSON.parse(stateText));
-  } catch {
-    // missing or corrupt state — proceed with defaults
-  }
+  const oldState: Partial<OldSessionState> = await readMergedSessionState(input.source.sessionDir);
 
   let messages: NormalizedMessage[] = [];
   let lastUserPrompt = '';
   let contextLines: readonly string[] = [];
   let oldWireText: string | undefined;
   try {
-    const contextText = await readFile(join(input.sourceSessionDir, 'context.jsonl'), 'utf-8');
+    if (input.source.contextPath === undefined) {
+      return { outcome: 'failed', reason: 'cannot read context.jsonl' };
+    }
+    const contextText = await readFile(input.source.contextPath, 'utf-8');
     contextLines = contextText.split(/\r?\n/);
-    try {
-      oldWireText = await readFile(join(input.sourceSessionDir, 'wire.jsonl'), 'utf-8');
-    } catch {
-      // A missing/corrupt wire must not prevent the model-facing context from
-      // migrating; it only means UI display enrichment is unavailable.
+    if (input.source.sessionDir !== undefined) {
+      try {
+        oldWireText = await readFile(join(input.source.sessionDir, 'wire.jsonl'), 'utf-8');
+      } catch {}
     }
     const toolCallDisplays =
       oldWireText === undefined ? undefined : extractToolCallDisplays(oldWireText);
@@ -80,13 +74,10 @@ export async function migrateOneSession(input: MigrateOneInput): Promise<Migrate
     return { outcome: 'failed', reason: 'cannot read context.jsonl' };
   }
 
-  if (messages.length === 0) {
-    // No `user`/`assistant`/`tool` rows survived translation. Re-analyze the
-    // raw lines to tell a genuinely empty/cleared session apart from one
-    // whose every line failed to parse — the latter is a real data problem
-    // and must show up in `migration-errors.log`, not get silently lumped in
-    // with skipped-empty. `classifySessionDir` normally catches both ahead
-    // of time; this stays as a defense-in-depth safety net.
+  const customTitle = oldState.custom_title;
+  const hasCustomTitle = typeof customTitle === 'string' && customTitle.length > 0;
+
+  if (messages.length === 0 && !hasCustomTitle) {
     if (analyzeContextContent(contextLines) === 'corrupt') {
       return {
         outcome: 'failed',
@@ -101,18 +92,7 @@ export async function migrateOneSession(input: MigrateOneInput): Promise<Migrate
   if (wireMtimeS !== null && wireMtimeS !== undefined) {
     createdAtMs = Math.floor(wireMtimeS * 1000);
   } else {
-    // No recorded `wire_mtime`: fall back to the source `wire.jsonl` mtime —
-    // the SAME signal `migrateSessionsStep`/detection rank recency by — so
-    // post-migration `SessionStore.list()` ordering matches the detected
-    // "most recent" order. `Date.now()` would stamp every such session with
-    // the migration time and break resume ordering.
-    try {
-      createdAtMs = Math.floor(
-        (await stat(join(input.sourceSessionDir, 'wire.jsonl'))).mtimeMs,
-      );
-    } catch {
-      createdAtMs = Date.now();
-    }
+    createdAtMs = await readSourceMtime(input.source) ?? Date.now();
   }
 
   let wireProtocolFromOld: string | null = null;
@@ -129,83 +109,130 @@ export async function migrateOneSession(input: MigrateOneInput): Promise<Migrate
           wireProtocolFromOld = (parsed as { protocol_version: string }).protocol_version;
         }
       }
-    } catch {
-      // ignore a corrupt metadata line; display extraction already skips
-      // malformed records independently.
-    }
+    } catch {}
   }
 
+  let staging: string | undefined;
+  let displaced: string | undefined;
   try {
-    await mkdir(targetDir, { recursive: true, mode: 0o700 });
-    await writeMainAgentWire(targetDir, { createdAtMs, messages });
-    await writeSessionState(targetDir, {
+    await mkdir(dirname(targetDir), { recursive: true, mode: 0o700 });
+    staging = await mkdtemp(join(dirname(targetDir), '.migrate-'));
+    const output = join(staging, 'session');
+    const subagents =
+      input.source.sessionDir === undefined
+        ? []
+        : await migrateLegacySubagents(input.source.sessionDir, output);
+    await writeMainAgentWire(output, {
+      createdAtMs,
+      messages,
+      lastUsageTokenCount: extractLastUsageTokenCount(contextLines),
+      todoItems: readTodoItems(oldState.todos),
+      subagentTasks: subagents.map(buildSubagentTaskRecords),
+    });
+    await writeSessionState(output, {
       oldState,
+      sessionId: `ses_${input.source.uuid}`,
+      workdirPath: input.workdirPath,
       lastUserPrompt,
-      sourcePath: input.sourceSessionDir,
-      oldSessionUuid: input.oldSessionUuid,
+      lastTurnReason: messages.some((m) => m.role === 'assistant') ? 'completed' : undefined,
+      sourcePath: input.source.sessionDir ?? input.source.contextPath ?? '',
+      oldSessionUuid: input.source.uuid,
       wireProtocolFromOld,
       createdAtMs,
-    });
+      subagentIds: subagents.map((s) => s.agentId),
+    }, targetDir);
+    await applyOriginalMtime(output, createdAtMs);
+    if (resuming) {
+      if (await classifyExistingTarget(targetDir) !== 'incomplete') return { outcome: 'conflict', targetDir };
+      const previous = join(staging, 'previous');
+      await rename(targetDir, previous);
+      displaced = previous;
+      if (await classifyExistingTarget(previous) !== 'incomplete') {
+        await rename(previous, targetDir);
+        displaced = undefined;
+        return { outcome: 'conflict', targetDir };
+      }
+    }
+    await rename(output, targetDir);
+    displaced = undefined;
+    return { outcome: 'migrated', targetDir };
   } catch (error) {
-    // A partially-written targetDir would trip the conflict guard on re-run
-    // and strand this session forever. Clean it up and report a soft failure
-    // so the migration loop continues.
-    await rm(targetDir, { recursive: true, force: true }).catch(() => {});
     const reason = error instanceof Error ? error.message : String(error);
+    if (displaced !== undefined) {
+      try {
+        await rename(displaced, targetDir);
+        displaced = undefined;
+      } catch {
+        return { outcome: 'failed', reason: `${reason}. Previous session preserved at ${displaced}` };
+      }
+    }
     return { outcome: 'failed', reason };
+  } finally {
+    if (staging !== undefined && displaced === undefined) {
+      await rm(staging, { recursive: true, force: true }).catch(() => {});
+    }
   }
-
-  // kimi-core's `SessionStore.list()` ranks sessions by the *filesystem*
-  // mtimes of `state.json` / `wire.jsonl` / the session dir — not by the
-  // `updatedAt` field. Writing newest-first would otherwise make the newest
-  // original session the oldest by mtime, inverting `--continue` ordering.
-  // Stamp the artifacts with the session's original timestamp so `list()`
-  // reflects true recency. A utimes failure must never abort the session;
-  // it only leaves ordering slightly off.
-  await applyOriginalMtime(targetDir, createdAtMs);
-
-  return { outcome: 'migrated', targetDir };
 }
 
-/**
- * Set the filesystem mtime of the migrated session artifacts to the session's
- * original timestamp. The session directory is stamped LAST, since writing
- * files into it bumps the directory mtime.
- */
+async function readSourceMtime(source: LegacySessionRef): Promise<number | undefined> {
+  if (source.sessionDir !== undefined) {
+    try {
+      return Math.floor((await stat(join(source.sessionDir, 'wire.jsonl'))).mtimeMs);
+    } catch {}
+  }
+  if (source.contextPath !== undefined) {
+    try {
+      return Math.floor((await stat(source.contextPath)).mtimeMs);
+    } catch {}
+  }
+  return undefined;
+}
+
 async function applyOriginalMtime(targetDir: string, createdAtMs: number): Promise<void> {
   const stamp = new Date(createdAtMs);
   try {
     await utimes(join(targetDir, 'agents', 'main', 'wire.jsonl'), stamp, stamp);
     await utimes(join(targetDir, 'state.json'), stamp, stamp);
     await utimes(targetDir, stamp, stamp);
-  } catch {
-    // Non-fatal: ordering may be slightly off, but the migration succeeded.
-  }
+  } catch {}
 }
 
-type ExistingTarget = 'imported' | 'foreign' | 'debris';
+const MAX_WIRE_HEADER_BYTES = 4096;
 
-/**
- * Classify an existing `targetDir`:
- *  - `imported`: a complete dir written by a previous run of this migrator.
- *  - `foreign`:  a real, unrelated kimi-code session occupying the path.
- *  - `debris`:   no `state.json`, or a corrupt/unparseable one — a prior
- *                migration was killed mid-write; safe to delete and re-migrate.
- */
-async function classifyExistingTarget(targetDir: string): Promise<ExistingTarget> {
-  let text: string;
-  try {
-    text = await readFile(join(targetDir, 'state.json'), 'utf-8');
-  } catch {
-    return 'debris'; // no state.json at all
+async function hasOnlyImportStub(targetDir: string): Promise<boolean> {
+  if (!(await lstat(targetDir)).isDirectory()) return false;
+  const entries = await opendir(targetDir, { recursive: true });
+  for await (const entry of entries) {
+    const path = join(entry.parentPath, entry.name);
+    const name = relative(targetDir, path);
+    if (entry.isDirectory() && (name === 'agents' || name === join('agents', 'main'))) continue;
+    if (!entry.isFile()) return false;
+    const info = await lstat(path);
+    if (!info.isFile() || info.nlink !== 1) return false;
+    await access(path, constants.R_OK | constants.W_OK);
+    if (name === 'state.json') continue;
+    if (name !== join('agents', 'main', 'wire.jsonl') || info.size > MAX_WIRE_HEADER_BYTES) return false;
+    if (info.size === 0) continue;
+    const header: unknown = JSON.parse(await readFile(path, 'utf8'));
+    if (typeof header !== 'object' || header === null || !('type' in header) || header.type !== 'metadata') return false;
+    if (Object.keys(header).some(key => !['type', 'protocol_version', 'created_at'].includes(key))) return false;
   }
+  return true;
+}
+
+type ExistingTarget = 'imported' | 'foreign' | 'incomplete';
+
+async function classifyExistingTarget(targetDir: string): Promise<ExistingTarget> {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(text);
-  } catch {
-    return 'debris'; // corrupt / half-written state.json
+    parsed = JSON.parse(await readFile(join(targetDir, 'state.json'), 'utf8'));
+  } catch (error) {
+    const missing = typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT';
+    if (!missing && !(error instanceof SyntaxError)) return 'foreign';
+    const stub = await hasOnlyImportStub(targetDir).catch(() => false);
+    return stub ? 'incomplete' : 'foreign';
   }
-  if (typeof parsed !== 'object' || parsed === null) return 'debris';
+  if (typeof parsed !== 'object' || parsed === null) return 'foreign';
   const custom = (parsed as { custom?: unknown }).custom;
   if (
     typeof custom === 'object' &&

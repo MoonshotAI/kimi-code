@@ -1,35 +1,13 @@
-/**
- * Output rendering for `kimi -p` (print mode) — shared by the v1 driver
- * (`run-prompt.ts`) and the native v2 runner (`v2/run-v2-print.ts`).
- *
- * Both engines feed the same writer classes: v1 via the SDK `Event` stream, v2
- * via the main agent's native `IEventBus` (whose `DomainEvent` payloads are
- * already v1-protocol-shaped). Keeping the writers here lets v2 reuse them
- * without re-implementing rendering, while v1's `runPromptTurn` keeps its own
- * event-filtering / completion flow intact.
- */
+import { formatStepRetryDetail, formatStepRetryLabel } from '#/tui/utils/step-retry';
 
 import type { PromptOutputFormat } from './options';
 
-/**
- * Structural hook-result shape the renderer reads. Both the v1 SDK
- * `HookResultEvent` and the v2 native `hook.result` `DomainEvent` satisfy it,
- * so the renderer stays engine-agnostic without depending on either event
- * definition.
- */
 interface HookResultEventLike {
   readonly hookEvent: string;
   readonly content: string;
   readonly blocked?: boolean;
 }
 
-/**
- * Structural retry shape the renderer reads. Mirrors the v1 SDK
- * `turn.step.retrying` event fields the stream-json meta line surfaces. Both
- * drivers forward retries to `writeRetrying`: v1 from its SDK event stream,
- * v2 from the native `turn.step.retrying` `DomainEvent` (same field names),
- * after discarding the failed attempt's partial output.
- */
 interface RetryingEventLike {
   readonly failedAttempt: number;
   readonly nextAttempt: number;
@@ -98,11 +76,19 @@ interface PromptJsonRetryMetaMessage {
   status_code?: number;
 }
 
+type PromptJsonLine =
+  | PromptJsonAssistantMessage
+  | PromptJsonToolMessage
+  | PromptJsonRetryMetaMessage;
+
 export class PromptTranscriptWriter implements PromptTurnWriter {
   private readonly assistantWriter: PromptBlockWriter;
   private readonly thinkingWriter: PromptBlockWriter;
 
-  constructor(stdout: PromptOutput, stderr: PromptOutput) {
+  constructor(
+    stdout: PromptOutput,
+    private readonly stderr: PromptOutput,
+  ) {
     this.assistantWriter = new PromptBlockWriter(stdout);
     this.thinkingWriter = new PromptBlockWriter(stderr);
   }
@@ -129,10 +115,12 @@ export class PromptTranscriptWriter implements PromptTurnWriter {
 
   writeToolResult(): void {}
 
-  // Text `-p` keeps retries silent: only the failed attempt's partial assistant
-  // text is discarded (handled by the caller). No human-readable retry line is
-  // emitted, matching the prior behavior.
-  writeRetrying(): void {}
+  writeRetrying(event: RetryingEventLike): void {
+    this.thinkingWriter.finish();
+    this.assistantWriter.finish();
+    const retry = { ...event, phase: 'backoff' } as const;
+    this.stderr.write(`${formatStepRetryLabel(retry)} · ${formatStepRetryDetail(retry)}\n`);
+  }
 
   flushAssistant(): void {
     this.assistantWriter.finish();
@@ -149,6 +137,9 @@ export class PromptTranscriptWriter implements PromptTurnWriter {
 export class PromptJsonWriter implements PromptTurnWriter {
   private assistantText = '';
   private readonly toolCalls: PromptJsonToolCall[] = [];
+  private readonly writtenCallIds = new Set<string>();
+  private replyEnded = false;
+  private readonly linesAfterReply: PromptJsonLine[] = [];
 
   constructor(private readonly stdout: PromptOutput) {}
 
@@ -157,7 +148,7 @@ export class PromptJsonWriter implements PromptTurnWriter {
   }
 
   writeHookResult(event: HookResultEventLike): void {
-    this.flushAssistant();
+    if (this.replyEnded) this.flushAssistant();
     this.writeJsonLine({
       role: 'assistant',
       content: formatHookResultPlain(event),
@@ -167,6 +158,8 @@ export class PromptJsonWriter implements PromptTurnWriter {
   writeThinkingDelta(): void {}
 
   writeToolCall(toolCallId: string, name: string, args: unknown): void {
+    if (this.writtenCallIds.has(toolCallId)) return;
+    this.replyEnded = true;
     const existing = this.toolCalls.find((toolCall) => toolCall.id === toolCallId);
     if (existing !== undefined) {
       existing.function.name = name;
@@ -198,8 +191,8 @@ export class PromptJsonWriter implements PromptTurnWriter {
   }
 
   writeToolResult(toolCallId: string, output: unknown): void {
-    this.flushAssistant();
-    this.writeJsonLine({
+    if (this.replyEnded) this.flushAssistant();
+    this.writeAfterReply({
       role: 'tool',
       tool_call_id: toolCallId,
       content: stringifyToolOutput(output),
@@ -207,9 +200,6 @@ export class PromptJsonWriter implements PromptTurnWriter {
   }
 
   writeRetrying(event: RetryingEventLike): void {
-    // Emit a machine-readable meta line so stream-json consumers can observe
-    // provider retries. The failed attempt's partial assistant text was already
-    // discarded by the caller, so no half-formed assistant message leaks.
     const message: PromptJsonRetryMetaMessage = {
       role: 'meta',
       type: 'turn.step.retrying',
@@ -225,12 +215,13 @@ export class PromptJsonWriter implements PromptTurnWriter {
   }
 
   flushAssistant(): void {
-    if (this.assistantText.length === 0 && this.toolCalls.length === 0) return;
+    if (!this.hasUnwrittenReply()) return;
     const message: PromptJsonAssistantMessage = {
       role: 'assistant',
       content: this.assistantText.length > 0 ? this.assistantText : undefined,
       tool_calls: this.toolCalls.length > 0 ? [...this.toolCalls] : undefined,
     };
+    for (const { id } of this.toolCalls) this.writtenCallIds.add(id);
     this.writeJsonLine(message);
     this.discardAssistant();
   }
@@ -238,10 +229,21 @@ export class PromptJsonWriter implements PromptTurnWriter {
   discardAssistant(): void {
     this.assistantText = '';
     this.toolCalls.length = 0;
+    this.replyEnded = false;
+    for (const line of this.linesAfterReply.splice(0)) this.writeJsonLine(line);
   }
 
   finish(): void {
     this.flushAssistant();
+  }
+
+  private hasUnwrittenReply(): boolean {
+    return this.assistantText.length > 0 || this.toolCalls.length > 0;
+  }
+
+  private writeAfterReply(line: PromptJsonLine): void {
+    if (this.hasUnwrittenReply()) this.linesAfterReply.push(line);
+    else this.writeJsonLine(line);
   }
 
   private findOrCreateToolCall(toolCallId: string, name: string): PromptJsonToolCall {
@@ -259,9 +261,7 @@ export class PromptJsonWriter implements PromptTurnWriter {
     return toolCall;
   }
 
-  private writeJsonLine(
-    message: PromptJsonAssistantMessage | PromptJsonToolMessage | PromptJsonRetryMetaMessage,
-  ): void {
+  private writeJsonLine(message: PromptJsonLine): void {
     this.stdout.write(`${JSON.stringify(message)}\n`);
   }
 }

@@ -4,7 +4,10 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   applyPrintBackgroundPolicy,
   createPrintTurnEndings,
+  formatTrustGatedMcpWarning,
   PrintSteeredTurnFailedError,
+  shouldRecordPrintTurnEnding,
+  type PrintBackgroundPolicyInput,
   type PrintTurnEnding,
   type PrintTurnEndings,
 } from '#/cli/v2/run-v2-print';
@@ -18,14 +21,9 @@ function ending(
 
 interface ScriptedEntry {
   readonly event: PrintTurnEnding;
-  /** Side effect applied when this entry is consumed (e.g. mutate pending). */
   readonly apply?: () => void;
 }
 
-/**
- * Scripted `PrintTurnEndings`: replays queued endings (honouring `skipTurnId`),
- * then resolves `null` once the script is exhausted (the wait "timed out").
- */
 function scriptedTurnEndings(entries: ScriptedEntry[]): PrintTurnEndings {
   const queue = [...entries];
   return {
@@ -86,10 +84,7 @@ describe('applyPrintBackgroundPolicy', () => {
       countPending: () => pending,
       drain: async () => {},
       turnEndings: scriptedTurnEndings([
-        // The main turn's own buffered ending is skipped.
         { event: ending(1) },
-        // A background task completed and steered a new turn; it finished and
-        // no tasks remain.
         { event: ending(2), apply: () => { pending = 0; } },
       ]),
       skipTurnId: 1,
@@ -144,7 +139,6 @@ describe('applyPrintBackgroundPolicy', () => {
       maxTurns: 50,
       countPending: () => 1,
       drain: async () => {},
-      // Empty script: no further turn ends before the deadline.
       turnEndings: scriptedTurnEndings([]),
       skipTurnId: 1,
       warn,
@@ -203,7 +197,6 @@ describe('applyPrintBackgroundPolicy', () => {
       now: () => Date.now(),
       goalActive: () => active,
     });
-    // Both continuation turns ended before the mode ('drain') ran.
     expect(consumed).toBe(2);
     expect(drain).toHaveBeenCalledTimes(1);
   });
@@ -217,7 +210,6 @@ describe('applyPrintBackgroundPolicy', () => {
       maxTurns: 50,
       countPending: () => 0,
       drain: async () => {},
-      // No continuation turn ever ends; the poll interval elapses each time.
       turnEndings: {
         next: async () => {
           now = 10_001;
@@ -242,8 +234,6 @@ describe('applyPrintBackgroundPolicy', () => {
       maxTurns: 50,
       countPending: () => 0,
       drain: async () => {},
-      // Poll interval elapses; the goal settles (paused/blocked) mid-wait
-      // without producing a turn.ended.
       turnEndings: {
         next: async () => {
           active = false;
@@ -271,8 +261,6 @@ describe('applyPrintBackgroundPolicy', () => {
       drain: async () => {},
       turnEndings: scriptedTurnEndings([
         {
-          // The cron fire steered this turn; once it ends the one-shot task
-          // is gone.
           event: ending(2),
           apply: () => {
             fireTurnEnded = true;
@@ -285,12 +273,72 @@ describe('applyPrintBackgroundPolicy', () => {
       now: () => 0,
       cronNextFireAt,
     });
-    // The policy waited for the fire turn's ending instead of returning
-    // immediately, then re-read the (now empty) cron schedule.
     expect(fireTurnEnded).toBe(true);
     expect(cronNextFireAt).toHaveBeenCalledTimes(2);
-    // 'exit' never consults background tasks.
     expect(countPending).not.toHaveBeenCalled();
+  });
+
+  describe('when nobody reads the output any more', () => {
+    function waitingRun(turns: ScriptedEntry[], overrides: Partial<PrintBackgroundPolicyInput>) {
+      const turnEndings = scriptedTurnEndings(turns);
+      const input = {
+        mode: 'steer',
+        ceilingS: 3600,
+        maxTurns: 50,
+        countPending: vi.fn(() => 1),
+        suppressTaskNotifications: vi.fn(),
+        drain: vi.fn(async () => {}),
+        turnEndings: { next: vi.fn(turnEndings.next) },
+        skipTurnId: 1,
+        warn: vi.fn(),
+        now: () => 0,
+        readerGone: async () => true,
+        ...overrides,
+      } satisfies PrintBackgroundPolicyInput;
+      return input;
+    }
+
+    it.each(['steer', 'drain', 'exit'] as const)('ends after the turn of the prompt in %s mode, without waiting for tasks, a goal or a cron job', async (mode) => {
+      const input = waitingRun([{ event: ending(2) }], { mode, goalActive: () => true, cronNextFireAt: () => 60_000, turnActive: () => true });
+      await applyPrintBackgroundPolicy(input);
+      expect(input.turnEndings.next).not.toHaveBeenCalled();
+      expect(input.drain).not.toHaveBeenCalled();
+      expect(input.suppressTaskNotifications).toHaveBeenCalledExactlyOnceWith({ onRestore: false });
+    });
+
+    it.each([
+      { waitsFor: 'a background task', overrides: {} },
+      { waitsFor: 'a goal', overrides: { goalActive: () => true } },
+      { waitsFor: 'a cron job', overrides: { cronNextFireAt: () => 60_000 } },
+    ])('ends after the later turn during which the reader left, while it waits for $waitsFor', async ({ overrides }) => {
+      let gone = false;
+      const input = waitingRun([
+        { event: ending(2) },
+        { event: ending(3), apply: () => { gone = true; } },
+        { event: ending(4) },
+      ], { ...overrides, readerGone: async () => gone });
+      await applyPrintBackgroundPolicy(input);
+      expect(input.turnEndings.next).toHaveBeenCalledTimes(2);
+    });
+
+    it('lets a turn that is still running finish', async () => {
+      let running = false;
+      let firesAt: number | null = 60_000;
+      const next = vi.fn<PrintTurnEndings['next']>()
+        .mockImplementationOnce(async () => {
+          running = true;
+          firesAt = null;
+          return null;
+        })
+        .mockImplementationOnce(async () => {
+          running = false;
+          return ending(2);
+        });
+      const input = waitingRun([], { turnEndings: { next }, cronNextFireAt: () => firesAt, turnActive: () => running, readerGone: async () => running || firesAt === null });
+      await applyPrintBackgroundPolicy(input);
+      expect(next).toHaveBeenCalledTimes(2);
+      expect(running).toBe(false);
+    });
   });
 
   it('throws when a cron-fire steered turn does not complete', async () => {
@@ -329,9 +377,7 @@ describe('applyPrintBackgroundPolicy', () => {
       countPending: () => 0,
       drain: async () => {},
       turnEndings: scriptedTurnEndings([
-        // First fire: the recurring task advances to its next slot.
         { event: ending(2), apply: () => { nextFire = 20_000; } },
-        // Second fire: the task is deleted, no future fire remains.
         { event: ending(3), apply: () => { nextFire = null; } },
       ]),
       skipTurnId: 1,
@@ -346,7 +392,6 @@ describe('applyPrintBackgroundPolicy', () => {
     let nextFire: number | null = 10_000;
     const cronNextFireAt = vi.fn(() => {
       const value = nextFire;
-      // The task was removed between the first query and the re-check.
       nextFire = null;
       return value;
     });
@@ -357,7 +402,6 @@ describe('applyPrintBackgroundPolicy', () => {
       maxTurns: 50,
       countPending: () => 0,
       drain: async () => {},
-      // Empty script: the fire produced no turn before the grace elapsed.
       turnEndings: scriptedTurnEndings([]),
       skipTurnId: 1,
       warn,
@@ -376,7 +420,6 @@ describe('applyPrintBackgroundPolicy', () => {
       maxTurns: 50,
       countPending: () => 0,
       drain: async () => {},
-      // No turn ever ends: the tick is wedged and never fires the overdue task.
       turnEndings: scriptedTurnEndings([]),
       skipTurnId: 1,
       warn,
@@ -385,6 +428,88 @@ describe('applyPrintBackgroundPolicy', () => {
     });
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn.mock.calls[0]?.[0]).toContain('cron');
+  });
+
+  it('waits for an in-flight turn instead of treating an empty cron schedule as quiescent', async () => {
+    let active = true;
+    let consumed = 0;
+    const warn = vi.fn();
+    await applyPrintBackgroundPolicy({
+      mode: 'steer',
+      ceilingS: 3600,
+      maxTurns: 50,
+      countPending: () => 0,
+      drain: async () => {},
+      turnEndings: scriptedTurnEndings([
+        { event: ending(2), apply: () => { consumed += 1; active = false; } },
+      ]),
+      skipTurnId: 1,
+      warn,
+      now: () => 0,
+      turnActive: () => active,
+      cronNextFireAt: () => null,
+    });
+    expect(consumed).toBe(1);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('does not read a past fire time as a wedged tick while a turn is running', async () => {
+    let active = true;
+    let nextFire: number | null = 500;
+    const warn = vi.fn();
+    const turnEndings: PrintTurnEndings = {
+      next: async (remainingMs) => {
+        if (remainingMs <= 10_000) return null;
+        if (active) {
+          active = false;
+          nextFire = 60_000;
+          return ending(2);
+        }
+        nextFire = null;
+        return ending(3);
+      },
+    };
+    await applyPrintBackgroundPolicy({
+      mode: 'steer',
+      ceilingS: 3600,
+      maxTurns: 50,
+      countPending: () => 0,
+      drain: async () => {},
+      turnEndings,
+      skipTurnId: 1,
+      warn,
+      now: () => 1_000,
+      turnActive: () => active,
+      cronNextFireAt: () => nextFire,
+    });
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('fails the run when an in-flight steered turn does not complete', async () => {
+    await expect(
+      applyPrintBackgroundPolicy({
+        mode: 'steer',
+        ceilingS: 3600,
+        maxTurns: 50,
+        countPending: () => 0,
+        drain: async () => {},
+        turnEndings: scriptedTurnEndings([
+          {
+            event: {
+              type: 'turn.ended',
+              turnId: 2,
+              reason: 'failed',
+              error: { code: 'provider.overloaded', message: 'try later' },
+            } as PrintTurnEnding,
+          },
+        ]),
+        skipTurnId: 1,
+        warn: () => {},
+        now: () => 0,
+        turnActive: () => true,
+        cronNextFireAt: () => null,
+      }),
+    ).rejects.toThrow(PrintSteeredTurnFailedError);
   });
 
   it('finishes goal waiting before consulting the cron schedule', async () => {
@@ -411,7 +536,6 @@ describe('applyPrintBackgroundPolicy', () => {
             active = false;
           },
         },
-        // The pending cron fire steered this turn.
         { event: ending(4), apply: () => { nextFire = null; } },
       ]),
       skipTurnId: 1,
@@ -420,7 +544,6 @@ describe('applyPrintBackgroundPolicy', () => {
       goalActive: () => active,
       cronNextFireAt,
     });
-    // Both goal continuation turns ended before the cron schedule was read.
     expect(cronFirstCallAtConsumed).toBe(2);
     expect(cronNextFireAt).toHaveBeenCalled();
   });
@@ -439,8 +562,6 @@ describe('applyPrintBackgroundPolicy', () => {
       warn: () => {},
       now: () => Date.now(),
     });
-    // The default ceiling is ~24.8 days: with tasks still pending the wait
-    // must not return null early and end the run here.
     const early = await Promise.race([
       policy.then(() => 'returned' as const),
       new Promise<'waiting'>((resolve) => setTimeout(() => {
@@ -448,8 +569,6 @@ describe('applyPrintBackgroundPolicy', () => {
       }, 50)),
     ]);
     expect(early).toBe('waiting');
-    // A background task completion steered a new turn; once it ends and no
-    // tasks remain, the policy returns.
     pending = 0;
     turnEndings.push(ending(2));
     await policy;
@@ -486,11 +605,7 @@ describe('createPrintTurnEndings', () => {
 
   it('does not resolve null early when the budget exceeds the timer ceiling', async () => {
     const endings = createPrintTurnEndings();
-    // 10 years in ms — beyond Node's 2^31-1 ms setTimeout ceiling, which an
-    // explicit `print_wait_ceiling_s` can still reach.
     const pending = endings.next(10 * 365 * 24 * 3600 * 1000, 1);
-    // Node clamps a >2^31-1 ms setTimeout to 1ms; the wait must ride out the
-    // overflow in chunks instead of resolving null at once.
     const early = await Promise.race([
       pending,
       new Promise<'waiting'>((resolve) => setTimeout(() => {
@@ -500,5 +615,55 @@ describe('createPrintTurnEndings', () => {
     expect(early).toBe('waiting');
     endings.push(ending(7));
     await expect(pending).resolves.toMatchObject({ turnId: 7 });
+  });
+});
+
+describe('formatTrustGatedMcpWarning', () => {
+  it('singularizes the noun for one skipped server', () => {
+    const text = formatTrustGatedMcpWarning([{ name: 'fs', target: 'stdio: node server.js' }]);
+    expect(text).toContain('skipped 1 project-level MCP server: fs (stdio: node server.js).');
+    expect(text).toContain('Warning: this project is not trusted;');
+    expect(text).toContain('Run `kimi` here and choose "Trust and continue"');
+    expect(text).toContain('KIMI_CODE_TRUST_WORKSPACE=1');
+  });
+
+  it('pluralizes and joins multiple skipped servers', () => {
+    const text = formatTrustGatedMcpWarning([
+      { name: 'api', target: 'http: https://example.com/mcp' },
+      { name: 'fs', target: 'stdio: node server.js' },
+    ]);
+    expect(text).toContain('skipped 2 project-level MCP servers:');
+    expect(text).toContain('api (http: https://example.com/mcp), fs (stdio: node server.js)');
+  });
+});
+
+describe('shouldRecordPrintTurnEnding', () => {
+  const baseTurn = {
+    id: 2,
+    kind: 'prompt' as const,
+    trigger: 'normal' as const,
+    step: 0,
+    bypassMaxSteps: false,
+    promptOnly: false,
+    pending: [],
+    starting: false,
+    promptIds: ['p2'],
+  };
+
+  it('ignores un-gated pre-gate turn.ended events while recording startBlocked and gatePassed endings', () => {
+    const endedEvent = { type: 'turn.ended' as const, turnId: 2, outcome: { type: 'aborted' as const, reason: 'user_cancelled' } };
+    expect(shouldRecordPrintTurnEnding({
+      event: endedEvent,
+      turn: { ...baseTurn, startBlocked: false, gatePassed: false },
+    })).toBe(false);
+    expect(shouldRecordPrintTurnEnding({
+      event: endedEvent,
+      turn: { ...baseTurn, startBlocked: true, gatePassed: false },
+    })).toBe(true);
+    expect(shouldRecordPrintTurnEnding({
+      event: endedEvent,
+      turn: { ...baseTurn, startBlocked: false, gatePassed: true },
+    })).toBe(true);
+    expect(shouldRecordPrintTurnEnding({ event: endedEvent })).toBe(true);
   });
 });

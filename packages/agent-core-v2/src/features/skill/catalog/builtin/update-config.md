@@ -20,8 +20,8 @@ echo "$HOME/.kimi-code"
 
 Use the first line when it is non-empty; otherwise use the second line. In the rest of this skill, `<KIMI_CODE_HOME>` means that resolved root — **never assume `~/.kimi-code`**.
 
-- **`config.toml`** — agent / runtime settings: `default_model`, `[secondary_model]` (subagent model pool: `default_model` / `[secondary_model.models]` / `force` to pin subagents to `default_model`; enabled by default, disable with `KIMI_CODE_EXPERIMENTAL_SECONDARY_MODEL=0`; a lone legacy v1 `model` key is honored as a fallback default), `[subagent]` (`timeout_ms`), `providers`, `models`, `thinking`, `permission`, `hooks`, `loop_control`, etc.
-- **`tui.toml`** — terminal-UI / client preferences: `theme`, `[editor].command`, `[notifications]`, `[upgrade].auto_install` (auto-update). These can usually also be changed with the interactive commands `/config`, `/theme`, `/editor`, which is easier — prefer pointing the user at those.
+- **`config.toml`** — agent / runtime settings: `default_model`, `[secondary_model]` (subagent model pool: `[secondary_model.models]` with string or `{ description, effort }` entries, `providers`, `follow_main`, `rule`; a single candidate binds Agent/AgentSwarm subagents and tower workers automatically while multiple candidates require passing `model`, and tower reviewers inherit the tower model when omitted), `[subagent]` (`timeout_ms`), `providers`, `models`, `thinking`, `permission`, `hooks`, `loop_control`, etc.
+- **`tui.toml`** — terminal-UI / client preferences: `theme`, `language` (`"en"` or `"zh"`, the UI language), `[editor].command`, `[notifications]`, `[upgrade].auto_install` (auto-update). These can usually also be changed with the interactive commands `/config`, `/theme`, `/editor`, which is easier — prefer pointing the user at those.
 
 The "read → copy → Edit → validate → back up → overwrite" flow below applies to both files; only **which reload command applies** differs (see Capability 4).
 
@@ -91,9 +91,9 @@ Then do two checks `kimi doctor` can't:
 
 Once local validation passes, tell the user how to make the change take effect — **the reload command depends on which file you changed**:
 
-- changed **`config.toml`** → run **`/reload`** in the TUI (reloads the session and applies `config.toml`; it also reloads `tui.toml`).
-- changed **`tui.toml`** → run **`/reload-tui`** (reloads only `tui.toml`, lighter); `/reload` works too (reloads both).
-- changed both → a single **`/reload`** covers it.
+- changed **`config.toml`** → run **`/reload`** in the TUI (reloads the session and applies `config.toml`; it does not reload plugins).
+- changed **`tui.toml`** → run **`/reload-tui`** (reloads only `tui.toml`; `/reload` does not reload it).
+- changed both → run **`/reload`** and **`/reload-tui`**. To reload plugins without reloading the session, use **`/plugins reload`**.
 
 Note: `/reload` is available **only when idle** — if a reply is streaming, press Esc / Ctrl-C to stop first. `kimi doctor` already validated the schema before the overwrite, so reload should apply cleanly; if it still errors, follow the message to fix it or recover from the most recent timestamped backup. If you don't want to reload now, the **next new session** picks it up automatically.
 

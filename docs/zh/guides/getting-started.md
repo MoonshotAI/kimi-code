@@ -22,6 +22,13 @@ Kimi Code CLI 为全交互式 TUI 应用，推荐在支持真彩色与连字的�
 
 ### 脚本安装（推荐）
 
+macOS 和 Linux 安装脚本支持 x64 和 arm64，系统需满足以下要求：
+
+- **macOS 13.5 或更高版本**。运行 `sw_vers -productVersion` 查看系统版本。
+- **Linux** 需要 glibc 2.28 或更高版本，运行 `getconf GNU_LIBC_VERSION` 查看；不支持 Alpine Linux 等 musl 系统。
+
+不满足以上要求时请改用 npm 安装，避免脚本覆盖现有 `kimi` 后无法启动。
+
 ::: code-group
 
 ```sh [macOS / Linux]
@@ -34,13 +41,11 @@ irm https://code.kimi.com/kimi-code/install.ps1 | iex
 
 :::
 
-> Windows 用户首次启动前还需要安装 [Git for Windows](https://gitforwindows.org/)，Kimi Code CLI 会使用其中的 Git Bash 作为 Shell 环境。如果 Git Bash 安装在非标准路径，请把 `KIMI_SHELL_PATH` 设为 `bash.exe` 的绝对路径。
-
 脚本会自动下载最新版本、校验 checksum，并把 `kimi` 可执行文件放到你的 `PATH` 中。
 
 ### npm 安装
 
-需要 Node.js 22.19.0 或更高版本：
+需要 Node.js 24.15.0 或更高版本（Windows 建议 24.16.0 及以上，以避开 24.15.0 的崩溃问题）：
 
 ```sh
 node --version
@@ -57,6 +62,8 @@ pnpm add -g @moonshot-ai/kimi-code
 ```
 
 :::
+
+在 macOS 或 Linux 上，如果 npm 安装成功，但 `kimi --version` 仍显示旧版、提示已停止维护，或出现 `command not found`、`No such file or directory`，请先[检查 npm 安装的命令](#检查-npm-安装的命令)，无需重新安装。
 
 ## 第一次启动
 
@@ -81,7 +88,7 @@ kimi -c
 
 首次启动时需要配置 API 来源。在交互界面中输入 `/login` 进入登录流程：
 
-```
+```text
 /login
 ```
 
@@ -104,7 +111,7 @@ kimi -c
 帮我看一下这个项目的目录结构，简单介绍一下每个目录是做什么的
 ```
 
-Kimi Code CLI 会自动调用文件读取、搜索等工具浏览相关内容后给出回答。只读操作默认自动执行无需确认；对于会修改文件或执行 Shell 命令的操作，默认会在执行前征求确认。
+Kimi Code CLI 会自动调用文件读取、搜索等工具浏览相关内容后给出回答。只读操作和在 Git 仓库里修改文件默认自动执行；执行其他 Shell 命令、修改其他位置的文件前，默认会征求确认。在 Windows 上，修改任何文件前都会征求确认。见[三种权限模式](./interaction.md#三种权限模式)。
 
 也可以直接描述更具体的任务：
 
@@ -115,7 +122,7 @@ Kimi Code CLI 会自动调用文件读取、搜索等工具浏览相关内容后
 Kimi Code CLI 会规划步骤、修改代码、运行测试，并在每一步告诉你它做了什么。
 
 ::: tip 不知道能做什么？输入 `/help`
-随时在输入框输入 `/help`，可以打开内置的命令和快捷键面板，按 `↑`/`↓` 翻看，`Esc` 关闭。退出时输入 `/exit`，或按 `Ctrl-C` 两次，或在输入框为空时按 `Ctrl-D`。
+随时在输入框输入 `/help`，可以打开内置的命令和快捷键面板，按 `↑`/`↓` 翻看，`Esc` 关闭。退出时输入 `/exit`，或按 `Ctrl+C` 两次，或在输入框为空时按 `Ctrl+D`。
 :::
 
 ## 常用命令与快捷键速查
@@ -137,10 +144,10 @@ Kimi Code CLI 会规划步骤、修改代码、运行测试，并在每一步告
 | 快捷键 | 说明 |
 | --- | --- |
 | `Esc` | 中断流式输出 / 关闭弹窗 |
-| `Ctrl-C` | 中断输出；空闲时连按两次退出 |
-| `Shift-Tab` | 切换 Plan 模式 |
-| `Ctrl-S` | 输出中途插入消息，无需等待结束 |
-| `Ctrl-O` | 折叠 / 展开工具输出和压缩摘要 |
+| `Ctrl+C` | 中断输出；空闲时连按两次退出 |
+| `Shift+Tab` | 切换计划模式 |
+| `Ctrl+S` | 输出中途插入消息，无需等待结束 |
+| `Ctrl+O` | 折叠 / 展开工具输出和压缩摘要 |
 
 想看完整列表，输入 `/help` 或访问[斜杠命令参考](../reference/slash-commands.md)和[键盘快捷键](../reference/keyboard.md)。
 
@@ -156,7 +163,9 @@ Kimi Code CLI 的本地数据默认保存在 `~/.kimi-code/` 下，包含配置�
 kimi --version
 ```
 
-**升级**：运行 `kimi upgrade`，CLI 会检查最新版本并展示更新选项。选择 `Install update now` 后根据当前安装来源执行升级；也可以直接用包管理器：
+**升级**：运行 `kimi upgrade`，CLI 会检查最新版本并展示更新选项。选择 `Install update now` 后根据当前安装来源执行升级。你也可以直接用 npm 升级。
+
+如果你曾将 npm 安装的 `bin/kimi` 换成自己的文件或链接，请先备份。直接用 npm 升级可能替换它。
 
 ```sh
 npm install -g @moonshot-ai/kimi-code@latest
@@ -168,8 +177,23 @@ npm install -g @moonshot-ai/kimi-code@latest
 npm uninstall -g @moonshot-ai/kimi-code
 ```
 
+### 检查 npm 安装的命令
+
+npm 可能跳过了 Python 启动器的迁移脚本。即使迁移成功，Bash 也可能还记着旧路径。
+
+在 macOS 或 Linux 的 Bash、Zsh 中，复制下面两行一起运行。命令从 npm 包直接启动[路径检查](../reference/kimi-command.md#kimi-doctor)。只有一个标准的用户级 Python 启动器挡在新版前面且备份名空闲时，才会将它保留为 `kimi-legacy`。成功后会显示新版版本号。
+
+```sh
+hash -r && node "$(npm root -g)/@moonshot-ai/kimi-code/dist/main.mjs" doctor path --fix \
+  "$(command -v kimi)" "$(command -v kimi-legacy)" && hash -r && kimi --version
+```
+
+遇到冲突时，用 `type -a kimi kimi-legacy` 查看别名、函数和文件路径。如果当前在 Python 虚拟环境中，先退出再试。
+
+如果终端先找到原生版（例如 `~/.kimi-code/bin/kimi`），检查命令会保留它。要立即启动 npm 版，可直接运行 `node "$(npm root -g)/@moonshot-ai/kimi-code/dist/main.mjs"`。没有 `doctor path` 的旧版也适用。
+
 ## 下一步
 
-- [交互与输入](./interaction.md) — 输入框操作、审批流程、Plan 模式和必要时询问模式详解
+- [交互与输入](./interaction.md) — 输入框操作、审批流程、计划模式和“Ask When Needed”模式详解
 - [会话与上下文](./sessions.md) — 恢复会话、上下文压缩、导出会话
 - [常见使用案例](./use-cases.md) — 典型任务的 prompt 示例

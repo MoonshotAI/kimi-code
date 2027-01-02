@@ -1,13 +1,19 @@
 import { escapeXmlAttr, escapeXmlTags } from '#/_base/utils/xml-escape';
 
+import {
+  normalizeSkillConfigPath,
+  skillLookupNames,
+  type SkillDisablePolicy,
+} from './skillDisablePolicy';
+import type { SkillContribution } from './skillSource';
 import type {
   SkillCatalog,
   SkillDefinition,
-  SkillMetadata,
+  SkillPluginContext,
   SkillSource,
   SkippedSkill,
 } from './types';
-import { isInlineSkillType, normalizeSkillName } from './types';
+import { isInlineSkillType, normalizeSkillName, skillArgumentNames } from './types';
 
 const LISTING_DESC_MAX = 250;
 
@@ -23,24 +29,108 @@ export class SkillNotFoundError extends Error {
 
 export class InMemorySkillCatalog implements SkillCatalog {
   private readonly byName = new Map<string, SkillDefinition>();
+  private readonly variantsByName = new Map<string, SkillDefinition[]>();
   private readonly byPluginAndName = new Map<string, SkillDefinition>();
   private readonly roots: string[] = [];
   private readonly skipped: SkippedSkill[] = [];
+  private readonly disabledNames = new Set<string>();
+  private readonly disabledPaths = new Set<string>();
+
+  constructor(
+    private readonly disablePolicy?: SkillDisablePolicy,
+    private readonly parent?: SkillCatalog,
+  ) {}
 
   registerBuiltinSkill(skill: SkillDefinition): void {
     this.register(skill.source === 'builtin' ? skill : { ...skill, source: 'builtin' });
   }
 
   register(skill: SkillDefinition, options: { readonly replace?: boolean } = {}): void {
+    if (this.disablePolicy?.isDisabled(skill) === true) {
+      this.recordDisabled(skill);
+      return;
+    }
+    const plugin = skill.plugin;
+    if (plugin !== undefined) {
+      this.registerPluginSkill(skill, plugin, options);
+      return;
+    }
     const key = normalizeSkillName(skill.name);
     if (options.replace === true || !this.byName.has(key)) {
       this.byName.set(key, skill);
+      this.variantsByName.set(key, [skill]);
     }
-    this.indexPluginSkill(skill, options);
+  }
+
+  registerVariants(
+    skills: readonly SkillDefinition[],
+    options: { readonly replace?: boolean } = {},
+  ): void {
+    const grouped = new Map<string, SkillDefinition[]>();
+    for (const input of skills) {
+      if (this.disablePolicy?.isDisabled(input) === true) {
+        this.recordDisabled(input);
+        continue;
+      }
+      const { key, skill } = catalogVariant(input);
+      const variants = grouped.get(key) ?? [];
+      if (!variants.some((variant) => variant.path === skill.path)) variants.push(skill);
+      grouped.set(key, variants);
+    }
+    for (const [key, variants] of grouped) {
+      if (options.replace === true || !this.variantsByName.has(key)) {
+        this.variantsByName.set(key, variants);
+      }
+    }
+  }
+
+  isDisabled(name: string, path?: string): boolean {
+    if (path !== undefined) {
+      return (
+        this.disablePolicy?.isDisabled({ name: '', path }) === true ||
+        this.disabledPaths.has(normalizeSkillConfigPath(path)) ||
+        this.disabledPaths.has(this.disablePolicy?.canonicalPath(path) ?? normalizeSkillConfigPath(path)) ||
+        (this.parent?.isDisabled(name, path) ?? false)
+      );
+    }
+    return this.disabledNames.has(normalizeSkillName(name)) || (this.parent?.isDisabled(name) ?? false);
+  }
+
+  private recordDisabled(skill: SkillDefinition): void {
+    for (const name of skillLookupNames(skill)) this.disabledNames.add(name);
+    this.disabledPaths.add(normalizeSkillConfigPath(skill.path));
+    this.disabledPaths.add(this.disablePolicy?.canonicalPath(skill.path) ?? normalizeSkillConfigPath(skill.path));
+    this.recordSkipped([
+      {
+        path: skill.path,
+        type: skill.metadata.type ?? 'skill',
+        reason: 'disabled',
+      },
+    ]);
   }
 
   recordSkipped(skills: readonly SkippedSkill[]): void {
     this.skipped.push(...skills);
+  }
+
+  applyContribution(contribution: SkillContribution): void {
+    const variants = contribution.variants ?? contribution.skills;
+    for (const skill of contribution.skills) {
+      if (this.disablePolicy?.isDisabled(skill) === true) {
+        this.recordDisabled(skill);
+        const fallback = variants.find(
+          (candidate) =>
+            this.disablePolicy?.isDisabled(candidate) !== true &&
+            catalogVariant(candidate).key === catalogVariant(skill).key,
+        );
+        if (fallback !== undefined) this.register(fallback, { replace: true });
+        continue;
+      }
+      this.register(skill, { replace: true });
+    }
+    this.registerVariants(variants, { replace: true });
+    this.addRoots(contribution.scannedRoots ?? []);
+    this.recordSkipped(contribution.skipped ?? []);
   }
 
   addRoots(roots: readonly string[]): void {
@@ -49,8 +139,10 @@ export class InMemorySkillCatalog implements SkillCatalog {
     }
   }
 
-  getSkill(name: string): SkillDefinition | undefined {
-    return this.byName.get(normalizeSkillName(name));
+  getSkill(name: string, path?: string): SkillDefinition | undefined {
+    const key = normalizeSkillName(name);
+    if (path === undefined) return this.byName.get(key);
+    return this.variantsByName.get(key)?.find((skill) => skill.path === path);
   }
 
   getPluginSkill(pluginId: string, name: string): SkillDefinition | undefined {
@@ -79,8 +171,12 @@ export class InMemorySkillCatalog implements SkillCatalog {
     );
   }
 
-  listSkills(): readonly SkillDefinition[] {
+  listDefaultSkills(): readonly SkillDefinition[] {
     return [...this.byName.values()].toSorted((a, b) => a.name.localeCompare(b.name));
+  }
+
+  listSkills(): readonly SkillDefinition[] {
+    return [...this.variantsByName.values()].flat().toSorted((a, b) => a.name.localeCompare(b.name));
   }
 
   listInvocableSkills(): readonly SkillDefinition[] {
@@ -111,20 +207,51 @@ export class InMemorySkillCatalog implements SkillCatalog {
     );
     if (listing.length > 0) {
       lines.push(listing);
+      if (this.roots.length > 0) {
+        lines.push('### Skill roots', ...this.roots.map((root) => `- \`${root}\``));
+      }
     }
     return lines.length === 1 ? '' : lines.join('\n');
   }
 
-  private indexPluginSkill(
+  private registerPluginSkill(
     skill: SkillDefinition,
-    options: { readonly replace?: boolean } = {},
+    plugin: SkillPluginContext,
+    options: { readonly replace?: boolean },
   ): void {
-    if (skill.plugin === undefined) return;
-    const key = pluginSkillKey(skill.plugin.id, skill.name);
-    if (options.replace === true || !this.byPluginAndName.has(key)) {
-      this.byPluginAndName.set(key, skill);
+    const prefix = `${plugin.id}:`;
+    const bareName = skill.name.startsWith(prefix) ? skill.name.slice(prefix.length) : skill.name;
+    const pluginKey = pluginSkillKey(plugin.id, bareName);
+    if (options.replace === true || !this.byPluginAndName.has(pluginKey)) {
+      this.byPluginAndName.set(pluginKey, { ...skill, name: bareName });
+    }
+    const qualifiedName = `${prefix}${bareName}`;
+    const qualifiedKey = normalizeSkillName(qualifiedName);
+    if (options.replace === true || !this.byName.has(qualifiedKey)) {
+      const qualified = { ...skill, name: qualifiedName };
+      this.byName.set(qualifiedKey, qualified);
+      this.variantsByName.set(qualifiedKey, [qualified]);
     }
   }
+}
+
+export function skillCatalogKey(skill: Pick<SkillDefinition, 'name' | 'plugin'>): string {
+  const plugin = skill.plugin;
+  if (plugin === undefined) return normalizeSkillName(skill.name);
+  const prefix = `${plugin.id}:`;
+  const bareName = skill.name.startsWith(prefix) ? skill.name.slice(prefix.length) : skill.name;
+  return normalizeSkillName(`${prefix}${bareName}`);
+}
+
+function catalogVariant(skill: SkillDefinition): { key: string; skill: SkillDefinition } {
+  const key = skillCatalogKey(skill);
+  if (skill.plugin === undefined) return { key, skill };
+  const prefix = `${skill.plugin.id}:`;
+  const bareName = skill.name.startsWith(prefix) ? skill.name.slice(prefix.length) : skill.name;
+  return {
+    key,
+    skill: { ...skill, name: `${prefix}${bareName}` },
+  };
 }
 
 interface SkillExpandContext {
@@ -139,47 +266,42 @@ function expandSkillParameters(
   context: SkillExpandContext,
 ): string {
   const tokens = tokenizeArgs(rawArgs);
-  let content = body;
-
-  for (let index = 0; index < (context.argumentNames?.length ?? 0); index++) {
-    const name = context.argumentNames?.[index];
-    if (name === undefined) continue;
-    const escaped = escapeRegExp(name);
-    content = content.replaceAll(
-      new RegExp(`\\$${escaped}(?![\\[\\w])`, 'g'),
-      escapeXmlTags(tokens[index] ?? ''),
-    );
-  }
-
-  content = content
-    .replaceAll(/\$ARGUMENTS\[(\d+)\]/g, (_match, indexText: string) => {
-      const index = Number.parseInt(indexText, 10);
-      return escapeXmlTags(tokens[index] ?? '');
-    })
-    .replaceAll(/\$(\d+)(?!\w)/g, (_match, indexText: string) => {
-      const index = Number.parseInt(indexText, 10);
-      return escapeXmlTags(tokens[index] ?? '');
-    })
-    .replaceAll('$ARGUMENTS', escapeXmlTags(rawArgs));
-
-  const hasArgumentPlaceholder = content !== body;
-  content = content
-    .replaceAll('${KIMI_SKILL_DIR}', context.skillDir)
-    .replaceAll('${KIMI_SESSION_ID}', context.sessionId ?? '');
+  const names = context.argumentNames ?? [];
+  // Every placeholder is matched against the skill body in a single pass and
+  // filled in through a function. Text that came from the arguments is never
+  // scanned again, so `$5`, `$&` or `$ARGUMENTS` inside a value stays as typed.
+  // The alternatives keep the earlier precedence: declared names in order,
+  // then `$ARGUMENTS[n]`, `$n`, `$ARGUMENTS` and the context placeholders.
+  const placeholder = new RegExp(
+    [
+      ...names.map((name, index) => `(?<name${index}>\\$${escapeRegExp(name)}(?![\\[\\w]))`),
+      String.raw`\$ARGUMENTS\[(?<indexed>\d+)\]`,
+      String.raw`\$(?<positional>\d+)(?!\w)`,
+      String.raw`(?<raw>\$ARGUMENTS)`,
+      String.raw`(?<skillDir>\$\{KIMI_SKILL_DIR\})`,
+      String.raw`(?<sessionId>\$\{KIMI_SESSION_ID\})`,
+    ].join('|'),
+    'g',
+  );
+  let hasArgumentPlaceholder = false;
+  const content = body.replaceAll(placeholder, (...match) => {
+    const groups = match.at(-1) as Record<string, string | undefined>;
+    if (groups['skillDir'] !== undefined) return context.skillDir;
+    if (groups['sessionId'] !== undefined) return context.sessionId ?? '';
+    hasArgumentPlaceholder = true;
+    if (groups['raw'] !== undefined) return escapeXmlTags(rawArgs);
+    const indexText = groups['indexed'] ?? groups['positional'];
+    const index =
+      indexText === undefined
+        ? names.findIndex((_name, at) => groups[`name${at}`] !== undefined)
+        : Number.parseInt(indexText, 10);
+    return escapeXmlTags(tokens[index] ?? '');
+  });
 
   if (!hasArgumentPlaceholder && rawArgs.length > 0) {
     return `${content}\n\nARGUMENTS: ${escapeXmlTags(rawArgs)}`;
   }
   return content;
-}
-
-function skillArgumentNames(metadata: SkillMetadata): readonly string[] {
-  const value = metadata.arguments;
-  const isValidName = (name: string): boolean =>
-    name.trim() !== '' && !/^\d+$/.test(name);
-  if (typeof value === 'string') return value.split(/\s+/).filter(isValidName);
-  if (!Array.isArray(value)) return [];
-  return value.filter((item): item is string => typeof item === 'string' && isValidName(item));
 }
 
 function pluginSkillKey(pluginId: string, skillName: string): string {
@@ -213,12 +335,12 @@ function formatFullSkill(skill: SkillDefinition): readonly string[] {
   return [`- ${skill.name}`, `  - Path: ${skill.path}`, `  - Description: ${skill.description}`];
 }
 
-function formatModelSkill(skill: SkillDefinition): readonly string[] {
+export function formatModelSkill(skill: SkillDefinition): readonly string[] {
   const lines = [`- ${skill.name}: ${truncate(skill.description, LISTING_DESC_MAX)}`];
   if (typeof skill.metadata.whenToUse === 'string' && skill.metadata.whenToUse.length > 0) {
     lines.push(`  When to use: ${skill.metadata.whenToUse}`);
   }
-  lines.push(`  Path: ${skill.path}`);
+  if (skill.workspaceDir !== undefined) lines.push(`  Workspace: ${skill.workspaceDir}`);
   return lines;
 }
 
@@ -274,5 +396,5 @@ function tokenizeArgs(raw: string): string[] {
 }
 
 function escapeRegExp(value: string): string {
-  return value.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
+  return value.replaceAll(/[\\^$.*+?()[\]{}|]/g, '\\$&');
 }

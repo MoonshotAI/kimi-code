@@ -16,7 +16,9 @@ Kimi Code CLI 是一个运行在终端里的 AI 编程 agent，可以帮你读�
 
 推荐使用官方安装脚本，不需要提前安装 Node.js。
 
-- **macOS / Linux**：
+重装可能覆盖安装脚本生成的 `.bak` 备份。如果需要回退，请在重装前另存旧备份，在**首次运行 `kimi` 前**另存新备份。在 2.11.0、2.11.1 等版本中，即使只运行 `kimi --version` 也可能删除它。
+
+- **macOS 13.5 及以上版本，或使用 glibc 2.28 及以上版本的 Linux**（x64 或 arm64）：
 
 ```sh
 curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash
@@ -30,7 +32,7 @@ irm https://code.kimi.com/kimi-code/install.ps1 | iex
 
 > Windows 用户首次启动前还需要安装 [Git for Windows](https://gitforwindows.org/)，Kimi Code CLI 会使用其中的 Git Bash 作为 Shell 环境。如果 Git Bash 安装在非标准路径，请把 `KIMI_SHELL_PATH` 设为 `bash.exe` 的绝对路径。
 
-随后在新的终端会话中运行：
+打开新终端，检查版本。
 
 ```sh
 kimi --version
@@ -98,7 +100,7 @@ Kimi Code CLI 支持 [Agent Client Protocol](https://agentclientprotocol.com/)�
 
 ## 本地开发
 
-环境要求：Node.js ≥ 24.15.0，pnpm 10.33.0。
+环境要求：Node.js ≥ 24.16.0，pnpm 10.33.0。
 
 ```sh
 git clone https://github.com/MoonshotAI/kimi-code.git

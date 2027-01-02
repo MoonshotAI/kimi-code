@@ -10,11 +10,6 @@ import { importedDirOf, isImportId, listImportedIds, readImportMeta } from './im
 const SESSION_ID_RE = /^session_[A-Za-z0-9._-]+$/;
 const AGENT_ID_RE = /^[A-Za-z0-9._-]+$/;
 
-/** Reject agent ids that could escape the session directory via path
- *  joins. Defence-in-depth: the on-disk source of these ids is
- *  the engine (which only generates main / agent-N), but a corrupted
- *  or hand-edited `state.json.agents` key could otherwise turn vis
- *  into a local-file-read primitive when exposed beyond loopback. */
 export function isSafeAgentId(id: string): boolean {
   return AGENT_ID_RE.test(id) && id !== '.' && id !== '..';
 }
@@ -22,23 +17,12 @@ export function isSafeAgentId(id: string): boolean {
 interface StateJson {
   createdAt?: string | number;
   updatedAt?: string | number;
+  cwd?: string;
+  workDir?: string;
   title?: string;
   isCustomTitle?: boolean;
   lastPrompt?: string;
-  // Agent metadata comes from an untrusted state.json (a corrupt or imported
-  // bundle may hold non-object entries like `{ "main": null }`), so the value
-  // type allows null and inventoryAgents skips anything that isn't an object.
-  //
-  // v2 writes the REAL parent / swarm-item label under `labels` (its
-  // top-level `parentAgentId` is a fixed 'main' placeholder for sub agents);
-  // v1 wrote them top-level. Read labels first, top-level as fallback —
-  // the same order the engine itself uses.
-  agents?: Record<string, {
-    type: 'main' | 'sub' | 'independent';
-    parentAgentId?: string | null;
-    swarmItem?: string;
-    labels?: { parentAgentId?: string; swarmItem?: string };
-  } | null>;
+  agents?: Record<string, unknown>;
   custom?: Record<string, unknown>;
 }
 
@@ -59,8 +43,6 @@ export async function listSessions(home: string): Promise<SessionSummary[]> {
       if (summary !== null) out.push(summary);
     }
   }
-  // Imported debug bundles live under <home>/imported/<importId>/ and surface
-  // in the same list, tagged so the UI can filter them.
   for (const importId of await listImportedIds(home)) {
     const dir = importedDirOf(home, importId);
     const meta = await readImportMeta(home, importId);
@@ -79,26 +61,23 @@ export async function readSessionDetail(home: string, sessionId: string): Promis
   const index = await readSessionIndex(home);
   const workDir = index.get(sessionId)?.workDir ?? '';
   const state = await readState(sessionDir);
-  // When state.json is unreadable we still return a SessionDetail so the
-  // UI can render the broken-state diagnostic. Agent inventory cannot be
-  // derived from state, but the on-disk `agents/<id>/wire.jsonl` files
-  // are independent of state — probe for them directly so users can
-  // still inspect the wire/context of a session whose state is corrupt.
   if (state === null) {
     const agents = await discoverAgentsFromDisk(sessionDir);
     return { sessionId, sessionDir, workDir, state: null, agents, imported: false, importMeta: null };
   }
   if (state.custom?.['imported_from_kimi_cli'] === true) return null;
   const agents = await inventoryAgents(sessionDir, state);
-  return { sessionId, sessionDir, workDir, state, agents, imported: false, importMeta: null };
+  return {
+    sessionId,
+    sessionDir,
+    workDir: recoverWorkDir(state, workDir),
+    state,
+    agents,
+    imported: false,
+    importMeta: null,
+  };
 }
 
-/** Detail for an imported bundle. Same readers as a local session, but the
- *  directory is `imported/<id>/`, the workDir comes from the manifest, and
- *  agent homedirs are re-derived from the local extraction (state.json holds
- *  the exporting machine's absolute paths, which do not exist here). The
- *  `imported_from_kimi_cli` hide-filter is intentionally NOT applied — the
- *  user imported this bundle deliberately. */
 async function readImportedDetail(home: string, importId: string): Promise<SessionDetail | null> {
   const sessionDir = importedDirOf(home, importId);
   if (!(await pathExists(sessionDir))) return null;
@@ -109,23 +88,21 @@ async function readImportedDetail(home: string, importId: string): Promise<Sessi
     const agents = await discoverAgentsFromDisk(sessionDir);
     return { sessionId: importId, sessionDir, workDir, state: null, agents, imported: true, importMeta: meta };
   }
-  // State is best-effort in a bundle: a readable state.json may still omit the
-  // `agents` map. When the inventory comes back empty, fall back to probing
-  // `agents/*` on disk so routes that require an agent (wire/context/…) still
-  // resolve `main`.
   let agents = await inventoryAgents(sessionDir, state);
   if (agents.length === 0) {
     agents = await discoverAgentsFromDisk(sessionDir);
   }
-  return { sessionId: importId, sessionDir, workDir, state, agents, imported: true, importMeta: meta };
+  return {
+    sessionId: importId,
+    sessionDir,
+    workDir: recoverWorkDir(state, workDir),
+    state,
+    agents,
+    imported: true,
+    importMeta: meta,
+  };
 }
 
-/** Fallback inventory used when `state.json` is unreadable: walk
- *  `<sessionDir>/agents/*` directly and synthesize minimal AgentInfo
- *  records for the directories that contain a `wire.jsonl`. Parent
- *  links and `type` are unknown without state, so we mark every agent
- *  as `independent` with a null parent — the routes only need
- *  `agentId` + `wireExists` to serve wire/context. */
 async function discoverAgentsFromDisk(sessionDir: string): Promise<AgentInfo[]> {
   const agentsDir = join(sessionDir, 'agents');
   let entries: import('node:fs').Dirent[];
@@ -154,12 +131,11 @@ async function discoverAgentsFromDisk(sessionDir: string): Promise<AgentInfo[]> 
       agentId: id,
       type: id === 'main' ? 'main' : 'independent',
       parentAgentId: null,
+      profileName: null,
       homedir: join(agentsDir, id),
       wireExists: readable,
       wireRecordCount: info.count,
       wireProtocolVersion: info.protocolVersion,
-      // swarmItem is persisted in state.json, which is unavailable on this
-      // disk-only fallback path, so it cannot be recovered here.
       swarmItem: null,
     });
   }
@@ -178,8 +154,6 @@ async function tryReadSummary(
   if (state === null) {
     return brokenStateSummary(sessionDir, sessionId, workDir, imported, importMeta);
   }
-  // Local migrated-CLI sessions are hidden; an imported bundle is shown
-  // regardless because the user chose to import it.
   if (!imported && state.custom?.['imported_from_kimi_cli'] === true) return null;
 
   const mainWirePath = join(sessionDir, 'agents', 'main', 'wire.jsonl');
@@ -194,10 +168,7 @@ async function tryReadSummary(
       const info = await scanWire(mainWirePath);
       mainCount = info.count;
       protocolVersion = info.protocolVersion;
-      // Note: the protocol version is not used to gate health any more —
-      // the wire-reader best-efforts unknown versions with a warning.
     } catch {
-      // A single unreadable wire file must not fail the whole list.
       health = 'broken_main_wire';
     }
   }
@@ -205,7 +176,7 @@ async function tryReadSummary(
   return {
     sessionId,
     sessionDir,
-    workDir,
+    workDir: recoverWorkDir(state, workDir),
     title: state.title ?? null,
     lastPrompt: state.lastPrompt ?? null,
     isCustomTitle: state.isCustomTitle ?? false,
@@ -259,7 +230,7 @@ async function readSessionIndex(home: string): Promise<Map<string, SessionIndexE
           workDir: typeof entry.workDir === 'string' ? entry.workDir : '',
         });
       }
-    } catch { /* skip malformed */ }
+    } catch {}
   }
   return out;
 }
@@ -268,10 +239,8 @@ async function inventoryAgents(sessionDir: string, state: StateJson): Promise<Ag
   const result: AgentInfo[] = [];
   for (const [id, meta] of Object.entries(state.agents ?? {})) {
     if (!isSafeAgentId(id)) continue;
-    // A type-corrupt entry (e.g. `{ "main": null }`) must not throw on the
-    // field dereferences below; skip it so the empty-inventory fallback in
-    // readImportedDetail can recover the agent from disk instead.
-    if (typeof meta !== 'object' || meta === null) continue;
+    if (!isRecord(meta)) continue;
+    const labels = isRecord(meta['labels']) ? meta['labels'] : undefined;
     const wirePath = join(sessionDir, 'agents', id, 'wire.jsonl');
     const exists = await pathExists(wirePath);
     let readable = exists;
@@ -280,39 +249,36 @@ async function inventoryAgents(sessionDir: string, state: StateJson): Promise<Ag
       try {
         info = await scanWire(wirePath);
       } catch {
-        // The file exists but is unreadable / malformed. Report it as
-        // unavailable so wire/context routes return 404 ("wire missing")
-        // instead of 500 ("READ_ERROR") and the UI shows the "no wire"
-        // badge consistently with the missing-file path.
         readable = false;
       }
     }
     result.push({
       agentId: id,
-      type: meta.type,
-      parentAgentId: meta.labels?.parentAgentId ?? meta.parentAgentId ?? null,
+      type: normalizeAgentType(meta['type'], id),
+      parentAgentId:
+        normalizeNonEmptyString(labels?.['parentAgentId']) ??
+        normalizeNonEmptyString(meta['parentAgentId']),
+      profileName: normalizeNonEmptyString(labels?.['profileName']),
       homedir: join(sessionDir, 'agents', id),
       wireExists: readable,
       wireRecordCount: info.count,
       wireProtocolVersion: info.protocolVersion,
-      swarmItem: meta.labels?.swarmItem ?? meta.swarmItem ?? null,
+      swarmItem:
+        normalizeNonEmptyString(labels?.['swarmItem']) ??
+        normalizeNonEmptyString(meta['swarmItem']),
     });
   }
   return result.sort((a, b) => compareAgentIds(a.agentId, b.agentId));
 }
 
 async function readState(sessionDir: string): Promise<StateJson | null> {
-  // `<sessionDir>/state.json` is the canonical path; older v2 sessions may
-  // only carry the legacy `<sessionDir>/session-meta/state.json` layout (the
-  // engine itself reads with this fallback), so try both before declaring
-  // the state broken.
   for (const candidate of [
     join(sessionDir, 'state.json'),
     join(sessionDir, 'session-meta', 'state.json'),
   ]) {
     try {
       return JSON.parse(await readFile(candidate, 'utf8')) as StateJson;
-    } catch { /* try the next candidate */ }
+    } catch {}
   }
   return null;
 }
@@ -321,10 +287,6 @@ async function findSessionDir(home: string, sessionId: string): Promise<string |
   if (!SESSION_ID_RE.test(sessionId)) return null;
   const sessionsRoot = resolve(join(home, 'sessions'));
   const sessionsRootPrefix = sessionsRoot + sep;
-  // Try index first — but only trust entries that point *under*
-  // `<home>/sessions/` AND whose basename matches the requested id.
-  // This blocks stale/poisoned index lines from redirecting reads to
-  // unrelated directories.
   try {
     const indexLines = (await readFile(join(home, 'session_index.jsonl'), 'utf8')).split(/\r?\n/);
     for (const line of indexLines) {
@@ -336,8 +298,7 @@ async function findSessionDir(home: string, sessionId: string): Promise<string |
       if (candidate.split(sep).pop() !== sessionId) continue;
       if (await pathExists(candidate)) return candidate;
     }
-  } catch { /* no index */ }
-  // Fall back to scanning buckets
+  } catch {}
   const buckets = await readdir(sessionsRoot, { withFileTypes: true }).catch(() => []);
   for (const bucket of buckets) {
     if (!bucket.isDirectory()) continue;
@@ -354,20 +315,26 @@ async function scanWire(path: string): Promise<{ count: number; protocolVersion:
   let protocolVersion: string | null = null;
   for await (const line of rl) {
     if (line.length === 0) continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) continue;
+    const record = parsed as Record<string, unknown>;
+    if (typeof record['type'] !== 'string') continue;
     if (protocolVersion === null) {
-      // Strict: the first non-empty line MUST be a well-formed
-      // `metadata` record. Otherwise the list-view health would say
-      // "ok" while the wire-reader rejects the file on open.
-      let parsed: { type?: unknown; protocol_version?: unknown };
-      try {
-        parsed = JSON.parse(line) as typeof parsed;
-      } catch {
-        throw new Error(`wire metadata is not valid JSON at line 1`);
+      if (record['type'] !== 'metadata') {
+        protocolVersion = '1.4';
+      } else {
+        const version = record['protocol_version'];
+        const createdAt = record['created_at'];
+        if (typeof version !== 'string' || typeof createdAt !== 'number') {
+          throw new TypeError('wire metadata is malformed');
+        }
+        protocolVersion = version;
       }
-      if (parsed.type !== 'metadata' || typeof parsed.protocol_version !== 'string') {
-        throw new Error(`wire is missing a metadata header on line 1`);
-      }
-      protocolVersion = parsed.protocol_version;
     }
     count += 1;
   }
@@ -375,6 +342,32 @@ async function scanWire(path: string): Promise<{ count: number; protocolVersion:
     throw new Error('wire file is empty');
   }
   return { count, protocolVersion };
+}
+
+function normalizeAgentType(
+  value: unknown,
+  agentId: string,
+): AgentInfo['type'] {
+  if (value === 'main' || value === 'sub' || value === 'independent') return value;
+  return agentId === 'main' ? 'main' : 'sub';
+}
+
+function normalizeNonEmptyString(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function recoverWorkDir(state: StateJson, preferred: string): string {
+  if (preferred.length > 0) return preferred;
+  if (typeof state.cwd === 'string' && state.cwd.length > 0) return state.cwd;
+  if (typeof state.workDir === 'string' && state.workDir.length > 0) return state.workDir;
+  const customCwd = state.custom?.['cwd'];
+  return typeof customCwd === 'string' && customCwd.length > 0 ? customCwd : '';
 }
 
 function parseTs(input: string | number | undefined): number {

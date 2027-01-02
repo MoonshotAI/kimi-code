@@ -1,63 +1,93 @@
 import { createDecorator } from '#/_base/di/instantiation';
 import type { IDisposable } from '#/_base/di/lifecycle';
-import type { Event } from '#/_base/event';
-import type { ToolResult } from '#/tool/toolContract';
+import type { SystemMessage, UserMessage } from '@moonshot-ai/core/llm/message';
+import type { ToolExecutor } from '@moonshot-ai/core/tool/tool-executor';
 import type {
-  BeforeToolExecuteEvent,
-  ToolDidExecuteContext,
-  WillExecuteToolEvent,
-} from '#/agent/toolExecutor/toolHooks';
-import type { ToolCall } from '#/kosong/contract/message';
-import type { OrderedHookSlot } from '#/hooks';
-import type { LLMRequestTrace } from '#/kosong/contract/requestTrace';
-import type { ToolSource } from '#/tool/toolContract';
+  AfterExecuteHookContext,
+  ExecutableTool as CoreExecutableTool,
+  ToolArgsRewriteHook,
+  ToolCallRejection,
+  ToolDecisionContext,
+  ToolExecutionHandler,
+  ToolExecutorHook,
+  ToolPermitHook,
+  ToolPrepareContext,
+  ToolResultSettleHook,
+} from '@moonshot-ai/core/tool/types';
+import type { LLMRequestTrace } from '#/agent/loop/requestObservation';
+import type { AgentTaskFields } from '#/features/task/agent/handler';
+import type { AnyNativeExecutableTool, ToolExecutionOrigin } from '#/tool/toolContract';
 
-export interface ToolCallStartedPayload {
-  readonly toolCallId: string;
-  readonly name: string;
-  readonly args: unknown;
-}
+import type { AgentToolPrepared, AgentToolPreparation, AgentToolResultFields } from './toolPrepared';
 
-export interface ToolExecutorExecuteOptions {
-  readonly signal: AbortSignal;
+export type { AgentToolPrepared, AgentToolPreparation, AgentToolResultFields } from './toolPrepared';
+
+export interface AgentToolContext {
+  readonly origin: ToolExecutionOrigin;
   readonly turnId: number;
-  readonly trace?: LLMRequestTrace;
-  readonly onToolCall?: (payload: ToolCallStartedPayload) => void;
+  readonly step?: number | undefined;
+  readonly trace?: LLMRequestTrace | undefined;
+  readonly metadata?: unknown;
+  readonly steerSignal?: AbortSignal | undefined;
+  readonly remind?: ((message: SystemMessage | UserMessage) => void) | undefined;
 }
 
-export interface ToolExecutionResult {
-  readonly toolCallId: string;
-  readonly toolName: string;
-  readonly result: ToolResult;
+export interface AgentToolFields extends AgentToolResultFields {
+  [key: string]: unknown;
+  readonly status?: string;
+  readonly statusReplace?: boolean;
+  readonly progress?: {
+    readonly text?: string;
+    readonly percent?: number;
+    readonly replace?: boolean;
+  };
+  readonly task?: AgentTaskFields;
 }
 
-export type MissingToolDescriber = (toolName: string) => string | undefined;
-export type UnavailableToolDescriber = (toolName: string) => string | undefined;
-export type ToolCallGuard = (tool: {
-  readonly name: string;
-  readonly source: ToolSource;
-}) => string | undefined;
+export type AgentToolDecisionContext = ToolDecisionContext<unknown, AgentToolContext, AgentToolPreparation>;
+export type AgentToolAfterContext = AfterExecuteHookContext<unknown, AgentToolContext, AgentToolPreparation>;
 
-export type ToolCallDupType = 'same_step' | 'cross_step';
+export type AgentCoreTool<Input = unknown, TPrepared = AgentToolPrepared> = CoreExecutableTool<
+  Input,
+  AgentToolContext,
+  AgentToolFields,
+  TPrepared
+>;
+
+export type NativeAgentTool<Input = unknown, TPrepared = AgentToolPrepared> = AgentCoreTool<Input, TPrepared> & {
+  readonly _serviceBrand: undefined;
+};
+
+export interface AgentToolHook
+  extends Omit<
+    ToolExecutorHook<AgentToolContext, AgentToolPreparation>,
+    'validating' | 'permitting' | 'afterExecute'
+  > {
+  validating?(
+    context: Readonly<ToolPrepareContext<unknown, AgentToolContext>>,
+  ): ToolCallRejection | void | Promise<ToolCallRejection | void>;
+}
+
+export type AgentToolArgsRewriteHook = ToolArgsRewriteHook<AgentToolContext>;
+export type AgentToolPermitHook = ToolPermitHook<AgentToolContext, AgentToolPreparation>;
+export type AgentToolResultSettleHook = ToolResultSettleHook<AgentToolContext, AgentToolPreparation>;
+export type AgentToolExecutionHandler = ToolExecutionHandler<AgentToolFields, AgentToolPreparation>;
+export type AgentToolExecutor = ToolExecutor<AgentToolContext>;
+export type ToolCallDupType = 'cross_step';
 
 export interface IAgentToolExecutorService {
   readonly _serviceBrand: undefined;
-
-  execute(calls: ToolCall[], options: ToolExecutorExecuteOptions): AsyncIterable<ToolExecutionResult>;
-
-  readonly onBeforeExecuteTool: Event<BeforeToolExecuteEvent>;
-
-  readonly onWillExecuteTool: Event<WillExecuteToolEvent>;
-
-  readonly hooks: {
-    readonly onDidExecuteTool: OrderedHookSlot<ToolDidExecuteContext>;
-  };
-
+  readonly executor: AgentToolExecutor;
+  registerHook(hook: AgentToolHook): IDisposable;
+  registerArgumentRewriter(hook: AgentToolArgsRewriteHook): IDisposable;
+  registerPermitting(hook: AgentToolPermitHook): IDisposable;
+  registerResultSettler(hook: AgentToolResultSettleHook): IDisposable;
+  registerRetiredTool(tool: AnyNativeExecutableTool): IDisposable;
+  handlers(): readonly AgentToolExecutionHandler[];
+  handler(taskId: string): AgentToolExecutionHandler | undefined;
+  handlerForCall(toolCallId: string): AgentToolExecutionHandler | undefined;
+  release(taskId: string): void;
   recordDupType(toolCallId: string, dupType: ToolCallDupType): void;
-
-  registerToolCallGuard(guard: ToolCallGuard): IDisposable;
-  registerUnavailableToolDescriber(describer: UnavailableToolDescriber): IDisposable;
-  registerMissingToolDescriber(describer: MissingToolDescriber): IDisposable;
 }
 
 export const IAgentToolExecutorService =

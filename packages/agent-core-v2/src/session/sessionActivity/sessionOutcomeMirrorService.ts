@@ -1,12 +1,9 @@
 import { Disposable, DisposableStore } from '#/_base/di/lifecycle';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
-import { LifecycleScope } from '#/app/scopes';
+import { isUserCancellation } from '#/_base/utils/abort';
 import { IEventBus } from '#/app/event/eventBus';
-import { AgentActivityUpdated } from '#/agent/activityView/activityView';
-import { TurnStarted } from '#/agent/loop/turnEvents';
-import { TurnEnded, turnKey } from '#/agent/loop/turnOps';
+import { onLoopEvent, onLoopTurnStarted } from '#/agent/loop/agentLoopEvent';
+import { IAgentLoopService } from '#/agent/loop/loop';
 import { ContextUndone } from '#/agent/undo/undoService';
-import { IAgentStateService } from '#/agent/state/agentState';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import {
   IAgentLifecycleService,
@@ -63,34 +60,32 @@ export class SessionOutcomeMirror extends Disposable implements ISessionOutcomeM
     const subscription = new DisposableStore();
     this.mainSubscription = subscription;
     const dispatcher = handle?.accessor.get(IEventDispatcher) as IEventDispatcher | undefined;
-    const agentStates = handle?.accessor.get(IAgentStateService) as IAgentStateService | undefined;
-    if (dispatcher !== undefined && agentStates !== undefined) {
+    const loop = handle?.accessor.get(IAgentLoopService) as IAgentLoopService | undefined;
+    if (dispatcher !== undefined) {
       subscription.add(
-        dispatcher.hooks.onDidRestore.register('session-outcome-mirror', async (_ctx, next) => {
-          await next();
-          await this.reconcileAfterRestore(agentStates);
-        }),
+        dispatcher.afterRestore('session-outcome-mirror', () => this.reconcileAfterRestore(loop)),
       );
     }
+    subscription.add(onLoopTurnStarted(bus, () => {
+      this.turnStartedHere = true;
+      this.write(undefined);
+    }));
     subscription.add(
-      bus.subscribe(TurnEnded, (event) => {
-        if (event.reason === 'completed') {
+      onLoopEvent(bus, 'turn.ended', (event, envelope) => {
+        const view = envelope.turn;
+        if (view === undefined || view.startBlocked || !view.gatePassed) return;
+        const { outcome } = event;
+        if (outcome.type === 'done') {
           this.write('completed', { turnId: event.turnId });
           return;
         }
-        if (event.reason === 'failed' || event.reason === 'blocked') {
+        if (outcome.type === 'failed' || outcome.type === 'blocked') {
           this.write('failed', { turnId: event.turnId });
           return;
         }
-        if (event.reason === 'cancelled' && event.interruptReason === 'user_cancelled') {
+        if (outcome.type === 'aborted' && isUserCancellation(outcome.reason)) {
           this.write('cancelled', { turnId: event.turnId });
         }
-      }),
-    );
-    subscription.add(
-      bus.subscribe(TurnStarted, () => {
-        this.turnStartedHere = true;
-        this.write(undefined);
       }),
     );
     subscription.add(
@@ -105,26 +100,31 @@ export class SessionOutcomeMirror extends Disposable implements ISessionOutcomeM
         this.write(undefined);
       }),
     );
-    subscription.add(
-      bus.subscribe(AgentActivityUpdated, (event) => {
-        if (this.turnStartedHere) return;
-        if (this.lastPersisted !== undefined) return;
-        const reason = event.lastTurn?.reason;
-        if (reason === 'completed' || reason === 'cancelled') {
-          this.write(reason, { touchUpdatedAt: false, turnId: event.lastTurn?.turnId });
-        } else if (reason === 'failed' || reason === 'blocked') {
-          this.write('failed', { touchUpdatedAt: false, turnId: event.lastTurn?.turnId });
-        }
-      }),
-    );
+    this.seedFromWire(loop);
   }
 
-  private async reconcileAfterRestore(agentStates: IAgentStateService): Promise<void> {
+  private seedFromWire(loop: IAgentLoopService | undefined): void {
+    if (loop === undefined) return;
+    const lastEnded = readLastEnded(loop);
+    if (lastEnded === undefined) return;
+    void this.metadataReady.then(() => {
+      if (this.turnStartedHere || this.lastPersisted !== undefined) return;
+      this.adoptLastEnded(lastEnded);
+    });
+  }
+
+  private adoptLastEnded(lastEnded: { readonly turnId: number; readonly reason: SessionTurnOutcome }): void {
+    this.write(lastEnded.reason, { touchUpdatedAt: false, turnId: lastEnded.turnId });
+  }
+
+  private async reconcileAfterRestore(loop: IAgentLoopService | undefined): Promise<void> {
     await this.metadataReady;
-    if (this.lastPersisted === undefined) return;
-    if (this.turnStartedHere) return;
-    if (!agentStates.has(turnKey)) return;
-    const lastEnded = agentStates.get(turnKey).lastEnded;
+    if (this.turnStartedHere || loop === undefined) return;
+    const lastEnded = readLastEnded(loop);
+    if (this.lastPersisted === undefined) {
+      if (lastEnded !== undefined) this.adoptLastEnded(lastEnded);
+      return;
+    }
     if (lastEnded === undefined) {
       this.write(undefined, { touchUpdatedAt: false });
       return;
@@ -157,10 +157,14 @@ export class SessionOutcomeMirror extends Disposable implements ISessionOutcomeM
   }
 }
 
-registerScopedService(
-  LifecycleScope.Session,
-  ISessionOutcomeMirror,
-  SessionOutcomeMirror,
-  ScopeActivation.OnScopeCreated,
-  'sessionActivity',
-);
+function readLastEnded(loop: IAgentLoopService): { readonly turnId: number; readonly reason: SessionTurnOutcome } | undefined {
+  const lastEnded = loop.lastRecordedTurnOutcome();
+  if (lastEnded === undefined) return undefined;
+  const reason: SessionTurnOutcome =
+    lastEnded.reason === 'completed'
+      ? 'completed'
+      : lastEnded.reason === 'cancelled'
+        ? 'cancelled'
+        : 'failed';
+  return { turnId: lastEnded.turnId, reason };
+}

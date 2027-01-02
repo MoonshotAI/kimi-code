@@ -13,7 +13,9 @@ Kimi Code CLI is an AI coding agent that runs in your terminal — it can read a
 
 Install with the official script. No Node.js required.
 
-- **macOS or Linux**:
+Reinstalling can overwrite the installer’s `.bak` file. If you need a rollback copy, save the old backup elsewhere before reinstalling and the new one **before running `kimi`**. In some versions, including 2.11.0 and 2.11.1, even `kimi --version` can delete it.
+
+- **macOS 13.5+ or Linux with glibc 2.28+** (x64 or arm64):
 
 ```sh
 curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash
@@ -27,7 +29,7 @@ irm https://code.kimi.com/kimi-code/install.ps1 | iex
 
 > On Windows, install [Git for Windows](https://gitforwindows.org/) before first launch because Kimi Code CLI uses the bundled Git Bash as its shell environment. If Git Bash is installed in a custom location, set `KIMI_SHELL_PATH` to the absolute path of `bash.exe`.
 
-Then, run it with a new shell session:
+Open a new terminal and check the version.
 
 ```sh
 kimi --version
@@ -81,20 +83,20 @@ For Zed, add this to `~/.config/zed/settings.json`:
 }
 ```
 
-Then open a new conversation in Zed's Agent panel. See [Using in IDEs](https://moonshotai.github.io/kimi-code/en/guides/ides) for JetBrains setup and troubleshooting, and the [`kimi acp` reference](https://moonshotai.github.io/kimi-code/en/reference/kimi-acp) for the full capability matrix.
+Then open a new conversation in Zed's Agent panel. See [Using in IDEs](https://moonshotai.github.io/kimi-code/en/customization/ides) for JetBrains setup and troubleshooting, and the [`kimi acp` reference](https://moonshotai.github.io/kimi-code/en/reference/kimi-acp) for the full capability matrix.
 
 ## Docs
 
 - [Getting Started](https://moonshotai.github.io/kimi-code/en/guides/getting-started)
 - [Interaction and approvals](https://moonshotai.github.io/kimi-code/en/guides/interaction)
 - [Sessions](https://moonshotai.github.io/kimi-code/en/guides/sessions)
-- [Using in IDEs (ACP)](https://moonshotai.github.io/kimi-code/en/guides/ides)
+- [Using in IDEs (ACP)](https://moonshotai.github.io/kimi-code/en/customization/ides)
 - [Configuration](https://moonshotai.github.io/kimi-code/en/configuration/config-files)
 - [Command reference](https://moonshotai.github.io/kimi-code/en/reference/kimi-command)
 
 ## Develop
 
-Requirements: Node.js ≥ 24.15.0, pnpm 10.33.0.
+Requirements: Node.js ≥ 24.16.0, pnpm 10.33.0.
 
 ```sh
 git clone https://github.com/MoonshotAI/kimi-code.git

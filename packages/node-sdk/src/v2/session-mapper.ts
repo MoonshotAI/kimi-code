@@ -9,7 +9,6 @@
  *   where the v1 `SessionMeta` keeps ISO strings and `workDir`.
  * Everything else is a field rename (`custom` ↔ `metadata`).
  */
-import type { AgentMeta, SessionMeta } from '@moonshot-ai/agent-core';
 import type {
   AgentMeta as V2AgentMeta,
   SessionMeta as V2SessionMeta,
@@ -18,14 +17,13 @@ import type {
 
 import { resolve, win32 } from 'node:path';
 
+import type { AgentMeta, SessionMeta } from '#/replay';
 import type { JsonObject, SessionSummary } from '#/types';
 
 /**
- * Mirror of v1's `normalizeWorkDir` (`agent-core/session/store/workdir-key`):
  * Windows-shaped paths resolve through `win32` and fold to forward slashes,
- * everything else resolves against the process cwd. Duplicated here because
- * the SDK test config aliases `@moonshot-ai/agent-core` to its index, which
- * blocks the deep import — keep it byte-identical to the v1 original.
+ * everything else resolves against the process cwd. Byte-identical with the
+ * legacy v1 `normalizeWorkDir` so stored workdir keys stay stable.
  */
 export function normalizeWorkDir(workDir: string): string {
   if (/^[A-Za-z]:[\\/]/.test(workDir) || /^[\\/]{2}[^\\/]+[\\/][^\\/]+/.test(workDir)) {
@@ -37,6 +35,7 @@ export function normalizeWorkDir(workDir: string): string {
 /** v1 summary fields the v2 index summary does not carry, resolved by the caller. */
 export interface SessionSummaryFacts {
   readonly workDir: string;
+  readonly projectWorkDir?: string;
   readonly sessionDir: string;
   readonly additionalDirs?: readonly string[];
 }
@@ -50,6 +49,7 @@ export function v2SummaryToSessionSummary(
     title: summary.title,
     lastPrompt: summary.lastPrompt,
     workDir: facts.workDir,
+    projectWorkDir: facts.projectWorkDir,
     sessionDir: facts.sessionDir,
     createdAt: summary.createdAt,
     updatedAt: summary.updatedAt,
@@ -84,13 +84,11 @@ function v2AgentsToV1(agents: Readonly<Record<string, V2AgentMeta>>): Record<str
   for (const [agentId, agent] of Object.entries(agents)) {
     mapped[agentId] = {
       homedir: agent.homedir,
-      // v2 registers every agent with a type; the fallbacks only cover
-      // documents written before that registration existed.
       type: agent.type ?? (agentId === 'main' ? 'main' : 'sub'),
-      // v1 persists an explicit null for a parentless agent where v2 leaves
-      // the field unset.
       parentAgentId: agent.parentAgentId ?? null,
-      swarmItem: agent.swarmItem,
+      swarmItem: agent.labels?.['swarmItem'] ?? agent.swarmItem,
+      profileName: agent.labels?.['profileName'],
+      sessionInit: agent.labels?.['sessionInit'],
     };
   }
   return mapped;

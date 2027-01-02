@@ -1,12 +1,8 @@
-/**
- * `modelResolver` — the engine's `IModelCatalog`: materialized model lookup
- * plus the read-only catalog enumeration over configured providers and model
- * aliases, and the global default-model selection. Mirrors
- * `agent-core-v2/kosong/model/catalog.ts`; wire shapes mirror
- * `protocol/src/modelCatalog.ts` and `protocol/src/rest/modelCatalog.ts`
- * (snake_case fields).
- */
-
+import type {
+  ModelCatalogItem as KapModelCatalogItem,
+  ProviderCatalogItem as KapProviderCatalogItem,
+  SetDefaultModelResponse as KapSetDefaultModelResponse,
+} from '@moonshot-ai/kap-server/contract';
 import { z } from 'zod';
 
 import type { ServiceContract, StreamingProcedureContract } from '../types.js';
@@ -19,24 +15,41 @@ export const modelCatalogItemSchema = z.object({
   capabilities: z.array(z.string()).optional(),
   support_efforts: z.array(z.string()).optional(),
   default_effort: z.string().optional(),
-});
+  upgrade: z
+    .object({
+      model: z.string(),
+      migration_markdown: z.string(),
+      retirement_at: z.string().optional(),
+    })
+    .optional(),
+  fold: z.boolean(),
+}) satisfies z.ZodType<KapModelCatalogItem>;
 
 export const providerCatalogStatusSchema = z.enum(['connected', 'error', 'unconfigured']);
 
 export const providerCatalogItemSchema = z.object({
   id: z.string(),
+  display_name: z.string().optional(),
   type: z.string(),
   base_url: z.string().optional(),
   default_model: z.string().optional(),
+  api_key_env: z.string().optional(),
   has_api_key: z.boolean(),
   status: providerCatalogStatusSchema,
   models: z.array(z.string()).optional(),
-});
+  registry: z
+    .object({
+      id: z.string(),
+      url: z.string(),
+      excluded: z.array(z.string()),
+    })
+    .optional(),
+}) satisfies z.ZodType<KapProviderCatalogItem>;
 
 export const setDefaultModelResponseSchema = z.object({
   default_model: z.string(),
   model: modelCatalogItemSchema,
-});
+}) satisfies z.ZodType<KapSetDefaultModelResponse>;
 
 const generateInputSchema = z.object({
   systemPrompt: z.string(),
@@ -46,11 +59,9 @@ const generateInputSchema = z.object({
 });
 
 const generateParamsSchema = z.object({
-  cacheKey: z.string().optional(),
-  temperature: z.number().optional(),
-  topP: z.number().optional(),
-  thinkingEffort: z.string().optional(),
-  maxCompletionTokens: z.number().optional(),
+  protocol: z.unknown().optional(),
+  model: z.unknown().optional(),
+  endpoint: z.unknown().optional(),
 }).optional();
 
 const generateEventSchema = z.object({

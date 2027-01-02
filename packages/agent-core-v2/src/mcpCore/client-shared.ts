@@ -1,5 +1,11 @@
 import { getCoreVersion } from '#/_base/version';
-import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
+import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import {
+  ErrorCode,
+  McpError,
+  ToolListChangedNotificationSchema,
+} from '@modelcontextprotocol/sdk/types.js';
+import { $ZodError } from 'zod/v4/core';
 
 import type { MCPClient, MCPToolDefinition, MCPToolResult } from './types';
 
@@ -11,7 +17,49 @@ export interface UnexpectedCloseReason {
   readonly stderr?: string;
 }
 
-export type UnexpectedCloseListener = (reason: UnexpectedCloseReason) => void;
+export type SessionEvidence =
+  | { readonly kind: 'hard'; readonly reason: UnexpectedCloseReason }
+  | { readonly kind: 'weak'; readonly reason: UnexpectedCloseReason };
+
+export type SessionEvidenceListener = (evidence: SessionEvidence) => void;
+
+export abstract class McpToolListChangeSource {
+  protected abstract readonly client: Client;
+  protected abstract readonly closed: boolean;
+  protected abstract readonly ready: boolean;
+
+  onToolsChanged(listener: () => void): void {
+    this.client.setNotificationHandler(ToolListChangedNotificationSchema, () => {
+      if (this.closed || !this.ready) return;
+      listener();
+    });
+  }
+}
+
+export type McpFailureKind = 'config' | 'protocol' | 'auth-static' | 'auth-oauth' | 'transport';
+
+export class McpClassifiedStartupError extends Error {
+  readonly failureKind: McpFailureKind;
+
+  constructor(failureKind: McpFailureKind, message: string, options?: { readonly cause?: unknown }) {
+    super(message, options?.cause === undefined ? undefined : { cause: options.cause });
+    this.name = 'McpClassifiedStartupError';
+    this.failureKind = failureKind;
+  }
+}
+
+export function classifyMcpDiscoveryError(error: unknown): unknown {
+  const deterministic =
+    (error instanceof McpError &&
+      (error as Error & { readonly code?: unknown }).code === ErrorCode.MethodNotFound) ||
+    isMcpMalformedResultError(error);
+  if (!deterministic) return error;
+  return new McpClassifiedStartupError(
+    'protocol',
+    error instanceof Error ? error.message : String(error),
+    { cause: error },
+  );
+}
 
 export function isMcpConnectionClosedError(error: unknown): boolean {
   return (
@@ -21,15 +69,15 @@ export function isMcpConnectionClosedError(error: unknown): boolean {
 }
 
 export function isMcpTransportFailure(error: unknown): boolean {
-  if (!(error instanceof Error)) return false;
+  if (!(error instanceof Error) || error instanceof McpToolOutcomeUnknownError) return false;
   if (isMcpConnectionClosedError(error)) return true;
-  return !(error instanceof McpError);
+  return !(error instanceof McpError) && !isMcpMalformedResultError(error);
 }
 
 export const MCP_LIVENESS_PROBE_TIMEOUT_MS = 5_000;
 
 export function isMcpMalformedResultError(error: unknown): boolean {
-  return error instanceof Error && error.name === 'ZodError';
+  return error instanceof $ZodError;
 }
 
 export async function probeMcpLiveness(client: MCPClient, signal: AbortSignal): Promise<boolean> {
@@ -63,14 +111,57 @@ interface SdkListedTool {
   readonly name: string;
   readonly description?: string;
   readonly inputSchema: Record<string, unknown>;
+  readonly annotations?: { readonly readOnlyHint?: boolean };
 }
 
-export function toMcpToolDefinition(tool: SdkListedTool): MCPToolDefinition {
+function toMcpToolDefinition(tool: SdkListedTool): MCPToolDefinition {
+  const readOnlyHint = tool.annotations?.readOnlyHint;
   return {
     name: tool.name,
     description: tool.description ?? '',
     inputSchema: tool.inputSchema,
+    ...(typeof readOnlyHint === 'boolean' ? { annotations: { readOnlyHint } } : {}),
   };
+}
+
+export async function listMcpTools(
+  client: Pick<Client, 'listTools'>,
+  timeoutMs: number | undefined,
+  signal?: AbortSignal,
+): Promise<MCPToolDefinition[]> {
+  const startedAt = Date.now();
+  const tools: MCPToolDefinition[] = [];
+  const followed = new Set<string>();
+  let cursor: string | undefined;
+  let remainingMs = timeoutMs;
+  for (;;) {
+    const page = await client.listTools(
+      cursor === undefined ? undefined : { cursor },
+      buildRequestOptions(remainingMs, signal),
+    );
+    const listedEarlier = new Set(tools.map((tool) => tool.name));
+    tools.push(
+      ...page.tools.filter((tool) => !listedEarlier.has(tool.name)).map(toMcpToolDefinition),
+    );
+    cursor = page.nextCursor;
+    if (cursor === undefined || cursor === '' || followed.has(cursor)) return tools;
+    followed.add(cursor);
+    if (timeoutMs !== undefined) remainingMs = Math.max(0, startedAt + timeoutMs - Date.now());
+  }
+}
+
+export class McpToolOutcomeUnknownError extends Error {
+  constructor(cause: Error) {
+    super(cause.message, { cause });
+    this.name = 'McpToolOutcomeUnknownError';
+  }
+}
+
+export class McpReplacedConnectionTimeoutError extends McpError {
+  constructor() {
+    super(ErrorCode.ConnectionClosed, 'MCP connection was replaced before the server answered');
+    this.name = 'McpReplacedConnectionTimeoutError';
+  }
 }
 
 export function toMcpToolResult(result: unknown): MCPToolResult {

@@ -9,14 +9,14 @@ import {
   resolveWorkspacePath,
   type WorkspacePath,
 } from "../utils/workspace-path";
-import type { Handler } from "./types";
+import type { Handler, HandlerContext } from "./types";
 
 interface GetProjectFilesParams {
   query?: string;
-  directory?: string;
 }
 interface PickMediaParams { maxCount?: number; includeVideo?: boolean }
 interface FilePathParams { filePath: string }
+interface OpenFileParams extends FilePathParams { line?: number; column?: number }
 interface OptionalFilePathParams { filePath?: string }
 interface PathsParams { paths: string[] }
 interface CheckFilesExistParams { paths: string[] }
@@ -34,12 +34,30 @@ const IMAGE_MIME_TYPES: Record<string, string> = {
   ".ico": "image/x-icon",
 };
 
+const FILE_SUGGEST_LIMIT = 20;
+
 const getProjectFiles: Handler<GetProjectFilesParams | undefined, ProjectFile[]> = async (params, ctx) => {
-  if (!ctx.workDirUri) return [];
-  return params?.directory !== undefined
-    ? ctx.fileManager.listDirectory(ctx.workDirUri, params.directory)
-    : ctx.fileManager.searchFiles(ctx.workDirUri, params?.query);
+  if (!ctx.workDirUri || !ctx.workDir) return [];
+  const suggested = await suggestFiles(ctx, params?.query ?? "");
+  if (suggested !== undefined) return suggested;
+  return ctx.fileManager.searchFiles(ctx.workDirUri, params?.query);
 };
+
+async function suggestFiles(ctx: HandlerContext, query: string): Promise<ProjectFile[] | undefined> {
+  try {
+    const result = await ctx.harness.suggestFiles(ctx.requireWorkDir(), { query, limit: FILE_SUGGEST_LIMIT });
+    if (result === undefined) return undefined;
+    return result.items.map((item) => ({
+      path: item.path,
+      name: item.name,
+      isDirectory: item.kind === "directory",
+      matchPositions: [...item.matchPositions],
+    }));
+  } catch (error) {
+    ctx.logError("File suggest failed", error);
+    return [];
+  }
+}
 
 const pickMedia: Handler<PickMediaParams, string[]> = async (params) => {
   const maxCount = params.maxCount ?? 9;
@@ -61,17 +79,20 @@ const pickMedia: Handler<PickMediaParams, string[]> = async (params) => {
       if (stat.size > (isVideo ? 20 : 10) * 1024 * 1024) continue;
       const bytes = await vscode.workspace.fs.readFile(uri);
       results.push(`data:${mediaMime(extension)};base64,${Buffer.from(bytes).toString("base64")}`);
-    } catch {
-      // Skip a file that disappears or cannot be read without failing the whole picker.
-    }
+    } catch {}
   }
   return results;
 };
 
-const openFile: Handler<FilePathParams, { ok: boolean }> = async ({ filePath }, ctx) => {
+const openFile: Handler<OpenFileParams, { ok: boolean }> = async ({ filePath, line, column }, ctx) => {
   const resolved = await resolveExistingWorkspaceFile(ctx.requireWorkDirUri(), filePath);
   if (resolved === undefined) return { ok: false };
-  await vscode.commands.executeCommand("vscode.open", resolved.uri);
+  if (line === undefined) {
+    await vscode.commands.executeCommand("vscode.open", resolved.uri);
+  } else {
+    const start = new vscode.Position(Math.max(line - 1, 0), Math.max((column ?? 1) - 1, 0));
+    await vscode.commands.executeCommand("vscode.open", resolved.uri, { selection: new vscode.Range(start, start) });
+  }
   return { ok: true };
 };
 
@@ -165,8 +186,6 @@ const getImageDataUri: Handler<FilePathParams, string | null> = async ({ filePat
   const mime = IMAGE_MIME_TYPES[path.extname(resolved.relativePath).toLowerCase()];
   if (!mime) return null;
   try {
-    // Same cap as the media picker: an oversized image inlined as a data URI
-    // would live in the webview DOM (and its decoded bitmap) forever.
     const stat = await vscode.workspace.fs.stat(resolved.uri);
     if (stat.size > 10 * 1024 * 1024) return null;
     const bytes = await vscode.workspace.fs.readFile(resolved.uri);

@@ -1,48 +1,58 @@
-import { estimateTokens, estimateTokensForMessage, estimateTokensForMessages } from '#/kosong/contract/tokens';
-import type { ContentPart } from '#/kosong/contract/message';
+import { createUserMessage, type Message, type UserMessage } from '@moonshot-ai/core/llm/message';
+import { grandTotal, usageSourceOf, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { wrapSystemReminder } from '#/features/reminder/systemReminder';
-import summaryPrefixTemplate from './compaction-summary-prefix.md?raw';
-import type { ContextMessage, PromptOrigin } from './types';
+import {
+  defaultTokenEstimate,
+  isRealUserInput,
+  resolveCompactionRetentionStrategy,
+  type CompactionRetentionStrategy,
+  type TokenEstimate,
+} from './compactionRetention';
+import type { PromptOrigin } from './types';
 
-export const COMPACTION_SUMMARY_PREFIX = summaryPrefixTemplate.trimEnd();
-export const COMPACT_USER_MESSAGE_MAX_TOKENS = 20_000;
-export const COMPACT_USER_MESSAGE_HEAD_TOKENS = 2_000;
-export const COMPACTION_ELISION_VARIANT = 'compaction_elision';
+export {
+  COMPACT_USER_MESSAGE_HEAD_TOKENS,
+  COMPACT_USER_MESSAGE_MAX_TOKENS,
+  COMPACTION_ELISION_VARIANT,
+  COMPACTION_SUFFIX_ELISION_VARIANT,
+  HEAD_TAIL_RETENTION_STRATEGY_ID,
+  buildCompactionElisionText,
+  collectCompactableUserMessages,
+  compactionUserMessageDisposition,
+  createCompactionElisionMessage,
+  createCompactionSuffixElisionMessage,
+  defaultCompactionRetention,
+  defaultTokenEstimate,
+  isCompactionSummaryMessage,
+  isRealUserInput,
+  resolveCompactionRetentionStrategy,
+  selectCompactionUserMessages,
+  truncatePendingUserMessage,
+  type CompactionRetentionInput,
+  type CompactionRetentionResult,
+  type CompactionRetentionStrategy,
+  type CompactionUserSelection,
+  type TokenEstimate,
+} from './compactionRetention';
 
-type MessageLike = ContextMessage;
-
-export interface TokenEstimate {
-  readonly text: (text: string) => number;
-  readonly message: (message: MessageLike) => number;
-  readonly messages: (messages: readonly MessageLike[]) => number;
-}
-
-export const defaultTokenEstimate: TokenEstimate = {
-  text: estimateTokens,
-  message: estimateTokensForMessage,
-  messages: estimateTokensForMessages,
-};
-
-export interface CompactionUserSelection<T> {
-  readonly head: T[];
-  readonly tail: T[];
-  readonly elided: boolean;
-  readonly omittedTokens: number;
-}
+export { COMPACTION_SUMMARY_PREFIX, buildCompactionSummaryText } from '#/features/compaction/contextRecovery';
+export const COMPACTION_CONTINUATION_VARIANT = 'compaction_continuation';
 
 export interface ContextCompactionShapeInput {
   readonly summary: string;
-  readonly legacySummaryMessage?: ContextMessage;
+  readonly legacySummaryMessage?: Message;
   readonly contextSummary?: string;
   readonly compactedCount: number;
   readonly tokensBefore: number;
   readonly tokensAfter?: number;
-  readonly summaryOutputTokens?: number;
-  readonly requestOverheadTokens?: number;
+  readonly anchorInputTokens?: number;
   readonly keptUserMessageCount?: number;
   readonly keptHeadUserMessageCount?: number;
   readonly droppedCount?: number;
   readonly legacyTail?: boolean;
+  readonly postCompactionBudget?: number;
+  readonly protectedTailStart?: number;
+  readonly retentionStrategy?: string;
 }
 
 export interface ContextCompactionShape {
@@ -51,16 +61,22 @@ export interface ContextCompactionShape {
   readonly compactedCount: number;
   readonly tokensBefore: number;
   readonly tokensAfter: number;
+  readonly anchorInputTokens?: number;
   readonly keptUserMessageCount: number;
   readonly keptHeadUserMessageCount?: number;
+  readonly appendedInjectionCount: number;
   readonly droppedCount?: number;
-  readonly messages: readonly ContextMessage[];
+  readonly postCompactionBudget?: number;
+  readonly protectedTailStart?: number;
+  readonly retentionStrategy?: string;
+  readonly messages: readonly Message[];
 }
 
 export function buildContextCompactionShape(
-  history: readonly ContextMessage[],
+  history: readonly Message[],
   input: ContextCompactionShapeInput,
   estimate: TokenEstimate = defaultTokenEstimate,
+  retentionStrategy?: CompactionRetentionStrategy,
 ): ContextCompactionShape {
   if (usesLegacyTailShape(input)) {
     const contextSummary = input.contextSummary ?? input.summary;
@@ -75,272 +91,156 @@ export function buildContextCompactionShape(
       tokensBefore: input.tokensBefore,
       tokensAfter: input.tokensAfter ?? estimate.messages(messages),
       keptUserMessageCount: 0,
+      appendedInjectionCount: 0,
       droppedCount: input.droppedCount,
       messages,
     };
   }
 
-  const compactableUserMessages = collectCompactableUserMessages(history);
-  const selection = selectCompactionUserMessages(
-    compactableUserMessages,
-    COMPACT_USER_MESSAGE_MAX_TOKENS,
-    COMPACT_USER_MESSAGE_HEAD_TOKENS,
-    estimate.message,
+  const committed = history.filter((message) => !isAssistantPlaceholder(message));
+  const protectedStart = Math.min(
+    Math.max(input.protectedTailStart ?? committed.length, input.compactedCount),
+    committed.length,
   );
-  const elisionMessage = selection.elided
-    ? createCompactionElisionMessage(selection.omittedTokens)
-    : undefined;
-  const keptMessages = elisionMessage === undefined
-    ? [...selection.head, ...selection.tail]
-    : [...selection.head, elisionMessage, ...selection.tail];
+  const retentionHistory = committed.slice(0, protectedStart);
+  const exemptTail = committed.slice(protectedStart);
   const contextSummary = input.contextSummary ?? input.summary;
-  const tokensAfter =
-    input.tokensAfter ??
-    (input.requestOverheadTokens ?? 0) +
-      (input.summaryOutputTokens ?? estimate.text(contextSummary)) +
-      estimate.messages(keptMessages);
-  const keptUserMessageCount =
-    input.keptUserMessageCount ?? selection.head.length + selection.tail.length;
-  const keptHeadUserMessageCount =
-    input.keptHeadUserMessageCount ?? (selection.elided ? selection.head.length : undefined);
-
-  return {
+  const summaryMessage = createCompactionSummaryMessage(contextSummary);
+  const strategy = retentionStrategy ?? resolveCompactionRetentionStrategy(input.retentionStrategy);
+  const retained = strategy.retain({
+    history: retentionHistory,
+    compactedCount: input.compactedCount,
+    droppedCount: input.droppedCount,
+    summaryMessage,
+    maxTokens: input.postCompactionBudget ?? Number.POSITIVE_INFINITY,
+    estimate,
+  });
+  const suffix = [...retained.afterSummary, ...exemptTail];
+  const keptUserMessageCount = input.keptUserMessageCount ?? retained.keptUserMessageCount;
+  const keptHeadUserMessageCount = input.keptHeadUserMessageCount ?? retained.keptHeadUserMessageCount;
+  const appendedInjectionCount = suffix.filter(
+    (message) => (message.attributes?.origin as PromptOrigin | undefined)?.kind === 'injection',
+  ).length;
+  const shared = {
     summary: input.summary,
     contextSummary,
     compactedCount: input.compactedCount,
     tokensBefore: input.tokensBefore,
-    tokensAfter,
     keptUserMessageCount,
     keptHeadUserMessageCount,
+    appendedInjectionCount,
     droppedCount: input.droppedCount,
-    messages: [...keptMessages, createCompactionSummaryMessage(contextSummary)],
+    postCompactionBudget: input.postCompactionBudget,
+    protectedTailStart: input.protectedTailStart,
+    retentionStrategy: input.retentionStrategy,
   };
-}
 
-export function buildCompactionSummaryText(summary: string): string {
-  const suffix = summary.trim();
-  return `${COMPACTION_SUMMARY_PREFIX}\n${suffix.length > 0 ? suffix : '(no summary available)'}`;
-}
+  if (input.anchorInputTokens !== undefined) {
+    const anchor = refreshRetainedAnchor(suffix[0], input.anchorInputTokens);
+    const retainedSuffix = anchor === undefined ? suffix : [anchor, ...suffix.slice(1)];
+    const messages = [...retained.beforeSummary, summaryMessage, ...withContinuationReminder(retainedSuffix)];
+    return {
+      ...shared,
+      tokensAfter: input.tokensAfter ?? projectCompactedTokens(messages, estimate),
+      ...(anchor === undefined ? {} : { anchorInputTokens: input.anchorInputTokens }),
+      messages,
+    };
+  }
 
-export function createCompactionSummaryMessage(text: string): ContextMessage {
+  const messages = [...retained.beforeSummary, summaryMessage, ...withContinuationReminder(suffix)];
   return {
-    role: 'user',
-    content: [{ type: 'text', text }],
-    toolCalls: [],
-    origin: { kind: 'compaction_summary' },
+    ...shared,
+    tokensAfter: input.tokensAfter ?? projectCompactedTokens(messages, estimate),
+    messages,
   };
 }
 
-export function createCompactionElisionMessage(omittedTokens: number): ContextMessage {
-  return {
-    role: 'user',
-    content: [{ type: 'text', text: buildCompactionElisionText(omittedTokens) }],
-    toolCalls: [],
-    origin: { kind: 'injection', variant: COMPACTION_ELISION_VARIANT },
-  };
+export function compactionProtectedTailStart(
+  history: readonly Message[],
+  originalLength: number,
+): number {
+  let count = 0;
+  const limit = Math.min(Math.max(originalLength, 0), history.length);
+  for (let index = 0; index < limit; index++) {
+    if (!isAssistantPlaceholder(history[index]!)) count += 1;
+  }
+  return count;
 }
 
-export function buildCompactionElisionText(omittedTokens: number): string {
+function projectCompactedTokens(
+  messages: readonly Message[],
+  estimate: TokenEstimate,
+): number {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const usage = assistantUsageOf(messages[i]!);
+    if (usage === undefined) continue;
+    const total = grandTotal(usage);
+    if (!Number.isFinite(total) || total <= 0) continue;
+    return total + estimate.messages(messages.slice(i + 1));
+  }
+  return estimate.messages(messages);
+}
+
+function isAssistantPlaceholder(message: Message): boolean {
+  return message.role === 'assistant' && message.attributes?.partial === true &&
+    message.content.length === 0 && message.toolCalls.length === 0;
+}
+
+function refreshRetainedAnchor(
+  message: Message | undefined,
+  inputTokens: number,
+): Message | undefined {
+  if (message?.role !== 'assistant') return undefined;
+  const currentUsage = assistantUsageOf(message);
+  if (currentUsage === undefined) return undefined;
+  const usage: TokenUsage = {
+    inputOther: inputTokens,
+    output: currentUsage.output,
+    inputCacheCreation: 0,
+    source: usageSourceOf(currentUsage) === 'estimated' ? 'estimated' : 'partial',
+  };
+  return { ...message, attributes: { ...message.attributes, usage } };
+}
+
+function assistantUsageOf(message: Message): TokenUsage | undefined {
+  if (message.role !== 'assistant') return undefined;
+  return message.attributes?.usage;
+}
+
+function withContinuationReminder(suffix: readonly Message[]): Message[] {
+  const lateStart = suffix.findLastIndex((message) => message.role !== 'user') + 1;
+  const exchange = suffix.slice(0, lateStart);
+  const late = suffix.slice(lateStart);
+  if (late.some(isRealUserInput)) return [...suffix];
+  if (!isToolExchangeClosed(exchange)) return [...suffix];
+  return [...exchange, createCompactionContinuationMessage(), ...late];
+}
+
+function isToolExchangeClosed(messages: readonly Message[]): boolean {
+  const index = messages.findLastIndex((message) => message.role === 'assistant');
+  const assistant = messages[index];
+  if (assistant?.role !== 'assistant') return true;
+  const answered = messages.slice(index + 1).filter((message) => message.role === 'tool').length;
+  return assistant.toolCalls.length <= answered;
+}
+
+export function createCompactionSummaryMessage(text: string): UserMessage {
+  return createUserMessage(text, { origin: { kind: 'compaction_summary' } });
+}
+
+export function createCompactionContinuationMessage(): UserMessage {
+  return createUserMessage(
+    buildCompactionContinuationText(),
+    { origin: { kind: 'injection', variant: COMPACTION_CONTINUATION_VARIANT } as PromptOrigin },
+  );
+}
+
+export function buildCompactionContinuationText(): string {
   return wrapSystemReminder(
-    `Some of this conversation's user messages were omitted here during compaction: the messages above this note are the oldest user input, the messages below are the most recent, and roughly ${String(omittedTokens)} tokens in between were dropped. The omitted content is covered by the compaction summary at the end of the conversation.`,
+    'Context compaction is complete — continue the work that was in progress when it began.',
   );
-}
-
-export function collectCompactableUserMessages<T extends MessageLike>(messages: readonly T[]): T[] {
-  return messages.filter(
-    (message) => isRealUserInput(message) && !isCompactionSummaryMessage(message),
-  );
-}
-
-export function isCompactionSummaryMessage(message: MessageLike): boolean {
-  return message.origin?.kind === 'compaction_summary';
-}
-
-export function isRealUserInput(message: MessageLike): boolean {
-  return message.role === 'user' && compactionUserMessageDisposition(message.origin) === 'keep';
-}
-
-export function compactionUserMessageDisposition(
-  origin: PromptOrigin | undefined,
-): 'keep' | 'drop' {
-  if (origin === undefined) return 'keep';
-  switch (origin.kind) {
-    case 'user':
-      return 'keep';
-    case 'skill_activation':
-    case 'plugin_command':
-      return origin.trigger === 'user-slash' ? 'keep' : 'drop';
-    case 'injection':
-    case 'shell_command':
-    case 'compaction_summary':
-    case 'system_trigger':
-    case 'task':
-    case 'cron_job':
-    case 'cron_missed':
-    case 'hook_result':
-    case 'retry':
-      return 'drop';
-    default: {
-      const exhaustive: never = origin;
-      void exhaustive;
-      return 'drop';
-    }
-  }
-}
-
-export function selectRecentUserMessages<T extends MessageLike>(
-  messages: readonly T[],
-  maxTokens: number = COMPACT_USER_MESSAGE_MAX_TOKENS,
-  estimateMessage: (message: T) => number = estimateTokensForMessage,
-): T[] {
-  const selected: T[] = [];
-  let remaining = maxTokens;
-  for (let i = messages.length - 1; i >= 0 && remaining > 0; i--) {
-    const message = messages[i]!;
-    const tokens = estimateMessage(message);
-    if (tokens <= remaining) {
-      selected.push(message);
-      remaining -= tokens;
-    } else {
-      selected.push(truncateUserMessage(message, remaining));
-      break;
-    }
-  }
-  selected.reverse();
-  return selected;
-}
-
-export function selectCompactionUserMessages<T extends MessageLike>(
-  messages: readonly T[],
-  maxTokens: number = COMPACT_USER_MESSAGE_MAX_TOKENS,
-  headTokens: number = COMPACT_USER_MESSAGE_HEAD_TOKENS,
-  estimateMessage: (message: T) => number = estimateTokensForMessage,
-): CompactionUserSelection<T> {
-  let totalTokens = 0;
-  for (const message of messages) {
-    totalTokens += estimateMessage(message);
-  }
-  if (totalTokens <= maxTokens) {
-    return { head: [], tail: [...messages], elided: false, omittedTokens: 0 };
-  }
-
-  const headBudget = Math.min(Math.max(headTokens, 0), maxTokens);
-  const tailBudget = maxTokens - headBudget;
-  const tail: T[] = [];
-  let tailRemaining = tailBudget;
-  let headEndExclusive = messages.length;
-  let tailBoundaryDroppedPrefix: T | null = null;
-  for (let i = messages.length - 1; i >= 0 && tailRemaining > 0; i--) {
-    const message = messages[i]!;
-    const tokens = estimateMessage(message);
-    if (tokens <= tailRemaining) {
-      tail.push(message);
-      tailRemaining -= tokens;
-      headEndExclusive = i;
-      continue;
-    }
-    const fullText = extractText(message.content);
-    const keptSuffix = truncateTextToTokensFromEnd(fullText, tailRemaining);
-    tail.push(replaceMessageText(message, keptSuffix));
-    headEndExclusive = i;
-    const droppedPrefix = fullText.slice(0, fullText.length - keptSuffix.length);
-    if (droppedPrefix.length > 0) {
-      tailBoundaryDroppedPrefix = replaceMessageText(message, droppedPrefix);
-    }
-    break;
-  }
-  tail.reverse();
-
-  const headCandidates = messages.slice(0, headEndExclusive);
-  if (tailBoundaryDroppedPrefix !== null) {
-    headCandidates.push(tailBoundaryDroppedPrefix);
-  }
-  const head: T[] = [];
-  let headRemaining = headBudget;
-  for (const message of headCandidates) {
-    if (headRemaining <= 0) break;
-    const tokens = estimateMessage(message);
-    if (tokens <= headRemaining) {
-      head.push(message);
-      headRemaining -= tokens;
-      continue;
-    }
-    head.push(truncateUserMessage(message, headRemaining));
-    break;
-  }
-
-  let keptTokens = 0;
-  for (const message of head) keptTokens += estimateMessage(message);
-  for (const message of tail) keptTokens += estimateMessage(message);
-  return { head, tail, elided: true, omittedTokens: Math.max(0, totalTokens - keptTokens) };
 }
 
 function usesLegacyTailShape(input: ContextCompactionShapeInput): boolean {
   return input.legacyTail === true;
-}
-
-function extractText(content: readonly ContentPart[]): string {
-  let text = '';
-  for (const part of content) {
-    if (part.type === 'text') {
-      text += part.text;
-    }
-  }
-  return text;
-}
-
-function truncateTextToTokens(text: string, maxTokens: number): string {
-  if (maxTokens <= 0) return '';
-  let asciiCount = 0;
-  let nonAsciiCount = 0;
-  let end = 0;
-  for (const char of text) {
-    if (char.codePointAt(0)! <= 127) {
-      asciiCount++;
-    } else {
-      nonAsciiCount++;
-    }
-    if (Math.ceil(asciiCount / 4) + nonAsciiCount > maxTokens) break;
-    end += char.length;
-  }
-  return text.slice(0, end);
-}
-
-function truncateTextToTokensFromEnd(text: string, maxTokens: number): string {
-  if (maxTokens <= 0) return '';
-  let asciiCount = 0;
-  let nonAsciiCount = 0;
-  let start = text.length;
-  for (let i = text.length - 1; i >= 0; i--) {
-    let isAscii = false;
-    const code = text.charCodeAt(i);
-    if (code >= 0xdc00 && code <= 0xdfff && i > 0) {
-      const high = text.charCodeAt(i - 1);
-      if (high >= 0xd800 && high <= 0xdbff) {
-        i--;
-      }
-    } else {
-      isAscii = code <= 127;
-    }
-    if (isAscii) {
-      asciiCount++;
-    } else {
-      nonAsciiCount++;
-    }
-    if (Math.ceil(asciiCount / 4) + nonAsciiCount > maxTokens) break;
-    start = i;
-  }
-  return text.slice(start);
-}
-
-function replaceMessageText<T extends MessageLike>(message: T, text: string): T {
-  return {
-    ...message,
-    content: [{ type: 'text', text }],
-    toolCalls: [],
-  } as unknown as T;
-}
-
-function truncateUserMessage<T extends MessageLike>(message: T, maxTokens: number): T {
-  return replaceMessageText(message, truncateTextToTokens(extractText(message.content), maxTokens));
 }

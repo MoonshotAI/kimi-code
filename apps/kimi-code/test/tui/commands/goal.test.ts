@@ -1,4 +1,5 @@
-import { ErrorCodes, KimiError } from '@moonshot-ai/kimi-code-sdk';
+import { ErrorCodes, KimiError } from '@moonshot-ai/kimi-code-sdk/lite';
+import { visibleWidth } from '@moonshot-ai/pi-tui';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -18,6 +19,7 @@ import {
 } from '#/tui/goal-queue-store';
 import type { SlashCommandHost } from '#/tui/commands/dispatch';
 import { getBuiltInPalette } from '#/tui/theme';
+import { PERMISSION_MODE_DESCRIPTIONS } from '#/tui/utils/permission-mode';
 
 vi.mock('#/tui/goal-queue-store', () => ({
   appendGoalQueueItem: vi.fn(async () => ({
@@ -84,6 +86,7 @@ function makeHost(
     hasSession?: boolean;
     streaming?: boolean;
     permissionMode?: 'manual' | 'auto' | 'yolo';
+    fullscreen?: boolean;
   } = {},
 ) {
   const session = {
@@ -108,8 +111,12 @@ function makeHost(
         isCompacting: false,
       },
       editor: { getText: vi.fn(() => '') },
+      dockContainer: overrides.fullscreen === true ? {} : undefined,
+      activeDialog: null,
+      livePane: { pendingApproval: null, pendingQuestion: null },
+      notifyPanel: { setPrompt: vi.fn() },
       transcriptContainer,
-      ui: { requestRender: vi.fn() },
+      ui: { mode: overrides.fullscreen === true ? ('fullscreen' as const) : ('regular' as const), requestRender: vi.fn() },
       theme: { palette: getBuiltInPalette('dark') },
     },
     session: hasSession ? session : undefined,
@@ -170,8 +177,6 @@ describe('parseGoalCommand', () => {
   });
 
   it('keeps option-looking tokens as part of the objective (no goal flags)', () => {
-    // Goal command flags are not parsed after `/goal`; stop conditions go in the
-    // objective as natural language, so option-looking text stays objective text.
     expect(parseGoalCommand('--retry-strategy Ship feature X')).toMatchObject({
       kind: 'create',
       objective: '--retry-strategy Ship feature X',
@@ -358,8 +363,33 @@ describe('handleGoalCommand', () => {
     expect(s.createGoal).not.toHaveBeenCalled();
     expect(manualHost.sendNormalUserInput).not.toHaveBeenCalled();
     const text = stripAnsi(mountedPicker(manualHost).render(80).join('\n'));
-    expect(text).toContain('Always Ask mode is not suitable for unattended goal work');
+    expect(text.replaceAll(/\s+/g, ' ')).toContain(
+      'Always Ask mode asks you before Kimi Code runs commands or takes other risky actions, and is not suitable for unattended goal work.',
+    );
     expect(text).toContain('Return to the input box with your goal command');
+  });
+
+  it('docks the local goal start prompt in fullscreen with only the selected description', async () => {
+    const { host: manualHost } = makeHost({ permissionMode: 'manual', fullscreen: true });
+
+    await handleGoalCommand(manualHost, 'Ship feature X');
+
+    const text = stripAnsi(mountedPicker(manualHost).render(80).join('\n'));
+    expect(text).toContain('Best if you want Kimi Code to keep working while you are away');
+    expect(text).not.toContain('Tools and plan changes are approved automatically');
+    expect(text).not.toContain('Keep approvals on. Kimi Code will ask before risky actions');
+  });
+
+  it('keeps the goal permission notice within narrow terminal widths', async () => {
+    const { host: manualHost } = makeHost({ permissionMode: 'manual' });
+    await handleGoalCommand(manualHost, 'Ship feature X');
+    const picker = mountedPicker(manualHost);
+
+    for (const width of [1, 2, 4, 10, 20]) {
+      for (const row of picker.render(width)) {
+        expect(visibleWidth(row)).toBeLessThanOrEqual(width);
+      }
+    }
   });
 
   it('defaults to Auto when confirming a Manual-mode goal start', async () => {
@@ -375,6 +405,11 @@ describe('handleGoalCommand', () => {
     });
     expect(s.setPermission).toHaveBeenCalledWith('auto');
     expect(manualHost.setAppState).toHaveBeenCalledWith({ permissionMode: 'auto' });
+    expect(manualHost.showNotice).toHaveBeenCalledWith('Permission mode: Never Ask');
+    expect(manualHost.showStatus).toHaveBeenCalledWith(
+      PERMISSION_MODE_DESCRIPTIONS.auto.en,
+      'warning',
+    );
     expect(manualHost.sendNormalUserInput).toHaveBeenCalledWith('Ship feature X');
   });
 
@@ -393,6 +428,11 @@ describe('handleGoalCommand', () => {
       );
     });
     expect(s.setPermission).not.toHaveBeenCalled();
+    expect(manualHost.showNotice).not.toHaveBeenCalled();
+    expect(manualHost.showStatus).not.toHaveBeenCalledWith(
+      PERMISSION_MODE_DESCRIPTIONS.auto.en,
+      'warning',
+    );
     expect(manualHost.sendNormalUserInput).toHaveBeenCalledWith('Ship feature X');
   });
 
@@ -411,6 +451,11 @@ describe('handleGoalCommand', () => {
     });
     expect(s.setPermission).toHaveBeenCalledWith('yolo');
     expect(manualHost.setAppState).toHaveBeenCalledWith({ permissionMode: 'yolo' });
+    expect(manualHost.showNotice).toHaveBeenCalledWith('Permission mode: Ask When Needed');
+    expect(manualHost.showStatus).toHaveBeenCalledWith(
+      PERMISSION_MODE_DESCRIPTIONS.yolo.en,
+      'warning',
+    );
   });
 
   it('restores the previous permission mode when the goal fails to start', async () => {
@@ -425,11 +470,15 @@ describe('handleGoalCommand', () => {
     picker.handleInput(ENTER);
 
     await vi.waitFor(() => {
-      // Switched to YOLO to run the goal, then restored to Manual on failure.
       expect(s.setPermission).toHaveBeenLastCalledWith('manual');
     });
     expect(s.setPermission).toHaveBeenCalledWith('yolo');
     expect(manualHost.setAppState).toHaveBeenLastCalledWith({ permissionMode: 'manual' });
+    expect(manualHost.showNotice).not.toHaveBeenCalled();
+    expect(manualHost.showStatus).not.toHaveBeenCalledWith(
+      PERMISSION_MODE_DESCRIPTIONS.yolo.en,
+      'warning',
+    );
   });
 
   it('returns the command to the input box when a Manual-mode goal start is cancelled', async () => {
@@ -466,7 +515,9 @@ describe('handleGoalCommand', () => {
     expect(s.createGoal).not.toHaveBeenCalled();
     expect(yoloHost.sendNormalUserInput).not.toHaveBeenCalled();
     const text = stripAnsi(mountedPicker(yoloHost).render(80).join('\n'));
-    expect(text).toContain('Ask When Needed mode can still stop for questions');
+    expect(text.replaceAll(/\s+/g, ' ')).toContain(
+      'Ask When Needed mode approves tools automatically, but can still stop for questions.',
+    );
     expect(text).toContain('Keep Ask When Needed and start');
     expect(text).not.toContain('Start in Always Ask');
   });
@@ -709,12 +760,11 @@ describe('handleGoalCommand', () => {
     expect(s.cancel).toHaveBeenCalledOnce();
   });
 
-  it('/goal resume calls resumeGoal and sends a resume input', async () => {
+  it('/goal resume resumes continuation through the session without sending a synthetic input', async () => {
     await handleGoalCommand(host, 'resume');
-    expect(session.resumeGoal).toHaveBeenCalledOnce();
+    expect(session.resumeGoal).toHaveBeenCalledWith({ continueIfPaused: true, continueIfBlocked: true });
     expect(host.track).toHaveBeenCalledWith('goal_resume');
-    expect(host.showStatus).not.toHaveBeenCalledWith('Goal resumed.');
-    expect(host.sendNormalUserInput).toHaveBeenCalledWith('Resume the active goal.');
+    expect(host.sendNormalUserInput).not.toHaveBeenCalled();
   });
 
   it('/goal cancel calls cancelGoal and does not send input', async () => {
@@ -733,7 +783,6 @@ describe('handleGoalCommand', () => {
     expect(s.cancel).toHaveBeenCalledOnce();
   });
 
-  // No-goal control commands all read as calm status messages, never red errors.
   it('pausing with no goal shows a friendly status, not an error', async () => {
     session.pauseGoal.mockRejectedValueOnce(new KimiError(ErrorCodes.GOAL_NOT_FOUND, 'No current goal'));
     await handleGoalCommand(host, 'pause');
@@ -746,6 +795,115 @@ describe('handleGoalCommand', () => {
     await handleGoalCommand(host, 'resume');
     expect(host.showStatus).toHaveBeenCalledWith('No goal to resume.');
     expect(host.showError).not.toHaveBeenCalled();
+  });
+
+  it('cancelling with no goal shows a friendly status, not an error', async () => {
+    session.cancelGoal.mockRejectedValueOnce(new KimiError(ErrorCodes.GOAL_NOT_FOUND, 'No current goal'));
+    await handleGoalCommand(host, 'cancel');
+    expect(host.showStatus).toHaveBeenCalledWith('No goal to cancel.');
+    expect(host.showError).not.toHaveBeenCalled();
+    expect(host.showNotice).not.toHaveBeenCalled();
+  });
+
+  it.each(['pause', 'resume', 'cancel'] as const)('says why /goal %s failed, and does not claim it worked', async (action) => {
+    session[`${action}Goal`].mockRejectedValueOnce(new Error('the disk is full'));
+
+    await handleGoalCommand(host, action);
+
+    expect(host.showError).toHaveBeenCalledExactlyOnceWith('the disk is full');
+    expect(host.showStatus).not.toHaveBeenCalled();
+    expect(host.showNotice).not.toHaveBeenCalled();
+  });
+
+  it('says why an upcoming goal was not queued', async () => {
+    session.getGoal.mockRejectedValueOnce(new Error('not reachable'));
+    await handleGoalCommand(host, 'next Write tests');
+    expect(host.showError).toHaveBeenLastCalledWith('Failed to inspect current goal: not reachable');
+    expect(appendGoalQueueItem).not.toHaveBeenCalled();
+
+    session.getGoal.mockResolvedValueOnce({ goal: fakeSnapshot() });
+    vi.mocked(appendGoalQueueItem).mockRejectedValueOnce(new Error('the disk is full'));
+    await handleGoalCommand(host, 'next Write tests');
+    expect(host.showError).toHaveBeenLastCalledWith('the disk is full');
+
+    expect(session.createGoal).not.toHaveBeenCalled();
+    expect(host.state.transcriptContainer.addChild).not.toHaveBeenCalled();
+  });
+
+  it('does not start a goal when the chosen permission mode could not be set', async () => {
+    const { host: manualHost, session: s } = makeHost({ permissionMode: 'manual' });
+    s.setPermission.mockRejectedValueOnce(new Error('not reachable'));
+
+    await handleGoalCommand(manualHost, 'Ship feature X');
+    mountedPicker(manualHost).handleInput(ENTER);
+
+    await vi.waitFor(() => {
+      expect(manualHost.showError).toHaveBeenCalledWith('Failed to set permission mode: not reachable');
+    });
+    expect(s.createGoal).not.toHaveBeenCalled();
+    expect(manualHost.sendNormalUserInput).not.toHaveBeenCalled();
+    expect(manualHost.state.appState.permissionMode).toBe('manual');
+  });
+
+  it('shows the current goal', async () => {
+    session.getGoal.mockResolvedValueOnce({ goal: { ...fakeSnapshot(), objective: 'Ship feature X' } });
+
+    await handleGoalCommand(host, 'status');
+
+    const [message] = vi.mocked(host.state.transcriptContainer.addChild).mock.calls[0] ?? [];
+    expect(stripAnsi(message?.render(100).join('\n') ?? '')).toContain('Ship feature X');
+    expect(host.showStatus).not.toHaveBeenCalled();
+  });
+
+  it('goes back to the list of upcoming goals when an edit is left, impossible or fails', async () => {
+    const list = async (times: number) => {
+      await vi.waitFor(() => { expect(host.mountEditorReplacement).toHaveBeenCalledTimes(times); });
+      return latestMountedPicker(host);
+    };
+    await handleGoalCommand(host, 'next manage');
+    (await list(1)).handleInput(DOWN);
+    (await list(1)).handleInput('e');
+    (await list(2)).handleInput(ESCAPE);
+    const reopened = await list(3);
+    expect(stripAnsi(reopened.render(100).join('\n'))).toMatch(/❯.*Second queued goal/);
+    expect(updateGoalQueueItem).not.toHaveBeenCalled();
+
+    vi.mocked(updateGoalQueueItem).mockRejectedValueOnce(new Error('the disk is full'));
+    reopened.handleInput('e');
+    (await list(4)).handleInput(ENTER);
+    await vi.waitFor(() => {
+      expect(host.showError).toHaveBeenLastCalledWith('Failed to update upcoming goal: the disk is full');
+    });
+
+    vi.mocked(readGoalQueue).mockResolvedValueOnce({ goals: [] } as never);
+    reopened.handleInput('e');
+    expect(await list(5)).not.toBe(reopened);
+    expect(host.showStatus).toHaveBeenCalledWith('Queued goal no longer exists.');
+    (await list(5)).handleInput(ESCAPE);
+    expect(host.restoreEditor).toHaveBeenCalledOnce();
+  });
+
+  it('says why the upcoming goals could not be read or changed', async () => {
+    vi.mocked(readGoalQueue).mockRejectedValueOnce(new Error('not reachable'));
+    await handleGoalCommand(host, 'next manage');
+    expect(host.showError).toHaveBeenLastCalledWith('Failed to load upcoming goals: not reachable');
+    expect(host.mountEditorReplacement).not.toHaveBeenCalled();
+
+    await handleGoalCommand(host, 'next manage');
+    vi.mocked(removeGoalQueueItem).mockRejectedValueOnce(new Error('the disk is full'));
+    const manager = mountedPicker(host);
+    manager.handleInput('d');
+    await vi.waitFor(() => {
+      expect(host.showError).toHaveBeenLastCalledWith('Failed to update upcoming goals: the disk is full');
+    });
+    expect(stripAnsi(manager.render(100).join('\n'))).toContain('First queued goal');
+
+    vi.mocked(readGoalQueue).mockRejectedValueOnce(new Error('not reachable'));
+    manager.handleInput('e');
+    await vi.waitFor(() => {
+      expect(host.showError).toHaveBeenLastCalledWith('Failed to load upcoming goals: not reachable');
+    });
+    expect(host.mountEditorReplacement).toHaveBeenCalledOnce();
   });
 
   it('`replace` with no objective is a hint (status), not an error', async () => {
@@ -824,8 +982,6 @@ describe('dispatchInput /goal integration', () => {
   it('restores the input when the post-creation busy re-check rejects /goal', async () => {
     const { host, session } = makeHost({ hasSession: false });
     Object.assign(host, {
-      engineV2: true,
-      // A first prompt starts a turn while the lazy session creation awaits.
       ensureSession: vi.fn(async () => {
         host.state.appState.streamingPhase = 'thinking';
         return session;
@@ -846,10 +1002,8 @@ describe('dispatchInput /goal integration', () => {
   it('does not restore over a draft typed while lazy session creation was pending', async () => {
     const { host, session } = makeHost({ hasSession: false });
     Object.assign(host, {
-      engineV2: true,
       ensureSession: vi.fn(async () => {
         host.state.appState.streamingPhase = 'thinking';
-        // The user kept typing after submitting /goal.
         vi.mocked(host.state.editor.getText).mockReturnValue('a newer draft');
         return session;
       }),
@@ -869,14 +1023,13 @@ describe('dispatchInput /goal integration', () => {
   it('restores the input when lazy session creation fails before /goal runs', async () => {
     const { host, session } = makeHost({ hasSession: false });
     Object.assign(host, {
-      engineV2: true,
       ensureSession: vi.fn(async () => undefined),
     });
 
     dispatchInput(host, '/goal Ship feature X');
 
     await vi.waitFor(() => {
-      expect(host.restoreInputText).toHaveBeenCalledWith('/goal Ship feature X');
+      expect(host.restoreInputText).toHaveBeenCalledWith('/goal Ship feature X', []);
     });
     expect(session.createGoal).not.toHaveBeenCalled();
   });
@@ -884,9 +1037,7 @@ describe('dispatchInput /goal integration', () => {
   it('does not restore when an editor-replacement panel opened during creation', async () => {
     const { host, session } = makeHost({ hasSession: false });
     Object.assign(host, {
-      engineV2: true,
       ensureSession: vi.fn(async () => {
-        // The user opened a panel (e.g. /help) while creation was pending.
         Object.assign(host.state, { editorReplacementMounted: true });
         return undefined;
       }),
@@ -897,7 +1048,6 @@ describe('dispatchInput /goal integration', () => {
     await vi.waitFor(() => {
       expect(host.state.editorReplacementMounted).toBe(true);
     });
-    // Allow the post-creation branch to run before asserting.
     await new Promise((resolve) => setImmediate(resolve));
     expect(session.createGoal).not.toHaveBeenCalled();
     expect(host.restoreInputText).not.toHaveBeenCalled();
@@ -932,12 +1082,8 @@ describe('goalArgumentCompletions', () => {
   });
 
   it('suppresses the menu once a token is fully typed and unambiguous', () => {
-    // `status` is the sole match and equals the prefix exactly, so there is
-    // nothing left to complete: the menu hides and Enter submits `/goal status`
-    // instead of confirming a no-op completion.
     expect(values('status')).toBeNull();
     expect(values('pause')).toBeNull();
-    // `re` still has two completions, so the menu stays open.
     expect(values('re')).toEqual(['resume', 'replace']);
   });
 

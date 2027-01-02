@@ -1,36 +1,23 @@
-/**
- * Status report line builder for `/status`.
- *
- * It mirrors `/usage` visual language but keeps runtime status formatting
- * separate from the TUI orchestration layer.
- */
-
+import { visibleWidth } from '@moonshot-ai/pi-tui';
 import {
   effectiveModelAlias,
   type ModelAlias,
   type PermissionMode,
   type SessionStatus,
   type ThinkingEffort,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 
 import { PRODUCT_NAME } from '#/constant/app';
-import { currentTheme } from '#/tui/theme';
+import { t } from '#/tui/i18n';
+import type { ManagedWorkspaceSummary } from '#/tui/types';
 import { PERMISSION_MODE_DISPLAY_NAMES } from '#/tui/utils/permission-mode';
-import {
-  formatTokenCount,
-  ratioSeverity,
-  renderProgressBar,
-  safeUsageRatio,
-  usagePercent,
-} from '#/utils/usage/usage-format';
+import { padEndToWidth } from '#/tui/utils/text-width';
+import { formatTokenCount, safeUsageRatio, usagePercent } from '#/utils/usage/usage-format';
 
-import {
-  buildExtraUsageSection,
-  buildManagedUsageReportLines,
-  type ManagedUsageReport,
-} from './usage-panel';
+import { managedAndExtraUsageParts, usageBar, type ManagedUsageReport, type PanelPart } from './usage-panel';
 
-interface FieldRow {
+export interface FieldRow {
+  readonly key?: 'directory';
   readonly label: string;
   readonly value: string;
   readonly severity?: 'error';
@@ -46,7 +33,6 @@ export interface StatusReportOptions {
   readonly permissionMode: PermissionMode;
   readonly planMode: boolean;
   readonly towerMode: boolean;
-  /** Whether the tower experiment is enabled on engine v2 — gates the Tower mode row. */
   readonly towerAvailable: boolean;
   readonly contextUsage: number;
   readonly contextTokens: number;
@@ -56,9 +42,14 @@ export interface StatusReportOptions {
   readonly statusError?: string;
   readonly managedUsage?: ManagedUsageReport;
   readonly managedUsageError?: string;
+  readonly managedWorkspace?: ManagedWorkspaceSummary | null;
+  readonly managedWorkspaceError?: string;
 }
 
-type Colorize = (text: string) => string;
+const accent = (text: string): PanelPart => ({ text, tone: 'primary', bold: true });
+const value = (text: string): PanelPart => ({ text, tone: 'text' });
+const muted = (text: string): PanelPart => ({ text, tone: 'textDim' });
+const errorStyle = (text: string): PanelPart => ({ text, tone: 'error' });
 
 function displayModelName(alias: string, models: Record<string, ModelAlias>): string {
   const model = models[alias];
@@ -68,27 +59,32 @@ function displayModelName(alias: string, models: Record<string, ModelAlias>): st
 
 function formatModelStatus(options: StatusReportOptions): string {
   const model = options.status?.model ?? options.model;
-  if (model.trim().length === 0) return 'not set';
+  if (model.trim().length === 0) return t({ en: 'not set', zh: '未设置' });
 
   const effort = options.status?.thinkingEffort ?? options.thinkingEffort;
-  return `${displayModelName(model, options.availableModels)} (thinking ${effort})`;
+  return t({
+    en: `${displayModelName(model, options.availableModels)} (thinking ${effort})`,
+    zh: `${displayModelName(model, options.availableModels)}（思考：${thinkingEffortText(effort)}）`,
+  });
 }
 
-function addFieldRows(
-  lines: string[],
-  rows: readonly FieldRow[],
-  muted: Colorize,
-  value: Colorize,
-  errorStyle: Colorize,
-): void {
-  const labelWidth = Math.max(10, ...rows.map((row) => row.label.length));
+function switchLabel(enabled: boolean): string {
+  return enabled ? t({ en: 'on', zh: '开启' }) : t({ en: 'off', zh: '关闭' });
+}
+
+export function thinkingEffortText(effort: ThinkingEffort): string {
+  return effort === 'on' || effort === 'off' ? switchLabel(effort === 'on') : effort;
+}
+
+function addFieldRows(lines: PanelPart[][], rows: readonly FieldRow[]): void {
+  const labelWidth = Math.max(10, ...rows.map((row) => visibleWidth(row.label)));
   for (const row of rows) {
     const colorize = row.severity === 'error' ? errorStyle : value;
-    lines.push(`  ${muted(row.label.padEnd(labelWidth, ' '))}  ${colorize(row.value)}`);
+    lines.push(['  ', muted(padEndToWidth(row.label, labelWidth)), '  ', colorize(row.value)]);
   }
 }
 
-function contextValues(options: StatusReportOptions): {
+export function statusContextValues(options: StatusReportOptions): {
   ratio: number;
   tokens: number;
   maxTokens: number;
@@ -100,74 +96,90 @@ function contextValues(options: StatusReportOptions): {
   };
 }
 
-export function buildStatusReportLines(options: StatusReportOptions): string[] {
-  const accent = (text: string) => currentTheme.boldFg('primary', text);
-  const value = (text: string) => currentTheme.fg('text', text);
-  const muted = (text: string) => currentTheme.fg('textDim', text);
-  const errorStyle = (text: string) => currentTheme.fg('error', text);
-  const severityToken = (sev: 'ok' | 'warn' | 'danger'): 'error' | 'warning' | 'success' =>
-    sev === 'danger' ? 'error' : sev === 'warn' ? 'warning' : 'success';
-
+export function statusFieldRows(options: StatusReportOptions): FieldRow[] {
   const permission = options.status?.permission ?? options.permissionMode;
   const planMode = options.status?.planMode ?? options.planMode;
   const towerMode = options.status?.towerMode ?? options.towerMode;
-  const sessionId = options.sessionId.trim().length > 0 ? options.sessionId : 'none';
+  const sessionId =
+    options.sessionId.trim().length > 0 ? options.sessionId : t({ en: 'none', zh: '无' });
   const rows: FieldRow[] = [
-    { label: 'Model', value: formatModelStatus(options) },
-    { label: 'Directory', value: options.workDir },
-    { label: 'Permissions', value: PERMISSION_MODE_DISPLAY_NAMES[permission] },
-    { label: 'Plan mode', value: planMode ? 'on' : 'off' },
+    { label: t({ en: 'Model', zh: '模型' }), value: formatModelStatus(options) },
+    { key: 'directory', label: t({ en: 'Directory', zh: '工作目录' }), value: options.workDir },
   ];
-  if (options.towerAvailable) {
-    rows.push({ label: 'Tower mode', value: towerMode ? 'on' : 'off' });
+  if (options.managedWorkspaceError !== undefined) {
+    rows.push({
+      label: t({ en: 'Workspace', zh: '工作空间' }),
+      value: options.managedWorkspaceError,
+      severity: 'error',
+    });
+  } else if (options.managedWorkspace?.hasBusinessWorkspace === true) {
+    if (
+      options.managedWorkspace.statusWorkspaceLine !== undefined &&
+      options.managedWorkspace.statusWorkspaceLine.length > 0
+    ) {
+      rows.push({
+        label: t({ en: 'Workspace', zh: '工作空间' }),
+        value: options.managedWorkspace.statusWorkspaceLine,
+      });
+    }
+    if (
+      options.managedWorkspace.planLabel !== undefined &&
+      options.managedWorkspace.planLabel.length > 0
+    ) {
+      rows.push({
+        label: t({ en: 'Plan', zh: '套餐' }),
+        value: options.managedWorkspace.planLabel,
+      });
+    }
   }
-  rows.push({ label: 'Session', value: sessionId });
-  const title = options.sessionTitle?.trim();
-  if (title !== undefined && title.length > 0) rows.push({ label: 'Title', value: title });
-  if (options.statusError !== undefined) {
-    rows.push({ label: 'Warning', value: options.statusError, severity: 'error' });
-  }
-
-  const lines: string[] = [
-    `${accent(`>_ ${PRODUCT_NAME}`)} ${muted(`(v${options.version})`)}`,
-    '',
-  ];
-  addFieldRows(lines, rows, muted, value, errorStyle);
-
-  const { ratio, tokens, maxTokens } = contextValues(options);
-  lines.push('');
-  lines.push(accent('Context window'));
-  if (maxTokens > 0) {
-    const safeRatio = safeUsageRatio(ratio);
-    const bar = renderProgressBar(safeRatio, 20);
-    const barColoured = currentTheme.fg(severityToken(ratioSeverity(safeRatio)), bar);
-    lines.push(
-      `  ${barColoured}  ${value(`${String(usagePercent(tokens, maxTokens))}%`.padStart(6, ' '))}  ` +
-        muted(`(${formatTokenCount(tokens)} / ${formatTokenCount(maxTokens)})`),
-    );
-  } else {
-    lines.push(`  ${muted('No context window data available.')}`);
-  }
-
-  const managedSection = buildManagedUsageReportLines({
-    managedUsage: options.managedUsage,
-    managedUsageError: options.managedUsageError,
-  });
-  if (managedSection.length > 0) {
-    lines.push('');
-    lines.push(...managedSection);
-  }
-
-  const extraSection = buildExtraUsageSection(
-    options.managedUsage?.extraUsage,
-    accent,
-    value,
-    muted,
+  rows.push(
+    {
+      label: t({ en: 'Permissions', zh: '权限' }),
+      value: t(PERMISSION_MODE_DISPLAY_NAMES[permission]),
+    },
+    { label: t({ en: 'Plan mode', zh: '计划模式' }), value: switchLabel(planMode) },
   );
-  if (extraSection.length > 0) {
-    lines.push('');
-    lines.push(...extraSection);
+  if (options.towerAvailable) {
+    rows.push({ label: t({ en: 'Tower mode', zh: 'Tower 模式' }), value: switchLabel(towerMode) });
+  }
+  rows.push({ label: t({ en: 'Session', zh: '会话' }), value: sessionId });
+  const title = options.sessionTitle?.trim();
+  if (title !== undefined && title.length > 0) {
+    rows.push({ label: t({ en: 'Title', zh: '标题' }), value: title });
+  }
+  if (options.statusError !== undefined) {
+    rows.push({
+      label: t({ en: 'Warning', zh: '警告' }),
+      value: options.statusError,
+      severity: 'error',
+    });
+  }
+  return rows;
+}
+
+export function statusReportParts(options: StatusReportOptions): PanelPart[][] {
+  const lines: PanelPart[][] = [[accent(`>_ ${PRODUCT_NAME}`), ' ', muted(`(v${options.version})`)], []];
+  addFieldRows(lines, statusFieldRows(options));
+
+  const { ratio, tokens, maxTokens } = statusContextValues(options);
+  lines.push([]);
+  lines.push([accent(t({ en: 'Context window', zh: '上下文窗口' }))]);
+  if (maxTokens > 0) {
+    lines.push([
+      '  ',
+      usageBar(safeUsageRatio(ratio)),
+      '  ',
+      value(`${String(usagePercent(tokens, maxTokens))}%`.padStart(6, ' ')),
+      '  ',
+      muted(`(${formatTokenCount(tokens)} / ${formatTokenCount(maxTokens)})`),
+    ]);
+  } else {
+    lines.push([
+      '  ',
+      muted(t({ en: 'No context window data available.', zh: '没有上下文窗口数据。' })),
+    ]);
   }
 
+  lines.push(...managedAndExtraUsageParts(options));
   return lines;
 }

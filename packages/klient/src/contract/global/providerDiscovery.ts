@@ -1,9 +1,4 @@
-/**
- * `providerDiscovery` — the engine's `IProviderDiscoveryService`: remote
- * provider-model discovery and config sync. Mirrors
- * `agent-core-v2/app/kosongConfig/discovery.ts`.
- */
-
+import type { RefreshProviderModelsResponse as KapRefreshProviderModelsResponse } from '@moonshot-ai/kap-server/contract';
 import { z } from 'zod';
 
 import type { ServiceContract } from '../types.js';
@@ -13,7 +8,6 @@ export const refreshProviderModelsOptionsSchema = z.object({
   providerId: z.string().optional(),
 });
 
-/** Same shape as `refreshOAuthProviderModelsResponseSchema` in `./auth.js` — keep in sync. */
 export const refreshProviderModelsResponseSchema = z.object({
   changed: z.array(
     z.object({
@@ -25,7 +19,14 @@ export const refreshProviderModelsResponseSchema = z.object({
   ),
   unchanged: z.array(z.string()),
   failed: z.array(z.object({ provider: z.string(), reason: z.string() })),
-});
+  retired_default: z
+    .object({
+      from: z.string(),
+      to: z.string(),
+      from_display_name: z.string(),
+    })
+    .optional(),
+}) satisfies z.ZodType<KapRefreshProviderModelsResponse>;
 
 export const providerDiscoveryContract = {
   refreshProviderModels: {

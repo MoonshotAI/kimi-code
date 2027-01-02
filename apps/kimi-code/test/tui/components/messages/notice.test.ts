@@ -23,6 +23,18 @@ describe('NoticeComponent', () => {
     expect(lines[1]).toContain('Plan mode: ON');
     expect(lines[2]).toContain('Plan will be created here: /tmp/plans/test-plan.md');
   });
+
+  it('indents every line of a multi-line detail, not just the first', () => {
+    const component = new NoticeMessageComponent('Title', 'First line.\nSecond line.');
+
+    const lines = component.render(120).map((line) => strip(line));
+    const titleColumn = lines.find((line) => line.includes('Title'))?.indexOf('Title');
+    const firstColumn = lines.find((line) => line.includes('First line.'))?.indexOf('First line.');
+    const secondColumn = lines.find((line) => line.includes('Second line.'))?.indexOf('Second line.');
+    expect(titleColumn).toBeDefined();
+    expect(firstColumn).toBe(titleColumn);
+    expect(secondColumn).toBe(titleColumn);
+  });
 });
 
 describe('CronMessageComponent', () => {
@@ -45,9 +57,6 @@ describe('CronMessageComponent', () => {
 
 describe('StatusMessageComponent', () => {
   it('strips carriage returns so a CRLF line does not render blank', () => {
-    // A trailing `\r` (e.g. from a CRLF server error page) is zero-width for
-    // the line wrapper, so padding spaces appended after it would otherwise
-    // overwrite the visible content. The status component strips `\r`.
     const component = new StatusMessageComponent('Error: boom\r\nmore\r', 'error');
     const text = component
       .render(120)

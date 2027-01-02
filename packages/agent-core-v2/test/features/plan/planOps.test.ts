@@ -5,8 +5,7 @@ import { DisposableStore } from '#/_base/di/lifecycle';
 import { TestInstantiationService } from '#/_base/di/test';
 import {
   ContextAppendMessage,
-  ContextUndo,
-} from '#/agent/contextMemory/contextEvents';
+} from '#/agent/contextMemory/contextFoldEvents';
 import { IEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
 import {
@@ -16,15 +15,16 @@ import {
   planKey,
   PlanRevision,
 } from '#/features/plan/planOps';
-import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { IAgentStateService } from '#/agent/state/agentState';
+import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { IWireService } from '#/wire/wire';
 import { AGENT_WIRE_RECORD_KEY, type WireRecord } from '#/wire/record';
 
+import { registerAppendLogStore } from '../../persistence/appendLog';
 import {
   registerTestAgentWire,
   registerTestEventDispatcher,
@@ -37,6 +37,7 @@ const KEY = 'plan-test';
 
 let disposables: DisposableStore;
 let dispatcher: IEventDispatcher;
+let wire: IWireService;
 let agentState: IAgentStateService;
 let log: IAppendLogStore;
 
@@ -48,14 +49,15 @@ interface Host {
   eventBus: IEventBus;
 }
 
-function buildHost(key: string): Host {
+function buildHost(key: string, agentId: string = MAIN_AGENT_ID): Host {
   const ix = disposables.add(new TestInstantiationService());
   ix.stub(IFileSystemStorageService, new InMemoryStorageService());
-  ix.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+  registerAppendLogStore(ix);
   ix.set(IEventBus, new SyncDescriptor(EventBusService));
   const wire = registerTestAgentWire(ix, testWireScope(SCOPE, key), {
     log: ix.get(IAppendLogStore),
     eventBus: ix.get(IEventBus),
+    agentId,
   });
   const dispatcher = registerTestEventDispatcher(ix);
   const agentState = ix.get(IAgentStateService);
@@ -67,6 +69,7 @@ beforeEach(() => {
   disposables = new DisposableStore();
   const host = buildHost(KEY);
   dispatcher = host.dispatcher;
+  wire = host.wire;
   agentState = host.agentState;
   log = host.log;
 });
@@ -86,17 +89,17 @@ describe('plan ops (wire-backed)', () => {
   it('enter/cancel/exit drive active state and persist flat records', async () => {
     expect(agentState.get(planKey).active).toBe(false);
 
-    await dispatcher.dispatch(new PlanModeEnter({ agentId: 'test-agent', id: 'p1' }));
+    await dispatcher.dispatch(new PlanModeEnter({ agentId: MAIN_AGENT_ID, id: 'p1' }));
     expect(agentState.get(planKey)).toEqual({
       active: true,
       id: 'p1',
     });
 
-    await dispatcher.dispatch(new PlanModeCancel({ agentId: 'test-agent', id: 'p1' }));
+    await dispatcher.dispatch(new PlanModeCancel({ agentId: MAIN_AGENT_ID, id: 'p1' }));
     expect(agentState.get(planKey)).toEqual({ active: false });
 
-    await dispatcher.dispatch(new PlanModeEnter({ agentId: 'test-agent', id: 'p2' }));
-    await dispatcher.dispatch(new PlanModeExit({ agentId: 'test-agent' }));
+    await dispatcher.dispatch(new PlanModeEnter({ agentId: MAIN_AGENT_ID, id: 'p2' }));
+    await dispatcher.dispatch(new PlanModeExit({ agentId: MAIN_AGENT_ID }));
     expect(agentState.get(planKey).active).toBe(false);
 
     const records = await readRecords();
@@ -116,12 +119,12 @@ describe('plan ops (wire-backed)', () => {
   });
 
   it('cancel and exit both deactivate plan mode but emit distinct record types', async () => {
-    await dispatcher.dispatch(new PlanModeEnter({ agentId: 'test-agent', id: 'p1' }));
-    await dispatcher.dispatch(new PlanModeCancel({ agentId: 'test-agent', id: 'p1' }));
+    await dispatcher.dispatch(new PlanModeEnter({ agentId: MAIN_AGENT_ID, id: 'p1' }));
+    await dispatcher.dispatch(new PlanModeCancel({ agentId: MAIN_AGENT_ID, id: 'p1' }));
     expect(agentState.get(planKey)).toEqual({ active: false });
 
-    await dispatcher.dispatch(new PlanModeEnter({ agentId: 'test-agent', id: 'p2' }));
-    await dispatcher.dispatch(new PlanModeExit({ agentId: 'test-agent', id: 'p2' }));
+    await dispatcher.dispatch(new PlanModeEnter({ agentId: MAIN_AGENT_ID, id: 'p2' }));
+    await dispatcher.dispatch(new PlanModeExit({ agentId: MAIN_AGENT_ID, id: 'p2' }));
     expect(agentState.get(planKey)).toEqual({ active: false });
 
     const records = await readRecords();
@@ -137,37 +140,36 @@ describe('plan ops (wire-backed)', () => {
 
   it('apply returns the same reference on a no-op (gate stays quiet)', async () => {
     const initial = agentState.get(planKey);
-    await dispatcher.dispatch(new PlanModeCancel({ agentId: 'test-agent' }));
+    await dispatcher.dispatch(new PlanModeCancel({ agentId: MAIN_AGENT_ID }));
     expect(agentState.get(planKey)).toBe(initial);
 
-    await dispatcher.dispatch(new PlanModeEnter({ agentId: 'test-agent', id: 'p1' }));
+    await dispatcher.dispatch(new PlanModeEnter({ agentId: MAIN_AGENT_ID, id: 'p1' }));
     const active = agentState.get(planKey);
-    await dispatcher.dispatch(new PlanModeEnter({ agentId: 'test-agent', id: 'p1' }));
+    await dispatcher.dispatch(new PlanModeEnter({ agentId: MAIN_AGENT_ID, id: 'p1' }));
     expect(agentState.get(planKey)).toBe(active);
   });
 
   it('ignores an invalid undo count without corrupting checkpoint state', async () => {
     await dispatcher.dispatch(
       new ContextAppendMessage({
-        agentId: 'test-agent',
+        agentId: MAIN_AGENT_ID,
         message: {
           role: 'user',
           content: [{ type: 'text', text: 'keep me' }],
-          toolCalls: [],
           origin: { kind: 'user' },
         },
       }),
     );
     const checkpointed = agentState.get(planKey);
 
-    await dispatcher.dispatch(new ContextUndo({ agentId: 'test-agent', count: 0.5 }));
+    wire.appendRecord({ type: 'context.undo', agentId: MAIN_AGENT_ID, count: 0.5, time: Date.now() });
 
     expect(agentState.get(planKey)).toBe(checkpointed);
     expect(agentState.get(planKey)).toEqual({ active: false });
   });
 
   it('replay rebuilds active state silently', async () => {
-    await dispatcher.dispatch(new PlanModeEnter({ agentId: 'test-agent', id: 'p1' }));
+    await dispatcher.dispatch(new PlanModeEnter({ agentId: MAIN_AGENT_ID, id: 'p1' }));
     const records = await readRecords();
 
     const host = buildHost('plan-replay');
@@ -200,11 +202,45 @@ describe('plan ops (wire-backed)', () => {
     expect(cancelled.agentState.get(planKey).active).toBe(false);
   });
 
+  it('keeps plan mode off for a subagent, live and on replay of an older journal', async () => {
+    const live = buildHost('plan-subagent-live', 'agent-0');
+    const statusEvents: unknown[] = [];
+    live.eventBus.subscribe((e) => {
+      if ('planMode' in e) statusEvents.push(e);
+    });
+    const initial = live.agentState.get(planKey);
+    await live.dispatcher.dispatch(new PlanModeEnter({ agentId: 'agent-0', id: 'p1' }));
+    expect(live.agentState.get(planKey)).toBe(initial);
+    expect(initial).toEqual({ active: false });
+    expect(statusEvents).toEqual([]);
+
+    for (const record of [
+      { type: 'plan_mode.enter', id: 'p1' },
+      { type: 'plan_mode.enter', agentId: 'agent-0', id: 'p1' },
+    ]) {
+      const key = `plan-subagent-replay-${String('agentId' in record)}`;
+      const legacy = buildHost(key, 'agent-0');
+      await restoreTestEventDispatcher(legacy.dispatcher, legacy.log, testWireScope(SCOPE, key), [
+        record,
+        {
+          type: 'plan.revision',
+          agentId: 'agent-0',
+          id: 'p1',
+          version: 1,
+          key: 'plan/p1/v1.md',
+          sha256: 'sha-a',
+          bytes: 12,
+        },
+      ]);
+      expect(legacy.agentState.get(planKey).active).toBe(false);
+    }
+  });
+
   it('plan.revision persists a flat reference record and advances the per-id counter', async () => {
-    await dispatcher.dispatch(new PlanModeEnter({ agentId: 'test-agent', id: 'p1' }));
+    await dispatcher.dispatch(new PlanModeEnter({ agentId: MAIN_AGENT_ID, id: 'p1' }));
     await dispatcher.dispatch(
       new PlanRevision({
-        agentId: 'test-agent',
+        agentId: MAIN_AGENT_ID,
         id: 'p1',
         version: 1,
         key: 'plan/p1/v1.md',
@@ -220,7 +256,7 @@ describe('plan ops (wire-backed)', () => {
 
     await dispatcher.dispatch(
       new PlanRevision({
-        agentId: 'test-agent',
+        agentId: MAIN_AGENT_ID,
         id: 'p1',
         version: 2,
         key: 'plan/p1/v2.md',
@@ -257,10 +293,10 @@ describe('plan ops (wire-backed)', () => {
       emissions.push(e);
     });
 
-    await host.dispatcher.dispatch(new PlanModeEnter({ agentId: 'test-agent', id: 'p1' }));
+    await host.dispatcher.dispatch(new PlanModeEnter({ agentId: MAIN_AGENT_ID, id: 'p1' }));
     await host.dispatcher.dispatch(
       new PlanRevision({
-        agentId: 'test-agent',
+        agentId: MAIN_AGENT_ID,
         id: 'p1',
         version: 1,
         key: 'plan/p1/v1.md',
@@ -268,13 +304,13 @@ describe('plan ops (wire-backed)', () => {
         bytes: 12,
       }),
     );
-    await host.dispatcher.dispatch(new PlanModeExit({ agentId: 'test-agent' }));
+    await host.dispatcher.dispatch(new PlanModeExit({ agentId: MAIN_AGENT_ID }));
     expect(host.agentState.get(planKey)).toEqual({
       active: false,
       revisionCount: { p1: 1 },
     });
 
-    await host.dispatcher.dispatch(new PlanModeEnter({ agentId: 'test-agent', id: 'p1' }));
+    await host.dispatcher.dispatch(new PlanModeEnter({ agentId: MAIN_AGENT_ID, id: 'p1' }));
     expect(host.agentState.get(planKey).revisionCount).toEqual({ p1: 1 });
 
     expect(
@@ -292,10 +328,10 @@ describe('plan ops (wire-backed)', () => {
   });
 
   it('replay restores the revision counter silently', async () => {
-    await dispatcher.dispatch(new PlanModeEnter({ agentId: 'test-agent', id: 'p1' }));
+    await dispatcher.dispatch(new PlanModeEnter({ agentId: MAIN_AGENT_ID, id: 'p1' }));
     await dispatcher.dispatch(
       new PlanRevision({
-        agentId: 'test-agent',
+        agentId: MAIN_AGENT_ID,
         id: 'p1',
         version: 1,
         key: 'plan/p1/v1.md',
@@ -305,7 +341,7 @@ describe('plan ops (wire-backed)', () => {
     );
     await dispatcher.dispatch(
       new PlanRevision({
-        agentId: 'test-agent',
+        agentId: MAIN_AGENT_ID,
         id: 'p1',
         version: 2,
         key: 'plan/p1/v2.md',

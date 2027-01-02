@@ -1,4 +1,5 @@
-/* oxlint-disable typescript-eslint/no-unsafe-declaration-merging, eslint-plugin-import/namespace -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
+/* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
+import type { ClientKind } from '#/app/clientKind/clientKind';
 import { Event2 } from '#/app/event/event2';
 
 export interface SessionMetaUpdatedPayload {
@@ -9,6 +10,7 @@ export interface SessionMetaUpdatedPayload {
     readonly title?: string;
     readonly isCustomTitle?: boolean;
     readonly lastPrompt?: string;
+    readonly visibility?: readonly ClientKind[];
   };
 }
 
@@ -17,4 +19,10 @@ export class SessionMetaUpdated extends Event2<{ readonly payload: SessionMetaUp
 }
 export interface SessionMetaUpdated {
   readonly payload: SessionMetaUpdatedPayload;
+}
+
+export interface SessionMetaUpdatedEvent {
+  readonly type: 'session.meta.updated';
+  readonly title?: string;
+  readonly patch?: Record<string, unknown>;
 }

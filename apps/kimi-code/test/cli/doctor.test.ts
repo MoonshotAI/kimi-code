@@ -2,6 +2,8 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
+import { EVENT2_REGISTRY } from '@moonshot-ai/agent-core-v2/app/event/event2';
+import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { Command } from 'commander';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -19,7 +21,6 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  vi.unstubAllEnvs();
   await rm(dir, { recursive: true, force: true });
 });
 
@@ -102,7 +103,20 @@ describe('kimi doctor', () => {
     expect(out).toContain('built-in defaults will apply');
   });
 
-  it('keeps v2 validation when the legacy flag is set', async () => {
+  it('accepts config files saved with a byte order mark', async () => {
+    const { deps, stdout, stderr } = makeDeps();
+    await writeFile(join(dir, 'config.toml'), '\uFEFFdefault_model = "kimi"\n', 'utf-8');
+    await writeFile(join(dir, 'tui.toml'), '\uFEFFtheme = "dark"\n', 'utf-8');
+
+    const code = await handleDoctor(deps, {});
+
+    expect(stderr.join('')).toBe('');
+    expect(code).toBe(0);
+    expect(stdout.join('')).toContain('OK config.toml');
+    expect(stdout.join('')).toContain('OK tui.toml');
+  });
+
+  it('keeps v2 validation for a valid config', async () => {
     const configPath = join(dir, 'config.toml');
     await writeFile(
       configPath,
@@ -122,7 +136,6 @@ max_context_size = 262144
 `,
       'utf-8',
     );
-    vi.stubEnv('KIMI_CODE_LEGACY_FLAG', '1');
     const { deps, stdout, stderr } = makeDeps();
 
     const code = await handleDoctor(deps, { target: 'config' });
@@ -132,7 +145,7 @@ max_context_size = 262144
     expect(stdout.join('')).toContain(`OK config.toml  ${configPath}`);
   });
 
-  it('reports schema-invalid sections with the v2 engine when the legacy flag is set', async () => {
+  it('reports schema-invalid sections', async () => {
     await writeFile(
       join(dir, 'config.toml'),
       `
@@ -143,7 +156,6 @@ max_context_size = "large"
 `,
       'utf-8',
     );
-    vi.stubEnv('KIMI_CODE_LEGACY_FLAG', '1');
     const { deps, stderr } = makeDeps();
 
     const code = await handleDoctor(deps, { target: 'config' });
@@ -207,6 +219,21 @@ max_context_size = "large"
     expect(out).toContain(`OK config.toml  ${configPath}`);
     expect(out).not.toContain('tui.toml');
     expect(out).toContain('All checked config files are valid.');
+  });
+
+  it('checks the files of this home when kimi doctor gets no argument', async () => {
+    await writeValidConfig();
+    await writeFile(join(dir, 'tui.toml'), 'theme = 1\n');
+    vi.stubEnv('KIMI_CODE_HOME', dir);
+    const { deps, stdout, stderr, exitCodes } = makeDeps();
+    const program = new Command('kimi');
+    registerDoctorCommand(program, { stdout: deps.stdout, stderr: deps.stderr, exit: deps.exit });
+
+    await expect(program.parseAsync(['node', 'kimi', 'doctor'])).rejects.toThrow('exit 1');
+
+    expect(exitCodes).toEqual([1]);
+    expect(stdout.concat(stderr).join('')).toContain(`OK config.toml  ${slashPathOf(join(dir, 'config.toml'))}`);
+    expect(stderr.join('')).toContain(join(dir, 'tui.toml'));
   });
 
   it('does not resolve the default config path when an explicit config path is provided', async () => {
@@ -323,11 +350,6 @@ max_context_size = "large"
 });
 
 describe('kimi doctor (default v2 config validation)', () => {
-  afterEach(() => {
-    delete process.env['KIMI_LOOP_MAX_RETRIES_PER_STEP'];
-    delete process.env['KIMI_LOOP_MAX_ATTEMPTS_PER_STEP'];
-  });
-
   it('accepts a config valid for the v2 engine, including schema-less keys', async () => {
     await writeFile(
       join(dir, 'config.toml'),
@@ -353,6 +375,16 @@ max_context_size = 262144
     expect(code).toBe(0);
     expect(stderr.join('')).toBe('');
     expect(stdout.join('')).toContain(`OK config.toml  ${join(dir, 'config.toml')}`);
+  });
+
+  it('validates config.toml without loading the agent engine', async () => {
+    await writeValidConfig();
+    const { deps } = makeDeps();
+
+    const code = await handleDoctor(deps, { target: 'config' });
+
+    expect(code).toBe(0);
+    expect(EVENT2_REGISTRY.size).toBe(0);
   });
 
   it('reports schema-invalid sections with TOML-style field paths', async () => {
@@ -431,7 +463,7 @@ max_retries_per_step = 3
 
   it('warns about a deprecated env var that supplies a value', async () => {
     await writeFile(join(dir, 'config.toml'), '[loop_control]\n', 'utf-8');
-    process.env['KIMI_LOOP_MAX_RETRIES_PER_STEP'] = '5';
+    vi.stubEnv('KIMI_LOOP_MAX_RETRIES_PER_STEP', '5');
     const { deps, stdout, stderr } = makeDeps();
 
     const code = await handleDoctor(deps, { target: 'config' });
@@ -445,8 +477,8 @@ max_retries_per_step = 3
 
   it('does not warn about the deprecated env var when the primary one is set', async () => {
     await writeFile(join(dir, 'config.toml'), '[loop_control]\n', 'utf-8');
-    process.env['KIMI_LOOP_MAX_RETRIES_PER_STEP'] = '5';
-    process.env['KIMI_LOOP_MAX_ATTEMPTS_PER_STEP'] = '5';
+    vi.stubEnv('KIMI_LOOP_MAX_RETRIES_PER_STEP', '5');
+    vi.stubEnv('KIMI_LOOP_MAX_ATTEMPTS_PER_STEP', '5');
     const { deps, stdout } = makeDeps();
 
     const code = await handleDoctor(deps, { target: 'config' });

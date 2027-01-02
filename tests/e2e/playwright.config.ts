@@ -1,0 +1,59 @@
+import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
+import { defineConfig } from '@playwright/test';
+
+import type { SurfaceOptions } from './support/scenario';
+
+// Half of the surfaces run on each of the two models most users have; support/kimi-models.ts says why.
+const PRO = 'k3.1-pro';
+const FLASH = 'k3.2-flash';
+
+const SCENARIOS = ['scenarios/**/*.spec.ts', ...(process.env['E2E_SCENARIOS_ONLY'] === '1' ? [] : ['self-test/**/*.spec.ts'])];
+const POSIX_DESCRIPTOR_CHECKS = ['surfaces/tui-pty.spec.ts'];
+const NEW_RENDERER_ONLY = ['scenarios/composer/mouse-selection-is-what-typing-and-deleting-change.spec.ts', 'self-test/select-in-composer.spec.ts'];
+const PRINT_CASES = ['scenarios/print/**/*.spec.ts', ...(process.env['E2E_SCENARIOS_ONLY'] === '1' ? [] : ['self-test/{type-command,press-ctrl-c,expect-on-terminal,expect-not-on-terminal,expect-started-process,expect-exit-code}.spec.ts'])];
+const SUITE_MINUTES = Number(process.env['E2E_SUITE_MINUTES'] ?? 0);
+const INSECURE_ORIGIN_SMOKE = [
+  'scenarios/conversation/chinese-prompt-and-reply.spec.ts',
+  'scenarios/files/attached-file-is-the-one-the-model-opens.spec.ts',
+  'scenarios/files/attached-image-reaches-the-model.spec.ts',
+  'scenarios/approval/new-session-asks-again.spec.ts',
+];
+const WEBKIT_SMOKE = [
+  'scenarios/approval/permission-mode-changes-what-asks.spec.ts',
+  'scenarios/conversation/edited-paste-replaces-the-original-text.spec.ts',
+  'scenarios/conversation/scrolls-back-through-a-long-conversation.spec.ts',
+  'scenarios/conversation/selected-reply-reaches-the-model-with-the-follow-up.spec.ts',
+  'scenarios/sidebar/pinned-conversations-keep-the-order-the-user-drags.spec.ts',
+];
+
+export default defineConfig<SurfaceOptions>({
+  testDir: '.',
+  testMatch: SCENARIOS,
+  outputDir: 'test-results',
+  globalSetup: './support/global-setup.ts',
+  fullyParallel: true,
+  retries: 0,
+  forbidOnly: true,
+  timeout: TIMEOUTS.server * 4,
+  globalTimeout: SUITE_MINUTES * 60_000,
+  reporter: [
+    ['./support/run-records.ts'],
+    ['list'],
+    ['html', { outputFolder: 'playwright-report', open: 'never' }],
+    ['./support/run-summary.ts'],
+    ...(process.env['E2E_PROGRESS_SOURCE'] ? [['../../scripts/test-infra/shard-progress.mjs'] as [string]] : []),
+  ],
+  projects: [
+    { name: 'tui', testMatch: [...SCENARIOS, 'surfaces/tui-*.spec.ts'], testIgnore: [...NEW_RENDERER_ONLY, ...(process.platform === 'win32' ? POSIX_DESCRIPTOR_CHECKS : [])], use: { surface: 'tui', kimiModel: PRO } },
+    { name: 'tui-kitty', testIgnore: NEW_RENDERER_ONLY, use: { surface: 'tui', variant: 'kitty-keyboard', kimiModel: PRO } },
+    { name: 'tui-regular', testIgnore: NEW_RENDERER_ONLY, use: { surface: 'tui', variant: 'regular', kimiModel: FLASH } },
+    { name: 'tui-dom', use: { surface: 'tui', variant: 'dom', kimiModel: FLASH } },
+    { name: 'acp', testMatch: [...SCENARIOS, 'surfaces/acp-*.spec.ts', 'support/*.spec.ts'], use: { surface: 'acp', kimiModel: FLASH } },
+    { name: 'acp-bare', use: { surface: 'acp', variant: 'bare-editor', kimiModel: FLASH } },
+    { name: 'print', testMatch: PRINT_CASES, use: { surface: 'print', kimiModel: FLASH } },
+    { name: 'desktop', testMatch: [...SCENARIOS, 'surfaces/desktop-*.spec.ts'], use: { surface: 'desktop', kimiModel: PRO }, workers: process.env['E2E_HEADED'] === '1' || process.platform !== 'darwin' ? 1 : 2 },
+    { name: 'web', testMatch: [...SCENARIOS, 'surfaces/web-*.spec.ts'], use: { surface: 'web', kimiModel: FLASH } },
+    { name: 'web-insecure', testMatch: INSECURE_ORIGIN_SMOKE, use: { surface: 'web', variant: 'insecure-origin', kimiModel: FLASH } },
+    { name: 'web-webkit', testMatch: process.env['E2E_WEBKIT_ALL'] === '1' ? SCENARIOS : WEBKIT_SMOKE, use: { surface: 'web', variant: 'webkit', kimiModel: FLASH } },
+  ],
+});

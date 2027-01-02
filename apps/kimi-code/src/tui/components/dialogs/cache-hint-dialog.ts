@@ -1,51 +1,41 @@
-/**
- * CacheHintDialog — shown when a resumed (or long-idle) session's context
- * cache has almost certainly expired, so the next turn re-sends the whole
- * history uncached. Offers compact / new session / continue / never.
- *
- * Layout mirrors the list-dialog spec (DESIGN.md): top border, title, hint,
- * body line, then options with right-column descriptions.
- */
+import { t } from '#/tui/i18n';
+import { formatIdleDuration } from '#/tui/utils/cache-hint';
+import { formatTokenCount } from '#/utils/usage/usage-format';
 
 import {
-  Container,
-  matchesKey,
-  Key,
-  truncateToWidth,
-  visibleWidth,
-  type Focusable,
-} from '@moonshot-ai/pi-tui';
-import { SELECT_POINTER } from '#/tui/constant/symbols';
-import { currentTheme } from '#/tui/theme';
-import { formatIdleDuration } from '#/tui/utils/cache-hint';
-import { SearchableList } from '#/tui/utils/searchable-list';
-import { formatTokenCount } from '#/utils/usage/usage-format';
+  AlignedChoiceDialogComponent,
+  type AlignedChoiceHeader,
+  type AlignedChoiceItem,
+} from './aligned-choice-dialog';
 
 export type CacheHintAction = 'compact' | 'new' | 'continue' | 'never';
 
-interface CacheHintOption {
-  readonly value: CacheHintAction;
-  readonly label: string;
-  readonly description?: string;
-}
-
-const OPTIONS: readonly CacheHintOption[] = [
+const cacheHintOptions = (): readonly AlignedChoiceItem<CacheHintAction>[] => [
   {
     value: 'compact',
-    label: 'Compact and continue',
-    description: 'one-time compact cost · cheapest way to keep this topic',
+    label: t({ en: 'Compact and continue', zh: '压缩后继续' }),
+    description: t({
+      en: 'one-time compact cost · cheapest way to keep this topic',
+      zh: '只付一次压缩成本 · 继续这个话题最省的方式',
+    }),
   },
   {
     value: 'new',
-    label: 'Start a new session',
-    description: 'zero context cost · best for a new task',
+    label: t({ en: 'Start a new session', zh: '新建会话' }),
+    description: t({
+      en: 'zero context cost · best for a new task',
+      zh: '没有上下文成本 · 适合新任务',
+    }),
   },
   {
     value: 'continue',
-    label: 'Continue as-is',
-    description: 'full history kept · highest cost per turn',
+    label: t({ en: 'Continue as-is', zh: '直接继续' }),
+    description: t({
+      en: 'full history kept · highest cost per turn',
+      zh: '保留完整历史 · 每轮成本最高',
+    }),
   },
-  { value: 'never', label: "Don't ask me again" },
+  { value: 'never', label: t({ en: "Don't ask me again", zh: '不再提示' }) },
 ];
 
 export interface CacheHintDialogOptions {
@@ -55,67 +45,29 @@ export interface CacheHintDialogOptions {
   readonly onCancel: () => void;
 }
 
-export class CacheHintDialogComponent extends Container implements Focusable {
-  focused = false;
+export class CacheHintDialogComponent extends AlignedChoiceDialogComponent<CacheHintAction> {
   private readonly opts: CacheHintDialogOptions;
-  private readonly list: SearchableList<CacheHintOption>;
 
   constructor(opts: CacheHintDialogOptions) {
-    super();
+    super(cacheHintOptions(), opts.onSelect, opts.onCancel);
     this.opts = opts;
-    this.list = new SearchableList({
-      items: OPTIONS,
-      toSearchText: (o) => o.label,
-      initialIndex: 0,
-      searchable: false,
-    });
   }
 
-  handleInput(data: string): void {
-    if (matchesKey(data, Key.escape)) {
-      this.opts.onCancel();
-      return;
-    }
-    if (matchesKey(data, Key.enter)) {
-      const chosen = this.list.selected();
-      if (chosen !== undefined) this.opts.onSelect(chosen.value);
-      return;
-    }
-    this.list.handleKey(data);
-  }
-
-  override render(width: number): string[] {
-    const view = this.list.view();
-    const title = `This session has been idle for ${formatIdleDuration(this.opts.idleSeconds)} and is ~${formatTokenCount(this.opts.totalTokens)} tokens.`;
-    const lines: string[] = [
-      currentTheme.fg('primary', '─'.repeat(width)),
-      currentTheme.boldFg('primary', ` ${title}`),
-      currentTheme.fg('textMuted', ' ↑↓ navigate · Enter select · Esc cancel'),
-      '',
-      currentTheme.fg(
-        'text',
-        ' Cache expired — the next message re-sends the entire history at full price.',
-      ),
-    ];
-
-    const maxLabelWidth = Math.max(...OPTIONS.map((o) => visibleWidth(o.label)));
-    for (let i = view.page.start; i < view.page.end; i++) {
-      const opt = view.items[i]!;
-      const isSelected = i === view.selectedIndex;
-      const pointer = isSelected ? SELECT_POINTER : ' ';
-      let line = currentTheme.fg(isSelected ? 'primary' : 'textDim', `  ${pointer} `);
-      line += isSelected
-        ? currentTheme.boldFg('primary', opt.label)
-        : currentTheme.fg('text', opt.label);
-      if (opt.description !== undefined) {
-        const gap = maxLabelWidth - visibleWidth(opt.label) + 4;
-        line += ' '.repeat(gap) + currentTheme.fg('textMuted', opt.description);
-      }
-      lines.push(line);
-    }
-
-    lines.push('');
-    lines.push(currentTheme.fg('primary', '─'.repeat(width)));
-    return lines.map((line) => truncateToWidth(line, width));
+  protected header(): AlignedChoiceHeader {
+    return {
+      title: t({
+        en: `This session has been idle for ${formatIdleDuration(this.opts.idleSeconds)} and is ~${formatTokenCount(this.opts.totalTokens)} tokens.`,
+        zh: `这个会话已闲置 ${formatIdleDuration(this.opts.idleSeconds)}，约有 ${formatTokenCount(this.opts.totalTokens)} token。`,
+      }),
+      notes: [
+        {
+          text: t({
+            en: 'Cache expired — the next message re-sends the entire history at full price.',
+            zh: '缓存已过期，下一条消息会按全价重新发送全部历史。',
+          }),
+          tone: 'text',
+        },
+      ],
+    };
   }
 }

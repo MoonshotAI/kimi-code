@@ -77,6 +77,40 @@ describe('fetchNativeReleaseManifest', () => {
     });
   });
 
+  it('parses a platform entry carrying a zstd artifact pointer', async () => {
+    const body = JSON.stringify({
+      version: VERSION,
+      platforms: {
+        'linux-x64': {
+          filename: 'kimi-code-linux-x64',
+          checksum: 'a'.repeat(64),
+          zstd: { file: 'kimi-code-linux-x64.zst', sha256: 'b'.repeat(64) },
+        },
+      },
+    });
+    const manifest = await fetchNativeReleaseManifest(VERSION, mockFetch({ ok: true, status: 200, body }));
+    expect(manifest.platforms['linux-x64']).toEqual({
+      filename: 'kimi-code-linux-x64',
+      checksum: 'a'.repeat(64),
+      zstd: { file: 'kimi-code-linux-x64.zst', sha256: 'b'.repeat(64) },
+    });
+  });
+
+  it.each([
+    { file: '', sha256: 'b'.repeat(64) },
+    { file: 'kimi-code-linux-x64.zst', sha256: 'invalid' },
+  ])('rejects an invalid zstd artifact pointer: %j', async (zstd) => {
+    const body = JSON.stringify({
+      version: VERSION,
+      platforms: {
+        'linux-x64': { filename: 'kimi-code-linux-x64', checksum: 'a'.repeat(64), zstd },
+      },
+    });
+    await expect(
+      fetchNativeReleaseManifest(VERSION, mockFetch({ ok: true, status: 200, body })),
+    ).rejects.toThrow();
+  });
+
   it('rejects a non-semver version argument before hitting the network', async () => {
     const f = mockFetch({ ok: true, status: 200, body: MANIFEST_BODY });
     await expect(fetchNativeReleaseManifest('nope', f)).rejects.toThrow(/invalid semver/);
@@ -84,8 +118,6 @@ describe('fetchNativeReleaseManifest', () => {
   });
 
   it('rejects a manifest served for a different release', async () => {
-    // A stale/mispublished endpoint answering with another version's manifest
-    // must not apply that release's checksums to this version's binary.
     const body = JSON.stringify({ version: '0.9.9', platforms: {} });
     await expect(
       fetchNativeReleaseManifest(VERSION, mockFetch({ ok: true, status: 200, body })),
@@ -121,7 +153,6 @@ describe('fetchNativeReleaseManifest', () => {
       const f = vi.fn(async (_input: string | URL, init?: RequestInit) => ({
         ok: true,
         status: 200,
-        // Headers arrive, then the body stalls; only the timeout can end this.
         text: async () =>
           new Promise<string>((_, reject) => {
             init?.signal?.addEventListener('abort', () => {

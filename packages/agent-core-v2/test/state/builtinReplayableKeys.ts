@@ -1,52 +1,50 @@
 import type { ReplayableStateKey } from '#/state/state';
 
-import { contextMemoryKey } from '#/agent/contextMemory/contextOps';
-import { staleGuardKey } from '#/features/staleGuard/staleGuardOps';
-import { fullCompactionKey } from '#/agent/fullCompaction/compactionOps';
-import { interruptionReminderKey } from '#/agent/interruptionReminder/interruptionReminderOps';
-import { llmRequestTraceKey } from '#/agent/llmRequester/llmRequestOps';
-import { turnKey } from '#/agent/loop/turnOps';
-import { mcpDiscoveryKey } from '#/agent/mcp/mcpDiscoveryOps';
+import { fullCompactionKey, fullCompactionWireRangesKey } from '#/features/compaction/compactionOps';
+import { interruptionReminderKey } from '#/features/interruptionReminder/interruptionReminderOps';
+import { llmRequestTraceKey } from '#/agent/loop/llmRequestOps';
+import { mcpDiscoveryKey } from '#/features/mcp/agent/mcpDiscoveryOps';
+import { mcpFailureKey } from '#/features/mcp/agent/mcpFailureOps';
 import {
   permissionModeConfiguredKey,
   permissionModeKey,
-} from '#/agent/permissionMode/permissionModeOps';
-import { permissionRulesKey } from '#/agent/permissionRules/permissionRulesOps';
-import { pluginSessionStartSnapshotKey } from '#/agent/plugin/agentPluginOps';
-import { promptAdmissionKey } from '#/agent/prompt/promptOps';
-import { promptResolutionKey } from '#/agent/prompt/promptService';
-import { profileActiveToolsKey, profileKey } from '#/agent/profile/profileOps';
-import { runtimeBindingKey } from '#/agent/runtimeBinding/runtimeBindingOps';
-import { taskKey } from '#/agent/task/taskOps';
-import { taskNotificationDeliveryKey } from '#/agent/task/taskService';
+} from '#/features/permission/agent/permissionMode/permissionModeOps';
+import { permissionRulesKey } from '#/features/permission/agent/permissionRules/permissionRulesOps';
+import { pluginSessionStartSnapshotKey } from '#/features/plugin/agent/agentPluginOps';
+import { changeNotifierSnapshotKey } from '#/features/agentProfile/changeNotifier/changeNotifierOps';
+import { environmentBindingKey } from '#/agent/environmentBinding/environmentBindingOps';
+import { workdirMoveStateKey } from '#/features/worktree/agent/workdirMoveOps';
+import { taskKey } from '#/features/task/agent/taskOps';
+import { toolSelectKey } from '#/features/toolSelect/toolSelectOps';
 import { userToolKey } from '#/agent/userTool/userToolOps';
+import { autoReviewAncestryKey, autoReviewCallDecisionsKey } from '#/features/autoReview/autoReviewEvents';
+import { fileHistoryKey } from '#/features/fileHistory/fileHistoryOps';
 import { planKey } from '#/features/plan/planOps';
 import { swarmKey } from '#/features/swarm/swarmOps';
-import { towerBaseKey, towerKey, towerOwnerKey } from '#/features/tower/towerOps';
+import { towerKey, towerOwnerKey } from '#/features/tower/towerOps';
 
 export const BUILTIN_REPLAYABLE_STATE_KEYS: readonly ReplayableStateKey<any>[] = [
-  contextMemoryKey,
-  staleGuardKey,
   fullCompactionKey,
+  fullCompactionWireRangesKey,
   interruptionReminderKey,
   llmRequestTraceKey,
-  turnKey,
   mcpDiscoveryKey,
+  mcpFailureKey,
   permissionModeKey,
   permissionModeConfiguredKey,
   permissionRulesKey,
   pluginSessionStartSnapshotKey,
-  promptAdmissionKey,
-  promptResolutionKey,
-  profileKey,
-  profileActiveToolsKey,
-  runtimeBindingKey,
+  changeNotifierSnapshotKey,
+  environmentBindingKey,
+  workdirMoveStateKey,
   taskKey,
-  taskNotificationDeliveryKey,
+  toolSelectKey,
   userToolKey,
+  autoReviewAncestryKey,
+  autoReviewCallDecisionsKey,
+  fileHistoryKey,
   planKey,
   swarmKey,
   towerKey,
   towerOwnerKey,
-  towerBaseKey,
 ];

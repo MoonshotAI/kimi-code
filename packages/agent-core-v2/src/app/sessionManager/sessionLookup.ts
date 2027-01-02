@@ -4,29 +4,35 @@ import type { ISessionScopeHandle } from '#/_base/di/scope';
 import { ISessionIndex } from '#/app/sessionIndex/sessionIndex';
 import { ISessionManager, type ISessionManager as SessionManager } from '#/app/sessionManager/sessionManager';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { isError2 } from '#/errors';
-import type { Program } from '#/program/program';
+import { ErrorCodes, isError2 } from '#/errors';
+import { ISessionLockService, type SessionLockLease } from '#/persistence/interface/sessionLock';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
-import type { ResumeSessionOptions } from '#/workspace/sessionLifecycle/sessionLifecycle';
-import { IWorkspaceInstanceManager } from '#/workspace/workspaceInstance/workspaceInstanceManager';
+import { ISessionWorkdir } from '#/session/workdir/workdir';
+import type { ResumeSessionOptions } from '#/project/sessionLifecycle/sessionLifecycle';
+import { IProjectInstanceManager, type ProjectInstanceLease } from '#/project/projectInstance/projectInstanceManager';
+
+import { unlessProjectGone } from './sessionProject';
 
 export async function programForSession(
   accessor: ServicesAccessor,
   sessionId: string,
-): Promise<Program | undefined> {
-  const manager = accessor.get(ISessionManager);
-  const live = manager.get(sessionId);
-  if (live !== undefined) {
-    const workspaceId = live.accessor.get(ISessionContext).workspaceId;
-    return accessor.get(IWorkspaceInstanceManager).get(workspaceId)?.program;
-  }
-  const summary = await accessor.get(ISessionIndex).get(sessionId);
-  if (summary === undefined) return undefined;
-  const workspace = await accessor.get(IWorkspaceInstanceManager).getOrCreate({
-    workspaceId: summary.workspaceId,
-    root: summary.cwd,
-  });
-  return workspace.program;
+): Promise<ProjectInstanceLease | undefined> {
+  const live = accessor.get(ISessionManager).get(sessionId)?.accessor.get(ISessionContext);
+  const session = live ?? (await accessor.get(ISessionIndex).get(sessionId));
+  if (session === undefined) return undefined;
+  return unlessProjectGone(accessor.get(IProjectInstanceManager).acquire({
+    workspaceId: 'workspaceId' in session ? session.workspaceId : session.projectId,
+    reviveFrom: session.cwd,
+  }));
+}
+
+export async function reloadProgramForSession(accessor: ServicesAccessor, sessionId: string): Promise<void> {
+  const live = accessor.get(ISessionManager).get(sessionId);
+  const summary = live === undefined ? await accessor.get(ISessionIndex).get(sessionId) : undefined;
+  const session = live?.accessor.get(ISessionContext) ?? summary;
+  if (session === undefined) return;
+  const binding = live?.accessor.get(ISessionWorkdir) ?? { environmentId: summary?.environmentId, cwd: summary?.environmentCwd };
+  await accessor.get(IProjectInstanceManager).get('workspaceId' in session ? session.workspaceId : session.projectId)?.program.reload(binding, session.cwd);
 }
 
 export async function resumeSessionById(
@@ -39,7 +45,7 @@ export async function resumeSessionById(
   } catch (error) {
     accessor
       .get(ITelemetryService)
-      .withContext({ sessionId })
+      .withContext({ session_id: sessionId })
       .track2('session_load_failed', {
         reason: isError2(error) ? error.code : error instanceof Error ? error.name : 'unknown',
       });
@@ -59,6 +65,54 @@ export async function closeSessionById(
   sessionId: string,
 ): Promise<void> {
   await accessor.get(ISessionManager).close(sessionId);
+}
+
+function leaseUnlessOccupied(locks: ISessionLockService, sessionId: string): SessionLockLease | undefined {
+  try {
+    return locks.lease(sessionId);
+  } catch (error) {
+    if (isError2(error) && error.code === ErrorCodes.SESSION_OCCUPIED) return undefined;
+    throw error;
+  }
+}
+
+/** Keeps the session lock from the close to the resume, so no other client can take the session in between. */
+export async function reopenSessionById(
+  accessor: ServicesAccessor,
+  sessionId: string,
+): Promise<ISessionScopeHandle | undefined> {
+  const locks = accessor.get(ISessionLockService);
+  const lease = leaseUnlessOccupied(locks, sessionId);
+  try {
+    await accessor.get(ISessionManager).close(sessionId, { keepLeftovers: true });
+    return await resumeSessionById(accessor, sessionId);
+  } finally {
+    if (getLiveSessionById(accessor, sessionId) === undefined) locks.release(sessionId);
+    lease?.release();
+  }
+}
+
+export interface StaleReloadOptions {
+  readonly retry?: boolean;
+  readonly onReloaded?: (session: ISessionScopeHandle) => Promise<void>;
+}
+
+export async function reloadOnStale<T>(
+  accessor: ServicesAccessor,
+  sessionId: string,
+  run: () => Promise<T>,
+  options?: StaleReloadOptions,
+): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    if (!isError2(error) || error.code !== ErrorCodes.SESSION_STALE) throw error;
+    const session = await reopenSessionById(accessor, sessionId);
+    if (session === undefined) throw error;
+    await options?.onReloaded?.(session);
+    if (options?.retry === false) throw error;
+  }
+  return run();
 }
 
 type SessionLifecycleEvents = Required<

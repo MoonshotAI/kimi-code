@@ -1,118 +1,359 @@
-/**
- * In-process dispatcher — resolves a wire triple `(service, method, args)`
- * against a live engine scope and mirrors kap-server's dispatcher semantics
- * (reflection call, non-function members are property reads, `main` agent
- * auto-materialized via `ensureMainAgent`). Scope routing resolves workspace
- * instances through `IWorkspaceInstanceManager` and live sessions through the
- * App `SessionManager`, matching the server's `resolveScope`. Every argument,
- * result, and event payload passes
- * through `wireClone` (a JSON round-trip), so consumers observe
- * byte-identical data no matter whether the call crossed a socket or stayed
- * in-process — and non-serializable leaks fail early.
- *
- * Shared by the memory transport and the IPC host, which guarantees ipc and
- * memory behave identically by construction.
- */
-
-import type { ServiceIdentifier } from '@moonshot-ai/agent-core-v2/_base/di/instantiation';
-import type { IAgentScopeHandle } from '@moonshot-ai/agent-core-v2/_base/di/scope';
-import { IWorkspaceInstanceManager } from '@moonshot-ai/agent-core-v2/workspace/workspaceInstance/workspaceInstanceManager';
-import { ISessionManager } from '@moonshot-ai/agent-core-v2/app/sessionManager/sessionManager';
-import { getLiveSessionById } from '@moonshot-ai/agent-core-v2/app/sessionManager/sessionLookup';
-import { IAgentLifecycleService } from '@moonshot-ai/agent-core-v2/session/agentLifecycle/agentLifecycle';
-import { ensureMainAgent } from '@moonshot-ai/agent-core-v2/session/agentLifecycle/mainAgent';
+import {
+  getLiveSessionById,
+  IEventService,
+  isServiceAvailableInScope,
+  MAIN_AGENT_ID,
+  resolveRouteScope,
+  resolveServiceRoute,
+  type IAgentScopeHandle,
+  type ResolvedRouteScope,
+  type ServiceIdentifier,
+} from '@moonshot-ai/agent-core-v2';
 import { agentContextOf } from '@moonshot-ai/agent-core-v2/agent/scopeContext/scopeContext';
-import { IAgentInteractionService } from '@moonshot-ai/agent-core-v2/features/interaction/interactionService';
-import type {
-  InteractionKind,
-  InteractionRequest,
-} from '@moonshot-ai/agent-core-v2/features/interaction/interaction';
+import {
+  INTERACTION_TAG_AGENT_ID,
+  INTERACTION_TAG_SESSION_ID,
+  type Interaction,
+  type InteractionKind,
+  type InteractionRequest,
+} from '@moonshot-ai/agent-core-v2/human/interaction/interaction';
+import { interactions } from '@moonshot-ai/agent-core-v2/human/interaction/facade';
+import { IAgentLoopService, type LoopNotifyMessage, type PromptPayload } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
+import { AgentLoopEvent } from '@moonshot-ai/agent-core-v2/agent/loop/agentLoopEvent';
+import type { LlmRequestContent, LlmRequestModel, LlmRequestProfile } from '@moonshot-ai/core/llm/request';
+import type { InitializedLlmRequestPart } from '@moonshot-ai/core/llm/requester';
+import { streamLlmRequest } from '@moonshot-ai/core/llm/stream';
+import { credentialRecovery } from '@moonshot-ai/core/llm/policy/credentials';
+import {
+  fromCoreToolOutput,
+  toCorePart,
+  type ContentPart as LegacyContentPart,
+} from '@moonshot-ai/agent-core-v2/human/message';
 import type { SkillActivationOrigin } from '@moonshot-ai/agent-core-v2/agent/contextMemory/types';
+import { ITelemetryService } from '@moonshot-ai/agent-core-v2/app/telemetry/telemetry';
 import type {
   PromptWithSkillsInput,
   SkillActivationInput,
 } from '@moonshot-ai/agent-core-v2/features/skill/skill';
 import { IAgentSkillService } from '@moonshot-ai/agent-core-v2/features/skill/skillService';
-import {
-  enqueueSessionInteraction,
-  isSessionInteractionRecentlyResolved,
-  listSessionPendingInteractions,
-  onSessionInteractionDidChangePending,
-  onSessionInteractionDidResolve,
-  requestSessionInteraction,
-  respondSessionInteraction,
-} from '@moonshot-ai/agent-core-v2/features/interaction/sessionInteractions';
 import { IEventBus } from '@moonshot-ai/agent-core-v2/app/event/eventBus';
+import { recordPromptVisibility } from '@moonshot-ai/agent-core-v2/session/sessionMetadata/promptMetadata';
+import { ISessionMetadata } from '@moonshot-ai/agent-core-v2/session/sessionMetadata/sessionMetadata';
+import { ISessionContext } from '@moonshot-ai/agent-core-v2/session/sessionContext/sessionContext';
+import { IBootstrapService } from '@moonshot-ai/agent-core-v2/app/bootstrap/bootstrap';
+import { visibilityClientKind } from '@moonshot-ai/agent-core-v2/app/clientKind/clientKind';
 import type {
   FileMeta,
   GetResult,
   SaveOptions,
-} from '@moonshot-ai/agent-core-v2/app/file/fileService';
-import { FileErrors } from '@moonshot-ai/agent-core-v2/app/file/fileService';
+} from '@moonshot-ai/agent-core-v2/features/files/app/fileService';
+import { FileErrors } from '@moonshot-ai/agent-core-v2/features/files/app/fileService';
 import { Error2, ErrorCodes } from '@moonshot-ai/agent-core-v2/errors';
 
 import { Readable } from 'node:stream';
 
 import type { EventSourceRef, IDisposable, ScopeRef } from '../../core/channel.js';
 import { RPCError } from '../../core/errors.js';
-import { IEventService, serviceTokens } from './serviceRegistry.js';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 
-/** Structural minimum of an engine `Scope` / `IScopeHandle`. */
+const providerCatalogRoutes: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  modelService: {
+    get: 'getModelRecord',
+    list: 'listModelRecords',
+    set: 'setModelRecord',
+    delete: 'deleteModelRecord',
+  },
+  providerService: {
+    get: 'getProviderConfig',
+    list: 'listProviderConfigs',
+    set: 'setProviderConfig',
+    delete: 'deleteProviderConfig',
+  },
+  modelResolver: {
+    listModels: 'listModels',
+    listProviders: 'listProviders',
+    getProvider: 'getProvider',
+    setDefaultModel: 'setDefaultModel',
+  },
+};
+
 export interface ScopeLike {
   readonly accessor: {
     get<T>(id: ServiceIdentifier<T>): T;
   };
 }
 
-/** JSON round-trip so in-process data matches wire data exactly. */
 export function wireClone<T>(value: T): T {
-  if (value === undefined) return value;
-  return JSON.parse(JSON.stringify(value)) as T;
+  return cloneAsJson(value, '') as T;
 }
 
-/**
- * `sessionInteractionService` stays on the wire after the engine moved the
- * interaction kernel into per-agent services: the view aggregates the live
- * agents' `IAgentInteractionService` facades through the session's agent
- * lifecycle.
- */
-function interactionServiceView(session: ScopeLike): Record<string, unknown> {
-  const manager = session.accessor.get(IAgentLifecycleService);
+function cloneAsJson(input: unknown, key: string): unknown {
+  const value = hasToJson(input) ? input.toJSON(key) : input;
+  switch (typeof value) {
+    case 'string':
+    case 'boolean':
+      return value;
+    case 'number':
+      if (!Number.isFinite(value)) return null;
+      return value === 0 ? 0 : value;
+    case 'object':
+      break;
+    case 'bigint':
+      throw new TypeError('A BigInt cannot be sent to a client');
+    case 'undefined':
+    case 'function':
+    case 'symbol':
+      return undefined;
+  }
+  if (value === null) return null;
+  if (Array.isArray(value)) {
+    return Array.from(value, (item, index) => cloneAsJson(item, String(index)) ?? null);
+  }
+  const entries: [string, unknown][] = [];
+  for (const [name, member] of Object.entries(value)) {
+    const cloned = cloneAsJson(member, name);
+    if (cloned !== undefined) entries.push([name, cloned]);
+  }
+  if (value instanceof Error) {
+    if (!entries.some(([name]) => name === 'name')) entries.unshift(['name', value.name]);
+    if (!entries.some(([name]) => name === 'message')) entries.push(['message', value.message]);
+    if (value.cause !== undefined && !entries.some(([name]) => name === 'cause')) {
+      const cause = cloneAsJson(value.cause, 'cause');
+      if (cause !== undefined) entries.push(['cause', cause]);
+    }
+  }
+  return Object.fromEntries(entries);
+}
+
+function hasToJson(value: unknown): value is { toJSON(key: string): unknown } {
+  return typeof value === 'object' && value !== null && 'toJSON' in value && typeof value.toJSON === 'function';
+}
+
+function projectAgentEvent(event: unknown): unknown {
+  if (
+    typeof event !== 'object' ||
+    event === null ||
+    !('type' in event) ||
+    event.type !== 'tool.result' ||
+    !('output' in event)
+  ) {
+    return event;
+  }
+  return { ...event, output: fromCoreToolOutput(event.output) };
+}
+
+function pendingInteractionsOfSession(sessionId: string): readonly Interaction[] {
+  return interactions.findAll({
+    resolved: false,
+    tags: { [INTERACTION_TAG_SESSION_ID]: sessionId },
+  });
+}
+
+function pendingIdsOfSession(sessionId: string): readonly string[] {
+  return pendingInteractionsOfSession(sessionId).map((i) => i.id);
+}
+
+function respondScoped(sessionId: string, id: string, response: unknown): boolean {
+  if (
+    interactions.findOne({
+      id,
+      resolved: false,
+      tags: { [INTERACTION_TAG_SESSION_ID]: sessionId },
+    }) === undefined
+  ) {
+    return false;
+  }
+  return interactions.respond(id, response);
+}
+
+function withSessionTags<TPayload>(
+  sessionId: string,
+  req: InteractionRequest<TPayload>,
+): InteractionRequest<TPayload> {
   return {
-    request: (req: InteractionRequest<unknown>) => requestSessionInteraction(manager, req),
-    enqueue: (req: InteractionRequest<unknown>) => enqueueSessionInteraction(manager, req),
-    respond: (id: string, response: unknown) => {
-      respondSessionInteraction(manager, id, response);
+    ...req,
+    tags: {
+      ...req.tags,
+      [INTERACTION_TAG_AGENT_ID]: req.tags?.[INTERACTION_TAG_AGENT_ID] ?? MAIN_AGENT_ID,
+      [INTERACTION_TAG_SESSION_ID]: sessionId,
     },
-    listPending: (kind?: InteractionKind) => listSessionPendingInteractions(manager, kind),
-    isRecentlyResolved: (id: string) => isSessionInteractionRecentlyResolved(manager, id),
-    cancelPendingForTurn: (turnId: number) => {
-      for (const context of manager.list()) {
-        manager
-          .handleOf(context.agentId)
-          ?.accessor.get(IAgentInteractionService)
-          .cancelPendingForTurn(turnId);
-      }
-    },
-    onDidChangePending: (listener: (event: unknown) => void) =>
-      onSessionInteractionDidChangePending(manager, listener),
-    onDidResolve: (listener: (event: unknown) => void) =>
-      onSessionInteractionDidResolve(manager, listener),
   };
 }
 
-/**
- * `agentSkillService` stays on the wire after the engine moved the skill
- * kernel into a per-agent DI service: the view forwards to the agent's
- * `IAgentSkillService` resolved straight from the agent scope handle.
- */
+function interactionServiceView(sessionId: string): Record<string, unknown> {
+  return {
+    request: (req: InteractionRequest) =>
+      interactions.request(withSessionTags(sessionId, req)),
+    enqueue: (req: InteractionRequest) =>
+      interactions.enqueue(withSessionTags(sessionId, req)),
+    respond: (id: string, response: unknown) => {
+      respondScoped(sessionId, id, response);
+    },
+    listPending: (kind?: InteractionKind) =>
+      interactions.findAll({
+        kind,
+        resolved: false,
+        tags: { [INTERACTION_TAG_SESSION_ID]: sessionId },
+      }),
+    isRecentlyResolved: (id: string) =>
+      interactions.findOne({
+        id,
+        resolved: true,
+        tags: { [INTERACTION_TAG_SESSION_ID]: sessionId },
+      }) !== undefined,
+    onDidChangePending: (listener: (event: unknown) => void) =>
+      interactions.onDidChangePending(listener),
+    onDidResolve: (listener: (event: unknown) => void) =>
+      interactions.onDidResolve(listener),
+  };
+}
+
+function approvalServiceView(sessionId: string): Record<string, unknown> {
+  return {
+    listPending: () =>
+      pendingInteractionsOfSession(sessionId)
+        .filter((i) => i.kind === 'approval')
+        .map((i) => ({ ...(i.payload as Record<string, unknown>), id: i.id })),
+    decide: (id: string, response: unknown) => {
+      respondScoped(sessionId, id, response);
+    },
+  };
+}
+
+function questionServiceView(sessionId: string): Record<string, unknown> {
+  return {
+    listPending: () =>
+      pendingInteractionsOfSession(sessionId)
+        .filter((i) => i.kind === 'question')
+        .map((i) => ({ ...(i.payload as Record<string, unknown>), id: i.id })),
+    answer: (id: string, result: unknown) => {
+      respondScoped(sessionId, id, result);
+    },
+    dismiss: (id: string) => {
+      respondScoped(sessionId, id, null);
+    },
+  };
+}
+
+type LegacyPromptPayload = Omit<PromptPayload, 'input'> & {
+  readonly input: readonly LegacyContentPart[];
+};
+type LegacySteerEntry = Omit<LoopNotifyMessage, 'content'> & {
+  readonly content: readonly LegacyContentPart[];
+};
+type LegacyPromptWithSkillsInput = Omit<PromptWithSkillsInput, 'input'> & {
+  readonly input: readonly LegacyContentPart[];
+};
+
+interface SkillSubmission {
+  readonly promptId?: string;
+  readonly controller: AbortController;
+}
+
+const skillSubmissionsByLoop = new WeakMap<object, Set<SkillSubmission>>();
+
+function skillSubmissionsOf(agent: IAgentScopeHandle): Set<SkillSubmission> {
+  const loop = agent.accessor.get(IAgentLoopService);
+  let submissions = skillSubmissionsByLoop.get(loop);
+  if (submissions === undefined) {
+    submissions = new Set();
+    skillSubmissionsByLoop.set(loop, submissions);
+  }
+  return submissions;
+}
+
+async function trackSkillSubmission<T>(
+  agent: IAgentScopeHandle,
+  promptId: string | undefined,
+  submit: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const submissions = skillSubmissionsOf(agent);
+  const submission: SkillSubmission = { promptId, controller: new AbortController() };
+  submissions.add(submission);
+  try {
+    return await submit(submission.controller.signal);
+  } finally {
+    submissions.delete(submission);
+  }
+}
+
+function stopSkillSubmission(agent: IAgentScopeHandle, promptId?: string): boolean {
+  for (const submission of skillSubmissionsOf(agent)) {
+    if (submission.controller.signal.aborted) continue;
+    if (promptId !== undefined && submission.promptId !== promptId) continue;
+    submission.controller.abort();
+    return true;
+  }
+  return false;
+}
+
 function agentSkillServiceView(agent: IAgentScopeHandle): Record<string, unknown> {
   const skill = agent.accessor.get(IAgentSkillService);
   return {
-    activate: (input: SkillActivationInput) => skill.activate(input),
-    promptWithSkills: (input: PromptWithSkillsInput) => skill.promptWithSkills(input),
+    activate: (input: SkillActivationInput) =>
+      trackSkillSubmission(agent, input.promptId, (signal) => skill.activate(input, { signal })),
+    promptWithSkills: (input: LegacyPromptWithSkillsInput) =>
+      trackSkillSubmission(agent, input.promptId, (signal) =>
+        skill.promptWithSkills({ ...input, input: input.input.map(toCorePart) }, { signal })),
     recordModelToolActivation: (origin: SkillActivationOrigin) => {
       skill.recordModelToolActivation(origin);
+    },
+  };
+}
+
+function agentLoopServiceView(agent: IAgentScopeHandle): Record<string, unknown> {
+  const loop = agent.accessor.get(IAgentLoopService);
+  return {
+    submit: async (input: LegacyPromptPayload) => {
+      await loop.ready();
+      if (input.rejectIfBusy === true && !loop.canDispatchImmediately()) {
+        throw new Error2(ErrorCodes.TURN_AGENT_BUSY, 'another turn is already in progress');
+      }
+      const result = loop.submit({
+        role: 'user',
+        content: input.input.map(toCorePart),
+        attributes: {
+          origin: { kind: 'user' },
+          ...(input.promptId === undefined ? {} : { promptId: input.promptId }),
+        },
+      });
+      if (agentContextOf(agent).agentId === MAIN_AGENT_ID) {
+        void recordPromptVisibility({
+          metadata: agent.accessor.get(ISessionMetadata),
+          eventService: agent.accessor.get(IEventService),
+          sessionId: agent.accessor.get(ISessionContext).sessionId,
+          clientKind: visibilityClientKind(agent.accessor.get(IBootstrapService).clientKind),
+        });
+      }
+      return {
+        prompt_id: result.id,
+        submitted: true as const,
+        accepted_as: result.acceptedAs,
+      };
+    },
+    notifyClient: (input: LegacySteerEntry) =>
+      loop.notifyClient({
+        ...input,
+        content: input.content.map(toCorePart),
+      }),
+    get: () => loop.messages(),
+    cancelFromUser: (turnId?: number) => {
+      const snapshot = loop.snapshot();
+      if (snapshot.state === 'running') {
+        agent.accessor.get(ITelemetryService).track2('cancel', {
+          from: 'streaming',
+          request_id: snapshot.activeRequestId,
+        });
+      }
+      if (loop.cancel(turnId === undefined ? undefined : { turnId }) || turnId !== undefined) return;
+      stopSkillSubmission(agent);
+    },
+    cancelPrompt: (promptId: string) => {
+      try {
+        loop.cancel({ promptId });
+      } catch (error) {
+        if (!(error instanceof Error2) || error.code !== ErrorCodes.PROMPT_NOT_FOUND || !stopSkillSubmission(agent, promptId)) throw error;
+      }
     },
   };
 }
@@ -130,32 +371,17 @@ export interface MemoryDispatcher {
 
 const REQUEST_INVALID = 40001;
 const NOT_FOUND = 40404;
-/** kap-server wire codes mirrored so memory/ipc surface the same numeric codes as `/api/v2/mcp`. */
 const MCP_SERVER_NOT_FOUND = 40408;
 const MCP_OAUTH_FAILED = 40929;
 const PROMPT_ID_CONFLICT = 40927;
 
-/** Wire name of the engine's `IMcpManagementService` decorator id. */
 const MCP_MANAGEMENT_SERVICE = 'mcpManagementService';
 
-/**
- * Session-scope domain services whose methods take the lifecycle-issued
- * `AgentContext` as their first argument. The wire stays agentId-only (the
- * scope ref already carries it), so the live context is resolved here at the
- * edge — after `wireClone`, since the context is a live object that must
- * never cross the JSON round-trip.
- */
 const AGENT_CONTEXT_SERVICES: ReadonlySet<string> = new Set([
   'agentTokenCountingService',
   'agentUsageService',
 ]);
 
-/**
- * Engine file errors cross the facade as public `RPCError`s, never as the
- * engine's raw `Error2`. The dispatcher is shared by both transports, so
- * memory and ipc then surface the identical `NOT_FOUND` code for a stale or
- * expired upload id.
- */
 function rethrowFileErrorAsRpc(error: unknown): never {
   if (error instanceof Error2 && error.code === FileErrors.codes.FILE_NOT_FOUND) {
     throw new RPCError(NOT_FOUND, error.message, error.details);
@@ -163,13 +389,6 @@ function rethrowFileErrorAsRpc(error: unknown): never {
   throw error;
 }
 
-/**
- * Same treatment for the MCP management plane: its coded rejections cross as
- * `RPCError`s carrying the kap-server wire codes, so memory and ipc behave
- * identically (a raw `Error2` would cross ipc as a generic 50001) and both
- * match `/api/v2/mcp` — `mcp.server_not_found` → 40408, `request.invalid` /
- * `config.invalid` → 40001, `mcp.oauth_failed` → 40929.
- */
 function rethrowMcpManagementErrorAsRpc(error: unknown): never {
   if (error instanceof Error2) {
     switch (error.code) {
@@ -185,104 +404,134 @@ function rethrowMcpManagementErrorAsRpc(error: unknown): never {
   throw error;
 }
 
-type ScopeKind = 'core' | 'workspace' | 'session' | 'agent';
-
-interface ResolvedScope {
-  readonly kind: ScopeKind;
-  readonly like: ScopeLike;
-}
-
-/** Structural view of the engine's `IFileService` used by the wire adaptation. */
 type FileServiceWireTarget = {
   save(source: Readable, filename: string, options?: SaveOptions): Promise<FileMeta>;
   get(fileId: string): Promise<GetResult>;
 };
 
 export function createMemoryDispatcher(root: ScopeLike): MemoryDispatcher {
-  /** Mirrors kap-server's `resolveScope`, incl. main-agent materialization. */
-  async function resolveScope(scope: ScopeRef): Promise<ResolvedScope> {
-    if (scope.workspaceId !== undefined) {
-      const workspace = await root.accessor
-        .get(IWorkspaceInstanceManager)
-        .getOrCreate({ workspaceId: scope.workspaceId });
-      void workspace.program;
-      return { kind: 'workspace', like: root };
-    }
-    if (scope.sessionId === undefined) return { kind: 'core', like: root };
-    const session = root.accessor.get(ISessionManager).get(scope.sessionId) ?? getLiveSessionById(root.accessor, scope.sessionId);
-    if (session === undefined) {
+  async function resolveScope(scope: ScopeRef): Promise<ResolvedRouteScope> {
+    const resolved = await resolveRouteScope(root, scope);
+    if (resolved !== undefined) return resolved;
+    if (scope.sessionId !== undefined && getLiveSessionById(root.accessor, scope.sessionId) === undefined) {
       throw new RPCError(NOT_FOUND, `session not found: ${scope.sessionId}`);
     }
-    if (scope.agentId === undefined) return { kind: 'session', like: session };
-    if (scope.agentId === 'main') {
-      const context = await ensureMainAgent(session);
-      const handle = session.accessor.get(IAgentLifecycleService).handleOf(context.agentId);
-      if (handle === undefined) {
-        throw new RPCError(NOT_FOUND, 'main agent was not found');
-      }
-      return { kind: 'agent', like: handle };
+    if (scope.agentId === MAIN_AGENT_ID) {
+      throw new RPCError(NOT_FOUND, 'main agent was not found');
     }
-    const agent = session.accessor.get(IAgentLifecycleService).handleOf(scope.agentId);
-    if (agent === undefined) {
-      throw new RPCError(NOT_FOUND, `agent not found: ${scope.agentId}`);
-    }
-    return { kind: 'agent', like: agent };
+    throw new RPCError(NOT_FOUND, `agent not found: ${scope.agentId}`);
   }
 
-  function resolveService(resolved: ResolvedScope, service: string): Record<string, unknown> {
-    if (service === 'sessionInteractionService') {
-      if (resolved.kind !== 'session') {
+  function sessionInteractionView(
+    resolved: ResolvedRouteScope,
+    service: string,
+  ): Record<string, unknown> | undefined {
+    if (resolved.kind !== 'session') return undefined;
+    const sessionId = resolved.sessionId as string;
+    if (service === 'sessionInteractionService') return interactionServiceView(sessionId);
+    if (service === 'sessionApprovalService') return approvalServiceView(sessionId);
+    if (service === 'sessionQuestionService') return questionServiceView(sessionId);
+    return undefined;
+  }
+
+  function resolveService(resolved: ResolvedRouteScope, service: string): Record<string, unknown> {
+    if (
+      service === 'sessionInteractionService' ||
+      service === 'sessionApprovalService' ||
+      service === 'sessionQuestionService'
+    ) {
+      const view = sessionInteractionView(resolved, service);
+      if (view === undefined) {
         throw new RPCError(REQUEST_INVALID, `service not available in ${resolved.kind} scope: ${service}`);
       }
-      return interactionServiceView(resolved.like);
+      return view;
     }
     if (service === 'agentSkillService') {
       if (resolved.kind !== 'agent') {
         throw new RPCError(REQUEST_INVALID, `service not available in ${resolved.kind} scope: ${service}`);
       }
-      return agentSkillServiceView(resolved.like as IAgentScopeHandle);
+      return agentSkillServiceView(resolved.handle as IAgentScopeHandle);
     }
-    const token = serviceTokens[service];
-    if (token === undefined) {
+    if (service === 'agentLoopService' || service === 'agentContextMemoryService') {
+      if (resolved.kind !== 'agent') {
+        throw new RPCError(REQUEST_INVALID, `service not available in ${resolved.kind} scope: ${service}`);
+      }
+      return agentLoopServiceView(resolved.handle as IAgentScopeHandle);
+    }
+    const routedService = providerCatalogRoutes[service] === undefined ? service : 'providerCatalog';
+    const route = resolveServiceRoute(routedService);
+    if (route === undefined) {
       throw new RPCError(REQUEST_INVALID, `unknown service: ${service}`);
     }
-    return resolved.like.accessor.get(token) as Record<string, unknown>;
+    if (!isServiceAvailableInScope(route.scope, resolved.kind)) {
+      throw new RPCError(REQUEST_INVALID, `service not available in ${resolved.kind} scope: ${service}`);
+    }
+    return resolved.handle.accessor.get(route.id) as Record<string, unknown>;
   }
 
-  /** Mirrors kap-server's WS `eventMap` per scope kind. */
   function subscribeStream(
-    resolved: ResolvedScope,
+    resolved: ResolvedRouteScope,
     name: string,
     handler: (data: unknown) => void,
   ): IDisposable {
     if (resolved.kind === 'core' && name === 'events') {
-      const bus = resolved.like.accessor.get(IEventService);
+      const bus = resolved.handle.accessor.get(IEventService);
       return bus.subscribe((event) => {
         handler(wireClone(event));
       });
     }
     if (resolved.kind === 'session' && name === 'interactions') {
-      const manager = resolved.like.accessor.get(IAgentLifecycleService);
-      return onSessionInteractionDidChangePending(manager, () => {
-        handler(wireClone(listSessionPendingInteractions(manager)));
-      });
+      const sessionId = resolved.sessionId as string;
+      let last = pendingIdsOfSession(sessionId).join('');
+      return {
+        dispose: interactions.onDidChangePending(() => {
+          const next = pendingIdsOfSession(sessionId).join('');
+          if (next === last) return;
+          last = next;
+          handler(wireClone(pendingInteractionsOfSession(sessionId)));
+        }),
+      };
     }
     if (resolved.kind === 'session' && name === 'interactions:resolved') {
-      return onSessionInteractionDidResolve(resolved.like.accessor.get(IAgentLifecycleService), (resolution) => {
+      const sessionId = resolved.sessionId as string;
+      const known = new Set(pendingIdsOfSession(sessionId));
+      const detachChange = interactions.onDidChangePending(() => {
+        for (const id of pendingIdsOfSession(sessionId)) known.add(id);
+      });
+      const detachResolve = interactions.onDidResolve((resolution) => {
+        if (!known.delete(resolution.id)) return;
         handler(wireClone(resolution));
       });
+      return {
+        dispose: () => {
+          detachChange();
+          detachResolve();
+        },
+      };
     }
     if (resolved.kind === 'agent' && name === 'events') {
-      const bus = resolved.like.accessor.get(IEventBus);
+      const agent = resolved.handle as IAgentScopeHandle;
+      const bus = agent.accessor.get(IEventBus);
       return bus.subscribe((event) => {
-        handler(wireClone(event));
+        if (event instanceof AgentLoopEvent || event.type === AgentLoopEvent.type) {
+          const loopEvent = event as AgentLoopEvent;
+          handler(wireClone({
+            type: AgentLoopEvent.type,
+            agentId: loopEvent.agentId,
+            time: loopEvent.time,
+            event: loopEvent.event,
+            ...(loopEvent.turn === undefined ? {} : { turn: loopEvent.turn }),
+          }));
+          return;
+        }
+        handler(wireClone(projectAgentEvent(event)));
       });
     }
     throw new RPCError(REQUEST_INVALID, `unknown event stream: ${name} (${resolved.kind})`);
   }
 
   function subscribeSource(
-    resolved: ResolvedScope,
+    resolved: ResolvedRouteScope,
     source: EventSourceRef,
     handler: (data: unknown) => void,
   ): IDisposable {
@@ -309,10 +558,8 @@ export function createMemoryDispatcher(root: ScopeLike): MemoryDispatcher {
     async call(scope, service, method, args) {
       const resolved = await resolveScope(scope);
       const instance = resolveService(resolved, service);
-      // `fileService` adapts bytes ⇄ streams: the JSON wire cannot carry
-      // `save`'s Readable source or `get`'s result stream, so both cross as
-      // base64 strings (the same kind of wire adaptation as
-      // `modelResolver.generate` in `stream`).
+      const routes = providerCatalogRoutes[service];
+      const routedMethod = routes === undefined ? method : routes[method];
       if (service === 'fileService' && method === 'save') {
         const [data, filename, options] = args as [string, string, SaveOptions | undefined];
         const files = instance as FileServiceWireTarget;
@@ -341,7 +588,7 @@ export function createMemoryDispatcher(root: ScopeLike): MemoryDispatcher {
           rethrowFileErrorAsRpc(error);
         }
       }
-      const member = instance[method];
+      const member = routedMethod === undefined ? undefined : instance[routedMethod];
       if (member === undefined) {
         throw new RPCError(REQUEST_INVALID, `method not found: ${service}.${method}`);
       }
@@ -350,26 +597,29 @@ export function createMemoryDispatcher(root: ScopeLike): MemoryDispatcher {
       }
       const clonedArgs = args.map(wireClone);
       const callArgs = AGENT_CONTEXT_SERVICES.has(service)
-        ? [agentContextOf(resolved.like as IAgentScopeHandle), ...clonedArgs]
+        ? [agentContextOf(resolved.handle as IAgentScopeHandle), ...clonedArgs]
         : clonedArgs;
       try {
         const result = await (member as (...a: unknown[]) => unknown).apply(instance, callArgs);
         return wireClone(result);
       } catch (error) {
+        if (service === 'modelsDevImport' && error instanceof Error2) {
+          throw new RPCError(REQUEST_INVALID, error.message, error.details);
+        }
         if (service === MCP_MANAGEMENT_SERVICE) {
           rethrowMcpManagementErrorAsRpc(error);
         }
         if (error instanceof Error2 && error.code === ErrorCodes.PROMPT_ID_CONFLICT) {
           throw new RPCError(PROMPT_ID_CONFLICT, error.message, error.details);
         }
+        if (service === 'agentLoopService' && method === 'submit' && error instanceof Error2 && error.code === ErrorCodes.TURN_AGENT_BUSY) {
+          throw new RPCError(REQUEST_INVALID, error.message, { code: error.code });
+        }
         throw error;
       }
     },
 
     stream(scope, service, method, args): AsyncIterable<unknown> {
-      // Special case: modelResolver.generate routes to
-      // getRequester(modelId).request(input, signal, params) because the
-      // catalog has no `generate` method — the facade synthesises the call.
       if (service === 'modelResolver' && method === 'generate') {
         return {
           [Symbol.asyncIterator]() {
@@ -380,16 +630,31 @@ export function createMemoryDispatcher(root: ScopeLike): MemoryDispatcher {
             const ensureStarted = (): Promise<void> => {
               started ??= (async () => {
                 const resolved = await resolveScope(scope);
-                const catalog = resolveService(resolved, 'modelResolver');
                 const [modelId, input, params] = args;
-                const requester = (catalog as { getRequester(id: string): { request(...a: unknown[]): AsyncIterable<unknown> } })
-                  .getRequester(modelId as string);
-                const iterable = requester.request(
-                  wireClone(input),
-                  controller.signal,
-                  wireClone(params),
+                const providerCatalog = resolved.handle.accessor.get(IProviderCatalogService);
+                const model = providerCatalog.get(modelId as string);
+                const requester = providerCatalog.createRequester(
+                  model,
+                  wireClone(params) as InitializedLlmRequestPart | undefined,
                 );
-                source = iterable[Symbol.asyncIterator]();
+                const resolvedInput = wireClone(input) as LlmRequestProfile &
+                  LlmRequestContent &
+                  Pick<LlmRequestModel, 'responseFormat'>;
+                source = streamLlmRequest(
+                  requester.request({
+                    model: { responseFormat: resolvedInput.responseFormat },
+                    profile: {
+                      systemPrompt: resolvedInput.systemPrompt,
+                      tools: resolvedInput.tools,
+                    },
+                    content: { messages: resolvedInput.messages },
+                    policy: {
+                      retry: { maxAttemptsPerStep: 1 },
+                      recoveries: [credentialRecovery],
+                    },
+                  }),
+                  { signal: controller.signal },
+                )[Symbol.asyncIterator]();
               })();
               return started;
             };
@@ -411,9 +676,6 @@ export function createMemoryDispatcher(root: ScopeLike): MemoryDispatcher {
         };
       }
 
-      // The underlying service method returns an AsyncIterable; we wire-clone
-      // each yielded chunk so in-process consumers observe the same data as
-      // networked ones.
       return {
         [Symbol.asyncIterator]() {
           let source: AsyncIterator<unknown> | undefined;
@@ -457,8 +719,6 @@ export function createMemoryDispatcher(root: ScopeLike): MemoryDispatcher {
     },
 
     listen(scope, source, handler, onError) {
-      // Scope resolution can be async (main-agent materialization); the
-      // subscription attaches once settled. Disposing early cancels it.
       let inner: IDisposable | undefined;
       let disposed = false;
       void resolveScope(scope).then(

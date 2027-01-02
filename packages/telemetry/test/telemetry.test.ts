@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -7,9 +7,20 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { flushTelemetrySync, initializeTelemetry, shutdownTelemetry, track } from '../src';
+import {
+  flushTelemetry,
+  initializeTelemetry,
+  setTelemetryEnabled,
+  setTelemetryModel,
+  shutdownTelemetry,
+  track,
+} from '../src';
 import { isTelemetryDisabledByEnv } from '../src/bootstrap';
-import { TelemetryClient, resetDefaultTelemetryClientForTests } from '../src/client';
+import {
+  getDefaultTelemetryClient,
+  TelemetryClient,
+  resetDefaultTelemetryClientForTests,
+} from '../src/client';
 import { installCrashHandlersForClient, setCrashPhase, uninstallCrashHandlers } from '../src/crash';
 import { EventSink } from '../src/sink';
 import { SystemMetricsCollector } from '../src/systemMetrics';
@@ -23,7 +34,13 @@ import {
   applyServerPrefix,
   buildPayload,
 } from '../src/transport';
-import type { EnrichedTelemetryEvent, TelemetryEvent, TelemetryTransport } from '../src/types';
+import type {
+  EnrichedTelemetryEvent,
+  TelemetryEvent,
+  TelemetryProperties,
+  TelemetryTransport,
+  TelemetryRegionResolution,
+} from '../src/types';
 
 const tempDirs: string[] = [];
 
@@ -62,9 +79,14 @@ class RecordingTransport implements TelemetryTransport {
   }
 }
 
-function makeSink(transport: TelemetryTransport, flushThreshold = 10): EventSink {
+function makeSink(
+  transport: TelemetryTransport,
+  flushThreshold = 10,
+  resolveRegion?: () => TelemetryRegionResolution,
+): EventSink {
   return new EventSink({
     transport,
+    resolveRegion,
     context: {
       appName: 'kimi-code-cli',
       version: '1.2.3',
@@ -147,14 +169,14 @@ describe('TelemetryClient', () => {
     });
   });
 
-  it('forwards directly to the attached sink and can be disabled', async () => {
+  it('forwards directly to the attached sink and stops after teardown', async () => {
     const client = new TelemetryClient();
     const transport = new RecordingTransport();
     client.attachSink(makeSink(transport));
 
-    client.track('before_disable');
-    client.disable();
-    client.track('after_disable');
+    client.track('before_teardown');
+    client.teardown();
+    client.track('after_teardown');
     await client.flush();
 
     expect(transport.sent).toHaveLength(0);
@@ -175,6 +197,62 @@ describe('TelemetryClient', () => {
     expect(event.properties['keep']).toBe(true);
   });
 
+  it('reports dropped non-primitive properties to the unexpected error handler', async () => {
+    const client = new TelemetryClient();
+    const transport = new RecordingTransport();
+    client.attachSink(makeSink(transport));
+    const onUnexpectedError = vi.fn();
+    client.setUnexpectedErrorHandler(onUnexpectedError);
+
+    const properties = { nested: { a: 1 }, list: [1, 2], keep: 1 } as unknown as TelemetryProperties;
+    client.track('bad_props', properties);
+    client.withContext({ sessionId: 'scoped' }).track('bad_props_scoped', properties);
+    await client.flush();
+
+    expect(onUnexpectedError).toHaveBeenCalledTimes(4);
+    const first = onUnexpectedError.mock.calls[0]?.[0];
+    expect(first).toBeInstanceOf(Error);
+    expect(String(first)).toContain('"nested"');
+    expect(transport.sent[0]?.[0]?.properties).toEqual({ keep: 1 });
+    expect(transport.sent[0]?.[1]?.properties).toEqual({ keep: 1 });
+  });
+
+  it('reports drops for events queued before the handler is attached', async () => {
+    const client = new TelemetryClient();
+    const properties = { nested: { a: 1 }, keep: 1 } as unknown as TelemetryProperties;
+    client.track('early_bad', properties);
+    (properties as Record<string, unknown>)['keep'] = 2;
+    (properties as Record<string, unknown>)['added'] = 'later';
+
+    const onUnexpectedError = vi.fn();
+    client.setUnexpectedErrorHandler(onUnexpectedError);
+    const transport = new RecordingTransport();
+    client.attachSink(makeSink(transport));
+    await client.flush();
+
+    expect(onUnexpectedError).toHaveBeenCalledTimes(1);
+    expect(String(onUnexpectedError.mock.calls[0]?.[0])).toContain('"nested"');
+    expect(transport.sent[0]?.[0]?.properties).toEqual({ keep: 1 });
+  });
+
+  it('contains exceptions thrown by the unexpected error handler', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const client = new TelemetryClient();
+    const transport = new RecordingTransport();
+    client.attachSink(makeSink(transport));
+    client.setUnexpectedErrorHandler(() => {
+      throw new Error('handler blew up');
+    });
+
+    const properties = { nested: { a: 1 }, keep: 1 } as unknown as TelemetryProperties;
+    expect(() => client.track('bad_props', properties)).not.toThrow();
+    await client.flush();
+
+    expect(transport.sent[0]?.[0]?.properties).toEqual({ keep: 1 });
+    expect(consoleError).toHaveBeenCalled();
+    consoleError.mockRestore();
+  });
+
   it('stops the previous system metrics collector when replacing it', () => {
     const client = new TelemetryClient();
     const first = { stop: vi.fn() };
@@ -182,7 +260,7 @@ describe('TelemetryClient', () => {
 
     client.setSystemMetricsCollector(first);
     client.setSystemMetricsCollector(second);
-    client.disable();
+    client.teardown();
 
     expect(first.stop).toHaveBeenCalledTimes(1);
     expect(second.stop).toHaveBeenCalledTimes(1);
@@ -231,6 +309,68 @@ describe('TelemetryClient', () => {
     expect(event?.timestamp).toBeGreaterThanOrEqual(before);
     expect(event?.timestamp).toBeLessThanOrEqual(Date.now() / 1000);
     expect(event?.properties).toEqual({});
+  });
+
+  it('drops buffered and incoming events while disabled, then resumes after re-enable', async () => {
+    const client = new TelemetryClient();
+    const transport = new RecordingTransport();
+    client.attachSink(makeSink(transport));
+    client.track('buffered');
+
+    client.setEnabled(false);
+    client.track('during');
+    client.setEnabled(true);
+    client.track('after');
+    await client.flush();
+
+    expect(transport.sent.flat().map((event) => event.event)).toEqual(['after']);
+  });
+
+  it('tolerates repeated enable and disable calls', async () => {
+    const client = new TelemetryClient();
+    const transport = new RecordingTransport();
+    client.attachSink(makeSink(transport));
+
+    client.setEnabled(false);
+    client.setEnabled(false);
+    client.track('during');
+    client.setEnabled(true);
+    client.setEnabled(true);
+    client.track('after');
+    await client.flush();
+
+    expect(transport.sent.flat().map((event) => event.event)).toEqual(['after']);
+  });
+
+  it('toggles the default client through the module-level setter', async () => {
+    const client = getDefaultTelemetryClient();
+    const transport = new RecordingTransport();
+    client.attachSink(makeSink(transport));
+
+    setTelemetryEnabled(false);
+    track('during');
+    setTelemetryEnabled(true);
+    track('after');
+    await client.flush();
+
+    expect(transport.sent.flat().map((event) => event.event)).toEqual(['after']);
+  });
+
+  it('flushTelemetry flushes the default client without stopping periodic flush and swallows errors', async () => {
+    const client = getDefaultTelemetryClient();
+    const transport = new RecordingTransport();
+    const sink = makeSink(transport);
+    const stopSpy = vi.spyOn(sink, 'stopPeriodicFlush');
+    client.attachSink(sink);
+
+    track('before_logout');
+    await flushTelemetry({ timeoutMs: 100 });
+
+    expect(transport.sent.flat().map((event) => event.event)).toEqual(['before_logout']);
+    expect(stopSpy).not.toHaveBeenCalled();
+
+    vi.spyOn(client, 'flush').mockRejectedValueOnce(new Error('network down'));
+    await expect(flushTelemetry({ timeoutMs: 100 })).resolves.toBeUndefined();
   });
 });
 
@@ -372,7 +512,7 @@ describe('SystemMetricsCollector', () => {
 describe('EventSink', () => {
   it('enriches context without mutating the original event', () => {
     const transport = new RecordingTransport();
-    const sink = makeSink(transport);
+    const sink = makeSink(transport, 10, () => ({ region: 'global', source: 'local-signals' }));
     const event: TelemetryEvent = {
       event_id: 'e1',
       device_id: 'dev',
@@ -393,16 +533,55 @@ describe('EventSink', () => {
       ui_mode: 'shell',
       model: 'kimi-k2',
       terminal: 'test-terminal',
+      region: 'global',
+      region_source: 'local-signals',
     });
   });
 
-  it('delegates retry of disk events to its transport', async () => {
+  it('delegates retry and requeues a failed flush', async () => {
     const transport = new RecordingTransport();
     const sink = makeSink(transport);
 
     await sink.retryDiskEvents();
-
     expect(transport.retryCount).toBe(1);
+
+    let failures = 0;
+    transport.send = async (events) => {
+      if (failures++ === 0) throw new Error('disk full');
+      transport.sent.push([...events]);
+    };
+    sink.accept({
+      event_id: 'e1',
+      device_id: 'dev',
+      session_id: 'ses',
+      event: 'test',
+      timestamp: 1,
+      properties: {},
+    });
+    await expect(sink.flush()).rejects.toThrow('disk full');
+    await sink.flush();
+    expect(transport.sent[0]?.[0]?.event).toBe('test');
+  });
+
+  it('applies a reconciled model only to events accepted after setModel', () => {
+    const transport = new RecordingTransport();
+    const sink = makeSink(transport);
+    const event = (id: string): TelemetryEvent => ({
+      event_id: id,
+      device_id: 'dev',
+      session_id: 'ses',
+      event: 'test',
+      timestamp: 1,
+      properties: {},
+    });
+
+    sink.accept(event('e1'));
+    sink.setModel('reconciled-model');
+    sink.accept(event('e2'));
+    sink.flushSync();
+
+    expect(transport.saved[0]?.[0]?.context).toMatchObject({ model: 'kimi-k2' });
+    expect(transport.saved[0]?.[1]?.context).toMatchObject({ model: 'reconciled-model' });
   });
 });
 
@@ -471,10 +650,16 @@ describe('payload assembly', () => {
     expect(() => buildPayload([arrayProperty], 'device-1')).toThrow(/property.list/);
   });
 
-  it('passes null primitive values through and leaves the input event untouched', () => {
+  it('drops null values from the payload and leaves the input event untouched', () => {
     const event = {
       ...sampleEvent('nullable'),
+      device_id: null,
+      session_id: null,
       properties: {
+        empty: null,
+      },
+      context: {
+        version: '1.2.3',
         empty: null,
       },
     };
@@ -485,8 +670,12 @@ describe('payload assembly', () => {
 
     expect(payload.events[0]).toMatchObject({
       event: 'kfc_nullable',
-      property_empty: null,
+      context_version: '1.2.3',
     });
+    expect(payload.events[0]).not.toHaveProperty('device_id');
+    expect(payload.events[0]).not.toHaveProperty('session_id');
+    expect(payload.events[0]).not.toHaveProperty('property_empty');
+    expect(payload.events[0]).not.toHaveProperty('context_empty');
     expect(event.properties).toBe(originalProperties);
     expect(event.context).toBe(originalContext);
     expect(event.event).toBe('nullable');
@@ -526,6 +715,268 @@ describe('server prefix application', () => {
   });
 });
 
+describe('EventSink identity', () => {
+  it('snapshots business_id into the envelope context, backfills pending events, and keeps event business_id separate', async () => {
+    const transport = new RecordingTransport();
+    let resolveInitial: ((identity: { businessId?: string } | null) => void) | undefined;
+    let currentIdentity: { businessId?: string } | null = null;
+    let initialLoaded = false;
+    const sink = new EventSink({
+      transport,
+      context: { appName: 'kimi-code-cli', version: '1.0.0', env: {} },
+      getIdentity: () => {
+        if (initialLoaded) return Promise.resolve(currentIdentity);
+        return new Promise((resolve) => {
+          resolveInitial = (identity) => {
+            initialLoaded = true;
+            currentIdentity = identity;
+            resolve(identity);
+          };
+        });
+      },
+    });
+    const client = new TelemetryClient();
+    client.attachSink(sink);
+
+    const pendingFlush = sink.flush();
+    client.track('early');
+    resolveInitial?.({ businessId: 'biz_early' });
+    await pendingFlush;
+
+    client.setIdentity({ businessId: 'biz_1' });
+    client.track('in_business');
+    client.track('switch_target', { business_id: 'biz_target' });
+    client.setIdentity({ businessId: '' });
+    client.track('personal');
+    client.setIdentity(null);
+    client.track('logged_out');
+    await sink.flush();
+
+    const events = transport.sent
+      .flat()
+      .map((e) => [e.event, e.context['business_id'], e.properties['business_id']]);
+    expect(events).toEqual([
+      ['early', 'biz_early', undefined],
+      ['in_business', 'biz_1', undefined],
+      ['switch_target', 'biz_1', 'biz_target'],
+      ['personal', undefined, undefined],
+      ['logged_out', undefined, undefined],
+    ]);
+  });
+
+  it('keeps events pending while the business id is still being looked up', async () => {
+    const transport = new RecordingTransport();
+    const sink = new EventSink({
+      transport,
+      context: { appName: 'kimi-code-cli', version: '1.0.0', env: {} },
+    });
+    const client = new TelemetryClient();
+    client.attachSink(sink);
+
+    client.track('startup');
+    client.setIdentity({ userId: 'u_1', businessId: undefined });
+    client.track('during_lookup');
+    client.setIdentity({ userId: 'u_1', businessId: 'biz_1' });
+    client.track('resolved');
+    await sink.flush();
+
+    const events = transport.sent.flat().map((e) => [e.event, e.user_id, e.context['business_id']]);
+    expect(events).toEqual([
+      ['startup', 'u_1', 'biz_1'],
+      ['during_lookup', 'u_1', 'biz_1'],
+      ['resolved', 'u_1', 'biz_1'],
+    ]);
+  });
+
+  it('keeps user_id while the business id stays unknown and never backfills another user', async () => {
+    const transport = new RecordingTransport();
+    const sink = new EventSink({
+      transport,
+      context: { appName: 'kimi-code-cli', version: '1.0.0', env: {} },
+    });
+    const client = new TelemetryClient();
+    client.attachSink(sink);
+
+    client.setIdentity({ userId: 'u_1', businessId: undefined });
+    client.track('unresolved');
+    client.setIdentity({ userId: 'u_2', businessId: 'biz_2' });
+    client.track('switched');
+    await sink.flush();
+
+    const events = transport.sent.flat().map((e) => [e.event, e.user_id, e.context['business_id']]);
+    expect(events).toEqual([
+      ['unresolved', 'u_1', undefined],
+      ['switched', 'u_2', 'biz_2'],
+    ]);
+  });
+
+  it('does not backfill events recorded while logged out into a later business login', async () => {
+    const transport = new RecordingTransport();
+    const sink = new EventSink({
+      transport,
+      context: { appName: 'kimi-code-cli', version: '1.0.0', env: {} },
+    });
+    const client = new TelemetryClient();
+    client.attachSink(sink);
+
+    client.track('before_identity');
+    client.setIdentity(null);
+    client.track('logged_out');
+    client.setIdentity({ businessId: 'biz_1', userId: 'u_1' });
+    client.track('in_business');
+    await sink.flush();
+
+    const events = transport.sent
+      .flat()
+      .map((e) => [e.event, e.context['business_id'], e.user_id]);
+    expect(events).toEqual([
+      ['before_identity', undefined, undefined],
+      ['logged_out', undefined, undefined],
+      ['in_business', 'biz_1', 'u_1'],
+    ]);
+  });
+
+  it('snapshots user_id per event, groups sends by user_id, and preserves user_id across disk retry', async () => {
+    const homeDir = await tempHome();
+    const bodies: { user_id: string; events: Record<string, unknown>[] }[] = [];
+    let failNext = false;
+    const fetchImpl = vi.fn(async (_url: unknown, init?: RequestInit) => {
+      if (failNext) {
+        failNext = false;
+        return new Response('', { status: 500 });
+      }
+      const raw = typeof init?.body === 'string' ? init.body : '{}';
+      bodies.push(JSON.parse(raw) as (typeof bodies)[number]);
+      return new Response('', { status: 200 });
+    });
+    const transport = new AsyncTransport({
+      homeDir,
+      deviceId: 'dev-1',
+      endpoint: 'https://mock.test/events',
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      retryBackoffsMs: [],
+    });
+    const sink = new EventSink({
+      transport,
+      context: { appName: 'kimi-code-cli', version: '1.0.0', env: {} },
+    });
+    const client = new TelemetryClient();
+    client.attachSink(sink);
+
+    client.setIdentity({ userId: 'u_1', businessId: 'biz_1' });
+    client.track('before_logout');
+    client.track('logout');
+    client.setIdentity(null);
+    client.track('after_logout');
+    await sink.flush();
+
+    expect(bodies.map((b) => [b.user_id, b.events.map((e) => e['event'])])).toEqual([
+      ['u_1', ['kfc_before_logout', 'kfc_logout']],
+      ['kfc_device_id_dev-1', ['kfc_after_logout']],
+    ]);
+    expect(bodies.flatMap((b) => b.events).every((e) => !('user_id' in e))).toBe(true);
+
+    failNext = true;
+    client.setIdentity({ userId: 'u_spooled' });
+    client.track('spooled');
+    await sink.flush();
+    expect(readdirSync(join(homeDir, 'telemetry')).filter((f) => f.startsWith('failed_'))).toHaveLength(1);
+
+    await transport.retryDiskEvents();
+    expect(bodies.at(-1)?.user_id).toBe('u_spooled');
+    expect(bodies.at(-1)?.events.map((e) => e['event'])).toEqual(['kfc_spooled']);
+    expect(readdirSync(join(homeDir, 'telemetry')).filter((f) => f.startsWith('failed_'))).toHaveLength(0);
+  });
+
+  it('spools a mixed-identity buffer one file per user so disk retries keep each user_id', async () => {
+    const { homeDir, transport, client, bodies } = await identitySpoolHarness();
+
+    client.setIdentity({ userId: 'u_A' });
+    client.track('as_a');
+    client.setIdentity(null);
+    client.track('logged_out');
+    client.setIdentity({ userId: 'u_B' });
+    client.track('as_b');
+    client.flushSync();
+    expect(failedFiles(homeDir)).toHaveLength(3);
+
+    await transport.retryDiskEvents();
+    expect(sentByUser(bodies)).toEqual([
+      ['kfc_device_id_dev-1', ['kfc_logged_out']],
+      ['u_A', ['kfc_as_a']],
+      ['u_B', ['kfc_as_b']],
+    ]);
+  });
+
+  it('spools only the undelivered user groups once when a flush is aborted mid-send', async () => {
+    const controller = new AbortController();
+    const { homeDir, transport, sink, client, bodies, fetchImpl } = await identitySpoolHarness();
+    fetchImpl.mockImplementationOnce(async (_url: unknown, init?: RequestInit) => {
+      bodies.push(JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as SpooledBody);
+      return new Response('', { status: 200 });
+    });
+    fetchImpl.mockImplementationOnce(async () => {
+      controller.abort();
+      throw new DOMException('The operation was aborted.', 'AbortError');
+    });
+
+    client.setIdentity({ userId: 'u_A' });
+    client.track('as_a');
+    client.setIdentity(null);
+    client.track('logged_out');
+    client.setIdentity({ userId: 'u_B' });
+    client.track('as_b');
+    await expect(sink.flush({ signal: controller.signal })).rejects.toThrow();
+    client.flushSync();
+    expect(failedFiles(homeDir)).toHaveLength(2);
+
+    await transport.retryDiskEvents();
+    expect(sentByUser(bodies)).toEqual([
+      ['kfc_device_id_dev-1', ['kfc_logged_out']],
+      ['u_A', ['kfc_as_a']],
+      ['u_B', ['kfc_as_b']],
+    ]);
+  });
+});
+
+interface SpooledBody {
+  readonly user_id: string;
+  readonly events: readonly Record<string, unknown>[];
+}
+
+async function identitySpoolHarness() {
+  const homeDir = await tempHome();
+  const bodies: SpooledBody[] = [];
+  const fetchImpl = vi.fn(async (_url: unknown, init?: RequestInit) => {
+    bodies.push(JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as SpooledBody);
+    return new Response('', { status: 200 });
+  });
+  const transport = new AsyncTransport({
+    homeDir,
+    deviceId: 'dev-1',
+    endpoint: 'https://mock.test/events',
+    fetchImpl: fetchImpl as unknown as typeof fetch,
+    retryBackoffsMs: [],
+  });
+  const sink = new EventSink({
+    transport,
+    context: { appName: 'kimi-code-cli', version: '1.0.0', env: {} },
+  });
+  const client = new TelemetryClient();
+  client.attachSink(sink);
+  return { homeDir, transport, sink, client, bodies, fetchImpl };
+}
+
+function failedFiles(homeDir: string): string[] {
+  return readdirSync(join(homeDir, 'telemetry')).filter((file) => file.startsWith('failed_'));
+}
+
+function sentByUser(bodies: readonly SpooledBody[]): [string, unknown[]][] {
+  return bodies
+    .map((body): [string, unknown[]] => [body.user_id, body.events.map((event) => event['event'])])
+    .toSorted(([left], [right]) => left.localeCompare(right));
+}
+
 describe('AsyncTransport', () => {
   it('locks the retry backoff schedule', () => {
     expect(RETRY_BACKOFFS_MS).toEqual([1_000, 4_000, 16_000]);
@@ -553,11 +1004,12 @@ describe('AsyncTransport', () => {
 
   it('resolves a function endpoint per send, so an in-process switch needs no rebuild', async () => {
     const fetchImpl = vi.fn(async (_url: string | URL, _init?: RequestInit) =>
-      Promise.resolve(new Response('', { status: 200 })),
+      new Response('', { status: 200 }),
     );
-    let endpoint = 'https://cn.test/events';
+    let endpoint: string | undefined = 'https://cn.test/events';
+    const homeDir = await tempHome();
     const transport = new AsyncTransport({
-      homeDir: await tempHome(),
+      homeDir,
       deviceId: 'dev',
       endpoint: () => endpoint,
       fetchImpl: fetchImpl as unknown as typeof fetch,
@@ -570,6 +1022,22 @@ describe('AsyncTransport', () => {
     endpoint = 'https://global.test/events';
     await transport.send([sampleEvent()]);
     expect(fetchImpl.mock.calls[1]?.[0]).toBe('https://global.test/events');
+
+    endpoint = undefined;
+    await transport.send([sampleEvent('dropped')]);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(() => statSync(join(homeDir, 'telemetry'))).toThrow();
+
+    const blockedHome = await tempHome();
+    writeFileSync(join(blockedHome, 'telemetry'), 'not a directory', 'utf-8');
+    const failingTransport = new AsyncTransport({
+      homeDir: blockedHome,
+      deviceId: 'dev',
+      endpoint: 'https://cn.test/events',
+      fetchImpl: vi.fn(async () => new Response('', { status: 500 })) as unknown as typeof fetch,
+      retryBackoffsMs: [],
+    });
+    await expect(failingTransport.send([sampleEvent('spooled')])).rejects.toThrow();
   });
 
   it('retries anonymously on 401 with a token', async () => {
@@ -678,26 +1146,37 @@ describe('AsyncTransport', () => {
     expect(() => statSync(join(homeDir, 'telemetry'))).toThrow();
   });
 
-  it('retries disk events through the outbound pipeline and deletes the file on success', async () => {
+  it('keeps regionless disk files while the endpoint is absent and resends them once it returns', async () => {
     const homeDir = await tempHome();
     const telemetryDir = join(homeDir, 'telemetry');
     mkdirSync(telemetryDir, { recursive: true });
     const file = join(telemetryDir, 'failed_retry.jsonl');
     writeFileSync(file, `${JSON.stringify(sampleEvent('from_disk'))}\n`);
+    const expired = join(telemetryDir, 'failed_expired.jsonl');
+    writeFileSync(expired, `${JSON.stringify(sampleEvent('old'))}\n`);
+    const expiredSec = (Date.now() - DISK_EVENT_MAX_AGE_MS - 1) / 1000;
+    utimesSync(expired, expiredSec, expiredSec);
     const fetchImpl = vi.fn(async () => new Response('', { status: 200 }));
+    let endpoint: string | undefined;
     const transport = new AsyncTransport({
       homeDir,
       deviceId: 'dev',
-      endpoint: 'https://mock.test/events',
+      endpoint: () => endpoint,
       fetchImpl: fetchImpl as unknown as typeof fetch,
     });
 
     await transport.retryDiskEvents();
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(() => statSync(expired)).toThrow();
+    expect(readFileSync(file, 'utf-8')).toContain('from_disk');
 
+    endpoint = 'https://cn.test/events';
+    await transport.retryDiskEvents();
     const init = requestInitFrom(fetchImpl);
     const payload = JSON.parse(init.body as string) as { events: Array<{ event: string }> };
-    expect(payload.events[0]?.['event']).toBe('kfc_from_disk');
+    expect(payload.events.map((event) => event.event)).toEqual(['kfc_from_disk']);
     expect(() => statSync(file)).toThrow();
+    expect(readdirSync(telemetryDir)).toHaveLength(0);
   });
 
   it('removes expired and corrupted disk files', async () => {
@@ -735,7 +1214,7 @@ describe('AsyncTransport', () => {
       retryBackoffsMs: [10_000],
     });
     const controller = new AbortController();
-    const send = transport.send([sampleEvent('aborted')], controller.signal);
+    const send = transport.send([sampleEvent('aborted')], { signal: controller.signal });
 
     controller.abort();
     await expect(send).rejects.toThrow();
@@ -761,12 +1240,35 @@ describe('AsyncTransport', () => {
     });
 
     await expect(
-      transport.send([sampleEvent('aborted_backoff')], controller.signal),
+      transport.send([sampleEvent('aborted_backoff')], { signal: controller.signal }),
     ).rejects.toThrow();
 
     const telemetryDir = join(homeDir, 'telemetry');
     const file = readFileSync(join(telemetryDir, readdirOne(telemetryDir)), 'utf-8');
     expect(file).toContain('"event":"aborted_backoff"');
+  });
+
+  it.each([{ timeoutMs: 3000 }, {}])('saves events for the next start instead of waiting to retry on shutdown %j', async (options) => {
+    const homeDir = await tempHome();
+    const fetchImpl = vi.fn(async () => {
+      throw new TypeError('fetch failed');
+    });
+    const sleep = vi.fn(async () => {});
+    const client = new TelemetryClient();
+    client.attachSink(makeSink(new AsyncTransport({
+      homeDir,
+      deviceId: 'dev',
+      endpoint: 'https://mock.test/events',
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      sleep,
+    })));
+    client.track('exit');
+
+    await client.shutdown(options);
+
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(sleep).not.toHaveBeenCalled();
+    expect(failedFiles(homeDir)).toHaveLength(1);
   });
 
   it('writes one JSONL line per event and keeps raw event names on disk fallback', async () => {
@@ -827,23 +1329,139 @@ describe('telemetry bootstrap', () => {
   it('disables the singleton without attaching a sink when opted out', async () => {
     const fetchImpl = vi.fn(async () => new Response('', { status: 200 }));
     vi.stubGlobal('fetch', fetchImpl);
-    const saved = process.env['KIMI_DISABLE_TELEMETRY'];
-    try {
-      process.env['KIMI_DISABLE_TELEMETRY'] = 'true';
-      initializeTelemetry({
-        homeDir: await tempHome(),
-        deviceId: 'dev',
-        appName: 'kimi-code-cli',
-        version: '1.2.3',
-      });
-      track('dropped');
-      await shutdownTelemetry();
-    } finally {
-      if (saved === undefined) delete process.env['KIMI_DISABLE_TELEMETRY'];
-      else process.env['KIMI_DISABLE_TELEMETRY'] = saved;
-    }
+    vi.stubEnv('KIMI_DISABLE_TELEMETRY', 'true');
+    initializeTelemetry({
+      homeDir: await tempHome(),
+      deviceId: 'dev',
+      appName: 'kimi-code-cli',
+      version: '1.2.3',
+    });
+    track('dropped');
+    await shutdownTelemetry();
 
     expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('starts paused and skips the disk replay when initiallyEnabled is false', async () => {
+    const homeDir = await tempHome();
+    const telemetryDir = join(homeDir, 'telemetry');
+    mkdirSync(telemetryDir, { recursive: true });
+    const spool = join(telemetryDir, 'failed_retry.jsonl');
+    writeFileSync(spool, `${JSON.stringify(sampleEvent('from_disk'))}\n`);
+    const fetchImpl = vi.fn(async () => new Response('', { status: 200 }));
+    vi.stubGlobal('fetch', fetchImpl);
+
+    initializeTelemetry({
+      homeDir,
+      deviceId: 'dev',
+      appName: 'kimi-code-cli',
+      version: '1.2.3',
+      initiallyEnabled: false,
+    });
+    track('dropped_while_paused');
+    await shutdownTelemetry();
+
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(statSync(spool).isFile()).toBe(true);
+  });
+
+  it('drops events queued before initialization when bootstrap starts paused', async () => {
+    const fetchImpl = vi.fn(async () => new Response('', { status: 200 }));
+    vi.stubGlobal('fetch', fetchImpl);
+
+    track('queued_before_init');
+    initializeTelemetry({
+      homeDir: await tempHome(),
+      deviceId: 'dev',
+      appName: 'kimi-code-cli',
+      version: '1.2.3',
+      initiallyEnabled: false,
+    });
+    await shutdownTelemetry();
+
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('resumes intake after a paused start without re-initialization', async () => {
+    const fetchImpl = vi.fn(async () => new Response('', { status: 200 }));
+    vi.stubGlobal('fetch', fetchImpl);
+
+    initializeTelemetry({
+      homeDir: await tempHome(),
+      deviceId: 'dev',
+      appName: 'kimi-code-cli',
+      version: '1.2.3',
+      initiallyEnabled: false,
+      endpoint: 'https://mock.test/events',
+    });
+    track('dropped');
+    setTelemetryEnabled(true);
+    track('sent');
+    await shutdownTelemetry();
+
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const init = requestInitFrom(fetchImpl);
+    const payload = JSON.parse(init.body as string) as { events: Array<{ event: string }> };
+    expect(payload.events[0]?.['event']).toBe('kfc_sent');
+  });
+
+  it('replays disk events on bootstrap by default', async () => {
+    const homeDir = await tempHome();
+    const telemetryDir = join(homeDir, 'telemetry');
+    mkdirSync(telemetryDir, { recursive: true });
+    const spool = join(telemetryDir, 'failed_default.jsonl');
+    writeFileSync(spool, `${JSON.stringify(sampleEvent('from_disk'))}\n`);
+    const fetchImpl = vi.fn(async () => new Response('', { status: 200 }));
+    vi.stubGlobal('fetch', fetchImpl);
+
+    initializeTelemetry({
+      homeDir,
+      deviceId: 'dev',
+      appName: 'kimi-code-cli',
+      version: '1.2.3',
+      endpoint: 'https://mock.test/events',
+    });
+    await vi.waitFor(() => {
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+    });
+    await shutdownTelemetry();
+
+    expect(() => statSync(spool)).toThrow();
+  });
+
+  it('replays disk events only once the caller is ready', async () => {
+    const homeDir = await tempHome();
+    const telemetryDir = join(homeDir, 'telemetry');
+    mkdirSync(telemetryDir, { recursive: true });
+    const spool = join(telemetryDir, 'failed_later.jsonl');
+    writeFileSync(spool, `${JSON.stringify(sampleEvent('from_disk'))}\n`);
+    const fetchImpl = vi.fn(async () => new Response('', { status: 200 }));
+    vi.stubGlobal('fetch', fetchImpl);
+    let becomeReady = (): void => {};
+    const ready = new Promise<void>((resolve) => {
+      becomeReady = resolve;
+    });
+
+    initializeTelemetry({
+      homeDir,
+      deviceId: 'dev',
+      appName: 'kimi-code-cli',
+      version: '1.2.3',
+      endpoint: 'https://mock.test/events',
+      resendSavedEventsAfter: ready,
+    });
+    track('sent_first');
+    await flushTelemetry();
+
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(statSync(spool).isFile()).toBe(true);
+
+    becomeReady();
+    await vi.waitFor(() => {
+      expect(() => statSync(spool)).toThrow();
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    await shutdownTelemetry();
   });
 
   it('queues singleton track calls before initialization, then flushes after bootstrap', async () => {
@@ -857,6 +1475,7 @@ describe('telemetry bootstrap', () => {
       sessionId: 'ses',
       appName: 'kimi-code-cli',
       version: '1.2.3',
+      endpoint: 'https://mock.test/events',
     });
 
     await shutdownTelemetry();
@@ -890,6 +1509,55 @@ describe('telemetry bootstrap', () => {
     expect(fetchImpl.mock.calls[0]?.[0]).toBe('https://mock.test/events');
   });
 
+  it('wires onUnexpectedError to property sanitization on the singleton', async () => {
+    const fetchImpl = vi.fn(async () => new Response('', { status: 200 }));
+    vi.stubGlobal('fetch', fetchImpl);
+    const onUnexpectedError = vi.fn();
+
+    initializeTelemetry({
+      homeDir: await tempHome(),
+      deviceId: 'dev',
+      appName: 'kimi-code-cli',
+      version: '1.2.3',
+      onUnexpectedError,
+    });
+    track('bad_props', { nested: { a: 1 } } as unknown as TelemetryProperties);
+    await shutdownTelemetry();
+
+    expect(onUnexpectedError).toHaveBeenCalledTimes(1);
+    expect(String(onUnexpectedError.mock.calls[0]?.[0])).toContain('"nested"');
+  });
+
+  it('reconciles the singleton sink model for subsequently tracked events', async () => {
+    const fetchImpl = vi.fn(async () => new Response('', { status: 200 }));
+    vi.stubGlobal('fetch', fetchImpl);
+
+    initializeTelemetry({
+      homeDir: await tempHome(),
+      deviceId: 'dev',
+      appName: 'kimi-code-cli',
+      version: '1.2.3',
+      model: 'model-a',
+      endpoint: 'https://mock.test/events',
+    });
+    track('first');
+    setTelemetryModel('model-b');
+    track('second');
+    setTelemetryModel(undefined);
+    track('third');
+    await shutdownTelemetry();
+
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const init = requestInitFrom(fetchImpl);
+    const payload = JSON.parse(init.body as string) as {
+      events: Array<{ event: string; context_model?: string }>;
+    };
+    const byEvent = new Map(payload.events.map((event) => [event.event, event]));
+    expect(byEvent.get('kfc_first')?.context_model).toBe('model-a');
+    expect(byEvent.get('kfc_second')?.context_model).toBe('model-b');
+    expect(byEvent.get('kfc_third')?.context_model).toBe('model-b');
+  });
+
   it('flushes the singleton synchronously to disk fallback', async () => {
     const homeDir = await tempHome();
     initializeTelemetry({
@@ -901,7 +1569,7 @@ describe('telemetry bootstrap', () => {
     });
     track('sync_flush');
 
-    flushTelemetrySync();
+    getDefaultTelemetryClient().flushSync();
 
     const telemetryDir = join(homeDir, 'telemetry');
     const file = readFileSync(join(telemetryDir, readdirOne(telemetryDir)), 'utf-8');
@@ -920,7 +1588,7 @@ describe('telemetry bootstrap', () => {
     });
 
     vi.advanceTimersByTime(1_500);
-    flushTelemetrySync();
+    getDefaultTelemetryClient().flushSync();
 
     const telemetryDir = join(homeDir, 'telemetry');
     const file = readFileSync(join(telemetryDir, readdirOne(telemetryDir)), 'utf-8');
@@ -1061,8 +1729,6 @@ describe('crash handler', () => {
     client.attachSink(makeSink(transport));
     setCrashPhase('runtime');
     installCrashHandlersForClient(client);
-    // The TUI registers its own rejection handler; while one exists the
-    // crash handler must observe (not rethrow) so the lifecycle is untouched.
     const owner = (): void => {};
     process.on('unhandledRejection', owner);
     try {
@@ -1085,21 +1751,41 @@ describe('crash handler', () => {
     });
   });
 
-  it('ignores aborted-operation rejections while observing', () => {
+  it('ignores aborted-operation rejections in both observing and sole-listener modes', () => {
     const client = new TelemetryClient();
     const transport = new RecordingTransport();
     client.attachSink(makeSink(transport));
     installCrashHandlersForClient(client);
+    const abort = new DOMException('The operation was aborted.', 'AbortError');
     const owner = (): void => {};
     process.on('unhandledRejection', owner);
     try {
       (process.emit as (event: string, ...args: unknown[]) => boolean)(
         'unhandledRejection',
-        new DOMException('The operation was aborted.', 'AbortError'),
+        abort,
         Promise.resolve(),
       );
     } finally {
       process.off('unhandledRejection', owner);
+    }
+
+    expect(transport.saved).toHaveLength(0);
+
+    uninstallCrashHandlers();
+    const others = process.listeners('unhandledRejection');
+    process.removeAllListeners('unhandledRejection');
+    installCrashHandlersForClient(client);
+    try {
+      (process.emit as (event: string, ...args: unknown[]) => boolean)(
+        'unhandledRejection',
+        abort,
+        Promise.resolve(),
+      );
+    } finally {
+      uninstallCrashHandlers();
+      for (const listener of others) {
+        process.on('unhandledRejection', listener as (...args: unknown[]) => void);
+      }
     }
 
     expect(transport.saved).toHaveLength(0);
@@ -1110,8 +1796,6 @@ describe('crash handler', () => {
     const transport = new RecordingTransport();
     client.attachSink(makeSink(transport));
     setCrashPhase('runtime');
-    // Vitest keeps its own rejection listeners; temporarily drop every
-    // listener so the crash handler is the sole one, as in print/server mode.
     const others = process.listeners('unhandledRejection');
     process.removeAllListeners('unhandledRejection');
     installCrashHandlersForClient(client);
@@ -1125,8 +1809,6 @@ describe('crash handler', () => {
         ),
       ).toThrow(reason);
 
-      // Tracked once as a rejection; when the rethrow later surfaces at the
-      // uncaughtException monitor it must not be reported a second time.
       expect(transport.saved[0]?.[0]).toMatchObject({
         event: 'crash',
         properties: {
@@ -1167,8 +1849,6 @@ describe('crash handler', () => {
       }
       expect(caught).toBe(reason);
 
-      // The plain-object reason is rethrown through the monitor; it must be
-      // deduped there, not reported as a second crash.
       (process.emit as (event: string, ...args: unknown[]) => boolean)(
         'uncaughtExceptionMonitor',
         reason,
@@ -1212,8 +1892,6 @@ describe('crash handler', () => {
       }
       expect(caught).toBe(null);
 
-      // The rethrown null reaches the monitor: deduped, and the error-type
-      // classification must not itself throw on null/undefined.
       expect(() => {
         emitCrash(null as unknown as Error);
       }).not.toThrow();
@@ -1264,7 +1942,7 @@ function numberProperty(
 ): number {
   const value = properties[key];
   if (typeof value !== 'number' || !Number.isFinite(value)) {
-    throw new Error(`Expected property ${key} to be a finite number, got ${String(value)}`);
+    throw new TypeError(`Expected property ${key} to be a finite number, got ${String(value)}`);
   }
   return value;
 }

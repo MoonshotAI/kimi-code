@@ -1,7 +1,3 @@
-// Client-side types — re-export server DTOs (type-only cross-package import).
-// The server's `agent-record-types.ts` is the single source of truth for
-// all session / agent / wire shapes.
-
 export type {
   SessionSummary,
   SessionDetail,
@@ -37,7 +33,20 @@ export type {
   ImportResult,
   LogLine,
   LogsResponse,
+  CoreContentPart,
 } from '../../server/src/lib/agent-record-types';
+import type { ContentPart } from '../../server/src/lib/agent-record-types';
+
+export function mediaUrlOf(part: Extract<ContentPart, { type: 'image_url' | 'audio_url' | 'video_url' }>): string {
+  switch (part.type) {
+    case 'image_url':
+      return part.imageUrl.url;
+    case 'audio_url':
+      return part.audioUrl.url;
+    case 'video_url':
+      return part.videoUrl.url;
+  }
+}
 
 export type {
   ProjectedMessage,
@@ -45,28 +54,22 @@ export type {
   ConfigSnapshot,
   ContextProjection,
   GoalSnapshot,
-} from '../../server/src/lib/context-projector';
+} from '../../server/src/lib/agent-record-types';
 
 export interface DeleteSessionResponse {
   sessionId: string;
   deleted: true;
 }
 
-/**
- * Shape returned by `GET /api/sessions/:id/context?agent=<agentId>`.
- *
- * Mirrors `ContextProjection` from context-projector, plus the `sessionId`
- * and `agentId` echoed by the route.
- */
 export interface ContextResponse {
   sessionId: string;
   agentId: string;
-  messages: import('../../server/src/lib/context-projector').ProjectedMessage[];
-  usage: import('../../server/src/lib/context-projector').UsageTotals;
+  messages: import('../../server/src/lib/agent-record-types').ProjectedMessage[];
+  usage: import('../../server/src/lib/agent-record-types').UsageTotals;
   contextTokens: number;
-  config: import('../../server/src/lib/context-projector').ConfigSnapshot;
+  config: import('../../server/src/lib/agent-record-types').ConfigSnapshot;
   permission: { mode: import('../../server/src/lib/agent-record-types').PermissionMode | null };
   planMode: { active: boolean; id?: string };
-  goal: import('../../server/src/lib/context-projector').GoalSnapshot | null;
+  goal: import('../../server/src/lib/agent-record-types').GoalSnapshot | null;
   swarm: { active: boolean; trigger?: string };
 }

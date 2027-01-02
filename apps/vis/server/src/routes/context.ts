@@ -24,15 +24,20 @@ export function contextRoute(home: string = KIMI_CODE_HOME): Hono {
       return c.json({ error: 'agent wire not found', code: 'NOT_FOUND' }, 404);
     }
     try {
+      const mode = c.req.query('history') === 'full' ? 'full' : 'model';
       const wire = await readAgentWire(
         join(detail.sessionDir, 'agents', agentId, 'wire.jsonl'),
+        { pruneHistory: mode === 'model' },
       );
       const baseUrl = new URL(c.req.url).origin;
       rehydrateWireEntries(wire.records, id, agentId, baseUrl);
-      // `?history=full` reconstructs the FULL pre-compaction/undo/clear history
-      // for debugging; the default mirrors the model's-eye post-compaction view.
-      const mode = c.req.query('history') === 'full' ? 'full' : 'model';
-      const proj = projectContext(wire.records, mode);
+      if (wire.degraded && mode === 'model') {
+        return c.json({
+          error: `cannot reconstruct model context from unknown wire protocol_version "${wire.metadata.protocolVersion}"`,
+          code: 'READ_ERROR',
+        }, 500);
+      }
+      const proj = projectContext(wire.records, mode, wire.frames);
       return c.json({
         sessionId: id,
         agentId,

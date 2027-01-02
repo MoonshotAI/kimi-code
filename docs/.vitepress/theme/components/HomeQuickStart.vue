@@ -5,8 +5,9 @@ import { computed, ref } from 'vue'
 const { lang } = useData()
 const isZh = computed(() => lang.value.startsWith('zh'))
 
-const installMacCommand = 'curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash'
-const installWinCommand = 'irm https://code.kimi.com/kimi-code/install.ps1 | iex'
+const installBaseUrl = computed(() => `https://code.kimi.${isZh.value ? 'com' : 'ai'}/kimi-code`)
+const installMacCommand = computed(() => `curl -fsSL ${installBaseUrl.value}/install.sh | bash`)
+const installWinCommand = computed(() => `irm ${installBaseUrl.value}/install.ps1 | iex`)
 const runCommand = 'kimi'
 
 const copy = computed(() => isZh.value

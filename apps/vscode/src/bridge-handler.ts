@@ -13,6 +13,8 @@ import { FileManager } from "./managers/file.manager";
 import { KimiRuntime } from "./runtime/kimi-runtime";
 import type { SessionRuntime } from "./runtime/session-runtime";
 import { areSameFsPath } from "./utils/fs-path";
+import { updateLoginContext } from "./utils/context";
+import { resolveExtensionRegion } from "./utils/region";
 import {
   isWorkspacePathContained,
   isWorkspacePathContainedSync,
@@ -37,25 +39,22 @@ export class BridgeHandler {
     private readonly showLogs: ShowLogsFn,
     private readonly writeLog: (message: string) => void,
   ) {
-    const useAgentCoreV1 = VSCodeSettings.useAgentCoreV1;
     try {
       this.runtime = new KimiRuntime({
         version: VSCodeSettings.getExtensionConfig().version,
-        useAgentCoreV1,
         broadcast,
         captureBaseline: (session, filePath, webviewIds) => {
           this.captureFileBaseline(session, filePath, webviewIds);
         },
         log: (message, error) => this.logRuntimeError(message, error),
+        onAuthChanged: async () => {
+          await updateLoginContext(this.runtime.harness);
+          resolveExtensionRegion({ homeDir: this.runtime.harness.homeDir, refresh: true });
+        },
       });
     } catch (error) {
-      // No silent fallback: report the failure with the rollback path, so the
-      // user can report it or switch engines and reload.
-      const rollbackHint = useAgentCoreV1
-        ? ""
-        : " You can roll back to the legacy engine: enable the 'kimi.useAgentCoreV1' setting and reload the window.";
       throw new Error(
-        `Failed to start the Kimi engine: ${error instanceof Error ? error.message : String(error)}.${rollbackHint}`,
+        `Failed to start the Kimi engine: ${error instanceof Error ? error.message : String(error)}.`,
         { cause: error },
       );
     }
@@ -179,9 +178,10 @@ export class BridgeHandler {
       },
       resumeSession: async (sessionId) => {
         const current = this.runtime.getSession(sessionId);
-        const session =
-          current?.session ??
-          (await this.runtime.harness.resumeSession({ id: sessionId, includeSubagents: true }));
+        if (current?.isBusy) {
+          throw new Error("It is still answering. Open it here when the answer is complete.");
+        }
+        const session = await this.runtime.harness.resumeSession({ id: sessionId, includeSubagents: true });
         if (!areSameFsPath(session.workDir, this.requireWorkDir(webviewId))) {
           if (current === undefined) {
             await session.close().catch((error: unknown) => {
@@ -224,15 +224,8 @@ export class BridgeHandler {
     selection: vscode.Selection,
   ): Promise<string | null> {
     const workDirUri = this.getWorkDirUri(webviewId);
-    // Mirror the CLI/TUI: no UI-level directory gate on mentions. Inside the
-    // working directory the mention is relative; outside it (for example a
-    // file under the session's additionalDirs) it falls back to the absolute
-    // path, and the session's tool layer decides readability. Virtual
-    // documents (untitled:, git:, ...) have no meaningful path to mention.
     if (workDirUri === null || documentUri.scheme !== workDirUri.scheme) return null;
     const filePath = relativeWorkspacePath(workDirUri, documentUri) ?? documentUri.fsPath;
-    // Quote paths containing spaces, as the CLI/TUI mention completers do, so
-    // whitespace cannot split the path; any line range goes after the quote.
     const mentionTarget = filePath.includes(" ") ? `"${filePath}"` : filePath;
 
     if (selection.isEmpty) return `@${mentionTarget}`;
@@ -302,7 +295,6 @@ export class BridgeHandler {
   }
 
   private trace(id: string, method: string, durationMs: number, ok: boolean): void {
-    // Deliberately exclude params, prompt text, file paths, and credentials.
     const line = `[bridge] id=${id} method=${method} ok=${String(ok)} durationMs=${durationMs}`;
     console.debug(`[kimi-vscode] ${line}`);
     this.writeLog(line);

@@ -1,14 +1,21 @@
-import { isDraft, original } from 'immer';
+import { freeze, isDraft, original } from 'immer';
 
-import type { FinishReason } from '#/kosong/contract/provider';
-import { createToolMessage, type ContentPart, type ToolCall } from '#/kosong/contract/message';
-import type { TokenUsage } from '#/kosong/contract/usage';
+import type { FinishReason } from '@moonshot-ai/core/llm/response';
+import { createToolMessage, type ContentPart, type PassthroughFields, type ToolCall } from '@moonshot-ai/core/llm/message';
+import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
+import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 
-import type { ContextMessage } from './types';
+import type { ContextMessage, ContextMessageTiming } from './types';
 import { isVacuousContentPart } from './vacuousContent';
 
 const TOOL_INTERRUPTED_ON_RESUME_OUTPUT =
   'Tool execution was interrupted before its result was recorded. Do not assume the tool completed successfully.';
+
+export interface AssistantSealMeta {
+  readonly usage?: TokenUsage;
+  readonly llmTiming?: ContextMessageTiming;
+  readonly providerMessageId?: string;
+}
 
 export type LoopRecordedEvent =
   | {
@@ -30,14 +37,23 @@ export type LoopRecordedEvent =
       readonly llmServerFirstTokenMs?: number;
       readonly llmServerDecodeMs?: number;
       readonly llmClientConsumeMs?: number;
+      readonly llmClientBlockedMs?: number;
       readonly messageId?: string;
       readonly providerFinishReason?: FinishReason;
       readonly rawFinishReason?: string;
+      readonly provider?: string;
+      readonly protocol?: string;
+      readonly model?: string;
+      readonly requestId?: string;
+      readonly thinkingEffort?: string;
     }
   | {
       readonly type: 'content.part';
       readonly stepUuid: string;
       readonly part: ContentPart;
+      readonly block?: number;
+      readonly startedAt?: number;
+      readonly durationMs?: number;
       readonly uuid?: string;
       readonly turnId?: string;
       readonly step?: number;
@@ -46,9 +62,15 @@ export type LoopRecordedEvent =
       readonly type: 'tool.call';
       readonly stepUuid: string;
       readonly toolCallId: string;
+      readonly callIndex?: number;
+      readonly rawId?: string;
       readonly name: string;
       readonly args?: unknown;
+      readonly argsRaw?: string;
+      readonly argumentsError?: string;
       readonly extras?: Record<string, unknown>;
+      readonly passthrough?: PassthroughFields;
+      readonly display?: ToolInputDisplay;
       readonly uuid?: string;
       readonly turnId?: string;
       readonly step?: number;
@@ -60,6 +82,7 @@ export type LoopRecordedEvent =
         readonly output: string | readonly ContentPart[];
         readonly isError?: boolean;
         readonly note?: string;
+        readonly durationMs?: number;
       };
       readonly parentUuid?: string;
     };
@@ -67,62 +90,135 @@ export type LoopRecordedEvent =
 export interface LoopEventFoldSink {
   openAssistant(time: number | undefined): void;
   appendOpenContent(part: ContentPart): void;
-  appendOpenToolCall(call: ToolCall): void;
+  insertOpenToolCall(call: ToolCall, display?: ToolInputDisplay, position?: number): void;
   dropOpenAssistant(): void;
-  sealOpenAssistant(): void;
+  sealOpenAssistant(meta?: AssistantSealMeta): void;
   pushToolMessage(message: ContextMessage, time: number | undefined): void;
   pushMessage(message: ContextMessage, time: number | undefined): void;
 }
 
 export interface LoopEventFold {
+  readonly hasBufferedMessages: boolean;
   appendMessage(message: ContextMessage, time?: number): void;
   loopEvent(event: LoopRecordedEvent, time?: number): void;
   settle(time?: number): void;
   reset(): void;
 }
 
+export function recordedToolCall(
+  event: Extract<LoopRecordedEvent, { type: 'tool.call' }>,
+): ToolCall {
+  // Older journals used an empty string for a call with no argument deltas.
+  const legacyArgs = event.args === '' ? {} : event.args;
+  return {
+    type: 'function',
+    id: event.toolCallId,
+    name: event.name,
+    arguments: event.argsRaw ?? (legacyArgs === undefined ? null : JSON.stringify(legacyArgs)),
+    ...(event.argumentsError === undefined ? {} : { argumentsError: event.argumentsError }),
+    extras: event.extras,
+    ...(event.passthrough === undefined ? {} : { passthrough: event.passthrough }),
+    rawId: event.rawId,
+  };
+}
+
+export function placeToolCall(placed: number[], callIndex: number): number {
+  const later = placed.findIndex((known) => known > callIndex);
+  const position = later < 0 ? placed.length : later;
+  placed.splice(position, 0, callIndex);
+  return position;
+}
+
 export function createLoopEventFold(sink: LoopEventFoldSink): LoopEventFold {
   return createLoopEventFoldWithState(sink);
+}
+
+interface ReplayFold extends LoopEventFold {
+  readonly hasBufferedMessages: boolean;
 }
 
 interface InitialFoldState {
   readonly openHasToolCalls: boolean;
   readonly openVacuous: boolean;
-  readonly pendingToolCallIds: readonly string[];
+  readonly pendingToolCalls: readonly { readonly id: string; readonly name: string }[];
 }
 
 function createLoopEventFoldWithState(
   sink: LoopEventFoldSink,
   initial?: InitialFoldState,
-): LoopEventFold {
+): ReplayFold {
   let openStepUuid: string | null | undefined = initial === undefined ? undefined : null;
   let openHasToolCalls = initial?.openHasToolCalls ?? false;
   let openVacuous = initial?.openVacuous ?? true;
-  const pending = new Set(initial?.pendingToolCallIds);
+  let openCallIndexes: number[] | undefined = initial === undefined ? [] : undefined;
+  let openCallIds: string[] = [];
+  let nextResultIndex = 0;
+  const heldResults = new Map<string, { message: ContextMessage; time: number | undefined }>();
+  const pending = new Map<string, string>(
+    initial?.pendingToolCalls.map((call) => [call.id, call.name]),
+  );
   let deferred: { message: ContextMessage; time: number | undefined }[] = [];
 
   const flushDeferred = (): void => {
-    if (pending.size > 0 || deferred.length === 0) return;
+    if (pending.size > 0 || heldResults.size > 0 || deferred.length === 0) return;
     for (const entry of deferred) sink.pushMessage(entry.message, entry.time);
     deferred = [];
   };
-  const closePending = (time: number | undefined): void => {
-    if (pending.size === 0) return;
-    for (const toolCallId of pending) {
-      sink.pushToolMessage(interruptedToolMessage(toolCallId), time);
+  const releaseHeldResults = (): void => {
+    for (const toolCallId of openCallIds) {
+      const held = heldResults.get(toolCallId);
+      if (held !== undefined) sink.pushToolMessage(held.message, held.time);
     }
+    heldResults.clear();
+  };
+  const releaseResultsInOrder = (): void => {
+    while (openCallIndexes !== undefined) {
+      const toolCallId = openCallIds[openCallIndexes.indexOf(nextResultIndex)];
+      const held = toolCallId === undefined ? undefined : heldResults.get(toolCallId);
+      if (toolCallId === undefined || held === undefined) return;
+      sink.pushToolMessage(held.message, held.time);
+      heldResults.delete(toolCallId);
+      nextResultIndex += 1;
+    }
+  };
+  const closePending = (time: number | undefined): void => {
+    if (pending.size === 0 && heldResults.size === 0) return;
+    const order = openCallIndexes === undefined ? [...pending.keys()] : openCallIds;
+    for (const toolCallId of order) {
+      const held = heldResults.get(toolCallId);
+      if (held !== undefined) {
+        sink.pushToolMessage(held.message, held.time);
+        continue;
+      }
+      if (!pending.has(toolCallId)) continue;
+      const hasRecordedResult = deferred.some(
+        (entry) => entry.message.role === 'tool' && entry.message.toolCallId === toolCallId,
+      );
+      if (!hasRecordedResult) sink.pushToolMessage(interruptedToolMessage(toolCallId), time);
+    }
+    heldResults.clear();
     pending.clear();
     flushDeferred();
   };
-  const settleOpen = (time: number | undefined): void => {
+  const settleOpen = (time: number | undefined, meta?: AssistantSealMeta): void => {
     if (openStepUuid === undefined) return;
     closePending(time);
     if (!openHasToolCalls && openVacuous) {
       sink.dropOpenAssistant();
     } else {
-      sink.sealOpenAssistant();
+      sink.sealOpenAssistant(meta);
     }
     openStepUuid = undefined;
+  };
+  const placeOpenCall = (toolCallId: string, callIndex: number | undefined): number | undefined => {
+    if (openCallIndexes === undefined || callIndex === undefined) {
+      releaseHeldResults();
+      openCallIndexes = undefined;
+      return undefined;
+    }
+    const position = placeToolCall(openCallIndexes, callIndex);
+    openCallIds.splice(position, 0, toolCallId);
+    return position;
   };
   const acceptsOpenStep = (stepUuid: string): boolean => {
     if (openStepUuid === undefined) return false;
@@ -134,8 +230,11 @@ function createLoopEventFoldWithState(
   };
 
   return {
+    get hasBufferedMessages() {
+      return deferred.length > 0 || heldResults.size > 0;
+    },
     appendMessage(message, time) {
-      if (pending.size > 0) {
+      if (pending.size > 0 || heldResults.size > 0) {
         deferred.push({ message, time });
         return;
       }
@@ -149,31 +248,30 @@ function createLoopEventFoldWithState(
           openStepUuid = event.uuid;
           openHasToolCalls = false;
           openVacuous = true;
+          openCallIndexes = [];
+          openCallIds = [];
+          nextResultIndex = 0;
           return;
         }
         case 'step.end': {
-          if (event.finishReason === 'interrupted' || event.finishReason === 'error') return;
-          settleOpen(time);
+          settleOpen(time, stepEndSealMeta(event));
           flushDeferred();
           return;
         }
         case 'content.part': {
           if (!acceptsOpenStep(event.stepUuid)) return;
-          sink.appendOpenContent(event.part);
-          openVacuous = openVacuous && isVacuousContentPart(event.part);
+          const part = event.part as ContentPart | null | undefined;
+          if (part === null || typeof part !== 'object') return;
+          if (part.type !== 'text' && part.type !== 'think' && part.type !== 'image_url' && part.type !== 'audio_url' && part.type !== 'video_url') return;
+          sink.appendOpenContent(part);
+          openVacuous = openVacuous && isVacuousContentPart(part);
           return;
         }
         case 'tool.call': {
           if (!acceptsOpenStep(event.stepUuid)) return;
-          const call: ToolCall = {
-            type: 'function',
-            id: event.toolCallId,
-            name: event.name,
-            arguments: event.args === undefined ? null : JSON.stringify(event.args),
-            ...(event.extras !== undefined ? { extras: event.extras } : {}),
-          };
-          sink.appendOpenToolCall(call);
-          pending.add(event.toolCallId);
+          const call = recordedToolCall(event);
+          sink.insertOpenToolCall(call, event.display, placeOpenCall(event.toolCallId, event.callIndex));
+          pending.set(event.toolCallId, event.name);
           openHasToolCalls = true;
           return;
         }
@@ -181,17 +279,21 @@ function createLoopEventFoldWithState(
           if (!pending.has(event.toolCallId)) return;
           pending.delete(event.toolCallId);
           const output = event.result.output;
-          sink.pushToolMessage(
-            {
-              ...createToolMessage(
-                event.toolCallId,
-                typeof output === 'string' ? output : [...output],
-              ),
-              isError: event.result.isError,
-              note: event.result.note,
-            },
-            time,
-          );
+          const message: ContextMessage = {
+            ...createToolMessage(
+              event.toolCallId,
+              typeof output === 'string' ? output : [...output],
+            ),
+            isError: event.result.isError,
+            note: event.result.note,
+            durationMs: event.result.durationMs,
+          };
+          if (openCallIndexes === undefined) {
+            sink.pushToolMessage(message, time);
+          } else {
+            heldResults.set(event.toolCallId, { message, time });
+            releaseResultsInOrder();
+          }
           flushDeferred();
           return;
         }
@@ -211,13 +313,14 @@ function createLoopEventFoldWithState(
   };
 }
 
-interface ImmutableFoldSink extends LoopEventFoldSink {
+interface FoldSink extends LoopEventFoldSink {
   current(): readonly ContextMessage[];
+  setMutable(mutable: boolean): void;
 }
 
 interface BoundFold {
-  readonly fold: LoopEventFold;
-  readonly sink: ImmutableFoldSink;
+  readonly fold: ReplayFold;
+  readonly sink: FoldSink;
 }
 
 const boundFoldMap = new WeakMap<object, BoundFold>();
@@ -225,8 +328,10 @@ const boundFoldMap = new WeakMap<object, BoundFold>();
 export function foldAppendMessage(
   state: readonly ContextMessage[],
   message: ContextMessage,
+  mutable = false,
 ): readonly ContextMessage[] {
-  const bound = boundOf(state);
+  const bound = boundOf(state, mutable);
+  bound.sink.setMutable(mutable);
   bound.fold.appendMessage(message, undefined);
   return bind(bound, bound.sink.current());
 }
@@ -234,23 +339,38 @@ export function foldAppendMessage(
 export function foldLoopEvent(
   state: readonly ContextMessage[],
   event: LoopRecordedEvent,
+  mutable = false,
 ): readonly ContextMessage[] {
-  const bound = boundOf(state);
+  const bound = boundOf(state, mutable);
+  bound.sink.setMutable(mutable);
   bound.fold.loopEvent(event, undefined);
   return bind(bound, bound.sink.current());
 }
 
+export function foldBeforeCompaction(state: readonly ContextMessage[]): readonly ContextMessage[] {
+  // A compaction can replace the fold before step.begin drains an interrupted
+  // tool batch. Leave unbuffered steps alone: legacy cuts count the open frame.
+  const bound = boundOf(state, false);
+  return bound.fold.hasBufferedMessages ? foldSettle(state) : state;
+}
+
+export function foldSettle(state: readonly ContextMessage[]): readonly ContextMessage[] {
+  const bound = boundOf(state, false);
+  bound.fold.settle(undefined);
+  return bind(bound, bound.sink.current());
+}
+
 export function resetFold(state: readonly ContextMessage[]): readonly ContextMessage[] {
-  const sink = createImmutableFoldSink(state);
-  boundFoldMap.set(state, { fold: createLoopEventFold(sink), sink });
+  const sink = createFoldSink(state, false);
+  boundFoldMap.set(state, { fold: createLoopEventFoldWithState(sink), sink });
   return state;
 }
 
-function boundOf(state: readonly ContextMessage[]): BoundFold {
+function boundOf(state: readonly ContextMessage[], mutable: boolean): BoundFold {
   const key = keyOf(state);
   let bound = boundFoldMap.get(key);
   if (bound === undefined || bound.sink.current() !== key) {
-    const sink = createImmutableFoldSink(key);
+    const sink = createFoldSink(key, mutable);
     bound = { fold: createLoopEventFoldWithState(sink, recoverFoldState(key)), sink };
     boundFoldMap.set(key, bound);
   }
@@ -267,41 +387,89 @@ function keyOf(state: readonly ContextMessage[]): readonly ContextMessage[] {
   return (isDraft(state) ? original(state as any) : state) as readonly ContextMessage[];
 }
 
-function createImmutableFoldSink(initial: readonly ContextMessage[]): ImmutableFoldSink {
-  let current = initial;
+function createFoldSink(initial: readonly ContextMessage[], initialMutable: boolean): FoldSink {
+  let current: readonly ContextMessage[] = initial;
+  let mutable = false;
+  const setMutable = (next: boolean): void => {
+    mutable = next;
+    if (mutable && Object.isFrozen(current)) current = [...current];
+  };
+  setMutable(initialMutable);
   let openIndex = findOpenAssistantIndex(initial);
   const updateOpen = (update: (message: ContextMessage) => ContextMessage): void => {
     if (openIndex === -1) return;
+    if (mutable) {
+      (current as ContextMessage[])[openIndex] = update(current[openIndex]!);
+      return;
+    }
     const next = current.slice();
-    next[openIndex] = update(next[openIndex]!);
-    current = next;
+    next[openIndex] = freeze(update(next[openIndex]!), true);
+    current = Object.freeze(next);
   };
   return {
     current: () => current,
+    setMutable,
     openAssistant: () => {
-      current = [...current, { role: 'assistant', content: [], toolCalls: [], partial: true }];
+      if (mutable) {
+        (current as ContextMessage[]).push({ role: 'assistant', content: [], toolCalls: [], partial: true });
+      } else {
+        current = Object.freeze([
+          ...current,
+          freeze<ContextMessage>({ role: 'assistant', content: [], toolCalls: [], partial: true }, true),
+        ]);
+      }
       openIndex = current.length - 1;
     },
     appendOpenContent: (part) => {
       updateOpen((message) => ({ ...message, content: [...message.content, part] }));
     },
-    appendOpenToolCall: (call) => {
-      updateOpen((message) => ({ ...message, toolCalls: [...message.toolCalls, call] }));
+    insertOpenToolCall: (call, display, position) => {
+      updateOpen((message) => {
+        if (message.role !== 'assistant') return message;
+        const toolCalls = [...message.toolCalls];
+        toolCalls.splice(position ?? toolCalls.length, 0, call);
+        return {
+          ...message,
+          toolCalls,
+          toolCallDisplays:
+            display === undefined
+              ? message.toolCallDisplays
+              : { ...message.toolCallDisplays, [call.id]: display },
+        };
+      });
     },
     dropOpenAssistant: () => {
       if (openIndex === -1) return;
-      current = [...current.slice(0, openIndex), ...current.slice(openIndex + 1)];
+      if (mutable) {
+        (current as ContextMessage[]).splice(openIndex, 1);
+      } else {
+        current = Object.freeze([...current.slice(0, openIndex), ...current.slice(openIndex + 1)]);
+      }
       openIndex = -1;
     },
-    sealOpenAssistant: () => {
-      updateOpen((message) => ({ ...message, partial: undefined }));
+    sealOpenAssistant: (meta) => {
+      updateOpen((message) => ({
+        ...message,
+        usage: meta?.usage,
+        llmTiming: meta?.llmTiming,
+        providerMessageId: meta?.providerMessageId,
+        partial: undefined,
+      }));
       openIndex = -1;
     },
     pushToolMessage: (message) => {
-      current = [...current, message];
+      if (mutable) {
+        (current as ContextMessage[]).push(message);
+      } else {
+        current = Object.freeze([...current, freeze(message, true)]);
+      }
     },
     pushMessage: (message) => {
-      current = [...current, message];
+      if (mutable) {
+        (current as ContextMessage[]).push(message);
+      } else {
+        current = Object.freeze([...current, freeze(message, true)]);
+      }
     },
   };
 }
@@ -317,6 +485,7 @@ function recoverFoldState(state: readonly ContextMessage[]): InitialFoldState | 
   const openIndex = findOpenAssistantIndex(state);
   if (openIndex === -1) return undefined;
   const open = state[openIndex]!;
+  if (open.role !== 'assistant') return undefined;
   const resolvedToolCallIds = new Set<string>();
   for (let i = openIndex + 1; i < state.length; i++) {
     const message = state[i]!;
@@ -327,9 +496,9 @@ function recoverFoldState(state: readonly ContextMessage[]): InitialFoldState | 
   return {
     openHasToolCalls: open.toolCalls.length > 0,
     openVacuous: open.content.every(isVacuousContentPart),
-    pendingToolCallIds: open.toolCalls
-      .map((call) => call.id)
-      .filter((toolCallId) => !resolvedToolCallIds.has(toolCallId)),
+    pendingToolCalls: open.toolCalls
+      .filter((call) => !resolvedToolCallIds.has(call.id))
+      .map((call) => ({ id: call.id, name: call.name })),
   };
 }
 
@@ -337,5 +506,21 @@ function interruptedToolMessage(toolCallId: string): ContextMessage {
   return {
     ...createToolMessage(toolCallId, TOOL_INTERRUPTED_ON_RESUME_OUTPUT),
     isError: true,
+  };
+}
+
+function stepEndSealMeta(
+  event: Extract<LoopRecordedEvent, { type: 'step.end' }>,
+): AssistantSealMeta | undefined {
+  const timing: ContextMessageTiming = {
+    llmFirstTokenLatencyMs: event.llmFirstTokenLatencyMs,
+    llmStreamDurationMs: event.llmStreamDurationMs,
+  };
+  const hasTiming = Object.values(timing).some((value) => value !== undefined);
+  if (event.usage === undefined && !hasTiming && event.messageId === undefined) return undefined;
+  return {
+    usage: event.usage,
+    llmTiming: hasTiming ? timing : undefined,
+    providerMessageId: event.messageId,
   };
 }

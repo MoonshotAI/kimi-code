@@ -1,13 +1,7 @@
 import {
-  ErrorCodes,
-  KimiError,
-  resolveKimiHome,
-  type Logger,
-  type ModelProvider,
-  type ResolvedRuntimeProvider,
-} from '@moonshot-ai/agent-core';
-import {
+  BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
   createKimiDefaultHeaders,
+  isBusinessMembershipRevokedCode,
   KIMI_CODE_FLOW_CONFIG,
   KIMI_CODE_PROVIDER_NAME,
   KimiOAuthToolkit,
@@ -16,13 +10,21 @@ import {
   resolveKimiCodeOAuthRef,
   type KimiHostIdentity,
   type ManagedKimiOAuthRef,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
+import {
+  APIStatusError,
+  resolveKimiHome,
+  UNKNOWN_CAPABILITY,
+} from '@moonshot-ai/agent-core-v2';
+
+import { ErrorCodes, KimiError } from '#/errors';
+import type { Logger } from '#/logging/index';
 import type {
+  ModelProvider,
   ProviderConfig as KosongProviderConfig,
   ProviderRequestAuth,
-} from '@moonshot-ai/kosong';
-import { APIStatusError, UNKNOWN_CAPABILITY } from '@moonshot-ai/kosong';
-
+  ResolvedRuntimeProvider,
+} from '#/model-provider';
 import { mapOAuthTokenError } from '#/oauth-error';
 
 export interface KimiForCodingProviderOptions extends KimiHostIdentity {
@@ -112,6 +114,19 @@ export class KimiForCodingProvider implements ModelProvider {
         } catch (error) {
           const is401 = error instanceof APIStatusError && error.statusCode === 401;
           if (!is401) throw error;
+          const providerCode =
+            error.providerErrorCode ?? error.details?.['providerErrorCode'] ?? error.code;
+          if (isBusinessMembershipRevokedCode(providerCode)) {
+            throw new KimiError(
+              ErrorCodes.PROVIDER_AUTH_ERROR,
+              BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
+              {
+                details: { statusCode: 401, providerErrorCode: providerCode },
+                retryable: false,
+                cause: error,
+              },
+            );
+          }
           if (refreshed) {
             throw new KimiError(
               ErrorCodes.AUTH_LOGIN_REQUIRED,
@@ -133,10 +148,6 @@ export class KimiForCodingProvider implements ModelProvider {
       });
       return { apiKey };
     } catch (error) {
-      // Classify OAuth token failures into the public KimiError protocol so the
-      // turn surfaces `auth.login_required` / `provider.connection_error`
-      // instead of collapsing everything to `internal`. Unrecognized errors are
-      // rethrown raw (see mapOAuthTokenError).
       throw mapOAuthTokenError(error, KIMI_CODE_PROVIDER_NAME) ?? error;
     }
   }

@@ -1,91 +1,89 @@
-/**
- * Summary-style renderers — produce optional inline-glance content for
- * tools whose raw output is high-volume but low-information (Grep,
- * Glob). The numeric summary (line counts, exit codes, sizes) lives in
- * the header chip (see chip.ts), so most tools intentionally render an
- * empty body and only expose details when the global expand toggle is
- * on.
- *
- * Errors always fall through to the truncated renderer so the user
- * sees the actual error message, not a synthetic summary.
- */
-
 import type { Component } from '@moonshot-ai/pi-tui';
-import { Text } from '@moonshot-ai/pi-tui';
-import chalk from 'chalk';
 
+import { OUTCOME_GLANCE_SAMPLES, OUTCOME_ROW_INDENT } from '#/tui/constant/rendering';
+import { t } from '#/tui/i18n';
+
+import { parseGlobOutput, parseGrepOutput, searchNoticeOnly } from './grep-output';
+import { parseReadMediaOutput, readMediaSummary } from './media';
+import { outcomeRow, outcomeRows } from './outcome';
 import { renderTruncated } from './truncated';
-import type { ResultRenderer } from './types';
+import { CardOnly, dimPaddedText, isSpilledToolOutput, type ResultRenderer } from './types';
 
-const GLANCE_SAMPLES = 3;
+interface Glance {
+  readonly samples: string;
+  readonly moreCount: number;
+}
 
 type GlanceFn = (
   toolCall: Parameters<ResultRenderer>[0],
   result: Parameters<ResultRenderer>[1],
-) => string;
+) => Glance | null | 'fallback';
 
 function withGlance(glance: GlanceFn | null): ResultRenderer {
   return (toolCall, result, ctx) => {
-    if (result.is_error) return renderTruncated(toolCall, result, ctx);
+    if (result.is_error || isSpilledToolOutput(result.output)) {
+      return renderTruncated(toolCall, result, ctx);
+    }
 
     const out: Component[] = [];
     if (glance !== null) {
-      const line = glance(toolCall, result);
-      if (line.length > 0) {
-        out.push(new Text(`  ${chalk.dim(line)}`, 0, 0));
+      const parts = glance(toolCall, result);
+      if (parts === 'fallback') return renderTruncated(toolCall, result, ctx);
+      if (parts !== null) {
+        const tail =
+          parts.moreCount > 0
+            ? t({
+                en: `, +${String(parts.moreCount)} more`,
+                zh: ` · 还有 ${String(parts.moreCount)} 个`,
+              })
+            : '';
+        out.push(
+          ctx.expanded
+            ? new CardOnly(dimPaddedText(`${parts.samples}${tail}`, 2))
+            : outcomeRow(OUTCOME_ROW_INDENT, parts.samples, tail),
+        );
       }
     }
     if (ctx.expanded && result.output.length > 0) {
-      out.push(new Text(chalk.dim(result.output), 4, 0));
+      out.push(dimPaddedText(result.output, 4));
     }
     return out;
   };
 }
 
-function nonEmptyLines(text: string): string[] {
-  if (text.length === 0) return [];
-  return text.split('\n').filter((line) => line.length > 0);
+function sampleList(labels: readonly string[], total = labels.length): Glance | null {
+  if (labels.length === 0) return null;
+  const samples = labels.slice(0, OUTCOME_GLANCE_SAMPLES);
+  return { samples: samples.join(', '), moreCount: total - samples.length };
 }
 
-// Strip a trailing `:line:col:text` so the glance shows the file path
-// only, even when grep is in `content` mode (`src/foo.ts:42:    foo()`).
-function pathFromGrepLine(line: string): string {
-  const idx = line.indexOf(':');
-  if (idx <= 0) return line;
-  const second = line.indexOf(':', idx + 1);
-  if (second <= 0) return line;
-  return line.slice(0, second);
-}
-
-const grepGlance: GlanceFn = (_toolCall, result) => {
-  const lines = nonEmptyLines(result.output);
-  if (lines.length === 0) return '';
-  const samples = lines.slice(0, GLANCE_SAMPLES).map(pathFromGrepLine);
-  const remaining = lines.length - samples.length;
-  const tail = remaining > 0 ? `, +${String(remaining)} more` : '';
-  return `${samples.join(', ')}${tail}`;
+const grepGlance: GlanceFn = (toolCall, result) => {
+  if (searchNoticeOnly(toolCall, result.output)) return 'fallback';
+  const stats = parseGrepOutput(toolCall, result.output);
+  const labels = stats.entries.map((entry) => entry.label);
+  return sampleList(labels, Math.max(labels.length, stats.total));
 };
 
-const globGlance: GlanceFn = (_toolCall, result) => {
-  const lines = nonEmptyLines(result.output);
-  if (lines.length === 0) return '';
-  const samples = lines.slice(0, GLANCE_SAMPLES);
-  const remaining = lines.length - samples.length;
-  const tail = remaining > 0 ? `, +${String(remaining)} more` : '';
-  return `${samples.join(', ')}${tail}`;
+const globGlance: GlanceFn = (toolCall, result) => {
+  if (searchNoticeOnly(toolCall, result.output)) return 'fallback';
+  return sampleList(parseGlobOutput(result.output).entries);
 };
 
-// ── Exports ──────────────────────────────────────────────────────────
-
-// Tools whose chip already conveys everything — the body is empty in
-// the collapsed state and only the raw output appears when expanded.
-export const readSummary: ResultRenderer = withGlance(null);
+const textReadSummary = withGlance(null);
+export const readSummary: ResultRenderer = (toolCall, result, ctx) =>
+  !result.is_error && parseReadMediaOutput(result.output) !== null
+    ? readMediaSummary(toolCall, result, ctx)
+    : textReadSummary(toolCall, result, ctx);
 export const fetchSummary: ResultRenderer = withGlance(null);
 export const webSearchSummary: ResultRenderer = withGlance(null);
 export const thinkSummary: ResultRenderer = withGlance(null);
-export const editSummary: ResultRenderer = withGlance(null);
-export const writeSummary: ResultRenderer = withGlance(null);
 
-// Tools that benefit from inline path samples below the chip.
+const FILE_CHANGE_ACK = /^(?:Replaced \d+ occurrences? in |(?:Wrote|Appended) \d+ bytes to )/;
+export const fileChangeSummary: ResultRenderer = (toolCall, result, ctx) => {
+  if (result.is_error) return renderTruncated(toolCall, result, ctx);
+  if (FILE_CHANGE_ACK.test(result.output)) return [];
+  return outcomeRows(result.output, 'first');
+};
+
 export const grepSummary: ResultRenderer = withGlance(grepGlance);
 export const globSummary: ResultRenderer = withGlance(globGlance);

@@ -3,13 +3,13 @@ import {
   type IProviderDiscoveryService,
   type ModelCatalogConfig,
   MODEL_CATALOG_SECTION,
+  refreshesModelCatalogOnStart,
 } from '@moonshot-ai/agent-core-v2';
 
 import type { ServerLogger } from '../pinoLoggerService';
 
 const DEFAULT_REFRESH_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const INTERVAL_ENV = 'KIMI_CODE_MODEL_CATALOG_REFRESH_INTERVAL_MS';
-const REFRESH_ON_START_ENV = 'KIMI_CODE_MODEL_CATALOG_REFRESH_ON_START';
 
 export class ModelCatalogRefreshScheduler {
   private timer: ReturnType<typeof setInterval> | undefined;
@@ -31,7 +31,7 @@ export class ModelCatalogRefreshScheduler {
     if (this.disposed) return;
     const catalogConfig = this.config.get<ModelCatalogConfig | undefined>(MODEL_CATALOG_SECTION);
     const intervalMs = resolveIntervalMs(this.env, catalogConfig?.refreshIntervalMs);
-    const refreshOnStart = resolveRefreshOnStart(this.env, catalogConfig?.refreshOnStart);
+    const refreshOnStart = refreshesModelCatalogOnStart(this.env, catalogConfig);
 
     if (refreshOnStart) {
       void this.refresh('startup');
@@ -77,13 +77,4 @@ function resolveIntervalMs(env: NodeJS.ProcessEnv, configValue: number | undefin
     if (Number.isFinite(parsed) && parsed >= 0) return parsed;
   }
   return configValue ?? DEFAULT_REFRESH_INTERVAL_MS;
-}
-
-function resolveRefreshOnStart(env: NodeJS.ProcessEnv, configValue: boolean | undefined): boolean {
-  const raw = env[REFRESH_ON_START_ENV];
-  if (raw !== undefined && raw.trim().length > 0) {
-    const normalized = raw.trim().toLowerCase();
-    return normalized === '1' || normalized === 'true' || normalized === 'yes';
-  }
-  return configValue ?? true;
 }

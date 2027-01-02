@@ -1,11 +1,12 @@
 import { Service } from '#/_base/di/service';
-import { defineState } from '#/state/state';
-import type { IAgentReminderService } from '#/features/reminder/reminderService';
-import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
-import type { ContextMessage } from '#/agent/contextMemory/types';
+import { IAgentLoopService } from '#/agent/loop/loop';
+import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentPlanService } from '#/features/plan/plan';
 import type { PlanFilePath } from '#/features/plan/plan';
-import { IAgentStateService } from '#/agent/state/agentState';
+import { stateReminderVariant } from '#/features/reminder/folds';
+import type { IAgentReminderService } from '#/features/reminder/reminderService';
+import { defineState } from '#/state/state';
+
 import PLAN_MODE_EXIT_REMINDER from './plan-mode-exit-reminder.md?raw';
 import PLAN_MODE_FULL_REMINDER from './plan-mode-full-reminder.md?raw';
 import PLAN_MODE_INLINE_FULL_REMINDER from './plan-mode-inline-full-reminder.md?raw';
@@ -24,7 +25,7 @@ export class PlanModeInjection extends Service {
   constructor(
     injector: IAgentReminderService,
     @IAgentPlanService private readonly plan: IAgentPlanService,
-    @IAgentContextMemoryService private readonly context: IAgentContextMemoryService,
+    @IAgentLoopService private readonly context: IAgentLoopService,
     @IAgentStateService private readonly states: IAgentStateService,
   ) {
     super();
@@ -46,37 +47,17 @@ export class PlanModeInjection extends Service {
           }
           return fullReminder(planFilePath);
         }
-        const variant = planModeReminderVariant(injectedAt, this.context.get());
+        const variant = stateReminderVariant(injectedAt, this.context.messages(), {
+          fullRefreshTurns: PLAN_MODE_FULL_REFRESH_TURNS,
+          dedupMinTurns: PLAN_MODE_DEDUP_MIN_TURNS,
+          refreshOnEarlyUser: true,
+        });
         if (variant === 'full') return fullReminder(planFilePath);
         if (variant === 'sparse') return sparseReminder(planFilePath);
         return undefined;
       }),
     );
   }
-}
-
-type PlanModeReminderVariant = 'full' | 'sparse';
-
-function planModeReminderVariant(
-  injectedAt: number | null,
-  history: readonly ContextMessage[],
-): PlanModeReminderVariant | null {
-  if (injectedAt === null) return 'full';
-  let assistantTurnsSince = 0;
-  for (let i = injectedAt + 1; i < history.length; i++) {
-    const message = history[i];
-    if (message === undefined) continue;
-    if (message.role === 'assistant') {
-      assistantTurnsSince += 1;
-      continue;
-    }
-    if (message.role === 'user') {
-      return 'full';
-    }
-  }
-  if (assistantTurnsSince >= PLAN_MODE_FULL_REFRESH_TURNS) return 'full';
-  if (assistantTurnsSince >= PLAN_MODE_DEDUP_MIN_TURNS) return 'sparse';
-  return null;
 }
 
 function withPlanFileFooter(body: string, planFilePath: PlanFilePath): string {

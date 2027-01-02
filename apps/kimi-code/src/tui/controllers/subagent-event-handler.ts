@@ -4,15 +4,19 @@ import type {
 } from '@moonshot-ai/kimi-code-sdk';
 import type { Component } from '@moonshot-ai/pi-tui';
 
+import { t } from '#/tui/i18n';
+
 import {
   AgentSwarmProgressComponent,
   agentSwarmDescriptionFromArgs,
   agentSwarmGridHeightForTerminalRows,
+  isAgentSwarmRejection,
 } from '../components/messages/agent-swarm-progress';
 import { modelDisplayName } from '../components/dialogs/model-selector';
 import { MAIN_AGENT_ID } from '../constant/kimi-tui';
 import type {
   BackgroundAgentMetadata,
+  BackgroundAgentStatusPhase,
   ToolCallBlockData,
   ToolResultBlockData,
   TranscriptEntry,
@@ -20,6 +24,8 @@ import type {
 import { formatBackgroundAgentTranscript } from '../utils/background-agent-status';
 import { argsRecord, serializeToolResultOutput } from '../utils/event-payload';
 import { formatHookResultPlain } from '../utils/hook-result-format';
+import { toolStatusText } from '../utils/tool-status-text';
+import { markTranscriptComponentTurnId } from '../utils/transcript-component-metadata';
 import { nextTranscriptId } from '../utils/transcript-id';
 import type { SessionEventHost } from './session-event-handler';
 import { SubagentActivityStore } from './subagent-activity-store';
@@ -38,6 +44,7 @@ type SubagentLifecycleEventOf<Type extends SubagentLifecycleEvent['type']> =
 export interface SubAgentEventHandlerDependencies {
   readonly backgroundTasks: ReadonlyMap<string, BackgroundTaskInfo>;
   readonly backgroundTaskTranscriptedTerminal: Set<string>;
+  readonly backgroundTaskTerminalEntries: Map<string, TranscriptEntry>;
   readonly syncBackgroundAgentBadge: () => void;
 }
 
@@ -56,8 +63,8 @@ function renderedRowsAfterChild(
 export class SubAgentEventHandler {
   readonly subagentInfo: Map<string, SubagentInfo> = new Map();
   private readonly agentSwarmProgress: Map<string, AgentSwarmProgressComponent> = new Map();
+  private readonly toolStatuses = new Map<string, string>();
   backgroundAgentMetadata: Map<string, BackgroundAgentMetadata> = new Map();
-  /** Bounded per-agent activity fold feeding the background-agent detail view. */
   readonly activityStore = new SubagentActivityStore();
 
   constructor(
@@ -67,9 +74,17 @@ export class SubAgentEventHandler {
 
   resetRuntimeState(): void {
     this.subagentInfo.clear();
+    this.toolStatuses.clear();
     this.backgroundAgentMetadata.clear();
     this.activityStore.clear();
     this.clearAgentSwarmProgress();
+  }
+
+  descriptionOf(agentId: string): string | undefined {
+    return (
+      this.activityStore.get(agentId)?.description ??
+      this.backgroundAgentMetadata.get(agentId)?.description
+    );
   }
 
   routeChildAgentEvent(event: Event): boolean {
@@ -78,10 +93,14 @@ export class SubAgentEventHandler {
     const childAgentId = event.agentId;
     if (childAgentId === MAIN_AGENT_ID) return false;
     if (this.host.btwPanelController.routeEvent(event)) return true;
+    if (
+      event.type === 'agent.status.updated' ||
+      event.type === 'tool.call.started' ||
+      event.type === 'tool.result'
+    ) {
+      this.host.programStatus?.touchSubagent(childAgentId);
+    }
 
-    // Tee every child-agent event into the activity store before the routing
-    // below swallows events whose parent card is gone (Ctrl+B) or never
-    // existed (run_in_background) — that data is the background detail view.
     this.activityStore.applyEvent(event);
 
     const info = this.subagentInfo.get(childAgentId);
@@ -91,7 +110,6 @@ export class SubAgentEventHandler {
     const swarmProgress = this.agentSwarmProgress.get(parentToolCallId);
     if (swarmProgress !== undefined) {
       this.applySubagentEventToSwarmProgress(swarmProgress, event, childAgentId);
-      this.requestRender();
       return true;
     }
 
@@ -117,19 +135,25 @@ export class SubAgentEventHandler {
         name: event.name,
         argumentsPart: event.argumentsPart ?? null,
       });
-    } else if (
-      event.type === 'tool.progress' &&
-      (event.update.kind === 'stdout' ||
-        event.update.kind === 'stderr' ||
-        event.update.kind === 'status') &&
-      event.update.text !== undefined
-    ) {
-      toolCall.appendSubToolLiveOutput(
-        `${childAgentId}:${event.toolCallId}`,
-        event.update.text,
-        { replace: event.update.replace === true },
-      );
+    } else if (event.type === 'tool.updated') {
+      const key = `${childAgentId}\0${event.toolCallId}`;
+      if (event.output !== undefined) {
+        if (event.output.text.length > 0) {
+          toolCall.appendSubToolLiveOutput(`${childAgentId}:${event.toolCallId}`, event.output.text);
+        }
+      } else {
+        const status = toolStatusText(event.fields);
+        if (status !== undefined && this.toolStatuses.get(key) !== status) {
+          this.toolStatuses.set(key, status);
+          toolCall.appendSubToolLiveOutput(
+            `${childAgentId}:${event.toolCallId}`,
+            status,
+            { replace: event.fields['statusReplace'] === true },
+          );
+        }
+      }
     } else if (event.type === 'tool.result') {
+      this.toolStatuses.delete(`${childAgentId}\0${event.toolCallId}`);
       toolCall.finishSubToolCall({
         tool_call_id: `${childAgentId}:${event.toolCallId}`,
         output: serializeToolResultOutput(event.output),
@@ -141,9 +165,6 @@ export class SubAgentEventHandler {
       toolCall.updateSubagentMetrics({
         contextTokens: event.contextTokens,
         usage: totalUsage,
-        // The bound model alias rides every child status update (emitted right
-        // after spawn); surface it on the subagent card. `modelDisplayName`
-        // falls back to the alias itself when the entry is unknown.
         modelDisplay:
           event.model === undefined
             ? undefined
@@ -157,19 +178,30 @@ export class SubAgentEventHandler {
   handleLifecycleEvent(event: SubagentLifecycleEvent): void {
     switch (event.type) {
       case 'subagent.spawned':
+        this.host.programStatus?.startSubagent({
+          agentId: event.subagentId,
+          title: event.description ?? event.subagentName,
+          taskId: event.taskId,
+        });
         this.handleSubagentSpawned(event);
         return;
       case 'subagent.started':
-        this.handleSubagentStarted(event);
-        return;
       case 'subagent.suspended':
-        this.handleSubagentSuspended(event);
+        this.host.programStatus?.touchSubagent(event.subagentId);
+        if (event.type === 'subagent.started') this.handleSubagentStarted(event);
+        else this.handleSubagentSuspended(event);
         return;
       case 'subagent.completed':
+        this.host.programStatus?.completeSubagent(event.subagentId);
         this.handleSubagentCompleted(event);
         return;
       case 'subagent.failed':
+        this.host.programStatus?.failSubagent(event.subagentId, event.error);
         this.handleSubagentFailed(event);
+        return;
+      case 'subagent.cancelled':
+        this.host.programStatus?.cancelSubagent(event.subagentId);
+        this.handleSubagentCancelled(event);
         return;
     }
   }
@@ -206,6 +238,7 @@ export class SubAgentEventHandler {
     toolCallId: string,
     args: Record<string, unknown>,
   ): void {
+    if (!this.showsAgentSwarmProgress(toolCallId)) return;
     const progress = this.ensureAgentSwarmProgress(toolCallId, args);
     progress.markInputComplete();
     this.requestRender();
@@ -216,6 +249,7 @@ export class SubAgentEventHandler {
     args: Record<string, unknown>,
     options: { readonly streamingArguments?: string | undefined },
   ): void {
+    if (!this.showsAgentSwarmProgress(toolCallId)) return;
     this.ensureAgentSwarmProgress(toolCallId, args, options);
     this.requestRender();
   }
@@ -228,7 +262,9 @@ export class SubAgentEventHandler {
     const progress = this.agentSwarmProgress.get(toolCallId);
     if (progress === undefined) return;
 
-    if (isError && isUserCancelledSubagentError(resultData.output)) {
+    if (isError && !progress.hasSubagents() && isAgentSwarmRejection(resultData.output)) {
+      this.removeAgentSwarmProgress(toolCallId, progress);
+    } else if (isError && isUserCancelledSubagentError(resultData.output)) {
       if (progress.isRequestStreaming()) {
         this.removeAgentSwarmProgress(toolCallId, progress);
       } else {
@@ -301,11 +337,9 @@ export class SubAgentEventHandler {
     this.pruneForegroundOnlyRecord(event.subagentId);
     const backgroundMeta = this.backgroundAgentMetadata.get(event.subagentId);
     if (backgroundMeta !== undefined) {
-      const taskId = this.findAgentTaskId(
-        event.subagentId,
-        backgroundMeta,
-        this.deps.backgroundTasks,
-      );
+      const taskId =
+        backgroundMeta.taskId ??
+        this.findAgentTaskId(event.subagentId, backgroundMeta, this.deps.backgroundTasks);
       this.backgroundAgentMetadata.delete(event.subagentId);
       this.deps.syncBackgroundAgentBadge();
       if (taskId !== undefined && this.deps.backgroundTaskTranscriptedTerminal.has(taskId)) {
@@ -316,7 +350,10 @@ export class SubAgentEventHandler {
       }
       const extras =
         event.resultSummary === undefined ? undefined : { resultSummary: event.resultSummary };
-      this.appendBackgroundAgentEntry('completed', backgroundMeta, extras);
+      const entry = this.appendBackgroundAgentEntry('completed', backgroundMeta, extras);
+      if (taskId !== undefined) {
+        this.deps.backgroundTaskTerminalEntries.set(taskId, entry);
+      }
       return;
     }
 
@@ -332,11 +369,9 @@ export class SubAgentEventHandler {
     this.pruneForegroundOnlyRecord(event.subagentId);
     const backgroundMeta = this.backgroundAgentMetadata.get(event.subagentId);
     if (backgroundMeta !== undefined) {
-      const taskId = this.findAgentTaskId(
-        event.subagentId,
-        backgroundMeta,
-        this.deps.backgroundTasks,
-      );
+      const taskId =
+        backgroundMeta.taskId ??
+        this.findAgentTaskId(event.subagentId, backgroundMeta, this.deps.backgroundTasks);
       const task = taskId === undefined ? undefined : this.deps.backgroundTasks.get(taskId);
       this.backgroundAgentMetadata.delete(event.subagentId);
       this.deps.syncBackgroundAgentBadge();
@@ -355,13 +390,51 @@ export class SubAgentEventHandler {
       if (taskId !== undefined) {
         this.deps.backgroundTaskTranscriptedTerminal.add(taskId);
       }
-      this.appendBackgroundAgentEntry('failed', backgroundMeta, { error: event.error });
+      const entry = this.appendBackgroundAgentEntry('failed', backgroundMeta, { error: event.error });
+      if (taskId !== undefined) {
+        this.deps.backgroundTaskTerminalEntries.set(taskId, entry);
+      }
       return;
     }
 
     const info = this.subagentInfo.get(event.subagentId);
     if (info === undefined || info.runInBackground) return;
     this.handleForegroundSubagentFailed(event, info);
+  }
+
+  private handleSubagentCancelled(
+    event: SubagentLifecycleEventOf<'subagent.cancelled'>,
+  ): void {
+    this.activityStore.markCancelled(event.subagentId);
+    this.pruneForegroundOnlyRecord(event.subagentId);
+    const backgroundMeta = this.backgroundAgentMetadata.get(event.subagentId);
+    if (backgroundMeta !== undefined) {
+      const taskId =
+        backgroundMeta.taskId ??
+        this.findAgentTaskId(event.subagentId, backgroundMeta, this.deps.backgroundTasks);
+      this.backgroundAgentMetadata.delete(event.subagentId);
+      this.deps.syncBackgroundAgentBadge();
+      this.host.streamingUI.applyBackgroundTaskTerminalStatus({
+        agentId: event.subagentId,
+        description: backgroundMeta.description ?? '',
+        status: 'killed',
+      });
+      if (taskId !== undefined && this.deps.backgroundTaskTranscriptedTerminal.has(taskId)) {
+        return;
+      }
+      if (taskId !== undefined) {
+        this.deps.backgroundTaskTranscriptedTerminal.add(taskId);
+      }
+      const entry = this.appendBackgroundAgentEntry('killed', backgroundMeta);
+      if (taskId !== undefined) {
+        this.deps.backgroundTaskTerminalEntries.set(taskId, entry);
+      }
+      return;
+    }
+
+    const info = this.subagentInfo.get(event.subagentId);
+    if (info === undefined || info.runInBackground) return;
+    this.handleForegroundSubagentCancelled(event, info);
   }
 
   private findAgentTaskId(
@@ -385,12 +458,7 @@ export class SubAgentEventHandler {
     return match;
   }
 
-  /** A subagent that never became a background task (foreground-only) can
-   *  never appear in /tasks, so its activity record is dropped at terminal
-   *  state — otherwise records would pile up for the rest of the session. */
   private pruneForegroundOnlyRecord(subagentId: string): void {
-    // A spawn-time background agent keeps its record even when the
-    // background.task.started sync has not landed yet (short-lived agents).
     if (this.backgroundAgentMetadata.has(subagentId)) return;
     for (const info of this.deps.backgroundTasks.values()) {
       if (info.kind === 'agent' && info.agentId === subagentId) return;
@@ -398,9 +466,6 @@ export class SubAgentEventHandler {
     this.activityStore.drop(subagentId);
   }
 
-  /** Drop every foreground-only record. Called when the main turn ends: any
-   *  foreground subagent of the turn is over at that point, and an aborted
-   *  one emits no `subagent.completed`/`subagent.failed` to prune it. */
   dropForegroundOnlyActivityRecords(): void {
     for (const agentId of this.activityStore.agentIds()) {
       this.pruneForegroundOnlyRecord(agentId);
@@ -419,14 +484,15 @@ export class SubAgentEventHandler {
       description: typeof description === 'string' ? description : undefined,
       model: this.spawnedModelDisplay(event),
       effort: this.subagentEffortDisplay(event.thinkingEffort),
+      taskId: event.taskId,
     };
   }
 
   private appendBackgroundAgentEntry(
-    phase: 'started' | 'completed' | 'failed',
+    phase: BackgroundAgentStatusPhase,
     meta: BackgroundAgentMetadata,
     extras: { resultSummary?: string; error?: string } | undefined = undefined,
-  ): void {
+  ): TranscriptEntry {
     const status = formatBackgroundAgentTranscript(phase, meta, extras);
     const entry: TranscriptEntry = {
       id: nextTranscriptId(),
@@ -438,6 +504,7 @@ export class SubAgentEventHandler {
       backgroundAgentStatus: status,
     };
     this.host.appendTranscriptEntry(entry);
+    return entry;
   }
 
   private rememberSubagent(
@@ -462,12 +529,9 @@ export class SubAgentEventHandler {
   private handleForegroundSubagentSpawned(
     event: SubagentLifecycleEventOf<'subagent.spawned'>,
   ): void {
-    // The spawned event carries the display-normalized bound alias (newer
-    // cores) — show it at spawn instead of waiting for the child's first
-    // status frame. The `agent.status.updated` channel below stays as the
-    // in-run update/fallback path.
     const modelDisplay = this.spawnedModelDisplay(event);
     const effortDisplay = this.subagentEffortDisplay(event.thinkingEffort);
+    this.ensureStartedAgentSwarmProgress(event.parentToolCallId);
     if (this.updateAgentSwarmProgress(event.parentToolCallId, (progress) => {
       progress.registerSubagent({
         agentId: event.subagentId,
@@ -492,8 +556,6 @@ export class SubAgentEventHandler {
     }
   }
 
-  /** Map the spawned event's bound alias to a display name via the loaded
-   *  model catalog; falls back to the alias itself for unknown entries. */
   private spawnedModelDisplay(
     event: SubagentLifecycleEventOf<'subagent.spawned'>,
   ): string | undefined {
@@ -501,9 +563,6 @@ export class SubAgentEventHandler {
     return modelDisplayName(event.model, this.host.state.appState.availableModels[event.model]);
   }
 
-  /** Concrete effort levels are always shown; the boolean states carry no
-   *  level information — 'off' (no thinking) and 'on' (generic thinking) are
-   *  both hidden. */
   private subagentEffortDisplay(effort: string | undefined): string | undefined {
     if (effort === undefined || effort === 'off' || effort === 'on') return undefined;
     return effort;
@@ -581,6 +640,24 @@ export class SubAgentEventHandler {
     this.host.streamingUI.removeToolComponentIfInactive(parentToolCallId);
   }
 
+  private handleForegroundSubagentCancelled(
+    event: SubagentLifecycleEventOf<'subagent.cancelled'>,
+    info: SubagentInfo,
+  ): void {
+    const { parentToolCallId } = info;
+    if (this.updateAgentSwarmProgress(parentToolCallId, (progress) => {
+      progress.markCancelled(event.subagentId);
+    })) {
+      this.host.streamingUI.removeToolComponentIfInactive(parentToolCallId);
+      return;
+    }
+
+    const tc = this.host.streamingUI.getToolComponent(parentToolCallId);
+    if (tc === undefined) return;
+    tc.onSubagentFailed({ error: t({ en: 'Aborted by the user', zh: '已手动中断' }) });
+    this.host.streamingUI.removeToolComponentIfInactive(parentToolCallId);
+  }
+
   private applySubagentEventToSwarmProgress(
     progress: AgentSwarmProgressComponent,
     event: Event,
@@ -591,10 +668,6 @@ export class SubAgentEventHandler {
     } else if (event.type === 'tool.call.started') {
       progress.recordToolCall({ agentId: subagentId, toolCallId: event.toolCallId });
     } else if (event.type === 'agent.status.updated' && event.model !== undefined) {
-      // The bound model alias rides every child status update (emitted right
-      // after spawn). Swarm members share one binding, so the panel shows it
-      // once in the header instead of per cell. `modelDisplayName` falls back
-      // to the alias itself when the entry is unknown.
       progress.setModelDisplay(
         modelDisplayName(event.model, this.host.state.appState.availableModels[event.model]),
       );
@@ -614,6 +687,17 @@ export class SubAgentEventHandler {
     return true;
   }
 
+  private showsAgentSwarmProgress(toolCallId: string): boolean {
+    return this.host.state.appState.swarmMode || this.agentSwarmProgress.has(toolCallId);
+  }
+
+  private ensureStartedAgentSwarmProgress(parentToolCallId: string): void {
+    if (this.agentSwarmProgress.has(parentToolCallId)) return;
+    const toolCall = this.host.streamingUI.getActiveToolCall(parentToolCallId);
+    if (toolCall?.name !== 'AgentSwarm') return;
+    this.ensureAgentSwarmProgress(parentToolCallId, toolCall.args).markInputComplete();
+  }
+
   private ensureAgentSwarmProgress(
     toolCallId: string,
     args: Record<string, unknown>,
@@ -631,10 +715,12 @@ export class SubAgentEventHandler {
       requestRender: () => {
         this.requestRender();
       },
+      ui: this.host.state.ui,
     });
     progress.updateArgs(args, options);
     this.agentSwarmProgress.set(toolCallId, progress);
     this.host.streamingUI.finalizeLiveTextBuffers('tool');
+    markTranscriptComponentTurnId(progress, this.host.streamingUI.getTurnContext().turnId);
     this.host.state.transcriptContainer.addChild(progress);
     this.host.updateActivityPane();
     this.requestRender();
@@ -650,14 +736,40 @@ export class SubAgentEventHandler {
     const children = this.host.state.transcriptContainer.children;
     const index = children.indexOf(progress);
     if (index >= 0) {
-      // Structural removal only: GutterContainer's ref-checked render cache
-      // detects the child-list change; no tree-wide invalidate needed.
-      children.splice(index, 1);
+      this.host.state.transcriptContainer.removeChild(progress);
     }
     this.host.updateActivityPane();
   }
 
+  private agentSwarmGridHeightFrame:
+    | { readonly columns: number; readonly rows: number; readonly value: number | undefined }
+    | undefined;
+
   private agentSwarmGridHeight(): number | undefined {
+    const { state } = this.host;
+    const terminalRows = state.ui.terminal.rows;
+    const terminalColumns = state.ui.terminal.columns;
+    const frame = this.agentSwarmGridHeightFrame;
+    if (
+      frame !== undefined &&
+      frame.columns === terminalColumns &&
+      frame.rows === terminalRows
+    ) {
+      return frame.value;
+    }
+    const entry = {
+      columns: terminalColumns,
+      rows: terminalRows,
+      value: this.measureAgentSwarmGridHeight(),
+    };
+    this.agentSwarmGridHeightFrame = entry;
+    queueMicrotask(() => {
+      if (this.agentSwarmGridHeightFrame === entry) this.agentSwarmGridHeightFrame = undefined;
+    });
+    return entry.value;
+  }
+
+  private measureAgentSwarmGridHeight(): number | undefined {
     const { state } = this.host;
     const terminalRows = state.ui.terminal.rows;
     const terminalColumns = state.ui.terminal.columns;
@@ -667,8 +779,6 @@ export class SubAgentEventHandler {
 
     const width = Math.floor(terminalColumns);
     const dock = state.dockContainer;
-    // Fullscreen: the root children are empty (layout root holds a ScrollView +
-    // dock); the chrome below the transcript is the dock's children instead.
     const rowsAfterSwarm = renderedRowsAfterChild(
       dock !== undefined ? [state.transcriptContainer, ...dock.children] : state.ui.children,
       state.transcriptContainer,
@@ -690,7 +800,7 @@ export class SubAgentEventHandler {
   }
 
   private getOrActivateToolComponent(parentToolCallId: string) {
-    let component = this.host.streamingUI.getToolComponent(parentToolCallId);
+    const component = this.host.streamingUI.getToolComponent(parentToolCallId);
     if (component !== undefined) return component;
     const toolCall = this.host.streamingUI.getActiveToolCall(parentToolCallId);
     if (toolCall === undefined) return undefined;
@@ -701,7 +811,10 @@ export class SubAgentEventHandler {
   private createStandaloneSubagentToolCall(
     event: SubagentLifecycleEventOf<'subagent.spawned'>,
   ) {
-    const description = event.description ?? `Run ${event.subagentName} agent`;
+    const description = event.description ?? t({
+      en: `Run ${event.subagentName} agent`,
+      zh: `运行 ${event.subagentName} 智能体`,
+    });
     const { turnId, step } = this.host.streamingUI.getTurnContext();
     const toolCall: ToolCallBlockData = {
       id: event.parentToolCallId,
@@ -729,12 +842,12 @@ function isSubagentLifecycleEvent(event: Event): event is SubagentLifecycleEvent
     event.type === 'subagent.started' ||
     event.type === 'subagent.suspended' ||
     event.type === 'subagent.completed' ||
-    event.type === 'subagent.failed'
+    event.type === 'subagent.failed' ||
+    event.type === 'subagent.cancelled'
   );
 }
 
 function isUserCancelledSubagentError(error: string): boolean {
-  // Structured AgentSwarm results use outcome="aborted" and are parsed separately.
   switch (error.trim()) {
     case 'Aborted by the user':
     case 'The user manually interrupted this subagent batch.':

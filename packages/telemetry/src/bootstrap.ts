@@ -2,6 +2,7 @@ import { getDefaultTelemetryClient } from './client';
 import { EventSink } from './sink';
 import { SystemMetricsCollector } from './systemMetrics';
 import { AsyncTransport } from './transport';
+import type { TelemetryIdentity, TelemetryRegion, TelemetryRegionResolution } from './types';
 
 export const TELEMETRY_DISABLE_ENV = 'KIMI_DISABLE_TELEMETRY';
 
@@ -9,6 +10,8 @@ const TRUE_ENV_VALUES = new Set(['1', 'true', 't', 'yes', 'y']);
 
 export interface TelemetryBootstrapOptions {
   readonly enabled?: boolean;
+  readonly initiallyEnabled?: boolean;
+  readonly resendSavedEventsAfter?: Promise<void>;
   readonly homeDir: string;
   readonly deviceId: string;
   readonly sessionId?: string;
@@ -19,14 +22,13 @@ export interface TelemetryBootstrapOptions {
   readonly buildSha?: string;
   readonly terminal?: string;
   readonly locale?: string;
+  readonly region?: TelemetryRegion;
+  readonly regionSource?: string;
+  readonly resolveRegion?: () => TelemetryRegionResolution;
   readonly getAccessToken?: () => string | null | Promise<string | null>;
-  /**
-   * Region-aware endpoint derived by the composition root (this package stays
-   * dependency-free and keeps the cn default in `TELEMETRY_ENDPOINT`). A
-   * resolver is invoked per flush so an in-process region switch takes effect
-   * without re-initialization.
-   */
-  readonly endpoint?: string | (() => string);
+  readonly getIdentity?: () => Promise<TelemetryIdentity | null>;
+  readonly onUnexpectedError?: (error: Error) => void;
+  readonly endpoint?: string | (() => string | undefined);
 }
 
 export function isTelemetryDisabledByEnv(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -42,12 +44,14 @@ export function shouldEnableTelemetry(
 
 export function initializeTelemetry(options: TelemetryBootstrapOptions): void {
   const client = getDefaultTelemetryClient();
+  client.setUnexpectedErrorHandler(options.onUnexpectedError ?? null);
   if (!shouldEnableTelemetry({ enabled: options.enabled })) {
-    client.disable();
+    client.teardown();
     return;
   }
 
-  client.enable();
+  const intakeEnabled = options.initiallyEnabled !== false;
+  client.setEnabled(intakeEnabled);
   client.setContext({
     deviceId: options.deviceId,
     sessionId: options.sessionId,
@@ -61,6 +65,8 @@ export function initializeTelemetry(options: TelemetryBootstrapOptions): void {
   });
   const sink = new EventSink({
     transport,
+    resolveRegion: options.resolveRegion,
+    getIdentity: options.getIdentity,
     context: {
       appName: options.appName,
       version: options.version,
@@ -69,6 +75,8 @@ export function initializeTelemetry(options: TelemetryBootstrapOptions): void {
       buildSha: options.buildSha,
       terminal: options.terminal,
       locale: options.locale,
+      region: options.region,
+      regionSource: options.regionSource,
     },
   });
 
@@ -79,5 +87,19 @@ export function initializeTelemetry(options: TelemetryBootstrapOptions): void {
   client.setSystemMetricsCollector(systemMetricsCollector);
   systemMetricsCollector.start();
 
-  void sink.retryDiskEvents().catch(() => {});
+  if (intakeEnabled) {
+    void sink.refreshIdentity();
+    void resendSavedEvents(sink, options.resendSavedEventsAfter);
+  }
+}
+
+async function resendSavedEvents(sink: EventSink, ready: Promise<void> | undefined): Promise<void> {
+  try {
+    if (ready !== undefined) await ready;
+    await sink.retryDiskEvents();
+  } catch {}
+}
+
+export function setTelemetryIdentity(identity: TelemetryIdentity | null): void {
+  getDefaultTelemetryClient().setIdentity(identity);
 }

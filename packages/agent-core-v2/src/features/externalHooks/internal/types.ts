@@ -1,4 +1,4 @@
-import type { ContentPart } from '#/kosong/contract/message';
+import type { ContentPart } from '@moonshot-ai/core/llm/message';
 
 export const HOOK_EVENT_TYPES = [
   'PreToolUse',
@@ -21,6 +21,8 @@ export const HOOK_EVENT_TYPES = [
   'PreCompact',
   'PostCompact',
   'Notification',
+  'PostToolBatch',
+  'CwdChanged',
 ] as const;
 
 export type HookEventType = (typeof HOOK_EVENT_TYPES)[number];
@@ -42,7 +44,16 @@ export interface HookResult {
   readonly stderr?: string;
   readonly exitCode?: number;
   readonly timedOut?: boolean;
+  readonly errored?: boolean;
   readonly structuredOutput?: boolean;
+  readonly error?: string;
+  readonly additionalContext?: string;
+  readonly updatedInput?: Record<string, unknown>;
+  readonly invalidUpdatedInput?: string;
+  readonly updatedToolOutput?: string | readonly unknown[];
+  readonly invalidUpdatedToolOutput?: string;
+  readonly appendToolOutput?: string;
+  readonly invalidAppendToolOutput?: string;
 }
 
 export interface HookBlockDecision {

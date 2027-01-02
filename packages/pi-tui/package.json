@@ -1,6 +1,6 @@
 {
 	"name": "@moonshot-ai/pi-tui",
-	"version": "0.84.4",
+	"version": "0.91.0",
 	"private": true,
 	"description": "Terminal User Interface library with differential rendering for efficient text-based applications",
 	"license": "MIT",
@@ -37,6 +37,14 @@
 			"types": "./src/index.ts",
 			"default": "./src/index.ts"
 		},
+		"./dom": {
+			"types": "./src/dom/index.ts",
+			"default": "./src/dom/index.ts"
+		},
+		"./testing": {
+			"types": "./test/virtual-terminal.ts",
+			"default": "./test/virtual-terminal.ts"
+		},
 		"./package.json": "./package.json"
 	},
 	"publishConfig": {
@@ -46,6 +54,11 @@
 				"types": "./dist/index.d.mts",
 				"import": "./dist/index.mjs",
 				"default": "./dist/index.mjs"
+			},
+			"./dom": {
+				"types": "./dist/dom/index.d.mts",
+				"import": "./dist/dom/index.mjs",
+				"default": "./dist/dom/index.mjs"
 			}
 		},
 		"provenance": true
@@ -58,7 +71,8 @@
 	},
 	"dependencies": {
 		"get-east-asian-width": "1.6.0",
-		"marked": "18.0.5"
+		"marked": "18.0.11",
+		"marked-cjk-friendly": "0.1.2"
 	},
 	"devDependencies": {
 		"@xterm/headless": "5.5.0",

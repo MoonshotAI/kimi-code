@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import type { IDisposable } from '#/_base/di/lifecycle';
@@ -6,9 +6,7 @@ import { LifecycleScope } from '#/app/scopes';
 import {
   ScopeActivation,
   Scope,
-  _clearScopedRegistryForTests,
   createAppScope,
-  registerScopedService,
 } from '#/_base/di/scope';
 
 interface IAppSvc {
@@ -44,17 +42,14 @@ class AgentSvc implements IAgentSvc {
 }
 
 describe('Scope tree', () => {
-  beforeEach(() => {
-    _clearScopedRegistryForTests();
-    registerScopedService(LifecycleScope.App, IAppSvc, AppSvc);
-    registerScopedService(LifecycleScope.Session, ISessionSvc, SessionSvc);
-    registerScopedService(LifecycleScope.Agent, IAgentSvc, AgentSvc);
-  });
-
   function buildTree(): { app: Scope; session: Scope; agent: Scope } {
-    const app = createAppScope();
-    const session = app.createChild(LifecycleScope.Session, 's1');
-    const agent = session.createChild(LifecycleScope.Agent, 'main');
+    const app = createAppScope({ services: (add) => add(IAppSvc, AppSvc) });
+    const session = app.createChild(LifecycleScope.Session, 's1', {
+      services: (add) => add(ISessionSvc, SessionSvc),
+    });
+    const agent = session.createChild(LifecycleScope.Agent, 'main', {
+      services: (add) => add(IAgentSvc, AgentSvc),
+    });
     return { app, session, agent };
   }
 
@@ -114,7 +109,6 @@ describe('Scope tree', () => {
     const IA = createDecorator<ITagged>('tree-dispose-A');
     const IB = createDecorator<ITagged>('tree-dispose-B');
     const IC = createDecorator<ITagged>('tree-dispose-C');
-    _clearScopedRegistryForTests();
     class A implements ITagged {
       tag = 'A';
       dispose(): void { events.push('A'); }
@@ -127,13 +121,14 @@ describe('Scope tree', () => {
       tag = 'C';
       dispose(): void { events.push('C'); }
     }
-    registerScopedService(LifecycleScope.App, IA, A);
-    registerScopedService(LifecycleScope.Session, IB, B);
-    registerScopedService(LifecycleScope.Agent, IC, C);
 
-    const app = createAppScope();
-    const session = app.createChild(LifecycleScope.Session, 's1');
-    const agent = session.createChild(LifecycleScope.Agent, 'main');
+    const app = createAppScope({ services: (add) => add(IA, A) });
+    const session = app.createChild(LifecycleScope.Session, 's1', {
+      services: (add) => add(IB, B),
+    });
+    const agent = session.createChild(LifecycleScope.Agent, 'main', {
+      services: (add) => add(IC, C),
+    });
     app.accessor.get(IA);
     session.accessor.get(IB);
     agent.accessor.get(IC);
@@ -164,7 +159,6 @@ describe('Scope tree', () => {
       sessionId: string;
     }
     const ISessionContext = createDecorator<ISessionContext>('tree-session-ctx');
-    _clearScopedRegistryForTests();
 
     const app = createAppScope();
     const session = app.createChild(LifecycleScope.Session, 's1', {
@@ -189,22 +183,17 @@ describe('Scope tree', () => {
       tag: string;
     }
     const ITagged = createDecorator<ITagged>('tree-on-demand');
-    _clearScopedRegistryForTests();
     class Tagged implements ITagged {
       tag = 'tagged';
       constructor() {
         constructions += 1;
       }
     }
-    registerScopedService(
-      LifecycleScope.Session,
-      ITagged,
-      Tagged,
-      ScopeActivation.OnDemand,
-    );
 
     const app = createAppScope();
-    const session = app.createChild(LifecycleScope.Session, 's1');
+    const session = app.createChild(LifecycleScope.Session, 's1', {
+      services: (add) => add(ITagged, Tagged, ScopeActivation.OnDemand),
+    });
     expect(constructions).toBe(0);
     expect(session.accessor.get(ITagged)).toBeInstanceOf(Tagged);
     expect(constructions).toBe(1);
@@ -218,7 +207,6 @@ describe('Scope tree', () => {
     }
     const IDep = createDecorator<ITagged>('tree-scope-create-dep');
     const ITop = createDecorator<ITagged>('tree-scope-create-top');
-    _clearScopedRegistryForTests();
     class Dep implements ITagged {
       tag = 'dep';
       constructor() {
@@ -231,16 +219,14 @@ describe('Scope tree', () => {
         events.push('top');
       }
     }
-    registerScopedService(LifecycleScope.Session, ITop, Top);
-    registerScopedService(
-      LifecycleScope.Session,
-      IDep,
-      Dep,
-      ScopeActivation.OnDemand,
-    );
 
     const app = createAppScope();
-    app.createChild(LifecycleScope.Session, 's1');
+    app.createChild(LifecycleScope.Session, 's1', {
+      services: (add) => {
+        add(ITop, Top);
+        add(IDep, Dep, ScopeActivation.OnDemand);
+      },
+    });
     expect(events).toEqual(['dep', 'top']);
     app.dispose();
   });
@@ -250,17 +236,17 @@ describe('Scope tree', () => {
       tag: 'boom';
     }
     const IBoom = createDecorator<IBoom>('tree-scope-create-boom');
-    _clearScopedRegistryForTests();
     class Boom implements IBoom {
       tag = 'boom' as const;
       constructor() {
         throw new Error('boom');
       }
     }
-    registerScopedService(LifecycleScope.Session, IBoom, Boom);
 
     const app = createAppScope();
-    const session = app.createChild(LifecycleScope.Session, 's1');
+    const session = app.createChild(LifecycleScope.Session, 's1', {
+      services: (add) => add(IBoom, Boom),
+    });
     expect(session.instantiation.cascade.stateOf(IBoom)).toBe('Failed');
     expect(() => session.accessor.get(IBoom)).toThrow(/boom/);
     app.dispose();

@@ -4,27 +4,56 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   IAgentTaskService,
-  type AgentTask,
   type AgentTaskInfo,
+  type AgentTaskOutputChunk,
   type AgentTaskOutputSnapshot,
   type AgentTaskStatus,
-  type ForegroundTaskReleaseReason,
-  type RegisterAgentTaskOptions,
-} from '#/agent/task/task';
-import type { AgentTaskSettlement } from '#/agent/task/types';
+  AgentTaskPersistence,
+  SessionClosedError,
+} from '#/features/task/agent/task';
 import { userCancellationReason } from '#/_base/utils/abort';
+import { Event } from '#/_base/event';
 import type { IConfigService } from '#/app/config/config';
-import { ProcessTask } from '#/agent/tools/os/bash/process-task';
 import type { IHostEnvironment } from '#/os/interface/hostEnvironment';
-import type { IAgentRuntimeService } from '#/agent/runtimeBinding/agentRuntime';
-import { FakeRuntime } from '#/runtime/fakeRuntime';
+import { EnvironmentRegistry } from '#/environment/environmentRegistry';
+import { FakeEnvironment } from '#/environment/fakeEnvironment';
+import { getShellPathBridge } from '#/_base/execEnv/shellPathBridge';
 import { stubWorkspaceContext } from '../../../../session/workspaceContext/stub-workspace-context';
-import type { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
+import { stubAgentEnvironment } from '../../../../environment/stubs';
+import type { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { type ISessionContext, makeSessionContext } from '#/session/sessionContext/sessionContext';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
-import { type BashInput, BashInputSchema } from '#/agent/tools/os/bash/bash';
-import { BashTool } from '#/agent/tools/os/bash/bashTool';
-import type { ExecutableToolContext, ExecutableToolResult, ToolExecution } from '#/tool/toolContract';
+import type { ProcessTree } from '#/os/interface/processTree';
+import { type BashInput, BashInputSchema } from '#/features/bash/tools/bash';
+import { BashTool } from '#/features/bash/tools/bashTool';
+import { BashParserService } from '#/features/bash/parser/bashParserService';
+import { isConcurrencySafe } from '#/tool/toolContract';
+import { AgentWorkspaceContextService } from '#/session/workspaceContext/agentWorkspaceContextService';
+import { SessionStateService } from '#/session/state/sessionStateService';
+import {
+  workspaceContextAdditionalDirsKey,
+  workspaceContextWorkDirKey,
+} from '#/session/workspaceContext/workspaceContextService';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
+import {
+  channelsByService,
+  channelsByTool,
+  createTaskChannel,
+} from '../../../../features/task/stubs';
+import { CLOSED } from '@moonshot-ai/core/loop/contract/outcome';
+import { memoryOutputStore } from '@moonshot-ai/core/tool/output-store';
+import {
+  isToolDetachAck,
+  ToolExecutor as HandlerToolExecutor,
+} from '@moonshot-ai/core/tool/tool-executor';
+import type { ToolExecutionHandler, ToolOutputStore } from '@moonshot-ai/core/tool/types';
+import { toolOutputContent } from '#/agent/toolExecutor/toolResult';
+import { toolExecutionMetadata } from '#/agent/toolExecutor/toolPrepared';
+import { prepareNativeTool } from '../../../../tools/fixtures/execute-tool';
+import type { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import { AgentTaskRequestService, AgentTaskService } from '#/features/task/agent/taskService';
+import { agentTaskInfo } from '#/features/task/agent/handler';
+import { createTaskCompletionEntry, IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 
 const posixEnv: IHostEnvironment = {
   _serviceBrand: undefined,
@@ -304,405 +333,64 @@ const TERMINAL_STATUSES: ReadonlySet<AgentTaskStatus> = new Set([
   'killed',
   'lost',
 ]);
-const SIGTERM_GRACE_MS = 5_000;
-const TASK_ID_ALPHABET = '0123456789abcdefghijklmnopqrstuvwxyz';
-
-interface ForegroundRelease {
-  readonly promise: Promise<ForegroundTaskReleaseReason>;
-  resolve(reason: ForegroundTaskReleaseReason): void;
-}
-
-interface ManagedEntry {
-  readonly taskId: string;
-  readonly task: AgentTask;
-  readonly startedDetached: boolean;
-  readonly options: RegisterAgentTaskOptions;
-  readonly outputChunks: string[];
-  readonly abortController: AbortController;
-  readonly startedAt: number;
-  readonly waiters: Array<() => void>;
-  status: AgentTaskStatus;
-  stopReason?: string;
-  endedAt: number | null;
-  foregroundRelease?: ForegroundRelease;
-  timeoutHandle?: ReturnType<typeof setTimeout>;
-  lifecyclePromise: Promise<void>;
-  signalCleanup?: () => void;
-}
-
-function createRelease(): ForegroundRelease {
-  let resolve!: (reason: ForegroundTaskReleaseReason) => void;
-  const promise = new Promise<ForegroundTaskReleaseReason>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
-
-function isTerminal(status: AgentTaskStatus): boolean {
-  return TERMINAL_STATUSES.has(status);
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-function createFakeTaskService(
-  options: { maxRunningTasks?: number; outputPersistenceAvailable?: boolean } = {},
-): {
-  readonly service: IAgentTaskService;
-  readonly tasks: Map<string, ManagedEntry>;
-  readonly persisted: Set<string>;
-} {
-  const tasks = new Map<string, ManagedEntry>();
-  const persisted = new Set<string>();
-  let counter = 0;
-
-  const nextId = (prefix: string): string => {
-    counter += 1;
-    const suffix = counter.toString(TASK_ID_ALPHABET.length).padStart(8, '0');
-    return `${prefix}-${suffix}`;
-  };
-
-  const entryToInfo = (entry: ManagedEntry): AgentTaskInfo => {
-    return entry.task.toInfo({
-      taskId: entry.taskId,
-      description: entry.task.description,
-      status: entry.status,
-      detached: entry.foregroundRelease === undefined,
-      startedAt: entry.startedAt,
-      endedAt: entry.endedAt,
-      stopReason: entry.stopReason,
-    });
-  };
-
-  const settleTask = (entry: ManagedEntry, settlement: AgentTaskSettlement): boolean => {
-    if (isTerminal(entry.status)) return false;
-    entry.status = settlement.status;
-    entry.endedAt = Date.now();
-    entry.stopReason =
-      settlement.stopReason ?? (settlement.status === 'killed' ? entry.stopReason : undefined);
-    entry.signalCleanup?.();
-    entry.signalCleanup = undefined;
-    if (entry.timeoutHandle !== undefined) {
-      clearTimeout(entry.timeoutHandle);
-      entry.timeoutHandle = undefined;
-    }
-    entry.foregroundRelease?.resolve('terminal');
-    const waiters = entry.waiters.splice(0);
-    for (const waiter of waiters) waiter();
-    return true;
-  };
-
-  const stopEntry = async (
-    entry: ManagedEntry,
-    reason: string | undefined,
-  ): Promise<AgentTaskInfo> => {
-    if (isTerminal(entry.status)) return entryToInfo(entry);
-    entry.stopReason = reason;
-    entry.abortController.abort(reason);
-
-    let graceTimer: ReturnType<typeof setTimeout> | undefined;
-    const graceful = await Promise.race([
-      entry.lifecyclePromise.then(
-        () => true,
-        () => true,
-      ),
-      new Promise<false>((resolve) => {
-        graceTimer = setTimeout(() => {
-          resolve(false);
-        }, SIGTERM_GRACE_MS);
-        graceTimer.unref?.();
-      }),
-    ]);
-    if (graceTimer !== undefined) clearTimeout(graceTimer);
-
-    if (isTerminal(entry.status)) return entryToInfo(entry);
-    if (!graceful) {
-      try {
-        await entry.task.forceStop?.();
-      } catch {
-      }
-    }
-    if (isTerminal(entry.status)) return entryToInfo(entry);
-    settleTask(entry, { status: 'killed', stopReason: reason });
-    return entryToInfo(entry);
-  };
-
-  const detachEntry = (entry: ManagedEntry, viaTimeout: boolean): AgentTaskInfo => {
-    if (isTerminal(entry.status)) return entryToInfo(entry);
-    const release = entry.foregroundRelease;
-    if (release === undefined) return entryToInfo(entry);
-    entry.foregroundRelease = undefined;
-    entry.signalCleanup?.();
-    entry.signalCleanup = undefined;
-    const detachTimeoutMs = entry.options.detachTimeoutMs;
-    if (detachTimeoutMs !== undefined) {
-      if (entry.timeoutHandle !== undefined) {
-        clearTimeout(entry.timeoutHandle);
-        entry.timeoutHandle = undefined;
-      }
-      if (detachTimeoutMs > 0) {
-        entry.timeoutHandle = setTimeout(() => {
-          entry.abortController.abort('Timed out');
-          void settleTask(entry, { status: 'timed_out' });
-        }, detachTimeoutMs);
-        entry.timeoutHandle.unref?.();
-      }
-    }
-    try {
-      entry.task.onDetach?.();
-    } catch {
-    }
-    release.resolve(viaTimeout ? 'timeout_detached' : 'detached');
-    return entryToInfo(entry);
-  };
-
-  const activeDetachedCount = (): number => {
-    let count = 0;
-    for (const entry of tasks.values()) {
-      if (entry.startedDetached && !isTerminal(entry.status)) count += 1;
-    }
-    return count;
-  };
-
-  const service: IAgentTaskService = {
-    _serviceBrand: undefined,
-    track(): never {
-      throw new Error('fake IAgentTaskService.track is not implemented');
-    },
-
-    registerTask(task: AgentTask, registerOptions: RegisterAgentTaskOptions = {}): string {
-      const detached = registerOptions.detached ?? true;
-      if (detached && options.maxRunningTasks !== undefined) {
-        if (activeDetachedCount() >= options.maxRunningTasks) {
-          throw new Error('Too many background tasks are already running.');
-        }
-      }
-
-      const taskId = nextId(task.idPrefix);
-      const abortController = new AbortController();
-      const entry: ManagedEntry = {
-        taskId,
-        task,
-        startedDetached: detached,
-        options: registerOptions,
-        outputChunks: [],
-        abortController,
-        startedAt: Date.now(),
-        waiters: [],
-        status: 'running',
-        endedAt: null,
-        foregroundRelease: detached ? undefined : createRelease(),
-        lifecyclePromise: Promise.resolve(),
-      };
-      tasks.set(taskId, entry);
-
-      const timeoutMs = registerOptions.timeoutMs;
-      if (timeoutMs !== undefined && timeoutMs > 0) {
-        entry.timeoutHandle = setTimeout(() => {
-          if (
-            registerOptions.autoBackgroundOnTimeout === true &&
-            entry.foregroundRelease !== undefined
-          ) {
-            detachEntry(entry, true);
-            return;
-          }
-          entry.abortController.abort('Timed out');
-          void settleTask(entry, { status: 'timed_out' });
-        }, timeoutMs);
-        entry.timeoutHandle.unref?.();
-      }
-
-      entry.lifecyclePromise = Promise.resolve()
-        .then(() =>
-          task.start({
-            signal: abortController.signal,
-            appendOutput: (chunk: string) => {
-              entry.outputChunks.push(chunk);
-            },
-            settle: async (settlement: AgentTaskSettlement) => settleTask(entry, settlement),
-          }),
-        )
-        .catch((error: unknown) => {
-          const status = abortController.signal.aborted ? 'killed' : 'failed';
-          void settleTask(entry, {
-            status,
-            stopReason: status === 'failed' ? errorMessage(error) : undefined,
-          });
-        });
-
-      if (!detached && registerOptions.signal !== undefined) {
-        const signal = registerOptions.signal;
-        const abortFromSignal = (): void => {
-          if (entry.foregroundRelease === undefined) return;
-          void stopEntry(entry, userCancellationReason().message);
-        };
-        if (signal.aborted) {
-          abortFromSignal();
-        } else {
-          signal.addEventListener('abort', abortFromSignal, { once: true });
-          entry.signalCleanup = () => {
-            signal.removeEventListener('abort', abortFromSignal);
-          };
-        }
-      }
-
-      return taskId;
-    },
-
-    getTask(taskId: string): AgentTaskInfo | undefined {
-      const entry = tasks.get(taskId);
-      return entry === undefined ? undefined : entryToInfo(entry);
-    },
-
-    list(activeOnly = true): readonly AgentTaskInfo[] {
-      const result: AgentTaskInfo[] = [];
-      for (const entry of tasks.values()) {
-        const info = entryToInfo(entry);
-        if (activeOnly && isTerminal(info.status)) continue;
-        result.push(info);
-      }
-      return result;
-    },
-
-    persistOutput(taskId: string): void {
-      if (options.outputPersistenceAvailable !== false) persisted.add(taskId);
-    },
-
-    async getOutputSnapshot(taskId: string): Promise<AgentTaskOutputSnapshot> {
-      const entry = tasks.get(taskId);
-      const preview = entry === undefined ? '' : entry.outputChunks.join('');
-      const fullOutputAvailable = persisted.has(taskId);
-      return {
-        outputPath: fullOutputAvailable ? `/fake/tasks/${taskId}/output.log` : undefined,
-        outputSizeBytes: preview.length,
-        previewBytes: preview.length,
-        truncated: false,
-        fullOutputAvailable,
-        preview,
-      };
-    },
-
-    async readOutput(taskId: string, tail?: number): Promise<string> {
-      const entry = tasks.get(taskId);
-      const output = entry === undefined ? '' : entry.outputChunks.join('');
-      if (tail === undefined) return output;
-      return output.slice(-Math.max(0, Math.trunc(tail)));
-    },
-
-    async suppressTerminalNotification(): Promise<void> {
-    },
-
-    markTasksDeliveredViaWait(): void {
-    },
-
-    detach(taskId: string): AgentTaskInfo | undefined {
-      const entry = tasks.get(taskId);
-      if (entry === undefined) return undefined;
-      return detachEntry(entry, false);
-    },
-
-    async stop(taskId: string, reason?: string): Promise<AgentTaskInfo | undefined> {
-      const entry = tasks.get(taskId);
-      if (entry === undefined) return undefined;
-      return stopEntry(entry, reason);
-    },
-
-    async stopByUser(taskId: string): Promise<AgentTaskInfo | undefined> {
-      return service.stop(taskId, userCancellationReason().message);
-    },
-
-    async stopAll(reason?: string): Promise<readonly AgentTaskInfo[]> {
-      const results = await Promise.all(
-        Array.from(tasks.keys()).map((taskId) => service.stop(taskId, reason)),
-      );
-      return results.filter((info): info is AgentTaskInfo => info !== undefined);
-    },
-
-    async stopAllOnExit(reason: string): Promise<readonly AgentTaskInfo[]> {
-      return service.stopAll(reason);
-    },
-
-    async wait(taskId: string, timeoutMs = 30_000): Promise<AgentTaskInfo | undefined> {
-      const entry = tasks.get(taskId);
-      if (entry === undefined) return undefined;
-      if (isTerminal(entry.status)) return entryToInfo(entry);
-      let waiter: (() => void) | undefined;
-      let timeout: ReturnType<typeof setTimeout> | undefined;
-      try {
-        await Promise.race([
-          new Promise<void>((resolve) => {
-            waiter = resolve;
-            entry.waiters.push(resolve);
-          }),
-          new Promise<void>((resolve) => {
-            timeout = setTimeout(resolve, timeoutMs);
-            timeout.unref?.();
-          }),
-        ]);
-      } finally {
-        if (timeout !== undefined) clearTimeout(timeout);
-        if (waiter !== undefined) {
-          const index = entry.waiters.indexOf(waiter);
-          if (index !== -1) entry.waiters.splice(index, 1);
-        }
-      }
-      return entryToInfo(entry);
-    },
-
-    async waitForForegroundRelease(
-      taskId: string,
-    ): Promise<ForegroundTaskReleaseReason | undefined> {
-      const entry = tasks.get(taskId);
-      if (entry === undefined) return undefined;
-      if (isTerminal(entry.status)) return 'terminal';
-      const release = entry.foregroundRelease;
-      if (release === undefined) return 'detached';
-      return Promise.race([
-        release.promise,
-        entry.lifecyclePromise.then(() => 'terminal' as const),
-      ]);
-    },
-  };
-
-  return { service, tasks, persisted };
-}
-
 function context(
   args: BashInput,
   signal = new AbortController().signal,
-  onForegroundTaskStart?: (taskId: string) => void,
 ) {
-  return { turnId: 0, toolCallId: 'call_bash', args, signal, onForegroundTaskStart };
-}
-
-function isPromiseLike(value: ToolExecution | Promise<ToolExecution>): value is Promise<ToolExecution> {
-  return typeof (value as Promise<ToolExecution>).then === 'function';
+  return { turnId: 0, toolCallId: 'call_bash', args, signal };
 }
 
 async function executeTool(
   tool: BashTool,
   ctx: ReturnType<typeof context>,
-): Promise<ExecutableToolResult> {
-  const { args, ...executionContext } = ctx;
-  const resolved = tool.resolveExecution(args);
-  const execution = isPromiseLike(resolved) ? await resolved : resolved;
-  if (execution.isError === true) return execution;
-  return execution.execute(executionContext as ExecutableToolContext);
-}
-
-function stubToolPolicy(
-  isToolActive: (name: string) => boolean = () => true,
-): IAgentToolPolicyService {
-  return {
-    _serviceBrand: undefined,
-    isToolActive,
-  } as unknown as IAgentToolPolicyService;
+): Promise<AgentToolResultData & { readonly brief?: string }> {
+  const channel = channelsByTool.get(tool)!;
+  const handler = channel.raw.execute({
+    type: 'function',
+    id: ctx.toolCallId,
+    name: 'Bash',
+    arguments: JSON.stringify(ctx.args),
+  }, {
+    origin: 'loop',
+    turnId: ctx.turnId,
+  });
+  channel.handlers.set(handler.taskId, handler);
+  const onAbort = (): void => {
+    void handler.stop(ctx.signal.reason);
+  };
+  if (ctx.signal.aborted) onAbort();
+  else ctx.signal.addEventListener('abort', onAbort, { once: true });
+  try {
+    const response = await handler;
+    if (isToolDetachAck(response)) {
+      return {
+        output: response.content.map((part) => part.type === 'text' ? part.text : '').join(''),
+        isError: false,
+        brief: response.brief,
+      };
+    }
+    const final = await handler.wait();
+    const snapshot = handler.snapshot();
+    const fields = snapshot.fields;
+    return {
+      ...(fields['brief'] === undefined ? {} : { brief: fields['brief'] }),
+      ...(fields['spill'] === undefined ? {} : { spill: fields['spill'] }),
+      ...(fields['truncated'] === undefined ? {} : { truncated: fields['truncated'] }),
+      ...(final.stopTurn === undefined ? {} : { stopTurn: final.stopTurn }),
+      ...(final.stopTurnReason === undefined ? {} : { stopTurnReason: final.stopTurnReason }),
+      ...(final.note === undefined ? {} : { note: final.note }),
+      output: toolOutputContent(final.content),
+      isError: final.outcome.type === 'success' ? fields['isError'] : true,
+    };
+  } finally {
+    ctx.signal.removeEventListener('abort', onAbort);
+  }
 }
 
 function stubConfig(values: Record<string, unknown> = {}): IConfigService {
   return {
     _serviceBrand: undefined,
+    onDidSectionChange: Event.None,
     get: (section: string) => values[section],
   } as unknown as IConfigService;
 }
@@ -711,36 +399,121 @@ function bashTool(
   runner: IHostProcessService,
   env: IHostEnvironment = createTestEnv(),
   ctx: ISessionContext = createTestCtx(),
-  background: IAgentTaskService = createFakeTaskService().service,
-  toolPolicy: IAgentToolPolicyService = stubToolPolicy(),
+  background: IAgentTaskService = createTaskChannel().service,
   config: IConfigService = stubConfig(),
+  registry?: EnvironmentRegistry,
 ): BashTool {
+  const channel = channelsByService.get(background)!;
   const processService: IHostProcessService = {
     _serviceBrand: undefined,
     spawn: async (command, args = [], options) => runner.spawn(command, args, options),
   };
   const backend = Object.assign(
-    new FakeRuntime(
-      { workspaceId: ctx.workspaceId, runtimeId: 'local', generation: 'test' },
+    new FakeEnvironment(
+      { environmentId: 'local', generation: 'test' },
       { capabilities: ['process'], pathClass: env.pathClass },
     ),
-    { environment: env, process: processService },
+    {
+      host: env,
+      process: processService,
+      shellPathBridge: env.pathClass === 'win32' ? getShellPathBridge(env) : undefined,
+    },
   );
-  const runtime: IAgentRuntimeService = {
-    _serviceBrand: undefined,
-    onDidChange: () => ({ dispose: () => {} }),
-    isAvailable: () => true,
-    inspect: () => backend,
-    acquire: () => ({
-      runtime: backend,
-      track: (resource) => resource,
-      dispose: () => {},
-    }),
+  const stubbed = stubAgentEnvironment(backend, { workDir: ctx.cwd });
+  registry?.register(backend);
+  const binding = { environmentId: 'local' };
+  const environment: IAgentEnvironmentService = registry === undefined ? stubbed : {
+    ...stubbed,
+    acquire: (required) => registry.acquire(binding, required),
+    acquireWhenReady: (required) => registry.acquireWhenReady(binding, required),
   };
-  return new BashTool(runtime, ctx, stubWorkspaceContext(ctx.cwd), background, toolPolicy, config);
+  const tool = new BashTool(environment, ctx, stubWorkspaceContext(ctx.cwd), channel.toolExecutor, channel.outputs, config);
+  channel.raw.addExecute(tool);
+  channelsByTool.set(tool, channel);
+  return tool;
 }
 
 describe('BashTool', () => {
+  it('assigns a bash-prefixed id from the real BashTool handler', async () => {
+    const { service } = createTaskChannel();
+    const { runner } = createTestRunner(processWithOutput());
+    const tool = bashTool(runner, createTestEnv(), createTestCtx(), service);
+    const result = await executeTool(tool, context({
+      command: 'printf real-id',
+      description: 'real id',
+      run_in_background: true,
+    }));
+
+    const taskId = service.list(false)[0]?.taskId;
+    expect(taskId).toMatch(/^bash-[0-9a-z]{8}$/);
+    expect(result.output).toContain(`task_id: ${taskId}`);
+    await expect(service.wait(taskId!)).resolves.toMatchObject({ status: 'completed' });
+  });
+
+  describe('concurrency safety', () => {
+    async function classifiedSafety(command: string, env: IHostEnvironment = createTestEnv()): Promise<boolean> {
+      const channel = createTaskChannel();
+      const backend = Object.assign(
+        new FakeEnvironment(
+          { environmentId: 'local', generation: 'test' },
+          { capabilities: ['process'], pathClass: env.pathClass },
+        ),
+        { host: env },
+      );
+      const ctx = createTestCtx();
+      const environment = stubAgentEnvironment(backend, { workDir: ctx.cwd });
+      const tool = new BashTool(
+        environment,
+        ctx,
+        stubWorkspaceContext(ctx.cwd),
+        channel.toolExecutor,
+        channel.outputs,
+        stubConfig(),
+        new BashParserService(),
+      );
+      const preparation = await prepareNativeTool(tool, { command });
+      if (preparation === undefined) throw new Error('expected runnable preparation');
+      return isConcurrencySafe(preparation.prepared);
+    }
+
+    it.for([
+      'ls',
+      'ls -la src',
+      'cat package.json',
+      'sed -n "1,5p" package.json',
+      'git status',
+      'git diff --stat',
+      'ls && cat package.json',
+    ])('marks AST-proven read-only command %j as concurrency-safe', async (command) => {
+      await expect(classifiedSafety(command)).resolves.toBe(true);
+    });
+
+    it.for([
+      'npm test',
+      'node script.js',
+      'echo hi > out.txt',
+      'cat a.txt > b.txt',
+      'rm -f a.txt',
+      'ls &',
+      'cat $(whoami)',
+      'git commit -m "wip"',
+    ])('marks non-read-only command %j as an exclusive barrier', async (command) => {
+      await expect(classifiedSafety(command)).resolves.toBe(false);
+    });
+
+    it('falls back to exclusive when no bash parser is provided', async () => {
+      const { runner } = createTestRunner(processWithOutput());
+      const preparation = await prepareNativeTool(bashTool(runner), { command: 'ls' });
+      if (preparation === undefined) throw new Error('expected runnable preparation');
+      expect(isConcurrencySafe(preparation.prepared)).toBe(false);
+    });
+
+    it('treats risky Windows UNC path arguments as exclusive on win32 only', async () => {
+      await expect(classifiedSafety('cat //server/share/a.txt', windowsBashEnv)).resolves.toBe(false);
+      await expect(classifiedSafety('cat //server/share/a.txt', createTestEnv())).resolves.toBe(true);
+    });
+  });
+
   it('exposes current metadata and schema', () => {
     const { runner } = createTestRunner(processWithOutput());
     const tool = bashTool(runner);
@@ -786,12 +559,11 @@ describe('BashTool', () => {
         command: 'watch',
         run_in_background: true,
         description: 'watch files',
-        disable_timeout: true,
       }).success,
     ).toBe(true);
   });
 
-  it('describes the cwd, command, run_in_background, description, and disable_timeout parameters', () => {
+  it('describes the cwd, command, run_in_background, and description parameters', () => {
     const { runner } = createTestRunner(processWithOutput());
     const tool = bashTool(runner);
     const properties = (tool.parameters as { properties: Record<string, { description?: string }> })
@@ -802,12 +574,12 @@ describe('BashTool', () => {
       'command',
       'run_in_background',
       'description',
-      'disable_timeout',
     ] as const) {
       const description = properties[name]?.description;
       expect(description, `${name} should have a non-empty description`).toBeTruthy();
       expect((description ?? '').trim().length).toBeGreaterThan(0);
     }
+    expect(properties).not.toHaveProperty('disable_timeout');
   });
 
   it('exposes a default timeout in the JSON Schema', () => {
@@ -817,14 +589,6 @@ describe('BashTool', () => {
       .properties;
 
     expect(properties['timeout']?.default).toBe(60);
-  });
-
-  it('renders the available commands section and the background-task panel hint', () => {
-    const { runner } = createTestRunner(processWithOutput());
-    const tool = bashTool(runner);
-
-    expect(tool.description).toContain('Commands available');
-    expect(tool.description).toContain('background-task panel');
   });
 
   it('runs through runner.spawn, injects cwd, noninteractive env, and closes stdin', async () => {
@@ -841,12 +605,27 @@ describe('BashTool', () => {
     expect(execOptions?.env).toMatchObject({
       NO_COLOR: '1',
       TERM: 'dumb',
+      GIT_TERMINAL_PROMPT: process.env['GIT_TERMINAL_PROMPT'] ?? '0',
+      KIMI_CODE_SESSION_ID: 's',
+      KIMI_CODE_WORKSPACE_ID: 'w',
     });
     expect(proc.stdin.end).toHaveBeenCalledTimes(1);
     expect(result).toMatchObject({
       output: 'ok\n',
       isError: false,
     });
+  });
+
+  it('keeps an explicit GIT_TERMINAL_PROMPT and defaults an unset one to 0', async () => {
+    const { runner, exec } = createTestRunner(processWithOutput({ stdout: 'ok\n' }));
+    const tool = bashTool(runner);
+    vi.stubEnv('GIT_TERMINAL_PROMPT', '1');
+    await executeTool(tool, context({ command: 'git status', timeout: 60 }));
+    expect(exec.mock.calls[0]?.[2]?.env).toMatchObject({ GIT_TERMINAL_PROMPT: '1' });
+    exec.mockClear();
+    vi.stubEnv('GIT_TERMINAL_PROMPT', undefined);
+    await executeTool(tool, context({ command: 'git status', timeout: 60 }));
+    expect(exec.mock.calls[0]?.[2]?.env).toMatchObject({ GIT_TERMINAL_PROMPT: '0' });
   });
 
   it('uses args.cwd when provided', async () => {
@@ -859,6 +638,19 @@ describe('BashTool', () => {
     expect(exec.mock.calls[0]?.[1]).toEqual(['-c', "cd '/workspace/project' && pwd"]);
   });
 
+  it('accepts args.cwd outside the workspace roots', async () => {
+    const { runner, exec } = createTestRunner(processWithOutput({ stdout: 'out\n' }));
+    const tool = bashTool(runner);
+
+    const result = await executeTool(
+      tool,
+      context({ command: 'pwd', cwd: '/outside/workspace', timeout: 60 }),
+    );
+
+    expect(exec.mock.calls[0]?.[1]).toEqual(['-c', "cd '/outside/workspace' && pwd"]);
+    expect(result).toMatchObject({ output: 'out\n', isError: false });
+  });
+
   it('uses the kaos cwd as the default working directory', async () => {
     const { runner, exec } = createTestRunner(processWithOutput({ stdout: '' }));
     const tool = bashTool(runner, posixEnv, createTestCtx('/var/app'));
@@ -867,6 +659,46 @@ describe('BashTool', () => {
 
     expect(exec.mock.calls[0]?.[0]).toBe('/bin/bash');
     expect(exec.mock.calls[0]?.[1]).toEqual(['-c', "cd '/var/app' && pwd"]);
+  });
+
+  it('resolves an omitted cwd from the bound environment workspace, not the host session cwd', async () => {
+    const { runner, exec } = createTestRunner(processWithOutput({ stdout: '' }));
+    const ctx = createTestCtx('/host/session/cwd');
+    const processService: IHostProcessService = {
+      _serviceBrand: undefined,
+      spawn: async (command, args = [], options) => runner.spawn(command, args, options),
+    };
+    const backend = Object.assign(
+      new FakeEnvironment(
+        { environmentId: 'docker-dev', generation: 'remote-one' },
+        { capabilities: ['process'], pathClass: 'posix' },
+      ),
+      { host: createTestEnv(), process: processService },
+    );
+    const environment = stubAgentEnvironment(backend, { workDir: '/remote-work' });
+    const sessionState = new SessionStateService();
+    sessionState.contributeState(workspaceContextWorkDirKey);
+    sessionState.contributeState(workspaceContextAdditionalDirsKey);
+    sessionState.set(workspaceContextWorkDirKey, ctx.cwd);
+    const shadow = new AgentWorkspaceContextService(sessionState, {
+      current: environment,
+      onDidChange: () => ({ dispose: () => {} }),
+    });
+    const channel = createTaskChannel();
+    const tool = new BashTool(
+      environment,
+      ctx,
+      shadow,
+      channel.toolExecutor,
+      channel.outputs,
+      stubConfig(),
+    );
+    channel.raw.addExecute(tool);
+    channelsByTool.set(tool, channel);
+
+    await executeTool(tool, context({ command: 'pwd', timeout: 60 }));
+
+    expect(exec.mock.calls[0]?.[1]).toEqual(['-c', "cd '/remote-work' && pwd"]);
   });
 
   it('uses Git Bash semantics on Windows', async () => {
@@ -1009,70 +841,8 @@ describe('BashTool', () => {
     }
   });
 
-  it('reports a timed-out command with the timeout message when auto-background is disabled', async () => {
-    vi.useFakeTimers();
-    try {
-      let resolveWait: (code: number) => void = () => {};
-      const waitPromise = new Promise<number>((resolve) => {
-        resolveWait = resolve;
-      });
-      const proc = processWithOutput({
-        wait: async () => waitPromise,
-        kill: async () => {
-          resolveWait(143);
-        },
-      });
-      const { runner } = createTestRunner(proc);
-      const tool = bashTool(
-        runner,
-        createTestEnv(),
-        createTestCtx(),
-        createFakeTaskService().service,
-        stubToolPolicy(),
-        stubConfig({ task: { bashAutoBackgroundOnTimeout: false } }),
-      );
-
-      const running = executeTool(tool, context({ command: 'sleep 2', timeout: 1 }));
-      await vi.advanceTimersByTimeAsync(1000);
-      await vi.advanceTimersByTimeAsync(250);
-      const result = await running;
-
-      expect(result).toMatchObject({ isError: true, brief: 'Killed by timeout (1s)' });
-      expect(result.output).toContain('Command killed by timeout (1s)');
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('reports timeout instead of premature close when cleanup destroys open output streams', async () => {
-    vi.useFakeTimers();
-    try {
-      const proc = processWithOpenStreamsThatExitOnKill();
-      const { runner } = createTestRunner(proc);
-      const tool = bashTool(
-        runner,
-        createTestEnv(),
-        createTestCtx(),
-        createFakeTaskService().service,
-        stubToolPolicy(),
-        stubConfig({ task: { bashAutoBackgroundOnTimeout: false } }),
-      );
-
-      const running = executeTool(tool, context({ command: 'sleep 2', timeout: 1 }));
-      await vi.advanceTimersByTimeAsync(1000);
-      await vi.advanceTimersByTimeAsync(250);
-      const result = await running;
-
-      expect(proc.kill).toHaveBeenCalledWith('SIGTERM');
-      expect(result).toMatchObject({ isError: true, brief: 'Killed by timeout (1s)' });
-      expect(result.output).toContain('Command killed by timeout (1s)');
-      expect(result.output).not.toContain('Premature close');
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   it('reports a stream read error as a tool error even when the process exits with code 0', async () => {
+    vi.useRealTimers();
     const proc = processWithStreamError({
       stdoutError: new Error('SSH channel read failed'),
       exitCode: 0,
@@ -1125,6 +895,37 @@ describe('BashTool', () => {
     expect(result.output).toContain('Interrupted by user');
   });
 
+  it('kills a command that was still starting when the user stopped it before reporting the stop', async () => {
+    let resolveWait: (code: number) => void = () => {};
+    const waitPromise = new Promise<number>((resolve) => {
+      resolveWait = resolve;
+    });
+    const proc = processWithOutput({
+      wait: async () => waitPromise,
+      kill: async () => {
+        resolveWait(143);
+      },
+    });
+    let finishStarting: (started: IHostProcess) => void = () => {};
+    const { runner, exec } = createTestRunner(vi.fn(() => new Promise<IHostProcess>((resolve) => {
+      finishStarting = resolve;
+    })));
+    const controller = new AbortController();
+    const tool = bashTool(runner);
+
+    const running = executeTool(tool, context({ command: 'sleep 20' }, controller.signal));
+    await vi.waitFor(() => {
+      expect(exec).toHaveBeenCalled();
+    });
+    controller.abort();
+    finishStarting(proc);
+    const result = await running;
+
+    expect(proc.kill).toHaveBeenCalledWith('SIGTERM');
+    expect(result).toMatchObject({ isError: true });
+    expect(result.output).toContain('Interrupted by user');
+  });
+
   it('caps retained output and reports the true total via spill when stdout exceeds the retention cap', async () => {
     const huge = Buffer.alloc(10 * 1024 * 1024 + 1, 'x');
     const { runner } = createTestRunner(processWithOutput({ stdout: huge }));
@@ -1136,10 +937,32 @@ describe('BashTool', () => {
     expect(result.spill?.totalChars).toBe(10 * 1024 * 1024 + 1);
   });
 
+  it('ends a command that streams more than 16 MiB with the output-limit message', async () => {
+    vi.useRealTimers();
+    const proc = processWithOpenStreamsThatExitOnKill();
+    const { runner } = createTestRunner(proc);
+    const tool = bashTool(
+      runner,
+      createTestEnv(),
+      createTestCtx(),
+      createTaskChannel().service,
+    );
+    const stdout = proc.stdout as PassThrough;
+    for (let written = 0; written < 17; written += 1) stdout.write(Buffer.alloc(1024 * 1024, 'x'));
+
+    const result = await executeTool(tool, context({ command: 'yes', timeout: 2 }));
+
+    expect(proc.kill).toHaveBeenCalledWith('SIGTERM');
+    expect(result.isError).toBe(true);
+    expect(`${result.output as string}\n${result.spill?.suffix ?? ''}`).toContain(
+      'Output limit exceeded: the command produced more than 16 MiB and was terminated.',
+    );
+  });
+
   it('does not shape output inline at the tool layer', async () => {
     const huge = Buffer.alloc(10 * 1024 * 1024 + 1, 'x');
     const { runner } = createTestRunner(processWithOutput({ stdout: huge }));
-    const { service } = createFakeTaskService({ outputPersistenceAvailable: false });
+    const { service } = createTaskChannel({ outputPersistenceAvailable: false });
     const tool = bashTool(runner, createTestEnv(), createTestCtx(), service);
 
     const result = await executeTool(tool, context({ command: 'yes', timeout: 60 }));
@@ -1169,7 +992,7 @@ describe('BashTool', () => {
   it('points the spill at the persisted task log when foreground output exceeds the delivery cap', async () => {
     const fullOutput = `${'short line\n'.repeat(6_000)}tail survives\n`;
     const { runner } = createTestRunner(processWithOutput({ stdout: fullOutput }));
-    const { service, persisted } = createFakeTaskService();
+    const { service, handlers } = createTaskChannel();
     const tool = bashTool(runner, createTestEnv(), createTestCtx(), service);
 
     const result = await executeTool(tool, context({ command: 'flood', timeout: 60 }));
@@ -1177,21 +1000,21 @@ describe('BashTool', () => {
     expect(result.output).toBe(fullOutput);
     const spill = result.spill;
     expect(spill).toBeDefined();
-    const taskId = /^\/fake\/tasks\/(bash-[0-9a-z]{8})\/output\.log$/.exec(
+    const taskId = /\/tasks\/(bash-[0-9a-z]{8})\/output\.log$/.exec(
       spill!.outputPath!,
     )?.[1];
     expect(taskId).toBeTruthy();
-    expect(persisted.has(taskId!)).toBe(true);
+    expect(handlers.get(taskId!)?.output().path).toBe(spill!.outputPath);
     expect(spill!.totalChars).toBe(fullOutput.length);
     expect(spill!.suffix).toContain(`task_id: ${taskId}`);
     expect(spill!.suffix).toContain('output_size_bytes:');
-    expect(spill!.suffix).toContain(`TaskOutput(task_id="${taskId}")`);
+    expect(spill!.suffix).not.toContain('TaskOutput');
   });
 
   it('leaves the result for generic pipeline spill when task-log persistence is unavailable', async () => {
     const fullOutput = `${'short line\n'.repeat(6_000)}tail survives\n`;
     const { runner } = createTestRunner(processWithOutput({ stdout: fullOutput }));
-    const { service, persisted } = createFakeTaskService({ outputPersistenceAvailable: false });
+    const { service, persisted } = createTaskChannel({ outputPersistenceAvailable: false });
     const tool = bashTool(runner, createTestEnv(), createTestCtx(), service);
 
     const result = await executeTool(tool, context({ command: 'flood', timeout: 60 }));
@@ -1204,7 +1027,7 @@ describe('BashTool', () => {
   it('leaves the result untouched at exactly the delivery cap boundary', async () => {
     const fullOutput = 'x'.repeat(50_000);
     const { runner } = createTestRunner(processWithOutput({ stdout: fullOutput }));
-    const { service, persisted } = createFakeTaskService();
+    const { service, persisted } = createTaskChannel();
     const tool = bashTool(runner, createTestEnv(), createTestCtx(), service);
 
     const result = await executeTool(tool, context({ command: 'edge', timeout: 60 }));
@@ -1217,24 +1040,23 @@ describe('BashTool', () => {
   it('reuses the persisted task log even when output exceeds the retention budget', async () => {
     const huge = Buffer.alloc(10 * 1024 * 1024 + 1, 'x');
     const { runner } = createTestRunner(processWithOutput({ stdout: huge }));
-    const { service, persisted } = createFakeTaskService();
+    const { service, handlers } = createTaskChannel();
     const tool = bashTool(runner, createTestEnv(), createTestCtx(), service);
 
     const result = await executeTool(tool, context({ command: 'yes', timeout: 60 }));
 
-    expect(persisted.size).toBe(1);
-    const taskId = /^\/fake\/tasks\/(bash-[0-9a-z]{8})\/output\.log$/.exec(
+    const taskId = /\/tasks\/(bash-[0-9a-z]{8})\/output\.log$/.exec(
       result.spill!.outputPath!,
     )?.[1];
     expect(taskId).toBeTruthy();
-    expect(persisted.has(taskId!)).toBe(true);
+    expect(handlers.get(taskId!)?.output().path).toBe(result.spill!.outputPath);
     expect(result.spill?.totalChars).toBe(10 * 1024 * 1024 + 1);
   });
 
   it('carries the failure message in the spill suffix when retention capped the output', async () => {
     const huge = Buffer.alloc(10 * 1024 * 1024 + 1, 'E');
     const { runner } = createTestRunner(processWithOutput({ stdout: huge, exitCode: 1 }));
-    const { service } = createFakeTaskService();
+    const { service } = createTaskChannel();
     const tool = bashTool(runner, createTestEnv(), createTestCtx(), service);
 
     const result = await executeTool(tool, context({ command: 'fail-and-flood', timeout: 60 }));
@@ -1243,15 +1065,15 @@ describe('BashTool', () => {
     expect(result.spill?.suffix).toContain('Command failed with exit code: 1.');
   });
 
-  it('omits the TaskOutput hint from the spill suffix when background tools are disabled', async () => {
+  it('keeps foreground task metadata without advertising a released task', async () => {
     const fullOutput = 'short line\n'.repeat(6_000);
     const { runner } = createTestRunner(processWithOutput({ stdout: fullOutput }));
-    const { service } = createFakeTaskService();
-    const tool = bashTool(runner, createTestEnv(), createTestCtx(), service, stubToolPolicy(() => false));
+    const { service } = createTaskChannel();
+    const tool = bashTool(runner, createTestEnv(), createTestCtx(), service);
 
     const result = await executeTool(tool, context({ command: 'flood', timeout: 60 }));
 
-    expect(result.spill?.outputPath).toContain('/fake/tasks/');
+    expect(result.spill?.outputPath).toContain('/tasks/');
     expect(result.spill?.suffix).toContain('task_id:');
     expect(result.spill?.suffix).not.toContain('TaskOutput');
   });
@@ -1261,19 +1083,14 @@ describe('BashTool', () => {
   });
 
   it('does not inject GIT_SSH_COMMAND into the spawn environment', async () => {
-    const previous = process.env['GIT_SSH_COMMAND'];
-    delete process.env['GIT_SSH_COMMAND'];
-    try {
-      const { runner, exec } = createTestRunner(processWithOutput({ stdout: 'ok\n' }));
-      const tool = bashTool(runner);
+    vi.stubEnv('GIT_SSH_COMMAND', undefined);
+    const { runner, exec } = createTestRunner(processWithOutput({ stdout: 'ok\n' }));
+    const tool = bashTool(runner);
 
-      await executeTool(tool, context({ command: 'true', timeout: 60 }));
+    await executeTool(tool, context({ command: 'true', timeout: 60 }));
 
-      const env = exec.mock.calls[0]?.[2]?.env as Record<string, string>;
-      expect(Object.prototype.hasOwnProperty.call(env, 'GIT_SSH_COMMAND')).toBe(false);
-    } finally {
-      if (previous !== undefined) process.env['GIT_SSH_COMMAND'] = previous;
-    }
+    const env = exec.mock.calls[0]?.[2]?.env as Record<string, string>;
+    expect(Object.prototype.hasOwnProperty.call(env, 'GIT_SSH_COMMAND')).toBe(false);
   });
 
   it('rewrites nul-redirect on Windows so the spawned argv has /dev/null', async () => {
@@ -1296,37 +1113,21 @@ describe('BashTool', () => {
     expect(args[1]).toBe("cd '/workspace' && ls 2>nul");
   });
 
-  it('exposes a shell description that documents /bin/bash, TaskOutput/TaskStop, safety and efficiency sections, and background semantics', () => {
+  it('documents foreground timeout promotion to background and background execution', () => {
+    const timeoutParamDescription = (tool: {
+      readonly parameters: Record<string, unknown>;
+    }): string | undefined =>
+      (tool.parameters as { properties: { timeout: { description?: string } } }).properties.timeout
+        .description;
+
     const { runner } = createTestRunner(processWithOutput());
-    const tool = bashTool(runner);
-
-    const description = tool.description;
-    expect(description).toContain('`bash`');
-    expect(description).toContain('TaskOutput');
-    expect(description).toContain('TaskStop');
-    expect(description).toContain('**Guidelines for safety and security:**');
-    expect(description).toContain('**Guidelines for efficiency:**');
-    expect(description).toContain('run_in_background=true');
-  });
-
-  it('disables background execution when TaskList is inactive even if TaskOutput/TaskStop are active', async () => {
-    const { runner, exec } = createTestRunner(processWithOutput());
-    const tool = bashTool(
-      runner,
-      createTestEnv(),
-      createTestCtx(),
-      createFakeTaskService().service,
-      stubToolPolicy((name) => name !== 'TaskList'),
+    const defaultTool = bashTool(runner);
+    expect(defaultTool.description).toContain('run_in_background=true');
+    expect(defaultTool.description).toContain('moved to the background instead of being killed');
+    expect(defaultTool.description).not.toContain('return control to the user instead of waiting');
+    expect(timeoutParamDescription(defaultTool)).toContain(
+      'A foreground command that hits its timeout is moved to the background instead of being killed.',
     );
-
-    const result = await executeTool(
-      tool,
-      context({ command: 'sleep 10', run_in_background: true, description: 'watch' }),
-    );
-
-    expect(result).toMatchObject({ isError: true });
-    expect(result.output).toContain('Background execution is not available');
-    expect(exec).not.toHaveBeenCalled();
   });
 
   it('resolves the detach timeout from the bashTaskTimeoutS config', async () => {
@@ -1334,13 +1135,12 @@ describe('BashTool', () => {
       configValues: Record<string, unknown>,
     ): Promise<number | undefined> {
       const { runner } = createTestRunner(processWithOutput());
-      const { service, tasks } = createFakeTaskService();
+      const { service, tasks } = createTaskChannel();
       const tool = bashTool(
         runner,
         createTestEnv(),
         createTestCtx(),
         service,
-        stubToolPolicy(),
         stubConfig(configValues),
       );
 
@@ -1351,10 +1151,13 @@ describe('BashTool', () => {
       expect(result).toMatchObject({ isError: false });
 
       const taskId = service.list(false)[0]!.taskId;
-      return tasks.get(taskId)?.options.detachTimeoutMs;
+      const fields = tasks.get(taskId)?.snapshot().fields as {
+        readonly task?: { readonly timeoutMs?: number };
+      } | undefined;
+      return fields?.task?.timeoutMs;
     }
 
-    await expect(detachTimeoutMsFor({})).resolves.toBe(600_000);
+    await expect(detachTimeoutMsFor({})).resolves.toBe(0);
     await expect(detachTimeoutMsFor({ task: { bashTaskTimeoutS: 30 } })).resolves.toBe(30_000);
     await expect(detachTimeoutMsFor({ background: { bashTaskTimeoutS: 45 } })).resolves.toBe(
       45_000,
@@ -1363,11 +1166,84 @@ describe('BashTool', () => {
   });
 });
 
+describe('BashTool display cwd', () => {
+  function environmentService(environment: FakeEnvironment): IAgentEnvironmentService {
+    return stubAgentEnvironment(environment, { workDir: '' });
+  }
+
+  function displayCwdTool(environment: IAgentEnvironmentService, ctx: ISessionContext, workDir: string): BashTool {
+    return new BashTool(
+      environment,
+      ctx,
+      stubWorkspaceContext(workDir),
+      createTaskChannel().toolExecutor,
+      {} as never,
+      {} as unknown as IConfigService,
+    );
+  }
+
+  async function displayCwd(tool: BashTool, args: BashInput): Promise<string | undefined> {
+    const preparation = await prepareNativeTool(tool, args);
+    const display = toolExecutionMetadata(preparation?.prepared, tool.name)?.display;
+    return display?.kind === 'command' ? display.cwd : undefined;
+  }
+
+  it('resolves a relative cwd argument against the binding cwd on the bound environment', async () => {
+    const environment = new FakeEnvironment({ environmentId: 'dev-box', generation: 'g' });
+    const tool = displayCwdTool(environmentService(environment), createTestCtx('/Users/mac/project'), '/home/deploy/app');
+
+    await expect(displayCwd(tool, { command: 'ls', cwd: 'src/lib' })).resolves.toBe(
+      '/home/deploy/app/src/lib',
+    );
+  });
+});
+
+describe('BashTool spawn cwd', () => {
+  function spawnCwdBackend(runner: IHostProcessService): FakeEnvironment {
+    const processService: IHostProcessService = {
+      _serviceBrand: undefined,
+      spawn: async (command, args = [], options) => runner.spawn(command, args, options),
+    };
+    return Object.assign(
+      new FakeEnvironment(
+        { environmentId: 'dev-box', generation: 'g' },
+        { capabilities: ['process'], pathClass: 'posix' },
+      ),
+      { host: createTestEnv(), process: processService },
+    );
+  }
+
+  function spawnCwdTool(backend: FakeEnvironment, workDir: string): BashTool {
+    const channel = createTaskChannel();
+    const tool = new BashTool(
+      stubAgentEnvironment(backend),
+      createTestCtx('/Users/mac/project'),
+      stubWorkspaceContext(workDir),
+      channel.toolExecutor,
+      channel.outputs,
+      stubConfig(),
+    );
+    channel.raw.addExecute(tool);
+    channelsByTool.set(tool, channel);
+    return tool;
+  }
+
+  it('spawns each session command with its own workDir on a shared environment', async () => {
+    const { runner, exec } = createTestRunner(processWithOutput());
+    const backend = spawnCwdBackend(runner);
+
+    await executeTool(spawnCwdTool(backend, '/remote/a'), context({ command: 'ls', timeout: 60 }));
+    await executeTool(spawnCwdTool(backend, '/remote/b'), context({ command: 'ls', cwd: 'src', timeout: 60 }));
+
+    expect(exec.mock.calls.map((call) => call[2]?.cwd)).toEqual(['/remote/a', '/remote/b/src']);
+  });
+});
+
 describe('BashTool background mode', () => {
   it('can detach a foreground command through the background service', async () => {
     const { proc, finish } = pendingProcess();
     const { runner } = createTestRunner(proc);
-    const { service } = createFakeTaskService();
+    const { service } = createTaskChannel();
     const tool = bashTool(runner, createTestEnv(), createTestCtx(), service);
 
     const running = executeTool(tool, context({ command: 'sleep 10', timeout: 60 }));
@@ -1397,7 +1273,7 @@ describe('BashTool background mode', () => {
     expect(result.output).toContain('automatic_notification: true');
     expect(result.output).toContain('The user moved this task to the background.');
     expect(result.output).toContain('detached_by_user: true');
-    expect(result.output).toContain('do NOT wait, poll, or call TaskOutput');
+    expect(result.output).toContain('do NOT wait or poll it with TaskOutput');
     expect(result.output).toContain('human_shell_hint: The task is visible in the background-task panel.');
     expect((result as { brief?: string }).brief).toBe(`Backgrounded ${task.taskId} by the user`);
     expect(service.getTask(task.taskId)).toMatchObject({ detached: true });
@@ -1411,20 +1287,19 @@ describe('BashTool background mode', () => {
     });
   });
 
-  it('notifies when a foreground command registers its background task', async () => {
+  it('registers a foreground command task with its handler task id', async () => {
     const { proc, finish } = pendingProcess();
     const { runner } = createTestRunner(proc);
-    const { service } = createFakeTaskService();
+    const { service } = createTaskChannel();
     const tool = bashTool(runner, createTestEnv(), createTestCtx(), service);
-    const started = vi.fn();
 
-    const running = executeTool(tool, context({ command: 'sleep 10', timeout: 60 }, undefined, started));
+    const running = executeTool(tool, context({ command: 'sleep 10', timeout: 60 }));
     await vi.waitFor(() => {
       expect(service.list(false)).toHaveLength(1);
     });
     const task = service.list(false)[0]!;
 
-    expect(started).toHaveBeenCalledWith(task.taskId);
+    expect(task.taskId).toBe(channelsByTool.get(tool)!.handlers.values().next().value?.taskId);
 
     finish();
     await running;
@@ -1433,7 +1308,7 @@ describe('BashTool background mode', () => {
   it('records the parent tool call id on the registered task', async () => {
     const { proc, finish } = pendingProcess();
     const { runner } = createTestRunner(proc);
-    const { service } = createFakeTaskService();
+    const { service } = createTaskChannel();
     const tool = bashTool(runner, createTestEnv(), createTestCtx(), service);
 
     const running = executeTool(tool, context({ command: 'sleep 10', timeout: 60 }));
@@ -1452,12 +1327,12 @@ describe('BashTool background mode', () => {
     await running;
   });
 
-  it('applies the background timeout when a foreground command is detached', async () => {
+  it('does not apply a default timeout when a foreground command is detached', async () => {
     vi.useFakeTimers();
     try {
       const { proc } = pendingProcess();
       const { runner } = createTestRunner(proc);
-      const { service } = createFakeTaskService();
+      const { service } = createTaskChannel();
       const tool = bashTool(runner, createTestEnv(), createTestCtx(), service);
 
       const running = executeTool(tool, context({ command: 'sleep 10', timeout: 1 }));
@@ -1473,7 +1348,8 @@ describe('BashTool background mode', () => {
       expect(service.getTask(task.taskId)?.status).toBe('running');
 
       await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
-      expect(service.getTask(task.taskId)?.status).toBe('timed_out');
+      expect(service.getTask(task.taskId)?.status).toBe('running');
+      expect(proc.kill).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
     }
@@ -1484,7 +1360,7 @@ describe('BashTool background mode', () => {
     try {
       const { proc, finish } = pendingProcess();
       const { runner } = createTestRunner(proc);
-      const { service } = createFakeTaskService();
+      const { service } = createTaskChannel();
       const tool = bashTool(runner, createTestEnv(), createTestCtx(), service);
 
       const running = executeTool(tool, context({ command: 'sleep 30', timeout: 1 }));
@@ -1504,21 +1380,26 @@ describe('BashTool background mode', () => {
       expect(taskId).toBeDefined();
       expect(service.getTask(taskId!)).toMatchObject({ status: 'running', detached: true });
 
+      await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+      expect(proc.kill).not.toHaveBeenCalled();
+      expect(service.getTask(taskId!)?.status).toBe('running');
+
       (proc.stdout as PassThrough).write('after timeout\n');
       finish(0);
-      await vi.advanceTimersByTimeAsync(1);
-      expect(service.getTask(taskId!)).toMatchObject({ status: 'completed' });
+      const completed = service.wait(taskId!);
+      await vi.advanceTimersByTimeAsync(250);
+      await expect(completed).resolves.toMatchObject({ status: 'completed' });
       await expect(service.readOutput(taskId!)).resolves.toContain('after timeout\n');
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it('does not recommend disabled task tools when a foreground command is detached', async () => {
+  it('guides the model not to poll when a foreground command is detached', async () => {
     const { proc, finish } = pendingProcess();
     const { runner } = createTestRunner(proc);
-    const { service } = createFakeTaskService();
-    const tool = bashTool(runner, createTestEnv(), createTestCtx(), service, stubToolPolicy(() => false));
+    const { service } = createTaskChannel();
+    const tool = bashTool(runner, createTestEnv(), createTestCtx(), service);
 
     const running = executeTool(tool, context({ command: 'sleep 10', timeout: 60 }));
     await vi.waitFor(() => {
@@ -1530,10 +1411,9 @@ describe('BashTool background mode', () => {
     const result = await running;
 
     expect(result.output).toContain(`task_id: ${task.taskId}`);
+    expect(result.output).toContain('detached_by_user: true');
     expect(result.output).toContain('You will be automatically notified when it completes');
-    expect(result.output).toContain('do NOT wait or poll');
-    expect(result.output).not.toContain('TaskOutput');
-    expect(result.output).not.toContain('TaskStop');
+    expect(result.output).toContain('do NOT wait or poll it with TaskOutput');
 
     finish();
     await expect(service.wait(task.taskId)).resolves.toMatchObject({
@@ -1541,10 +1421,10 @@ describe('BashTool background mode', () => {
     });
   });
 
-  it('keeps task metadata independent when noisy foreground output is detached', async () => {
+  it('truncates noisy foreground output in the detach acknowledgement while keeping metadata and the full task log', async () => {
     const { proc, finish } = pendingProcess();
     const { runner } = createTestRunner(proc);
-    const { service } = createFakeTaskService();
+    const { service } = createTaskChannel();
     const tool = bashTool(runner, createTestEnv(), createTestCtx(), service);
 
     const running = executeTool(tool, context({ command: 'yes noisy', timeout: 60 }));
@@ -1556,9 +1436,11 @@ describe('BashTool background mode', () => {
       expect((proc.stdout as PassThrough).listenerCount('data')).toBeGreaterThanOrEqual(1);
     });
 
-    (proc.stdout as PassThrough).write(
-      Array.from({ length: 6000 }, (_, index) => `noisy output line ${String(index)}\n`).join(''),
-    );
+    const noisyOutput = Array.from(
+      { length: 6000 },
+      (_, index) => `noisy output line ${String(index)}\n`,
+    ).join('');
+    (proc.stdout as PassThrough).write(noisyOutput);
     service.detach(task.taskId);
     const result = await running;
 
@@ -1568,9 +1450,14 @@ describe('BashTool background mode', () => {
     expect(output).toContain(`task_id: ${task.taskId}`);
     expect(output).toContain('automatic_notification: true');
     expect(output).toContain('foreground_output:');
-    expect(output).toContain('noisy output line 0');
-    expect(output).toContain('noisy output line 5999');
-    expect(output).not.toContain('[...truncated]');
+    expect(output).toContain('noisy output line 0\n');
+    expect(output).not.toContain('noisy output line 5999\n');
+    expect(output).toContain(
+      `foreground output truncated: ${String(noisyOutput.length)} characters`,
+    );
+    expect(output).toContain('only the first 50000 are shown');
+    expect(output).toContain('The task is still running');
+    expect(output).toContain(`TaskOutput(task_id="${task.taskId}", timeout=0)`);
     expect(output.indexOf(`task_id: ${task.taskId}`)).toBeLessThan(
       output.indexOf('foreground_output:'),
     );
@@ -1580,42 +1467,159 @@ describe('BashTool background mode', () => {
       status: 'completed',
       detached: true,
     });
+    const fullOutput = await service.readOutput(task.taskId);
+    expect(fullOutput).toContain('noisy output line 0\n');
+    expect(fullOutput).toContain('noisy output line 5999\n');
   });
 
-  it('requires background tools to be enabled and description for background commands', async () => {
-    const proc = processWithOutput();
-    const { runner, exec } = createTestRunner(proc);
-    const backgroundDisabled = bashTool(
-      runner,
-      createTestEnv(), createTestCtx(),
-      createFakeTaskService().service,
-      stubToolPolicy(() => false),
-    );
+  it('truncates the acknowledgement when the user detaches after output beyond the cap', async () => {
+    const { proc, finish } = pendingProcess();
+    const { runner } = createTestRunner(proc);
+    const { service } = createTaskChannel();
+    const tool = bashTool(runner, createTestEnv(), createTestCtx(), service);
 
-    const unavailable = await executeTool(
-      backgroundDisabled,
-      context({ command: 'sleep 10', run_in_background: true, description: 'watch' }),
-    );
-    expect(unavailable).toMatchObject({ isError: true });
-    expect(unavailable.output).toContain('Background execution is not available');
-    expect(exec).not.toHaveBeenCalled();
+    const running = executeTool(tool, context({ command: 'flood then run', timeout: 60 }));
+    await vi.waitFor(() => {
+      expect(service.list(false)).toHaveLength(1);
+    });
+    const task = service.list(false)[0]!;
+    await vi.waitFor(() => {
+      expect((proc.stdout as PassThrough).listenerCount('data')).toBeGreaterThanOrEqual(1);
+    });
 
-    const { service } = createFakeTaskService();
-    const withService = bashTool(runner, createTestEnv(), createTestCtx(), service);
-    const missingDescription = await executeTool(
-      withService,
-      context({ command: 'sleep 10', run_in_background: true }),
-    );
+    (proc.stdout as PassThrough).write(`${'h'.repeat(50_000)}TAIL-BEFORE-DETACH\n`);
+    service.detach(task.taskId);
+    const result = await running;
+    (proc.stdout as PassThrough).write('after detach\n');
 
-    expect(missingDescription).toMatchObject({ isError: true });
-    expect(missingDescription.output).toContain('description is required');
-    expect(exec).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ isError: false });
+    const output = result.output as string;
+    expect(output).toContain('h'.repeat(50_000));
+    expect(output).not.toContain('TAIL-BEFORE-DETACH');
+    expect(output).not.toContain('after detach');
+    expect(output).toContain('foreground output truncated: 50019 characters');
+    expect(output).toContain('only the first 50000 are shown');
+    expect(output).toContain(`TaskOutput(task_id="${task.taskId}", timeout=0)`);
+
+    await vi.waitFor(async () => {
+      const fullOutput = await service.readOutput(task.taskId);
+      expect(fullOutput).toContain('TAIL-BEFORE-DETACH');
+      expect(fullOutput).toContain('after detach');
+    });
+
+    finish();
+    await expect(service.wait(task.taskId)).resolves.toMatchObject({ status: 'completed' });
+  });
+
+  it('truncates the acknowledgement when a noisy foreground command times out into the background', async () => {
+    vi.useFakeTimers();
+    try {
+      const { proc, finish } = pendingProcess();
+      const { runner } = createTestRunner(proc);
+      const { service } = createTaskChannel();
+      const tool = bashTool(runner, createTestEnv(), createTestCtx(), service);
+
+      const running = executeTool(tool, context({ command: 'noisy sleep', timeout: 1 }));
+      await vi.waitFor(() => {
+        expect(service.list(false)).toHaveLength(1);
+      });
+      await vi.waitFor(() => {
+        expect((proc.stdout as PassThrough).listenerCount('data')).toBeGreaterThanOrEqual(1);
+      });
+      (proc.stdout as PassThrough).write(`${'n'.repeat(60_000)}TAIL-BEFORE-TIMEOUT\n`);
+      await vi.advanceTimersByTimeAsync(0);
+
+      await vi.advanceTimersByTimeAsync(1_000);
+      const result = await running;
+
+      expect(result).toMatchObject({
+        isError: false,
+        brief: expect.stringContaining('after timeout'),
+      });
+      const output = result.output as string;
+      expect(output).toContain('The task now runs in the background.');
+      expect(output).toContain('foreground output truncated: 60020 characters');
+      expect(output).toContain('only the first 50000 are shown');
+      expect(output).not.toContain('TAIL-BEFORE-TIMEOUT');
+      const taskId = /^task_id: (\S+)/m.exec(output)?.[1];
+      expect(taskId).toBeDefined();
+      expect(output).toContain(`TaskOutput(task_id="${taskId!}", timeout=0)`);
+
+      (proc.stdout as PassThrough).write('after timeout\n');
+      finish(0);
+      const completed = service.wait(taskId!);
+      await vi.advanceTimersByTimeAsync(250);
+      await expect(completed).resolves.toMatchObject({ status: 'completed' });
+      const fullOutput = await service.readOutput(taskId!);
+      expect(fullOutput).toContain('TAIL-BEFORE-TIMEOUT');
+      expect(fullOutput).toContain('after timeout');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('leaves the detach acknowledgement untouched at exactly the delivery cap boundary', async () => {
+    const { proc, finish } = pendingProcess();
+    const { runner } = createTestRunner(proc);
+    const { service } = createTaskChannel();
+    const tool = bashTool(runner, createTestEnv(), createTestCtx(), service);
+
+    const running = executeTool(tool, context({ command: 'edge', timeout: 60 }));
+    await vi.waitFor(() => {
+      expect(service.list(false)).toHaveLength(1);
+    });
+    const task = service.list(false)[0]!;
+    await vi.waitFor(() => {
+      expect((proc.stdout as PassThrough).listenerCount('data')).toBeGreaterThanOrEqual(1);
+    });
+
+    (proc.stdout as PassThrough).write('x'.repeat(50_000));
+    service.detach(task.taskId);
+    const result = await running;
+
+    expect(result).toMatchObject({ isError: false });
+    const output = result.output as string;
+    expect(output).toContain(`foreground_output:\n${'x'.repeat(50_000)}`);
+    expect(output.endsWith('x'.repeat(50_000))).toBe(true);
+    expect(output).not.toContain('foreground output truncated');
+
+    finish();
+    await expect(service.wait(task.taskId)).resolves.toMatchObject({ status: 'completed' });
+  });
+
+  it('includes the TaskOutput hint in the truncation notice when detached output is truncated', async () => {
+    const { proc, finish } = pendingProcess();
+    const { runner } = createTestRunner(proc);
+    const { service } = createTaskChannel();
+    const tool = bashTool(runner, createTestEnv(), createTestCtx(), service);
+
+    const running = executeTool(tool, context({ command: 'flood', timeout: 60 }));
+    await vi.waitFor(() => {
+      expect(service.list(false)).toHaveLength(1);
+    });
+    const task = service.list(false)[0]!;
+    await vi.waitFor(() => {
+      expect((proc.stdout as PassThrough).listenerCount('data')).toBeGreaterThanOrEqual(1);
+    });
+
+    (proc.stdout as PassThrough).write('y'.repeat(60_000));
+    service.detach(task.taskId);
+    const result = await running;
+
+    expect(result).toMatchObject({ isError: false });
+    const output = result.output as string;
+    expect(output).toContain('foreground output truncated: 60000 characters');
+    expect(output).toContain('only the first 50000 are shown');
+    expect(output).toContain(`use TaskOutput(task_id="${task.taskId}", timeout=0) to read incremental output`);
+
+    finish();
+    await expect(service.wait(task.taskId)).resolves.toMatchObject({ status: 'completed' });
   });
 
   it('registers background commands and returns a task id', async () => {
     const proc = processWithOutput();
     const { runner } = createTestRunner(proc);
-    const { service } = createFakeTaskService();
+    const { service } = createTaskChannel();
     const tool = bashTool(runner, createTestEnv(), createTestCtx(), service);
 
     const result = await executeTool(
@@ -1625,34 +1629,35 @@ describe('BashTool background mode', () => {
 
     expect(result.output).toMatch(/task_id: bash-[0-9a-z]{8}/);
     expect(result.output).toContain('automatic_notification: true');
-    expect((result as { brief?: string }).brief).toMatch(/^Started bash-[0-9a-z]{8}$/);
-    expect(result.output).toContain('do NOT wait, poll, or call TaskOutput on it');
+    expect(result.output).toContain('do NOT wait or poll it with TaskOutput');
     expect(result.output).not.toContain('block=false');
     expect(service.list(false)).toHaveLength(1);
   });
 
-  it('kills a spawned background command when the task limit is reached', async () => {
-    const { service } = createFakeTaskService({ maxRunningTasks: 1 });
-    service.registerTask(new ProcessTask(processWithOutput(), 'sleep 10', 'existing task'));
-    const rejectedProc = processWithOutput();
-    const { runner, exec } = createTestRunner(rejectedProc);
+  it('allows multiple background commands without imposing a task limit', async () => {
+    const { service } = createTaskChannel();
+    const firstProc = processWithOutput();
+    const secondProc = processWithOutput();
+    const exec = vi.fn().mockResolvedValueOnce(firstProc).mockResolvedValueOnce(secondProc);
+    const { runner } = createTestRunner(exec);
     const tool = bashTool(runner, createTestEnv(), createTestCtx(), service);
 
-    const result = await executeTool(
-      tool,
-      context({ command: 'sleep 10', run_in_background: true, description: 'second task' }),
-    );
+    const results = await Promise.all([
+      executeTool(tool, context({ command: 'sleep 10', run_in_background: true, description: 'first task' })),
+      executeTool(tool, context({ command: 'sleep 10', run_in_background: true, description: 'second task' })),
+    ]);
 
-    expect(result).toMatchObject({
-      isError: true,
-      output: 'Too many background tasks are already running.',
-    });
-    expect(exec).toHaveBeenCalledTimes(1);
-    expect(rejectedProc.kill).toHaveBeenCalledWith('SIGTERM');
+    expect(exec).toHaveBeenCalledTimes(2);
+    expect(results).toEqual([
+      expect.objectContaining({ isError: false }),
+      expect.objectContaining({ isError: false }),
+    ]);
+    expect(secondProc.kill).not.toHaveBeenCalledWith('SIGTERM');
+    expect(service.list(false)).toHaveLength(2);
   });
 
-  it('rejects one of two concurrent background commands when the task limit is reached', async () => {
-    const { service } = createFakeTaskService({ maxRunningTasks: 1 });
+  it('allows concurrent background commands without rejecting either', async () => {
+    const { service } = createTaskChannel();
     const firstProc = processWithOutput({
       wait: () => new Promise(() => {}),
     });
@@ -1661,30 +1666,22 @@ describe('BashTool background mode', () => {
     const { runner } = createTestRunner(exec);
     const tool = bashTool(runner, createTestEnv(), createTestCtx(), service);
 
-    const first = executeTool(
-      tool,
-      context({ command: 'sleep 10', run_in_background: true, description: 'first task' }),
-    );
-    const second = executeTool(
-      tool,
-      context({ command: 'sleep 10', run_in_background: true, description: 'second task' }),
-    );
-
-    const results = await Promise.all([first, second]);
+    const results = await Promise.all([
+      executeTool(tool, context({ command: 'sleep 10', run_in_background: true, description: 'first task' })),
+      executeTool(tool, context({ command: 'sleep 10', run_in_background: true, description: 'second task' })),
+    ]);
 
     expect(exec).toHaveBeenCalledTimes(2);
-    expect(secondProc.kill).toHaveBeenCalledWith('SIGTERM');
-    expect(results).toContainEqual(expect.objectContaining({ isError: false }));
-    expect(results).toContainEqual(
-      expect.objectContaining({
-        isError: true,
-        output: 'Too many background tasks are already running.',
-      }),
-    );
+    expect(secondProc.kill).not.toHaveBeenCalledWith('SIGTERM');
+    expect(results).toEqual([
+      expect.objectContaining({ isError: false }),
+      expect.objectContaining({ isError: false }),
+    ]);
+    expect(service.list(false)).toHaveLength(2);
   });
 
-  it('uses Git Bash semantics and rejects the concurrent command at the task limit', async () => {
-    const { service } = createFakeTaskService({ maxRunningTasks: 1 });
+  it('uses Git Bash semantics without imposing a task limit', async () => {
+    const { service } = createTaskChannel();
     const firstProc = processWithOutput({
       wait: () => new Promise(() => {}),
     });
@@ -1693,38 +1690,30 @@ describe('BashTool background mode', () => {
     const { runner } = createTestRunner(exec);
     const tool = bashTool(runner, windowsBashEnv, createTestCtx('C:\\Users\\me\\project'), service);
 
-    const first = executeTool(
-      tool,
-      context({
+    const results = await Promise.all([
+      executeTool(tool, context({
         command: 'echo ok 2>nul',
         run_in_background: true,
         description: 'first task',
-      }),
-    );
-    const second = executeTool(
-      tool,
-      context({
+      })),
+      executeTool(tool, context({
         command: 'echo second',
         run_in_background: true,
         description: 'second task',
-      }),
-    );
-
-    const results = await Promise.all([first, second]);
+      })),
+    ]);
 
     expect(exec).toHaveBeenCalledTimes(2);
     const [command, args, execOptions] = exec.mock.calls[0]!;
     expect(command).toBe('C:\\Program Files\\Git\\bin\\bash.exe');
     expect(args).toEqual(['-c', "cd '/c/Users/me/project' && echo ok 2>/dev/null"]);
     expect(execOptions?.env).toMatchObject({ SHELL: 'C:\\Program Files\\Git\\bin\\bash.exe' });
-    expect(secondProc.kill).toHaveBeenCalledWith('SIGTERM');
-    expect(results).toContainEqual(expect.objectContaining({ isError: false }));
-    expect(results).toContainEqual(
-      expect.objectContaining({
-        isError: true,
-        output: 'Too many background tasks are already running.',
-      }),
-    );
+    expect(secondProc.kill).not.toHaveBeenCalledWith('SIGTERM');
+    expect(results).toEqual([
+      expect.objectContaining({ isError: false }),
+      expect.objectContaining({ isError: false }),
+    ]);
+    expect(service.list(false)).toHaveLength(2);
   });
 
   it('timeout-stops a background task that has not settled even if process exit is visible', async () => {
@@ -1732,7 +1721,7 @@ describe('BashTool background mode', () => {
     try {
       const { proc, finishWait, markExited } = processWithVisibleExitBeforeWait(0);
       const { runner } = createTestRunner(proc);
-      const { service } = createFakeTaskService();
+      const { service } = createTaskChannel();
       const tool = bashTool(runner, createTestEnv(), createTestCtx(), service);
 
       const result = await executeTool(
@@ -1763,12 +1752,12 @@ describe('BashTool background mode', () => {
     }
   });
 
-  it('timeout-stops a background task after the default 10 minute deadline', async () => {
+  it('does not timeout-stop a background task after the default 10 minute mark', async () => {
     vi.useFakeTimers();
     try {
       const proc = processThatNeverExits();
       const { runner } = createTestRunner(proc);
-      const { service } = createFakeTaskService();
+      const { service } = createTaskChannel();
       const tool = bashTool(runner, createTestEnv(), createTestCtx(), service);
 
       const result = await executeTool(
@@ -1776,12 +1765,124 @@ describe('BashTool background mode', () => {
         context({
           command: 'sleep 999',
           run_in_background: true,
-          description: 'default deadline',
+          description: 'no default deadline',
         }),
       );
       expect(result).toMatchObject({ isError: false });
 
-      await vi.advanceTimersByTimeAsync(600_000);
+      await vi.advanceTimersByTimeAsync(3_600_000);
+
+      expect(proc.kill).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.for([
+    { name: 'leaves a background command running when the session closes', background: true, keepAlive: true, writesToFile: true, reason: CLOSED, kept: true },
+    { name: 'leaves it running when the host closes the session itself', background: true, keepAlive: true, writesToFile: true, reason: new SessionClosedError(), kept: true },
+    { name: 'stops it when keep_alive_on_exit is off', background: true, keepAlive: false, writesToFile: true, reason: CLOSED, kept: false },
+    { name: 'stops it when the user asks, even with keep_alive_on_exit', background: true, keepAlive: true, writesToFile: true, reason: userCancellationReason(), kept: false },
+    { name: 'stops a foreground command when the session closes', background: false, keepAlive: true, writesToFile: true, reason: CLOSED, kept: false },
+    { name: 'stops a command whose output needs this process', background: true, keepAlive: true, writesToFile: false, reason: CLOSED, kept: false },
+  ])('$name', async ({ background, keepAlive, writesToFile, reason, kept }) => {
+    const { proc } = pendingProcess();
+    const unref = vi.fn();
+    const { runner } = createTestRunner({ ...proc, exitCode: null, unref, ...(writesToFile ? { outputFile: '/nonexistent/output.log' } : {}) });
+    const { service } = createTaskChannel();
+    const tool = bashTool(runner, createTestEnv(), createTestCtx(), service, stubConfig({ task: { keepAliveOnExit: keepAlive } }));
+    const started = executeTool(tool, context({
+      command: 'npm run dev',
+      ...(background ? { run_in_background: true, description: 'dev server' } : {}),
+    }));
+    await vi.waitFor(() => expect(proc.wait).toHaveBeenCalled());
+    const handler = [...channelsByTool.get(tool)!.handlers.values()][0]!;
+
+    void handler.stop(reason);
+    await handler.wait();
+    await started;
+
+    expect(vi.mocked(proc.kill).mock.calls.length > 0).toBe(!kept);
+    expect(unref).toHaveBeenCalledTimes(kept ? 1 : 0);
+    const info = agentTaskInfo(handler as Parameters<typeof agentTaskInfo>[0]);
+    expect(info.status).toBe(kept ? 'lost' : 'killed');
+    expect(info.stopReason?.includes('pid 125') ?? false).toBe(kept);
+  });
+
+  it('lets a command outlive the host from the moment it moves to the background', async () => {
+    const processTree: ProcessTree = { pid: 125, parentPid: 1, startedAtMs: 1_000 };
+    const { proc } = pendingProcess();
+    const { runner } = createTestRunner({ ...proc, exitCode: null, unref: vi.fn(), forceKillSync: vi.fn(), processTree, outputFile: '/nonexistent/output.log' });
+    const { service } = createTaskChannel();
+    const registry = new EnvironmentRegistry();
+    const tool = bashTool(runner, createTestEnv(), createTestCtx(), service, stubConfig({ task: { keepAliveOnExit: true } }), registry);
+    const snapshots: (readonly unknown[])[] = [];
+    registry.onDidChangeTrackedProcesses(() => snapshots.push(registry.trackedProcesses()));
+    const started = executeTool(tool, context({ command: 'npm run dev' }));
+    await vi.waitFor(() => expect(proc.wait).toHaveBeenCalled());
+    const task = service.list()[0]!;
+
+    service.detach(task.taskId);
+    await started;
+
+    expect(snapshots).toEqual([[processTree], []]);
+  });
+
+  it('lets a command started in the background outlive the host', async () => {
+    const processTree: ProcessTree = { pid: 125, parentPid: 1, startedAtMs: 1_000 };
+    const { proc } = pendingProcess();
+    const { runner } = createTestRunner({ ...proc, exitCode: null, unref: vi.fn(), forceKillSync: vi.fn(), processTree, outputFile: '/nonexistent/output.log' });
+    const { service } = createTaskChannel();
+    const registry = new EnvironmentRegistry();
+    const tool = bashTool(runner, createTestEnv(), createTestCtx(), service, stubConfig({ task: { keepAliveOnExit: true } }), registry);
+    const snapshots: (readonly unknown[])[] = [];
+    registry.onDidChangeTrackedProcesses(() => snapshots.push(registry.trackedProcesses()));
+
+    await executeTool(tool, context({ command: 'npm run dev', run_in_background: true, description: 'dev server' }));
+
+    expect(snapshots.flat()).toEqual([]);
+    expect(snapshots.length).toBeGreaterThan(0);
+  });
+
+  it('says how to find a kept command on Windows, where the pid is only its launcher', async () => {
+    const { proc } = pendingProcess();
+    const { runner } = createTestRunner({ ...proc, exitCode: null, unref: vi.fn(), outputFile: 'C:\\nonexistent\\output.log' });
+    const { service } = createTaskChannel();
+    const tool = bashTool(runner, createTestEnv(windowsBashEnv), createTestCtx(), service, stubConfig({ task: { keepAliveOnExit: true } }));
+    const started = executeTool(tool, context({ command: 'npm run dev', run_in_background: true, description: 'dev server' }));
+    await vi.waitFor(() => expect(proc.wait).toHaveBeenCalled());
+    const handler = [...channelsByTool.get(tool)!.handlers.values()][0]!;
+
+    void handler.stop(CLOSED);
+    await handler.wait();
+    await started;
+
+    const { stopReason } = agentTaskInfo(handler as Parameters<typeof agentTaskInfo>[0]);
+    expect(stopReason).toContain('left this command running');
+    expect(stopReason).toContain('taskkill //T //F //PID <pid>');
+    expect(stopReason).not.toContain('125');
+  });
+
+  it('timeout-stops a background task when an explicit timeout is passed', async () => {
+    vi.useFakeTimers();
+    try {
+      const proc = processThatNeverExits();
+      const { runner } = createTestRunner(proc);
+      const { service } = createTaskChannel();
+      const tool = bashTool(runner, createTestEnv(), createTestCtx(), service);
+
+      const result = await executeTool(
+        tool,
+        context({
+          command: 'sleep 999',
+          run_in_background: true,
+          description: 'explicit deadline',
+          timeout: 30,
+        }),
+      );
+      expect(result).toMatchObject({ isError: false });
+
+      await vi.advanceTimersByTimeAsync(30_000);
 
       expect(proc.kill).toHaveBeenCalledWith('SIGTERM');
     } finally {
@@ -1789,28 +1890,33 @@ describe('BashTool background mode', () => {
     }
   });
 
-  it('does not timeout-stop a background task when disable_timeout is true', async () => {
+  it('timeout-stops a background task by default when bashTaskTimeoutS is configured', async () => {
     vi.useFakeTimers();
     try {
       const proc = processThatNeverExits();
       const { runner } = createTestRunner(proc);
-      const { service } = createFakeTaskService();
-      const tool = bashTool(runner, createTestEnv(), createTestCtx(), service);
+      const { service } = createTaskChannel();
+      const tool = bashTool(
+        runner,
+        createTestEnv(),
+        createTestCtx(),
+        service,
+        stubConfig({ task: { bashTaskTimeoutS: 30 } }),
+      );
 
       const result = await executeTool(
         tool,
         context({
           command: 'sleep 999',
           run_in_background: true,
-          description: 'no deadline',
-          disable_timeout: true,
+          description: 'configured deadline',
         }),
       );
       expect(result).toMatchObject({ isError: false });
 
-      await vi.advanceTimersByTimeAsync(600_000 + 10_000);
+      await vi.advanceTimersByTimeAsync(30_000);
 
-      expect(proc.kill).not.toHaveBeenCalled();
+      expect(proc.kill).toHaveBeenCalledWith('SIGTERM');
     } finally {
       vi.useRealTimers();
     }
@@ -1819,7 +1925,7 @@ describe('BashTool background mode', () => {
   it('reports background task startup with task_id, status, automatic_notification, and a human-shell hint', async () => {
     const proc = processWithOutput();
     const { runner } = createTestRunner(proc);
-    const { service } = createFakeTaskService();
+    const { service } = createTaskChannel();
     const tool = bashTool(runner, createTestEnv(), createTestCtx(), service);
 
     const result = await executeTool(
@@ -1832,14 +1938,14 @@ describe('BashTool background mode', () => {
     expect(output).toContain('task_id:');
     expect(output).toContain('status: running');
     expect(output).toContain('automatic_notification: true');
-    expect(output).toContain('do NOT wait, poll, or call TaskOutput on it');
+    expect(output).toContain('do NOT wait or poll it with TaskOutput');
     expect(output).not.toContain('block=false');
     expect(output).toContain('human_shell_hint: The task is visible in the background-task panel.');
     expect(output).not.toContain('/tasks');
   });
 
   it('rejects background command without description (description-required guard)', async () => {
-    const { service } = createFakeTaskService();
+    const { service } = createTaskChannel();
     const { runner, exec } = createTestRunner(processWithOutput());
     const tool = bashTool(runner, createTestEnv(), createTestCtx(), service);
 
@@ -1854,30 +1960,32 @@ describe('BashTool background mode', () => {
   });
 });
 
-describe('BashTool prompt / runtime consistency', () => {
-  it('reports unavailable background using only tools the prompt documents', async () => {
+describe('BashTool prompt / environment consistency', () => {
+  it('references only documented task tools in the background acknowledgement', async () => {
+    const { service } = createTaskChannel();
     const { runner } = createTestRunner(processWithOutput());
-
-    const enabledTool = bashTool(runner);
+    const tool = bashTool(runner, createTestEnv(), createTestCtx(), service);
     const promptToolNames = new Set(
-      [...enabledTool.description.matchAll(/`(Task[A-Za-z]+)`/g)].map((match) => match[1]),
+      [...tool.description.matchAll(/`(Task[A-Za-z]+)`/g)].map((match) => match[1]),
     );
 
-    const tool = bashTool(runner, createTestEnv(), createTestCtx(), createFakeTaskService().service, stubToolPolicy(() => false));
     const result = await executeTool(
       tool,
-      context({ command: 'sleep 10', run_in_background: true, description: 'watch' }),
+      context({ command: 'printf done', run_in_background: true, description: 'watch' }),
     );
 
-    expect(result).toMatchObject({ isError: true });
+    expect(result).toMatchObject({ isError: false });
     expect(typeof result.output).toBe('string');
-    const errorToolNames = [...(result.output as string).matchAll(/\b(Task[A-Za-z]+)\b/g)].map(
+    const outputToolNames = [...(result.output as string).matchAll(/\b(Task[A-Za-z]+)\b/g)].map(
       (match) => match[1],
     );
 
-    for (const name of errorToolNames) {
+    for (const name of outputToolNames) {
       expect(promptToolNames).toContain(name);
     }
-    expect(errorToolNames.length).toBeGreaterThan(0);
+    expect(outputToolNames.length).toBeGreaterThan(0);
+    await expect(service.wait(service.list(false)[0]!.taskId)).resolves.toMatchObject({
+      status: 'completed',
+    });
   });
 });

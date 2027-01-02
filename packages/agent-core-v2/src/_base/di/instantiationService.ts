@@ -34,6 +34,7 @@ import { isDisposable, type DisposableStore, type IDisposable } from './lifecycl
 import { onUnexpectedError } from '../errors/unexpectedError';
 import { Emitter } from '../event';
 import { Ledger, type LedgerEntry } from '../lifecycle/ledger';
+import type { ScopedServices } from './scope';
 import type { Disposer } from '../lifecycle/disposer';
 import { ServiceCollection } from './serviceCollection';
 
@@ -159,9 +160,15 @@ export class InstantiationService implements IInstantiationService {
     CollectionViewImpl<any>
   >();
 
+  private readonly _edgeNodes = new Set<object>();
+
   debugLabel: string | undefined;
 
   private _fiberHost: FiberHost | undefined;
+
+  private readonly _seedTokens = new Set<ServiceIdentifier<unknown>>();
+
+  private _scopedServices: Readonly<Partial<Record<string, ScopedServices>>> | undefined;
 
   private _disposed = false;
 
@@ -172,6 +179,9 @@ export class InstantiationService implements IInstantiationService {
     protected readonly _enableTracing: boolean = false,
   ) {
     this._parent = parent;
+    _services.forEach((id) => {
+      this._seedTokens.add(id);
+    });
     this._globalGraph = _enableTracing ? parent?._globalGraph ?? new Graph(e => e) : undefined;
     this._services.set(IInstantiationServiceDecorator, this);
     this._tree = parent?._tree ?? new CascadeTree(new DependencyGraph());
@@ -402,6 +412,7 @@ export class InstantiationService implements IInstantiationService {
     if (this._disposed) {
       return Promise.resolve();
     }
+    this._seedTokens.delete(id);
     this._releaseProvideEntry(id);
     if (this._services.get(id) === undefined) {
       return Promise.resolve();
@@ -437,6 +448,9 @@ export class InstantiationService implements IInstantiationService {
       return undefined;
     }
     this._instanceEntries.delete(instance);
+    const serviceInstance = instance as object;
+    this._edgeNodes.delete(serviceInstance);
+    this._tree.graph.removeInstance(serviceInstance);
     return entry.dispose();
   }
 
@@ -444,6 +458,22 @@ export class InstantiationService implements IInstantiationService {
 
   get fiberHost(): FiberHost {
     return this._getFiberHost();
+  }
+
+  setScopedServices(services: Readonly<Partial<Record<string, ScopedServices>>>): void {
+    this._scopedServices = services;
+  }
+
+  scopedServicesFor(kind: string): ScopedServices | undefined {
+    return this._scopedServices?.[kind] ?? this._parent?.scopedServicesFor(kind);
+  }
+
+  hasSeed(id: ServiceIdentifier<unknown>): boolean {
+    return this._seedTokens.has(id);
+  }
+
+  seedUid(id: ServiceIdentifier<unknown>): number {
+    return this._services.uidOf(id) ?? 0;
   }
 
   get collectionStore(): CollectionStore {
@@ -524,6 +554,7 @@ export class InstantiationService implements IInstantiationService {
         }
         const owner = this._ownerOf(id);
         if (owner !== undefined) {
+          this._edgeNodes.add(node);
           this.dependencyGraph.addEdge(node, { scope: owner, token: id }, 'instance');
         }
       },
@@ -543,9 +574,10 @@ export class InstantiationService implements IInstantiationService {
           providerBook,
           value,
         ),
-      constructService: <T>(ctor: new (...args: any[]) => T, config: unknown): T => {
+      constructService: <T>(ctor: new (...args: any[]) => T, config: unknown, host?: FiberHost): T => {
         return this._createInstance(ctor, [], Trace.traceCreation(this._enableTracing, ctor), {
           config,
+          host: host ?? this._getFiberHost(),
         });
       },
     };
@@ -683,6 +715,11 @@ export class InstantiationService implements IInstantiationService {
         view.dispose();
       }
       this._collectionViews.clear();
+      for (const node of this._edgeNodes) {
+        this._tree.graph.removeInstance(node);
+      }
+      this._edgeNodes.clear();
+      this._tree.graph.removeScope(this);
     } finally {
       this._children.clear();
       this._parentLedgerEntry?.release();
@@ -697,6 +734,7 @@ export class InstantiationService implements IInstantiationService {
   private _createInstance<T>(ctor: any, args: unknown[], _trace: Trace, unit?: {
     id?: ServiceIdentifier<any>;
     config?: unknown;
+    host?: FiberHost;
   }): T {
     const serviceDependencies = _util.getServiceDependencies(ctor).toSorted((a, b) => a.index - b.index);
     const serviceArgs: unknown[] = [];
@@ -743,7 +781,7 @@ export class InstantiationService implements IInstantiationService {
       ctor,
       config: unit?.config,
       token: unit?.id,
-      host: this._getFiberHost(),
+      host: unit?.host ?? this._getFiberHost(),
     };
     pushConstructionFrame(frame);
     let instance: T;

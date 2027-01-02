@@ -1,3 +1,4 @@
+import type { IDisposable } from '#/_base/di/lifecycle';
 import type { Event } from '#/_base/event';
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 
@@ -7,7 +8,7 @@ export interface ConfigSchema<T> {
   parse(value: unknown): T;
 }
 
-export type ConfigMerge<T> = (base: T | undefined, patch: unknown) => T;
+export type ConfigMerge<T> = (base: T | undefined, patch: unknown, fallback?: T) => T | undefined;
 
 export type EnvBinding =
   | string
@@ -23,6 +24,11 @@ export interface ConfigKeyDeprecation {
   readonly replacement: string;
   readonly message?: string;
 }
+
+export type ConfigCollectDiagnostics = (
+  rawSection: unknown,
+  getEnv: (name: string) => string | undefined,
+) => readonly ConfigDiagnostic[];
 
 export type EnvBindings<T> = EnvBinding | { [K in keyof T]?: EnvBinding | EnvBindings<T[K]> };
 
@@ -93,6 +99,7 @@ export interface ConfigSection<T = unknown> {
   readonly fromToml?: ConfigFromToml;
   readonly toToml?: ConfigToToml;
   readonly deprecations?: readonly ConfigKeyDeprecation[];
+  readonly collectDiagnostics?: ConfigCollectDiagnostics;
 }
 
 export interface RegisterSectionOptions<T> {
@@ -104,6 +111,7 @@ export interface RegisterSectionOptions<T> {
   readonly fromToml?: ConfigFromToml;
   readonly toToml?: ConfigToToml;
   readonly deprecations?: readonly ConfigKeyDeprecation[];
+  readonly collectDiagnostics?: ConfigCollectDiagnostics;
 }
 
 export interface ConfigEffectiveOverlay {
@@ -116,6 +124,7 @@ export interface ConfigEffectiveOverlay {
     domain: string,
     value: unknown,
     rawSnake: Record<string, unknown>,
+    getEnv?: (name: string) => string | undefined,
   ): unknown;
 }
 
@@ -132,7 +141,7 @@ export interface IConfigRegistry {
   registerEffectiveOverlay(overlay: ConfigEffectiveOverlay): void;
   listEffectiveOverlays(): readonly ConfigEffectiveOverlay[];
   validate<T>(domain: string, value: unknown): T;
-  merge<T>(domain: string, base: T | undefined, patch: unknown): T;
+  merge<T>(domain: string, base: T | undefined, patch: unknown, fallback?: T): T | undefined;
   defaultValue<T>(domain: string): T | undefined;
 }
 
@@ -185,8 +194,21 @@ export enum ConfigTarget {
 export interface ConfigInspectValue<T = unknown> {
   readonly value: T | undefined;
   readonly defaultValue: T | undefined;
+  readonly envValue: T | undefined;
   readonly userValue: T | undefined;
   readonly memoryValue: T | undefined;
+  readonly managedValue?: T;
+}
+
+export interface ConfigReplaceSectionsOptions {
+  readonly preserveUnknown?: boolean;
+  readonly exactKeys?: Readonly<Record<string, readonly string[]>>;
+  readonly expectedValues?: Readonly<Record<string, unknown>>;
+}
+
+export interface ConfigSectionFallback<T = unknown> {
+  provide(local: T | undefined): T | undefined;
+  onDidPersist?(value: T | undefined): void;
 }
 
 export interface IConfigService {
@@ -196,14 +218,20 @@ export interface IConfigService {
   readonly onDidChangeConfiguration: Event<ConfigChangedEvent>;
   readonly onDidSectionChange: Event<ConfigSectionChangedEvent>;
   readonly onDidChangeDiagnostics: Event<readonly ConfigDiagnostic[]>;
+  registerSectionFallback<T>(
+    domain: string,
+    fallback: ConfigSectionFallback<T>,
+  ): IDisposable & { refresh(): void };
   get<T = unknown>(domain: string): T;
   inspect<T = unknown>(domain: string): ConfigInspectValue<T>;
+  assertValid(domain: string): void;
   getAll(): ResolvedConfig;
   set(domain: string, patch: unknown, target?: ConfigTarget): Promise<void>;
   replace(domain: string, value: unknown, target?: ConfigTarget): Promise<void>;
   replaceSections(
     sections: Readonly<Record<string, unknown>>,
     target?: ConfigTarget,
+    options?: ConfigReplaceSectionsOptions,
   ): Promise<void>;
   reload(): Promise<void>;
   diagnostics(): readonly ConfigDiagnostic[];

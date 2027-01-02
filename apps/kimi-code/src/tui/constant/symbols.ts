@@ -1,14 +1,13 @@
-// Use U+25CF instead of U+23FA to avoid emoji/fallback rendering in terminals.
+import type { LocalizedText } from '#/tui/i18n';
+
 export const STATUS_BULLET = '● ';
 
-// Shared transcript markers. Keep widths stable because message wrapping
-// assumes the marker occupies the leading cells.
-export const USER_MESSAGE_BULLET = '✨ ';
+export const USER_MESSAGE_BULLET = '❯ ';
 export const SUCCESS_MARK = '✓ ';
 export const FAILURE_MARK = '✗ ';
 
-// Shared selector markers — keep every list picker visually consistent.
-// SELECT_POINTER marks the highlighted row; CURRENT_MARK is appended to the
-// row that is the currently-active value. See .agents/skills/write-tui/DESIGN.md.
+export const NOTIFY_USER_MARK: LocalizedText = { en: ' Update ', zh: ' 进展 ' };
+export const NOTIFY_USER_MARK_FOREGROUND = '#FFFFFF';
+
 export const SELECT_POINTER = '❯';
-export const CURRENT_MARK = '← current';
+export const CURRENT_MARK: LocalizedText = { en: '← current', zh: '← 当前' };

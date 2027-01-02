@@ -26,7 +26,7 @@ function walk(dir: string, files: string[] = []): string[] {
         files.push(p);
       }
     }
-  } catch { /* skip */ }
+  } catch {}
   return files;
 }
 
@@ -67,7 +67,7 @@ describe('chalk named color guard', () => {
     }
     expect(
       offenders,
-      `Found chalk named color usages. Use chalk.hex(colors.<token>) or theme styles instead.\n` +
+      `Found chalk named color usages. Use currentTheme.fg(<token>, text) instead.\n` +
         offenders.map((o) => `  ${o.file}:${String(o.line)}  ${o.snippet}`).join('\n'),
     ).toEqual([]);
   });

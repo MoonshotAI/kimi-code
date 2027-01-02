@@ -1,13 +1,9 @@
-/**
- * Diff preview rendering as plain ANSI strings.
- *
- * Reuses the diff algorithm from approval/DiffPreview.tsx, but outputs
- * formatted text lines instead of React elements.
- */
-
 import chalk from 'chalk';
 
+import { t } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
+
+import { buildDeletionTable } from './diff-alignment';
 
 export type DiffLineKind = 'context' | 'add' | 'delete';
 
@@ -38,6 +34,16 @@ export interface DiffLine {
   code: string;
 }
 
+function planDeletions(oldLines: readonly string[], newLines: readonly string[]) {
+  if (oldLines.length === 0 || newLines.length === 0) return () => false;
+  const ids = new Map<string, number>();
+  for (let i = 0; i < oldLines.length; i++) ids.set(oldLines[i]!, i);
+  const newIds = newLines.map((line) => ids.get(line));
+  if (newIds.every((id) => id === undefined)) return () => false;
+  const oldIds = oldLines.map((line) => ids.get(line)!);
+  return buildDeletionTable(oldLines.length, newLines.length, (i, j) => oldIds[i] === newIds[j]);
+}
+
 export function computeDiffLines(
   oldText: string,
   newText: string,
@@ -50,18 +56,7 @@ export function computeDiffLines(
   const m = oldLines.length;
   const n = newLines.length;
 
-  const dp: number[][] = Array.from({ length: m + 1 }, () =>
-    Array.from({ length: n + 1 }, () => 0),
-  );
-  for (let i = 1; i <= m; i++) {
-    for (let j = 1; j <= n; j++) {
-      if (oldLines[i - 1] === newLines[j - 1]) {
-        dp[i]![j] = dp[i - 1]![j - 1]! + 1;
-      } else {
-        dp[i]![j] = Math.max(dp[i - 1]![j]!, dp[i]![j - 1]!);
-      }
-    }
-  }
+  const shouldDelete = planDeletions(oldLines, newLines);
 
   const reversed: DiffLine[] = [];
   let i = m;
@@ -71,7 +66,7 @@ export function computeDiffLines(
       reversed.push({ kind: 'context', lineNum: newStart + j - 1, code: newLines[j - 1]! });
       i--;
       j--;
-    } else if (j > 0 && (i === 0 || dp[i]![j - 1]! >= dp[i - 1]![j]!)) {
+    } else if (j > 0 && (i === 0 || !shouldDelete(i, j))) {
       reversed.push({ kind: 'add', lineNum: newStart + j - 1, code: newLines[j - 1]! });
       j--;
     } else {
@@ -85,9 +80,6 @@ export function computeDiffLines(
     result.push(reversed[k]!);
   }
 
-  // While the text is still streaming, suppress trailing delete lines.
-  // They are likely artefacts of newText not having arrived yet rather
-  // than genuine deletions.
   if (isIncomplete && result.length > 0) {
     let lastNonDelete = result.length - 1;
     while (lastNonDelete >= 0 && result[lastNonDelete]!.kind === 'delete') {
@@ -96,59 +88,11 @@ export function computeDiffLines(
     if (lastNonDelete >= 0) {
       result.length = lastNonDelete + 1;
     } else {
-      // Every line would be shown as deleted; suppress them all so the
-      // UI doesn't flash a wall of red before newText starts arriving.
       result.length = 0;
     }
   }
 
   return result;
-}
-
-export function renderDiffLines(
-  oldText: string,
-  newText: string,
-  path: string,
-  isIncomplete: boolean = false,
-  oldStart?: number,
-  newStart?: number,
-  maxLines?: number,
-): string[] {
-  const s = makeDiffStyles();
-  const diffLines = computeDiffLines(oldText, newText, oldStart ?? 1, newStart ?? 1, isIncomplete);
-  const changedLines = diffLines.filter((l) => l.kind !== 'context');
-  const added = changedLines.filter((l) => l.kind === 'add').length;
-  const removed = changedLines.filter((l) => l.kind === 'delete').length;
-
-  const output: string[] = [];
-
-  let header = '';
-  if (added > 0) header += s.addBold(`+${String(added)} `);
-  if (removed > 0) header += s.delBold(`-${String(removed)} `);
-  header += path;
-  output.push(header);
-
-  const shown =
-    maxLines !== undefined && maxLines >= 0 && changedLines.length > maxLines
-      ? changedLines.slice(0, maxLines)
-      : changedLines;
-
-  for (const line of shown) {
-    const marker = line.kind === 'add' ? '+' : '-';
-    const color = line.kind === 'add' ? s.add : s.del;
-    output.push(s.gutter(String(line.lineNum).padStart(4) + ' ') + color(marker + ' ' + line.code));
-  }
-
-  const hidden = changedLines.length - shown.length;
-  if (hidden > 0) {
-    output.push(
-      s.meta(
-        `     … ${String(hidden)} more change${hidden > 1 ? 's' : ''} hidden (ctrl+o to expand)`,
-      ),
-    );
-  }
-
-  return output;
 }
 
 export interface ClusteredDiffOptions {
@@ -223,21 +167,27 @@ function formatDiffRow(line: DiffLine, s: DiffStyles): string {
   return gutter + '  ' + line.code;
 }
 
-/**
- * Render a diff with surrounding context, eliding unchanged middle
- * regions between change clusters with a `… N unchanged lines …`
- * separator. When `maxLines` is set, the body is capped at a cluster
- * boundary and a `ctrl+o to expand` footer is appended.
- *
- * Used by Edit's call preview where we want to show *what changed*
- * with enough context to read the change, but not the whole file.
- */
+export interface ClusteredDiff {
+  readonly lines: string[];
+  readonly hiddenHint: string | undefined;
+}
+
 export function renderDiffLinesClustered(
   oldText: string,
   newText: string,
   path: string,
   opts: ClusteredDiffOptions = {},
 ): string[] {
+  const { lines, hiddenHint } = renderClusteredDiff(oldText, newText, path, opts);
+  return hiddenHint === undefined ? lines : [...lines, hiddenHint];
+}
+
+export function renderClusteredDiff(
+  oldText: string,
+  newText: string,
+  path: string,
+  opts: ClusteredDiffOptions = {},
+): ClusteredDiff {
   const s = makeDiffStyles();
   const contextLines = opts.contextLines ?? 3;
   const maxLines = opts.maxLines;
@@ -260,7 +210,7 @@ export function renderDiffLinesClustered(
   header += path;
   output.push(header);
 
-  if (clusters.length === 0) return output;
+  if (clusters.length === 0) return { lines: output, hiddenHint: undefined };
 
   const cap = maxLines !== undefined && maxLines >= 0 ? maxLines : Number.POSITIVE_INFINITY;
   let body = 0;
@@ -280,14 +230,17 @@ export function renderDiffLinesClustered(
           truncated = true;
           break;
         }
-        output.push(s.meta(`     … ${String(gap)} unchanged line${gap > 1 ? 's' : ''} …`));
+        output.push(
+          s.meta(
+            t({
+              en: `     … ${String(gap)} unchanged line${gap > 1 ? 's' : ''} …`,
+              zh: `     … ${String(gap)} 行未改动 …`,
+            }),
+          ),
+        );
         body++;
       }
     }
-    // Emit cluster rows one at a time; allow mid-cluster truncation so
-    // a single huge cluster (e.g. the whole file replaced inline) still
-    // shows the leading lines instead of degenerating to "N changes
-    // hidden" with no body at all.
     for (let i = cluster.start; i <= cluster.end; i++) {
       if (body >= cap) {
         truncated = true;
@@ -301,17 +254,16 @@ export function renderDiffLinesClustered(
     }
   }
 
-  if (truncated) {
-    const hidden = changedCount - shownChanges;
-    if (hidden > 0) {
-      const hint = opts.expandKeyHint ?? 'ctrl+o';
-      output.push(
-        s.meta(
-          `     … ${String(hidden)} more change${hidden > 1 ? 's' : ''} hidden (${hint} to expand)`,
-        ),
-      );
-    }
-  }
-
-  return output;
+  const hidden = truncated ? changedCount - shownChanges : 0;
+  if (hidden <= 0) return { lines: output, hiddenHint: undefined };
+  const hint = opts.expandKeyHint ?? t({ en: 'ctrl+o', zh: 'ctrl+o 展开' });
+  return {
+    lines: output,
+    hiddenHint: s.meta(
+      t({
+        en: `     … ${String(hidden)} more change${hidden > 1 ? 's' : ''} hidden (${hint} to expand)`,
+        zh: `     … 还有 ${String(hidden)} 行改动（${hint}）`,
+      }),
+    ),
+  };
 }

@@ -1,6 +1,6 @@
 import { PassThrough, Readable, Writable } from 'node:stream';
 
-import { ndJsonStream } from '@agentclientprotocol/sdk';
+import { ndJsonStream, RequestError } from '@agentclientprotocol/sdk';
 
 import { runAcpServerWithStream, type RunningAcpServer, type RunAcpServerOptions } from '../../src/start';
 
@@ -12,40 +12,37 @@ interface RpcMessage {
   readonly params?: unknown;
 }
 
-/** Handler for an agent-initiated JSON-RPC request (reverse-RPC). */
+interface Activation {
+  readonly method: string;
+  readonly sessionId: string;
+  readonly from: number;
+}
+
 export type RequestHandler = (params: unknown) => unknown | Promise<unknown>;
 
 export interface TestClient {
-  /** Send a JSON-RPC request and resolve with the `result` (rejects on `error`). */
   send(method: string, params?: unknown): Promise<unknown>;
-  /** Send a JSON-RPC notification (no id — no response is expected). */
   notify(method: string, params?: unknown): void;
-  /** All messages received from the agent so far (responses + notifications + requests). */
+  inOneWrite<T>(send: () => T): T;
+  cancelRequest(method: string): void;
   readonly received: readonly RpcMessage[];
-  /** `session/update` notifications received so far. */
   sessionUpdates(): readonly RpcMessage[];
-  /** Resolve once a `session/update` whose `update.sessionUpdate` matches arrives. */
   waitForSessionUpdate(sessionUpdate: string, timeoutMs?: number): Promise<RpcMessage>;
-  /**
-   * Register a handler for an agent-initiated request method (e.g.
-   * `session/request_permission`). The handler's return value is sent back as
-   * the JSON-RPC `result`; a thrown error is sent as a JSON-RPC `error`.
-   */
+  waitForLoadCommands(): Promise<void>;
   onRequest(method: string, handler: RequestHandler): void;
   readonly server: RunningAcpServer;
+  disconnect(): Promise<void>;
   close(): Promise<void>;
 }
 
-/**
- * Build an in-memory ACP client/server pair for tests. The server boots a real
- * `agent-core-v2` rooted at `homeDir`; the client speaks raw ND-JSON JSON-RPC
- * over a `PassThrough` stream pair.
- */
 export async function createTestClient(opts: {
   homeDir: string;
   disableAuth?: boolean;
   extraSeeds?: RunAcpServerOptions['extraSeeds'];
   slashCommands?: RunAcpServerOptions['slashCommands'];
+  skillDirs?: RunAcpServerOptions['skillDirs'];
+  agentFiles?: RunAcpServerOptions['agentFiles'];
+  agentProfile?: RunAcpServerOptions['agentProfile'];
 }): Promise<TestClient> {
   const toAgent = new PassThrough();
   const toClient = new PassThrough();
@@ -55,20 +52,34 @@ export async function createTestClient(opts: {
     disableAuth: opts.disableAuth ?? true,
     extraSeeds: opts.extraSeeds,
     slashCommands: opts.slashCommands,
+    skillDirs: opts.skillDirs,
+    agentFiles: opts.agentFiles,
+    agentProfile: opts.agentProfile,
   });
+
+  let joined: string[] | undefined;
+  const write = (line: string): void => {
+    if (joined === undefined) toAgent.write(line);
+    else joined.push(line);
+  };
+
+  function inOneWrite<T>(sendAll: () => T): T {
+    joined = [];
+    const answers = sendAll();
+    toAgent.write(joined.join(''));
+    joined = undefined;
+    return answers;
+  }
 
   let nextId = 1;
   const pending = new Map<
     number,
-    { resolve: (value: unknown) => void; reject: (reason: unknown) => void }
+    { method: string; params: unknown; resolve: (value: unknown) => void; reject: (reason: unknown) => void }
   >();
   const requestHandlers = new Map<string, RequestHandler>();
   const received: RpcMessage[] = [];
-  const waiters: Array<{
-    sessionUpdate: string;
-    resolve: (msg: RpcMessage) => void;
-    reject: (error: Error) => void;
-  }> = [];
+  const activations = new Map<string, Activation>();
+  const waiters = new Set<(msg: RpcMessage) => void>();
   let buffer = '';
 
   async function handleIncomingRequest(
@@ -84,38 +95,32 @@ export async function createTestClient(opts: {
       const result = await handler(params);
       toAgent.write(`${JSON.stringify({ jsonrpc: '2.0', id, result })}\n`);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      toAgent.write(
-        `${JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32603, message } })}\n`,
-      );
+      const response = error instanceof RequestError
+        ? error.toErrorResponse()
+        : { code: -32603, message: error instanceof Error ? error.message : String(error) };
+      toAgent.write(`${JSON.stringify({ jsonrpc: '2.0', id, error: response })}\n`);
     }
   }
 
   function dispatch(msg: RpcMessage): void {
     received.push(msg);
-    // Incoming request from the agent (reverse-RPC): has both id and method.
     if (msg.id !== undefined && msg.method !== undefined) {
       void handleIncomingRequest(msg.id, msg.method, msg.params);
       return;
     }
-    // Notification (no id): check session/update waiters first.
     if (msg.id === undefined && msg.method === 'session/update') {
-      const update = (msg.params as { update?: { sessionUpdate?: string } } | undefined)?.update;
-      const kind = update?.sessionUpdate;
-      for (let i = waiters.length - 1; i >= 0; i--) {
-        if (waiters[i]!.sessionUpdate === kind) {
-          const [w] = waiters.splice(i, 1);
-          w!.resolve(msg);
-        }
-      }
+      for (const notifyWaiter of waiters) notifyWaiter(msg);
       return;
     }
-    // Response: resolve the pending request by id.
     if (msg.id !== undefined && pending.has(msg.id)) {
       const entry = pending.get(msg.id)!;
       pending.delete(msg.id);
-      if (msg.error !== undefined) entry.reject(new Error(JSON.stringify(msg.error)));
-      else entry.resolve(msg.result);
+      if (msg.error !== undefined) {
+        entry.reject(new Error(JSON.stringify(msg.error)));
+        return;
+      }
+      recordActivation(entry.method, entry.params, msg.result);
+      entry.resolve(msg.result);
     }
   }
 
@@ -132,41 +137,77 @@ export async function createTestClient(opts: {
     }
   })();
 
+  function recordActivation(method: string, params: unknown, result: unknown): void {
+    const source = method === 'session/new' || method === 'session/fork' ? result : params;
+    const sessionId = (source as { sessionId?: string } | undefined)?.sessionId;
+    if (sessionId === undefined) return;
+
+    if (method === 'session/close' || method === 'session/delete') {
+      activations.delete(sessionId);
+    } else if (['session/new', 'session/fork', 'session/load', 'session/resume'].includes(method)) {
+      activations.delete(sessionId);
+      activations.set(sessionId, { method, sessionId, from: received.length });
+    }
+  }
+
   function send(method: string, params?: unknown): Promise<unknown> {
     const id = nextId++;
     const request = { jsonrpc: '2.0', id, method, params: params ?? {} };
-    toAgent.write(`${JSON.stringify(request)}\n`);
     return new Promise((resolve, reject) => {
-      pending.set(id, { resolve, reject });
+      pending.set(id, { method, params, resolve, reject });
+      write(`${JSON.stringify(request)}\n`);
     });
   }
 
   function notify(method: string, params?: unknown): void {
     const notification = { jsonrpc: '2.0', method, params: params ?? {} };
-    toAgent.write(`${JSON.stringify(notification)}\n`);
+    write(`${JSON.stringify(notification)}\n`);
+  }
+
+  function cancelRequest(method: string): void {
+    const running = [...pending].findLast(([, request]) => request.method === method);
+    if (running === undefined) throw new Error(`TestClient: no ${method} request is running`);
+    notify('$/cancel_request', { requestId: running[0] });
   }
 
   function sessionUpdates(): readonly RpcMessage[] {
     return received.filter((m) => m.method === 'session/update');
   }
 
-  function waitForSessionUpdate(sessionUpdate: string, timeoutMs = 5_000): Promise<RpcMessage> {
-    const existing = sessionUpdates().find((m) => {
-      const update = (m.params as { update?: { sessionUpdate?: string } } | undefined)?.update;
-      return update?.sessionUpdate === sessionUpdate;
-    });
+  function waitForSessionUpdate(
+    sessionUpdate: string,
+    timeoutMs = 5_000,
+    activation = sessionUpdate === 'available_commands_update' ? [...activations.values()].at(-1) : undefined,
+  ): Promise<RpcMessage> {
+    function matches(msg: RpcMessage): boolean {
+      if (msg.id !== undefined || msg.method !== 'session/update') return false;
+      const params = msg.params as { sessionId?: string; update?: { sessionUpdate?: string } } | undefined;
+      return params?.update?.sessionUpdate === sessionUpdate
+        && (activation === undefined || params.sessionId === activation.sessionId);
+    }
+
+    const from = activation?.from ?? (sessionUpdate === 'available_commands_update' ? received.length : 0);
+    const existing = received.find((msg, index) => index >= from && matches(msg));
     if (existing !== undefined) return Promise.resolve(existing);
     return new Promise((resolve, reject) => {
-      const waiter = { sessionUpdate, resolve, reject };
-      waiters.push(waiter);
-      setTimeout(() => {
-        const i = waiters.indexOf(waiter);
-        if (i >= 0) {
-          waiters.splice(i, 1);
-          reject(new Error(`timed out waiting for session/update '${sessionUpdate}'`));
-        }
+      function check(msg: RpcMessage): void {
+        if (!matches(msg)) return;
+        waiters.delete(check);
+        clearTimeout(timer);
+        resolve(msg);
+      }
+      const timer = setTimeout(() => {
+        waiters.delete(check);
+        const scope = activation ? ` after ${activation.method} for ${activation.sessionId}` : '';
+        reject(new Error(`timed out waiting for session/update '${sessionUpdate}'${scope}`));
       }, timeoutMs);
+      waiters.add(check);
     });
+  }
+
+  async function waitForLoadCommands(): Promise<void> {
+    const loads = [...activations.values()].filter(({ method }) => method === 'session/load');
+    await Promise.all(loads.map((load) => waitForSessionUpdate('available_commands_update', undefined, load)));
   }
 
   async function close(): Promise<void> {
@@ -176,9 +217,15 @@ export async function createTestClient(opts: {
     await reader;
   }
 
+  async function disconnect(): Promise<void> {
+    toAgent.end();
+    await server.conn.closed;
+    await close();
+  }
+
   function onRequest(method: string, handler: RequestHandler): void {
     requestHandlers.set(method, handler);
   }
 
-  return { send, notify, received, sessionUpdates, waitForSessionUpdate, onRequest, server, close };
+  return { send, notify, inOneWrite, cancelRequest, received, sessionUpdates, waitForSessionUpdate, waitForLoadCommands, onRequest, server, disconnect, close };
 }

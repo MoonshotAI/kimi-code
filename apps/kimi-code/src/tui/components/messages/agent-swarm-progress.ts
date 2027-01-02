@@ -1,14 +1,43 @@
-import { truncateToWidth, visibleWidth, type Component } from '@moonshot-ai/pi-tui';
+import {
+  parseColor,
+  stripTerminalSequences,
+  truncateToWidth,
+  visibleWidth,
+  type TUI,
+} from '@moonshot-ai/pi-tui';
+import {
+  Box,
+  colorMix,
+  DOM_ELEMENT,
+  ResizeObserver,
+  ScrollView,
+  Span,
+  TextBlock,
+  themeColor,
+  type DomComponent,
+  type Element,
+  type ResizeObserverEntry,
+  type StyleColor,
+} from '@moonshot-ai/pi-tui/dom';
 import chalk from 'chalk';
 
+import { DECORATION } from '#/tui/components/dialogs/dialog-elements';
 import {
   AgentSwarmProgressEstimator,
+  type AgentSwarmProgressEstimate,
   type AgentSwarmProgressEstimatorPhase,
 } from '#/tui/components/messages/agent-swarm-progress-estimator';
+import {
+  MAX_FINAL_OUTPUT_LABEL_CHARS,
+  MAX_FINAL_OUTPUT_LABEL_CODE_UNITS,
+  WIDTH_BEFORE_LAYOUT,
+} from '#/tui/constant/rendering';
 import { FAILURE_MARK, SUCCESS_MARK } from '#/tui/constant/symbols';
-import { currentTheme } from '#/tui/theme';
+import { t, type LocalizedText } from '#/tui/i18n';
+import { currentTheme, type ColorToken } from '#/tui/theme';
 import type { ColorPalette } from '#/tui/theme/colors';
 import { gradientText } from '#/tui/theme/gradient-text';
+import { isRenderCacheEnabled } from '#/tui/utils/render-cache';
 
 const TEXT_CELL_PREFERRED_WIDTH = 30;
 const CELL_GAP = '  ';
@@ -33,18 +62,22 @@ const AGENT_SWARM_LEFT_INDENT = ' ';
 const AGENT_SWARM_RIGHT_GAP = 1;
 const AGENT_SWARM_NON_GRID_LINES = 6;
 const COMPACT_TERMINAL_MARK_WIDTH = 1;
-const ORCHESTRATING_LABEL = 'Orchestrating…';
-const PROMPTING_LABEL = 'Prompting…';
-const WORKING_LABEL = 'Working…';
-const COMPLETED_LABEL = 'Completed.';
-const FAILED_LABEL = 'Failed.';
-const ABORTED_LABEL = 'Aborted.';
-const CANCELLED_LABEL = 'Cancelled.';
-const QUEUED_LABEL = 'Queued…';
-const SUSPENDED_LABEL = 'Rate limited…';
-const RESUMED_ITEM_LABEL = '(resumed)';
+const ORCHESTRATING_LABEL: LocalizedText = { en: 'Orchestrating…', zh: '正在编排…' };
+const PROMPTING_LABEL: LocalizedText = { en: 'Prompting…', zh: '正在编写提示词…' };
+const WORKING_LABEL: LocalizedText = { en: 'Working…', zh: '工作中…' };
+const COMPLETED_LABEL: LocalizedText = { en: 'Completed.', zh: '已完成。' };
+const FAILED_LABEL: LocalizedText = { en: 'Failed.', zh: '失败。' };
+const ABORTED_LABEL: LocalizedText = { en: 'Aborted.', zh: '已中止。' };
+const CANCELLED_LABEL: LocalizedText = { en: 'Cancelled.', zh: '已取消。' };
+const QUEUED_LABEL: LocalizedText = { en: 'Queued…', zh: '排队中…' };
+const SUSPENDED_LABEL: LocalizedText = { en: 'Rate limited…', zh: '限流中…' };
+const RESUMED_ITEM_LABEL: LocalizedText = { en: '(resumed)', zh: '（已恢复）' };
 const CANCELLED_LABEL_DARKEN_FACTOR = 0.72;
+const AGENT_SWARM_TITLE = 'Agent Swarm';
 const AGENT_SWARM_TITLE_ACCENT_BIAS = 1.3;
+const HEADER_RULE = '─';
+const HEADER_LEAD = `${HEADER_RULE} `;
+const HEADER_SEPARATOR = ` ${HEADER_RULE} `;
 
 const STATUS_BAR_ORDER = [
   'completed',
@@ -115,13 +148,21 @@ interface AgentSwarmMember {
   latestModelText: string;
   completedText?: string;
   failureText?: string;
-  cancelledLabelText?: string;
+  cancelledLabelText?: CellText;
   cancelledLabelColor?: string;
   cancelledMarkColor?: string;
   cancelledBarColor?: string;
   suspendedReason?: string;
   completedAtMs?: number;
   failedAtMs?: number;
+  cellCache?: AgentSwarmCellCache;
+}
+
+type AgentSwarmCellCacheKey = readonly (CellText | number | boolean | ColorPalette | undefined)[];
+
+interface AgentSwarmCellCache {
+  readonly key: AgentSwarmCellCacheKey;
+  readonly value: string;
 }
 
 interface AgentSwarmSnapshot {
@@ -152,6 +193,14 @@ interface AgentSwarmSummary {
   readonly cancelled: number;
 }
 
+interface AgentSwarmRenderCache {
+  readonly outerWidth: number;
+  readonly version: number;
+  readonly palette: ColorPalette;
+  readonly gridHeight: number | undefined;
+  readonly lines: string[];
+}
+
 export interface AgentSwarmGridLayoutInput {
   readonly width: number;
   readonly height: number;
@@ -168,24 +217,90 @@ export interface AgentSwarmGridLayout {
   readonly leftPadding: number;
 }
 
+type FrameHost = Pick<TUI, 'requestAnimationFrame' | 'cancelAnimationFrame'>;
+
 export interface AgentSwarmProgressOptions {
   readonly description: string;
   readonly requestRender?: () => void;
   readonly availableGridHeight?: () => number | undefined;
+  readonly ui?: FrameHost;
 }
 
-const PHASE_LABELS: Record<AgentSwarmPhase, string> = {
+type Paint = ColorToken | { readonly literal: string };
+
+interface Glyph {
+  readonly char: string;
+  readonly paint: Paint;
+}
+
+type CellText = string | LocalizedText;
+
+interface CellLabel {
+  readonly mark: string;
+  readonly markPaint?: Paint;
+  readonly text: CellText;
+  readonly paint: Paint;
+}
+
+type CellView =
+  | { readonly kind: 'label'; readonly label: CellLabel }
+  | { readonly kind: 'compact'; readonly bar: readonly Glyph[]; readonly mark: Glyph | undefined }
+  | { readonly kind: 'text'; readonly bar: readonly Glyph[]; readonly label: CellLabel };
+
+interface StatusSegment {
+  readonly width: number;
+  readonly paint: ColorToken;
+}
+
+interface StatusContent {
+  readonly label: string;
+  readonly labelPaint: ColorToken;
+  readonly pips: readonly StatusSegment[];
+  readonly promptGap: number;
+  readonly prompt: string;
+}
+
+interface AgentSwarmElements {
+  readonly observer: ResizeObserver;
+  readonly lead: TextBlock;
+  readonly descriptionGap: Span;
+  readonly description: Span;
+  readonly modelGap: Span;
+  readonly model: Span;
+  readonly title: TextBlock;
+  readonly rule: TextBlock;
+  readonly grid: Box;
+  readonly cells: AgentSwarmCell[];
+  readonly prefix: Span;
+  readonly prefixMark: Span;
+  readonly labelGap: Span;
+  readonly label: Span;
+  readonly pipsGap: Span;
+  readonly pips: readonly Span[];
+  readonly promptGap: Span;
+  readonly prompt: Span;
+}
+
+const PHASE_LABELS: Record<AgentSwarmPhase, LocalizedText> = {
   pending: QUEUED_LABEL,
   queued: QUEUED_LABEL,
   suspended: SUSPENDED_LABEL,
-  running: 'Running',
-  completed: 'Completed',
-  failed: 'Failed',
+  running: { en: 'Running', zh: '运行中' },
+  completed: { en: 'Completed', zh: '已完成' },
+  failed: { en: 'Failed', zh: '失败' },
   cancelled: ABORTED_LABEL,
 };
+const TOTAL_STATUS_MARKS: Record<TotalStatus, string> = {
+  completed: SUCCESS_MARK.trimEnd(),
+  failed: FAILURE_MARK.trimEnd(),
+  aborted: CANCELLED_MARK.trimEnd(),
+  working: '',
+  suspended: '',
+};
 
-export class AgentSwarmProgressComponent implements Component {
+export class AgentSwarmProgressComponent extends Box implements DomComponent {
   private members: AgentSwarmMember[];
+  private readonly membersByAgentId = new Map<string, AgentSwarmMember>();
   private readonly progressEstimator = new AgentSwarmProgressEstimator();
   private description: string;
   private readonly requestRender: (() => void) | undefined;
@@ -200,63 +315,87 @@ export class AgentSwarmProgressComponent implements Component {
   private promptTemplateText = '';
   private activitySpinnerText: (() => string) | undefined;
   private timer: ReturnType<typeof setInterval> | undefined;
+  private renderVersion = 0;
+  private projectionVersion = 0;
+  private renderCache: AgentSwarmRenderCache | undefined;
+  private readonly ui: FrameHost | undefined;
+  private dom: AgentSwarmElements | undefined;
+  private frameRequest: number | undefined;
+  private disposed = false;
+  private contentWidth = WIDTH_BEFORE_LAYOUT;
+  private gridHeight: number | undefined;
+  private scroller: ScrollView | undefined;
 
   constructor(options: AgentSwarmProgressOptions) {
+    super();
     this.description = options.description;
     this.requestRender = options.requestRender;
     this.availableGridHeight = options.availableGridHeight;
+    this.ui = options.ui;
     this.members = [];
   }
 
-  /** Live palette, read on each render so a theme switch recolors the panel. */
   private get colors(): ColorPalette {
     return currentTheme.palette;
   }
 
   dispose(): void {
-    if (this.timer === undefined) return;
-    clearInterval(this.timer);
-    this.timer = undefined;
+    this.disposed = true;
+    this.stopAnimation();
   }
 
-  invalidate(): void {}
+  invalidate(): void {
+    this.renderCache = undefined;
+    for (const member of this.members) delete member.cellCache;
+    this.syncElement();
+  }
+
+  private markDirty(batched = false): void {
+    this.renderVersion += 1;
+    if (this.dom === undefined) return;
+    if (!batched || this.frameRequest === undefined) this.syncElement();
+    this.startAnimationIfNeeded();
+  }
 
   setActivitySpinnerText(provider: (() => string) | undefined): void {
     if (!this.toolCallActive) return;
     this.activitySpinnerText = provider;
+    this.markDirty();
   }
 
-  /**
-   * Show the bound model once in the header. Every swarm member binds to the
-   * same model, so the first child status update wins and later ones (e.g.
-   * from resumed agents that kept a different binding) do not churn it.
-   */
   setModelDisplay(modelDisplay: string): void {
     if (this.modelDisplay.length > 0 || modelDisplay.length === 0) return;
     this.modelDisplay = modelDisplay;
+    this.markDirty(true);
   }
 
-  /**
-   * Show the thinking effort next to the model, same first-wins rule. Only
-   * ever called with a concrete level (the handler filters the boolean
-   * states), so its presence already implies a real effort tier.
-   */
   setEffortDisplay(effortDisplay: string): void {
     if (this.effortDisplay.length > 0 || effortDisplay.length === 0) return;
     this.effortDisplay = effortDisplay;
+    this.markDirty(true);
   }
 
   markToolCallEnded(): void {
     this.toolCallActive = false;
+    this.projectionVersion += 1;
     this.activitySpinnerText = undefined;
+    this.markDirty();
   }
 
   isToolCallActive(): boolean {
     return this.toolCallActive;
   }
 
+  get transcriptProjectionVersion(): number {
+    return this.projectionVersion;
+  }
+
   isRequestStreaming(): boolean {
     return !this.inputComplete;
+  }
+
+  hasSubagents(): boolean {
+    return this.membersByAgentId.size > 0;
   }
 
   updateArgs(
@@ -296,14 +435,17 @@ export class AgentSwarmProgressComponent implements Component {
     const itemCount = Math.max(fullRows.length, partialRows.length);
     if (itemCount > 0) this.ensureMemberCount(itemCount);
     this.updateItemTexts(fullRows, partialRows);
+    this.markDirty();
   }
 
   markInputComplete(): void {
     if (!this.inputComplete) {
       this.inputComplete = true;
+      this.projectionVersion += 1;
       for (const member of this.members) {
         if (member.phase === 'pending') member.phase = 'queued';
       }
+      this.markDirty();
     }
     this.startAnimationIfNeeded();
   }
@@ -315,8 +457,12 @@ export class AgentSwarmProgressComponent implements Component {
   }): void {
     const member = this.findMemberForSubagent(input.agentId, input.swarmIndex);
     if (member === undefined) return;
-    member.agentId = input.agentId;
-    if (member.phase === 'pending') member.phase = 'queued';
+    this.assignMemberAgentId(member, input.agentId);
+    if (member.phase === 'pending') {
+      member.phase = 'queued';
+      this.projectionVersion += 1;
+    }
+    this.markDirty();
     this.startAnimationIfNeeded();
   }
 
@@ -327,6 +473,7 @@ export class AgentSwarmProgressComponent implements Component {
     this.progressEstimator.markStarted(member.id, nowMs);
     member.ticks = Math.max(member.ticks, 1);
     this.promoteToRunning(member, nowMs);
+    this.markDirty();
     this.startAnimationIfNeeded();
   }
 
@@ -344,6 +491,7 @@ export class AgentSwarmProgressComponent implements Component {
     if (!result.accepted) return;
     member.ticks = result.rawTicks;
     this.promoteToRunning(member);
+    this.markDirty(true);
     this.startAnimationIfNeeded();
   }
 
@@ -357,6 +505,8 @@ export class AgentSwarmProgressComponent implements Component {
       -MAX_LATEST_MODEL_CHARS,
     );
     this.promoteToRunning(member, Date.now(), true);
+    this.markDirty(true);
+    this.startAnimationIfNeeded();
   }
 
   markCompleted(agentId: string, completedText?: string): void {
@@ -364,6 +514,7 @@ export class AgentSwarmProgressComponent implements Component {
     if (member === undefined || member.phase === 'failed' || member.phase === 'cancelled') return;
     const nowMs = Date.now();
     this.completeMember(member, nowMs, completedText);
+    this.markDirty();
     this.startAnimationIfNeeded();
   }
 
@@ -376,10 +527,12 @@ export class AgentSwarmProgressComponent implements Component {
     const member = this.findMemberByAgentId(input.agentId) ??
       this.findMemberForSubagent(input.agentId, input.swarmIndex);
     if (member === undefined || member.phase === 'completed' || member.phase === 'cancelled') return;
-    member.agentId = input.agentId;
+    this.assignMemberAgentId(member, input.agentId);
     this.progressEstimator.markQueued(member.id, Date.now());
     member.phase = 'suspended';
+    this.projectionVersion += 1;
     clearMemberState(member, ...TERMINAL_CLEAR_KEYS);
+    this.markDirty();
     this.startAnimationIfNeeded();
   }
 
@@ -388,33 +541,39 @@ export class AgentSwarmProgressComponent implements Component {
     if (member === undefined) return;
     const nowMs = Date.now();
     this.failMember(member, nowMs, failureText);
+    this.markDirty();
     this.startAnimationIfNeeded();
   }
 
   markSwarmFailed(failureText?: string): void {
     this.failed = true;
+    this.projectionVersion += 1;
     this.aborted = false;
     const nowMs = Date.now();
     for (const member of this.members) {
       if (isTerminalPhase(member.phase)) continue;
       this.failMember(member, nowMs, failureText);
     }
+    this.markDirty();
     this.startAnimationIfNeeded();
   }
 
   markCancelled(agentId: string): void {
     const member = this.findMemberByAgentId(agentId);
-    if (member === undefined) return;
+    if (member === undefined || isTerminalPhase(member.phase)) return;
     this.cancelMember(member, Date.now());
+    this.markDirty();
   }
 
   markActiveCancelled(): void {
     this.aborted = true;
+    this.projectionVersion += 1;
     const nowMs = Date.now();
     for (const member of this.members) {
       if (isTerminalPhase(member.phase)) continue;
       this.cancelMember(member, nowMs);
     }
+    this.markDirty();
     this.startAnimationIfNeeded();
   }
 
@@ -435,6 +594,7 @@ export class AgentSwarmProgressComponent implements Component {
         this.cancelMember(member, nowMs);
       }
     }
+    this.markDirty();
     this.startAnimationIfNeeded();
     return true;
   }
@@ -445,41 +605,64 @@ export class AgentSwarmProgressComponent implements Component {
       1,
       outerWidth - visibleWidth(AGENT_SWARM_LEFT_INDENT) - AGENT_SWARM_RIGHT_GAP,
     );
-    if (this.members.length === 0) {
-      const lines = [
-        '',
-        this.renderHeader(innerWidth, undefined),
-        '',
-        this.renderStatusLine(innerWidth),
-        '',
-      ];
-      return this.indentLines(lines, outerWidth);
+    const palette = currentTheme.palette;
+    const gridHeight = this.members.length === 0 ? undefined : this.availableGridHeight?.();
+    const cache = this.renderCache;
+    if (
+      isRenderCacheEnabled() &&
+      cache !== undefined &&
+      cache.outerWidth === outerWidth &&
+      cache.version === this.renderVersion &&
+      cache.palette === palette &&
+      cache.gridHeight === gridHeight
+    ) {
+      return cache.lines;
     }
 
-    const nowMs = Date.now();
-    const snapshots = this.members.map((member): AgentSwarmSnapshot => ({
-      phase: member.phase,
-      ticks: member.ticks,
-      latestModelText: member.latestModelText,
-      phaseElapsedMs: terminalPhaseElapsedMs(member, nowMs),
-    }));
-    const summary = summarizeSnapshots(snapshots);
-    const lines = [
-      '',
-      this.renderHeader(innerWidth, summary),
-      '',
-      ...this.renderGrid(
-        innerWidth,
-        this.availableGridHeight?.(),
-        snapshots,
-        nowMs,
-      ),
-      '',
-      this.renderStatusLine(innerWidth),
-      '',
-    ];
-    this.startAnimationIfNeeded();
-    return this.indentLines(lines, outerWidth);
+    let lines: string[];
+    if (this.members.length === 0) {
+      lines = this.indentLines(
+        [
+          '',
+          this.renderHeader(innerWidth, undefined),
+          '',
+          this.renderStatusLine(innerWidth),
+          '',
+        ],
+        outerWidth,
+      );
+    } else {
+      const nowMs = Date.now();
+      const snapshots = this.members.map((member) => snapshotOf(member, nowMs));
+      const summary = summarizeSnapshots(snapshots);
+      lines = this.indentLines(
+        [
+          '',
+          this.renderHeader(innerWidth, summary),
+          '',
+          ...this.renderGrid(
+            innerWidth,
+            gridHeight,
+            snapshots,
+            nowMs,
+          ),
+          '',
+          this.renderStatusLine(innerWidth),
+          '',
+        ],
+        outerWidth,
+      );
+      this.startTimerIfNeeded();
+    }
+    if (isRenderCacheEnabled() && !this.hasTimeDependentRender()) {
+      this.renderCache = { outerWidth, version: this.renderVersion, palette, gridHeight, lines };
+    }
+    return lines;
+  }
+
+  private hasTimeDependentRender(): boolean {
+    if (this.toolCallActive && this.activitySpinnerText !== undefined) return true;
+    return this.hasAnimatedMembers();
   }
 
   private indentLines(lines: readonly string[], width: number): string[] {
@@ -496,27 +679,30 @@ export class AgentSwarmProgressComponent implements Component {
   }
 
   private renderHeader(width: number, _summary: AgentSwarmSummary | undefined): string {
-    if (width <= 3) return chalk.hex(this.colors.primary)('─'.repeat(width));
+    if (width <= 3) return chalk.hex(this.colors.primary)(HEADER_RULE.repeat(width));
 
-    const title = gradientText('Agent Swarm', this.colors.primary, this.colors.accent, AGENT_SWARM_TITLE_ACCENT_BIAS);
+    const title = gradientText(AGENT_SWARM_TITLE, this.colors.primary, this.colors.accent, AGENT_SWARM_TITLE_ACCENT_BIAS);
     const description =
       this.description.length > 0
-        ? chalk.hex(this.colors.primary)(' ─ ') + chalk.hex(this.colors.text)(this.description)
+        ? chalk.hex(this.colors.primary)(HEADER_SEPARATOR) + chalk.hex(this.colors.text)(this.description)
         : '';
-    const modelText =
-      this.effortDisplay.length > 0
-        ? `${this.modelDisplay} · ${this.effortDisplay}`
-        : this.modelDisplay;
+    const modelText = this.modelText();
     const model =
       modelText.length > 0
-        ? chalk.hex(this.colors.primary)(' ─ ') + chalk.hex(this.colors.textDim)(modelText)
+        ? chalk.hex(this.colors.primary)(HEADER_SEPARATOR) + chalk.hex(this.colors.textDim)(modelText)
         : '';
-    const prefixText = '─ ';
+    const prefixText = HEADER_LEAD;
     const labelWidth = Math.max(1, width - visibleWidth(prefixText) - 1);
     const label = truncateToWidth(title + description + model, labelWidth);
     const suffixWidth = Math.max(0, width - visibleWidth(prefixText) - visibleWidth(label));
-    const suffix = suffixWidth === 0 ? '' : ` ${'─'.repeat(Math.max(0, suffixWidth - 1))}`;
+    const suffix = suffixWidth === 0 ? '' : ` ${HEADER_RULE.repeat(Math.max(0, suffixWidth - 1))}`;
     return chalk.hex(this.colors.primary)(prefixText) + label + chalk.hex(this.colors.primary)(suffix);
+  }
+
+  private modelText(): string {
+    return this.effortDisplay.length > 0
+      ? `${this.modelDisplay} · ${this.effortDisplay}`
+      : this.modelDisplay;
   }
 
   private renderStatusLine(width: number): string {
@@ -551,7 +737,7 @@ export class AgentSwarmProgressComponent implements Component {
   private renderProgressStatusLine(width: number, status: TotalStatus): string {
     const label = renderStatusLabel(
       totalStatusLabel(status),
-      totalStatusLabelColor(status, this.members, this.colors),
+      this.colors[totalStatusLabelColor(status, this.members)],
     );
     if (this.members.length === 0) return truncateToWidth(label, width);
     const barWidth = Math.max(0, width - visibleWidth(label) - TOTAL_STATUS_BAR_GAP);
@@ -565,14 +751,14 @@ export class AgentSwarmProgressComponent implements Component {
   private renderOrchestratingStatusLine(width: number): string {
     if (this.itemsStarted) {
       return truncateToWidth(
-        renderStatusLabel(ORCHESTRATING_LABEL, this.colors.primary),
+        renderStatusLabel(t(ORCHESTRATING_LABEL), this.colors.primary),
         width,
       );
     }
 
     const promptTemplate = collapseWhitespace(this.promptTemplateText);
     const label = renderStatusLabel(
-      promptTemplate.length > 0 ? PROMPTING_LABEL : ORCHESTRATING_LABEL,
+      t(promptTemplate.length > 0 ? PROMPTING_LABEL : ORCHESTRATING_LABEL),
       this.colors.primary,
     );
     if (promptTemplate.length === 0) return truncateToWidth(label, width);
@@ -612,11 +798,32 @@ export class AgentSwarmProgressComponent implements Component {
         const member = this.members[index];
         const snapshot = snapshots[index];
         if (member === undefined || snapshot === undefined) continue;
-        cells.push(padAnsi(this.renderCell(member, snapshot, layout, nowMs), layout.cellWidth));
+        cells.push(this.renderCell(member, snapshot, layout, nowMs));
       }
       lines.push(leftPadding + cells.join(cellGap));
     }
     return lines;
+  }
+
+  private estimateFor(
+    member: AgentSwarmMember,
+    snapshot: AgentSwarmSnapshot,
+    layout: AgentSwarmGridLayout,
+    nowMs: number,
+  ): AgentSwarmProgressEstimate | undefined {
+    const needsEstimate = !(
+      snapshot.phase === 'pending' ||
+      (snapshot.phase === 'cancelled' && snapshot.ticks <= 0) ||
+      (layout.renderText && snapshot.phase === 'queued' && snapshot.ticks <= 0)
+    );
+    return needsEstimate
+      ? this.progressEstimator.estimate({
+          memberKey: member.id,
+          phase: snapshot.phase,
+          capacityTicks: layout.barCells * BRAILLE_LEVELS.length,
+          nowMs,
+        })
+      : undefined;
   }
 
   private renderCell(
@@ -625,64 +832,52 @@ export class AgentSwarmProgressComponent implements Component {
     layout: AgentSwarmGridLayout,
     nowMs: number,
   ): string {
-    const width = layout.cellWidth;
-    if (snapshot.phase === 'pending') {
-      return renderPendingCell(member, width, this.colors);
-    }
-    if (snapshot.phase === 'cancelled' && snapshot.ticks <= 0) {
-      return renderCancelledUnstartedCell(member, width, this.colors);
-    }
-    if (!layout.renderText) {
-      return this.renderCompactCell(member, snapshot, layout.barCells, nowMs);
-    }
-    if (snapshot.phase === 'queued' && snapshot.ticks <= 0) {
-      return renderQueuedCell(member, width, this.colors);
-    }
-
-    const estimate = this.progressEstimator.estimate({
-      memberKey: member.id,
-      phase: snapshot.phase,
-      capacityTicks: layout.barCells * BRAILLE_LEVELS.length,
-      nowMs,
-    });
-    const id = chalk.hex(this.colors.primary)(member.id);
-    const bar = brailleBar(
-      estimate.displayTicks,
+    const estimate = this.estimateFor(member, snapshot, layout, nowMs);
+    const displayTicks = estimate === undefined ? member.ticks : estimate.displayTicks;
+    const key: AgentSwarmCellCacheKey = [
+      currentTheme.palette,
       snapshot.phase,
+      member.ticks,
+      member.latestModelText,
+      member.itemText,
+      member.completedText,
+      member.failureText,
+      member.cancelledLabelText,
+      member.cancelledLabelColor,
+      member.cancelledMarkColor,
+      member.cancelledBarColor,
+      layout.renderText,
+      layout.cellWidth,
       layout.barCells,
-      this.colors,
-      snapshot.phaseElapsedMs,
-      cancelledProgressColor(member, snapshot.phase, this.colors),
+      displayTicks,
+      Math.min(snapshot.phaseElapsedMs, COMPLETE_FILL_MS),
+    ];
+    const cached = member.cellCache;
+    if (isRenderCacheEnabled() && cached !== undefined && cellCacheKeyEquals(cached.key, key)) {
+      return cached.value;
+    }
+    const value = padAnsi(
+      this.renderCellContent(member, cellView(member, snapshot, layout, displayTicks, this.colors), layout),
+      layout.cellWidth,
     );
-    const prefix = `${id} ${bar} `;
-    const labelWidth = Math.max(1, width - visibleWidth(prefix));
-    const label = renderCellLabel(member, snapshot, labelWidth, this.colors);
-    return prefix + label;
+    if (isRenderCacheEnabled()) member.cellCache = { key, value };
+    return value;
   }
 
-  private renderCompactCell(
+  private renderCellContent(
     member: AgentSwarmMember,
-    snapshot: AgentSwarmSnapshot,
-    barCells: number,
-    nowMs: number,
+    view: CellView,
+    layout: AgentSwarmGridLayout,
   ): string {
-    const estimatePhase = snapshot.phase === 'pending' ? 'queued' : snapshot.phase;
-    const estimate = this.progressEstimator.estimate({
-      memberKey: member.id,
-      phase: estimatePhase,
-      capacityTicks: barCells * BRAILLE_LEVELS.length,
-      nowMs,
-    });
-    const id = chalk.hex(this.colors.primary)(member.id);
-    const bar = brailleBar(
-      estimate.displayTicks,
-      estimatePhase,
-      barCells,
-      this.colors,
-      snapshot.phaseElapsedMs,
-      cancelledProgressColor(member, snapshot.phase, this.colors),
-    );
-    return `${id} ${bar}${compactTerminalMark(member, snapshot.phase, this.colors)}`;
+    const colors = this.colors;
+    const id = chalk.hex(colors.primary)(member.id);
+    if (view.kind === 'compact') {
+      const mark = view.mark === undefined ? '' : chalk.hex(hexOf(view.mark.paint, colors))(view.mark.char);
+      return `${id} ${bracketBar(chalkRuns(view.bar, colors), colors)}${mark}`;
+    }
+    const prefix = view.kind === 'text' ? `${id} ${bracketBar(chalkRuns(view.bar, colors), colors)} ` : `${id} `;
+    const labelWidth = Math.max(1, layout.cellWidth - visibleWidth(prefix));
+    return prefix + renderCellLabel(view.label, labelWidth, colors);
   }
 
   private findMemberForSubagent(
@@ -706,7 +901,15 @@ export class AgentSwarmProgressComponent implements Component {
   }
 
   private findMemberByAgentId(agentId: string): AgentSwarmMember | undefined {
-    return this.members.find((member) => member.agentId === agentId);
+    return this.membersByAgentId.get(agentId);
+  }
+
+  private assignMemberAgentId(member: AgentSwarmMember, agentId: string): void {
+    if (member.agentId !== undefined && member.agentId !== agentId) {
+      this.membersByAgentId.delete(member.agentId);
+    }
+    member.agentId = agentId;
+    this.membersByAgentId.set(agentId, member);
   }
 
   private ensureMemberCount(count: number): void {
@@ -716,6 +919,7 @@ export class AgentSwarmProgressComponent implements Component {
       ...this.members,
       ...createMembers(count, this.inputComplete ? 'queued' : 'pending').slice(this.members.length),
     ];
+    this.projectionVersion += 1;
     const nowMs = Date.now();
     for (let index = previousLength; index < this.members.length; index += 1) {
       const member = this.members[index];
@@ -734,40 +938,302 @@ export class AgentSwarmProgressComponent implements Component {
   }
 
   private startAnimationIfNeeded(): void {
+    if (this.disposed) return;
+    const ui = this.frameHost();
+    if (ui === undefined) {
+      if (this.dom === undefined) this.startTimerIfNeeded();
+      return;
+    }
+    this.stopTimer();
+    if (this.hasTimeDependentRender()) this.frameRequest ??= ui.requestAnimationFrame(this.onFrame);
+  }
+
+  private startTimerIfNeeded(): void {
+    if (this.disposed || this.frameHost() !== undefined) return;
     if (this.requestRender === undefined || this.timer !== undefined) return;
     if (!this.hasAnimatedMembers()) return;
     const requestRender = this.requestRender;
     this.timer = setInterval(() => {
+      if (this.frameHost() !== undefined) {
+        this.startAnimationIfNeeded();
+        return;
+      }
       requestRender();
-      if (!this.hasAnimatedMembers()) this.dispose();
+      if (!this.hasAnimatedMembers()) this.stopTimer();
     }, FRAME_INTERVAL_MS);
     if (typeof this.timer === 'object' && 'unref' in this.timer) {
       this.timer.unref();
     }
   }
 
+  private stopTimer(): void {
+    if (this.timer === undefined) return;
+    clearInterval(this.timer);
+    this.timer = undefined;
+  }
+
+  private stopAnimation(): void {
+    this.stopTimer();
+    if (this.frameRequest === undefined) return;
+    this.ui?.cancelAnimationFrame(this.frameRequest);
+    this.frameRequest = undefined;
+  }
+
+  private frameHost(): FrameHost | undefined {
+    return this.dom !== undefined && this.isConnected ? this.ui : undefined;
+  }
+
+  private readonly onFrame = (): void => {
+    this.frameRequest = undefined;
+    this.syncElement();
+    this.startAnimationIfNeeded();
+  };
+
+  [DOM_ELEMENT](): Box {
+    if (this.dom === undefined) {
+      this.dom = this.buildElement();
+      this.syncElement();
+    }
+    return this;
+  }
+
+  private buildElement(): AgentSwarmElements {
+    Object.assign(this.style, {
+      rowGap: 1,
+      paddingTop: 1,
+      paddingRight: AGENT_SWARM_RIGHT_GAP,
+      paddingBottom: 1,
+      paddingLeft: visibleWidth(AGENT_SWARM_LEFT_INDENT),
+      userSelect: 'none',
+    });
+    const lead = new TextBlock();
+    Object.assign(lead.style, { flexShrink: 0, textWrap: 'nowrap', color: themeColor('primary') });
+    const descriptionGap = new Span();
+    const description = new Span();
+    const modelGap = new Span();
+    const model = new Span();
+    Object.assign(descriptionGap.style, { color: themeColor('primary'), ...DECORATION });
+    description.style.color = themeColor('text');
+    Object.assign(modelGap.style, { color: themeColor('primary'), ...DECORATION });
+    Object.assign(model.style, { color: themeColor('textDim'), userSelect: 'none' });
+    const title = new TextBlock();
+    Object.assign(title.style, { textWrap: 'nowrap', textOverflow: 'ellipsis' });
+    title.append(...titleGlyphs(), descriptionGap, description, modelGap, model);
+    const rule = new TextBlock();
+    Object.assign(rule.style, {
+      flexGrow: 1,
+      flexShrink: 0,
+      flexBasis: 1,
+      textWrap: 'nowrap',
+      color: themeColor('primary'),
+    });
+    const header = new Box();
+    header.style.flexDirection = 'row';
+    header.append(lead, title, rule);
+
+    const grid = new Box();
+    Object.assign(grid.style, { flexDirection: 'row', flexWrap: 'wrap' });
+
+    const prefix = new Span();
+    const prefixMark = new Span();
+    const labelGap = new Span();
+    const label = new Span();
+    const pipsGap = new Span();
+    const pips = STATUS_BAR_ORDER.map(() => new Span());
+    const promptGap = new Span();
+    const prompt = new Span();
+    prompt.style.color = themeColor('textDim');
+    const status = new TextBlock();
+    Object.assign(status.style, { textWrap: 'nowrap', textOverflow: 'ellipsis' });
+    status.append(prefix, prefixMark, labelGap, label, pipsGap, ...pips, promptGap, prompt);
+
+    this.append(header, grid, status);
+    const observer = new ResizeObserver((entries) => {
+      this.resized(entries);
+    });
+    observer.observe(this);
+    return {
+      observer,
+      lead,
+      descriptionGap,
+      description,
+      modelGap,
+      model,
+      title,
+      rule,
+      grid,
+      cells: [],
+      prefix,
+      prefixMark,
+      labelGap,
+      label,
+      pipsGap,
+      pips,
+      promptGap,
+      prompt,
+    };
+  }
+
+  private resized(entries: readonly ResizeObserverEntry[]): void {
+    const own = entries.find((entry) => entry.target === this);
+    if (own !== undefined) {
+      const { width, height } = own.contentRect;
+      if (width === 0 && height === 0) {
+        this.watchScroller(undefined);
+        this.stopAnimation();
+        return;
+      }
+      this.contentWidth = width;
+      this.watchScroller(scrollViewAround(this));
+    }
+    this.gridHeight = this.availableGridHeight?.();
+    this.syncElement();
+    this.startAnimationIfNeeded();
+  }
+
+  private watchScroller(scroller: ScrollView | undefined): void {
+    const dom = this.dom;
+    if (dom === undefined || this.scroller === scroller) return;
+    if (this.scroller !== undefined) dom.observer.unobserve(this.scroller);
+    this.scroller = scroller;
+    if (scroller !== undefined) dom.observer.observe(scroller);
+  }
+
+  private syncElement(): void {
+    const dom = this.dom;
+    if (dom === undefined) return;
+    const width = Math.max(1, this.contentWidth);
+    this.syncHeader(dom, width);
+    this.syncGrid(dom, width);
+    this.syncStatus(dom, width);
+  }
+
+  private syncHeader(dom: AgentSwarmElements, width: number): void {
+    const narrow = width <= 3;
+    dom.lead.textContent = narrow ? HEADER_RULE.repeat(width) : HEADER_LEAD;
+    dom.title.hidden = narrow;
+    dom.rule.hidden = narrow;
+    dom.descriptionGap.textContent = this.description.length > 0 ? HEADER_SEPARATOR : '';
+    const description = stripTerminalSequences(this.description);
+    dom.description.textContent = description;
+    dom.title.style.userSelect = description.length > 0 ? 'text' : undefined;
+    const model = this.modelText();
+    dom.modelGap.textContent = model.length > 0 ? HEADER_SEPARATOR : '';
+    dom.model.textContent = stripTerminalSequences(model);
+    dom.rule.textContent = ` ${HEADER_RULE.repeat(width)}`;
+  }
+
+  private syncGrid(dom: AgentSwarmElements, width: number): void {
+    const count = this.members.length;
+    dom.grid.hidden = count === 0;
+    if (count === 0) return;
+    const layout = calculateAgentSwarmGridLayout({
+      width,
+      height: this.gridHeight ?? Number.POSITIVE_INFINITY,
+      count,
+    });
+    Object.assign(dom.grid.style, {
+      width: layout.columns * layout.cellWidth + layout.columnGap * (layout.columns - 1),
+      columnGap: layout.columnGap,
+    });
+    while (dom.cells.length < count) {
+      const cell = new AgentSwarmCell();
+      dom.cells.push(cell);
+      dom.grid.append(cell);
+    }
+    const nowMs = Date.now();
+    for (const [index, member] of this.members.entries()) {
+      const snapshot = snapshotOf(member, nowMs);
+      const estimate = this.estimateFor(member, snapshot, layout, nowMs);
+      const displayTicks = estimate === undefined ? member.ticks : estimate.displayTicks;
+      dom.cells[index]!.show(member.id, cellView(member, snapshot, layout, displayTicks, this.colors), layout.cellWidth);
+    }
+  }
+
+  private syncStatus(dom: AgentSwarmElements, width: number): void {
+    const status = totalStatus(this.members, { failed: this.failed, aborted: this.aborted });
+    const mark = this.toolCallActive ? '' : TOTAL_STATUS_MARKS[status];
+    const prefix = this.toolCallActive
+      ? stripTerminalSequences(this.activitySpinnerText?.() ?? '')
+      : mark.length > 0 ? ' ' : ACTIVITY_SPINNER_PLACEHOLDER;
+    dom.prefix.textContent = prefix;
+    dom.prefixMark.textContent = mark;
+    if (mark.length > 0) dom.prefixMark.style.color = themeColor(totalStatusColor(status));
+    const hasPrefix = prefix.length + mark.length > 0;
+    const contentWidth = hasPrefix ? Math.max(0, width - visibleWidth(prefix + mark)) : width;
+    const content = hasPrefix && contentWidth <= 0 ? undefined : this.statusContent(contentWidth, status);
+    dom.labelGap.textContent = content === undefined ? '' : ' ';
+    dom.label.textContent = content?.label ?? '';
+    if (content !== undefined) dom.label.style.color = themeColor(content.labelPaint);
+    const pips = content?.pips ?? [];
+    dom.pipsGap.textContent = pips.length > 0 ? ' '.repeat(TOTAL_STATUS_BAR_GAP) : '';
+    for (const [index, span] of dom.pips.entries()) {
+      const segment = pips[index];
+      span.textContent = segment === undefined ? '' : STATUS_BAR_CHAR.repeat(segment.width);
+      if (segment !== undefined) span.style.color = themeColor(segment.paint);
+    }
+    dom.promptGap.textContent = ' '.repeat(content?.promptGap ?? 0);
+    dom.prompt.textContent = content?.prompt ?? '';
+  }
+
+  private statusContent(width: number, status: TotalStatus): StatusContent {
+    if (status === 'working' && !this.inputComplete) return this.orchestratingContent(width);
+    const label = totalStatusLabel(status);
+    const barWidth = Math.max(0, width - 1 - visibleWidth(label) - TOTAL_STATUS_BAR_GAP);
+    return {
+      label,
+      labelPaint: totalStatusLabelColor(status, this.members),
+      pips: this.members.length === 0 || barWidth <= 0 ? [] : statusBarSegments(this.members, barWidth),
+      promptGap: 0,
+      prompt: '',
+    };
+  }
+
+  private orchestratingContent(width: number): StatusContent {
+    const template = this.itemsStarted
+      ? ''
+      : collapseWhitespace(stripTerminalSequences(this.promptTemplateText));
+    const label = t(template.length > 0 ? PROMPTING_LABEL : ORCHESTRATING_LABEL);
+    const available = Math.max(0, width - 1 - visibleWidth(label) - PROMPTING_TEXT_TRAILING_GAP);
+    const promptGap = visibleWidth(template) <= available - 1 ? 1 : 2;
+    const promptWidth = Math.max(0, available - promptGap);
+    const shown = template.length > 0 && promptWidth > 0;
+    return {
+      label,
+      labelPaint: 'primary',
+      pips: [],
+      promptGap: shown ? promptGap : 0,
+      prompt: shown ? truncateStartToWidth(template, promptWidth) : '',
+    };
+  }
+
   private hasAnimatedMembers(): boolean {
     const now = Date.now();
-    return (
-      this.progressEstimator.hasPendingCatchup() ||
-      this.members.some((member) =>
-        (
-          member.phase === 'completed' &&
-          member.completedAtMs !== undefined &&
-          now - member.completedAtMs < COMPLETE_FILL_MS
-        ) ||
-        (
-          member.phase === 'failed' &&
-          member.failedAtMs !== undefined &&
-          now - member.failedAtMs < COMPLETE_FILL_MS
-        ),
-      )
+    if (
+      this.toolCallActive &&
+      (this.progressEstimator.hasPendingCatchup() ||
+        this.members.some((member) => member.phase === 'running'))
+    ) {
+      return true;
+    }
+    return this.members.some((member) =>
+      (
+        member.phase === 'completed' &&
+        member.completedAtMs !== undefined &&
+        now - member.completedAtMs < COMPLETE_FILL_MS
+      ) ||
+      (
+        member.phase === 'failed' &&
+        member.failedAtMs !== undefined &&
+        now - member.failedAtMs < COMPLETE_FILL_MS
+      ),
     );
   }
 
   private promoteToRunning(member: AgentSwarmMember, nowMs?: number, setTicks = false): void {
     if (member.phase === 'pending' || member.phase === 'queued' || member.phase === 'suspended') {
       member.phase = 'running';
+      this.projectionVersion += 1;
       if (nowMs !== undefined) this.progressEstimator.markStarted(member.id, nowMs);
       if (setTicks) member.ticks = Math.max(member.ticks, 1);
     }
@@ -776,28 +1242,39 @@ export class AgentSwarmProgressComponent implements Component {
 
   private completeMember(member: AgentSwarmMember, nowMs: number, completedText?: string): void {
     if (member.phase !== 'completed') {
+      this.projectionVersion += 1;
       this.progressEstimator.markCompleted(member.id, nowMs);
       member.completedAtMs = nowMs;
     }
-    const normalizedCompletedText = normalizeFinalOutputText(completedText);
-    if (normalizedCompletedText !== undefined) member.completedText = normalizedCompletedText;
+    const normalizedCompletedText =
+      normalizeFinalOutputText(completedText) ??
+      normalizeFinalOutputText(latestNonEmptyLine(member.latestModelText));
+    if (normalizedCompletedText !== undefined) {
+      member.completedText = capFinalOutputLabel(normalizedCompletedText);
+    }
     member.phase = 'completed';
+    releaseTerminalMemberText(member);
     clearMemberState(member, ...COMPLETED_CLEAR_KEYS);
   }
 
   private failMember(member: AgentSwarmMember, nowMs: number, failureText?: string): void {
     if (member.phase !== 'failed') {
+      this.projectionVersion += 1;
       this.progressEstimator.markFailed(member.id, nowMs);
       member.failedAtMs = nowMs;
     }
     const normalizedFailureText = normalizeFailureText(failureText);
-    if (normalizedFailureText !== undefined) member.failureText = normalizedFailureText;
+    if (normalizedFailureText !== undefined) {
+      member.failureText = capFinalOutputLabel(normalizedFailureText);
+    }
     member.phase = 'failed';
+    releaseTerminalMemberText(member);
     clearMemberState(member, ...FAILED_CLEAR_KEYS);
   }
 
   private cancelMember(member: AgentSwarmMember, nowMs: number): void {
     const previousPhase = member.phase;
+    this.projectionVersion += 1;
     this.progressEstimator.markCancelled(member.id, nowMs);
     member.phase = 'cancelled';
     clearMemberState(member, ...CANCELLED_CLEAR_KEYS);
@@ -807,7 +1284,8 @@ export class AgentSwarmProgressComponent implements Component {
       member.cancelledMarkColor = this.colors.warning;
       member.cancelledBarColor = this.colors.warning;
     } else if (previousPhase === 'running') {
-      member.cancelledLabelText = runningCellLabelText(member);
+      const text = runningCellLabelText(member, latestNonEmptyLine(member.latestModelText));
+      member.cancelledLabelText = typeof text === 'string' ? capFinalOutputLabel(text) : text;
       member.cancelledLabelColor = cancelledLabelColor(this.colors);
       member.cancelledMarkColor = this.colors.warning;
       member.cancelledBarColor = this.colors.warning;
@@ -817,6 +1295,7 @@ export class AgentSwarmProgressComponent implements Component {
       member.cancelledMarkColor = this.colors.warning;
       member.cancelledBarColor = this.colors.warning;
     }
+    releaseTerminalMemberText(member);
   }
 }
 
@@ -832,6 +1311,102 @@ function createMembers(count: number, phase: AgentSwarmPhase): AgentSwarmMember[
 
 function clearMemberState(member: AgentSwarmMember, ...keys: ClearableMemberKey[]): void {
   for (const key of keys) delete member[key];
+}
+
+function releaseTerminalMemberText(member: AgentSwarmMember): void {
+  member.latestModelText = '';
+  delete member.cellCache;
+}
+
+function capFinalOutputLabel(text: string): string {
+  return capCodeUnits(
+    truncateToWidth(text, MAX_FINAL_OUTPUT_LABEL_CHARS, ''),
+    MAX_FINAL_OUTPUT_LABEL_CODE_UNITS,
+  );
+}
+
+function capCodeUnits(text: string, maxCodeUnits: number): string {
+  if (text.length <= maxCodeUnits) return text;
+  const graphemeEnd = graphemeSafeEnd(text, maxCodeUnits);
+  let end = graphemeEnd > 0 ? graphemeEnd : maxCodeUnits;
+  let osc8CloseSuffix = '';
+  let sgrActive = false;
+  let index = text.indexOf('\u001B');
+  while (index >= 0 && index < end) {
+    const sequenceEnd = ansiSequenceEnd(text, index);
+    if (sequenceEnd === undefined || sequenceEnd > end) {
+      end = index;
+      break;
+    }
+    const sequence = text.slice(index, sequenceEnd);
+    const osc8Close = osc8CloseAfterSequence(sequence);
+    if (osc8Close !== undefined) osc8CloseSuffix = osc8Close ?? '';
+    sgrActive = sgrActiveAfterSequence(sequence, sgrActive);
+    index = text.indexOf('\u001B', sequenceEnd);
+  }
+  const codePoint = text.codePointAt(end - 1);
+  if (codePoint !== undefined && codePoint > 0xffff) end -= 1;
+  return `${text.slice(0, end)}${osc8CloseSuffix}${sgrActive ? '\u001B[0m' : ''}`;
+}
+
+const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
+function graphemeSafeEnd(text: string, end: number): number {
+  let boundary = 0;
+  for (const { index, segment } of graphemeSegmenter.segment(text)) {
+    if (index + segment.length > end) break;
+    boundary = index + segment.length;
+  }
+  return boundary;
+}
+
+function osc8CloseAfterSequence(sequence: string): string | null | undefined {
+  if (!sequence.startsWith('\u001B]8;')) return undefined;
+  const terminator = sequence.endsWith('\u0007') ? '\u0007' : '\u001B\\';
+  const body = sequence.slice(4, sequence.length - terminator.length);
+  const separatorIndex = body.indexOf(';');
+  if (separatorIndex < 0) return undefined;
+  return body.slice(separatorIndex + 1).length > 0 ? `\u001B]8;;${terminator}` : null;
+}
+
+function sgrActiveAfterSequence(sequence: string, active: boolean): boolean {
+  if (!sequence.startsWith('\u001B[') || !sequence.endsWith('m')) return active;
+  const body = sequence.slice(2, -1);
+  if (body.length === 0) return false;
+  for (const param of body.split(';')) {
+    active = param !== '' && Number(param) !== 0;
+  }
+  return active;
+}
+
+function ansiSequenceEnd(text: string, start: number): number | undefined {
+  if (text[start] !== '\u001B') return undefined;
+  const kind = text[start + 1];
+  if (kind === undefined) return undefined;
+  if (kind === '[') {
+    for (let index = start + 2; index < text.length; index += 1) {
+      const ch = text.charAt(index);
+      if (ch >= '@' && ch <= '~') return index + 1;
+    }
+    return undefined;
+  }
+  if (kind === ']' || kind === '_') {
+    for (let index = start + 2; index < text.length; index += 1) {
+      if (text[index] === '\u0007') return index + 1;
+      if (text[index] === '\u001B' && text[index + 1] === '\\') return index + 2;
+    }
+    return undefined;
+  }
+  let index = start + 1;
+  while (index < text.length) {
+    const ch = text.charAt(index);
+    if (ch >= ' ' && ch <= '/') {
+      index += 1;
+      continue;
+    }
+    return ch >= '0' && ch <= '~' ? index + 1 : undefined;
+  }
+  return undefined;
 }
 
 function isTerminalPhase(phase: AgentSwarmPhase): boolean {
@@ -862,11 +1437,7 @@ function agentSwarmResumeItemsFromArgs(args: Record<string, unknown>): string[] 
   ) {
     return [];
   }
-  return Object.keys(resumeAgentIds).map(() => RESUMED_ITEM_LABEL);
-}
-
-export function agentSwarmPartialItemsCountFromArguments(argumentsText: string): number {
-  return agentSwarmPartialItemsFromArguments(argumentsText).length;
+  return Object.keys(resumeAgentIds).map(() => t(RESUMED_ITEM_LABEL));
 }
 
 function agentSwarmWorkItemsStartedFromArguments(argumentsText: string): boolean {
@@ -898,7 +1469,7 @@ function agentSwarmPartialResumeItemsFromArguments(argumentsText: string): strin
   if (match === null) return [];
   return Array.from(
     { length: countPartialJsonObjectEntries(argumentsText, match.index + match[0].length) },
-    () => RESUMED_ITEM_LABEL,
+    () => t(RESUMED_ITEM_LABEL),
   );
 }
 
@@ -934,6 +1505,13 @@ export function agentSwarmResultSummaryFromOutput(output: string): AgentSwarmRes
     aborted,
     parsed: statuses.length > 0,
   };
+}
+
+export function isAgentSwarmRejection(output: string): boolean {
+  return (
+    !/\b(?:aborted|cancelled|interrupted)\b/i.test(output) &&
+    !agentSwarmResultSummaryFromOutput(output).parsed
+  );
 }
 
 function parseAgentSwarmResultStatuses(output: string): AgentSwarmResultStatus[] {
@@ -1196,41 +1774,34 @@ function summarizeSnapshots(snapshots: readonly AgentSwarmSnapshot[]): AgentSwar
   };
 }
 
-function brailleBar(
+function brailleCells(
   ticks: number,
-  phase: AgentSwarmPhase,
+  phase: Exclude<AgentSwarmPhase, 'pending'>,
   width: number,
-  colors: ColorPalette,
   phaseElapsedMs: number,
-  phaseColorOverride?: string,
-): string {
+  cancelledPaint: Paint,
+  colors: ColorPalette,
+): Glyph[] {
   const innerWidth = Math.max(1, width);
-  if (phase === 'pending') return '';
-  if (phase === 'failed') return bracketBar(failedBrailleBar(ticks, innerWidth, phaseElapsedMs, colors), colors);
+  if (phase === 'failed') {
+    const redCellCount = Math.ceil(
+      completedDisplayTicks(ticks, innerWidth, phaseElapsedMs) / BRAILLE_LEVELS.length,
+    );
+    const placeholder: Paint = { literal: darkenRedHexColor(colors.error) };
+    return brailleTicks(ticks, innerWidth, 'error', (cellIndex) =>
+      cellIndex < redCellCount ? placeholder : 'textDim');
+  }
   const displayTicks = phase === 'completed' ? completedDisplayTicks(ticks, innerWidth, phaseElapsedMs) : ticks;
   if (phase === 'cancelled') {
-    const cancelledColor = phaseColorOverride ?? colors.warning;
-    return bracketBar(
-      accumulatedBrailleBar(displayTicks, innerWidth, cancelledColor, colors, () => cancelledColor),
-      colors,
-    );
+    return brailleTicks(displayTicks, innerWidth, cancelledPaint, () => cancelledPaint);
   }
-  const colorMap: Record<Exclude<AgentSwarmPhase, 'pending' | 'failed' | 'cancelled'>, string> = {
-    queued: colors.textDim,
-    suspended: colors.textDim,
-    running: colors.success,
-    completed: colors.success,
+  const colorMap: Record<Exclude<AgentSwarmPhase, 'pending' | 'failed' | 'cancelled'>, ColorToken> = {
+    queued: 'textDim',
+    suspended: 'textDim',
+    running: 'success',
+    completed: 'success',
   };
-  return bracketBar(accumulatedBrailleBar(displayTicks, innerWidth, colorMap[phase], colors), colors);
-}
-
-function cancelledProgressColor(
-  member: AgentSwarmMember,
-  phase: AgentSwarmPhase,
-  colors: ColorPalette,
-): string | undefined {
-  if (phase !== 'cancelled') return undefined;
-  return member.cancelledBarColor ?? colors.warning;
+  return brailleTicks(displayTicks, innerWidth, colorMap[phase]);
 }
 
 function bracketBar(content: string, colors: ColorPalette): string {
@@ -1238,15 +1809,15 @@ function bracketBar(content: string, colors: ColorPalette): string {
   return bracket('[') + content + bracket(']');
 }
 
-function phaseColor(phase: AgentSwarmPhase, colors: ColorPalette): string {
-  const map: Record<AgentSwarmPhase, string> = {
-    pending: colors.textDim,
-    queued: colors.textDim,
-    suspended: colors.textDim,
-    running: colors.textDim,
-    completed: colors.success,
-    failed: colors.error,
-    cancelled: colors.warning,
+function phaseColor(phase: AgentSwarmPhase): ColorToken {
+  const map: Record<AgentSwarmPhase, ColorToken> = {
+    pending: 'textDim',
+    queued: 'textDim',
+    suspended: 'textDim',
+    running: 'textDim',
+    completed: 'success',
+    failed: 'error',
+    cancelled: 'warning',
   };
   return map[phase];
 }
@@ -1261,18 +1832,21 @@ function renderStatusPipBar(
   width: number,
   colors: ColorPalette,
 ): string {
+  return statusBarSegments(members, width)
+    .map((segment) => chalk.hex(colors[segment.paint])(STATUS_BAR_CHAR.repeat(segment.width)))
+    .join('');
+}
+
+function statusBarSegments(members: readonly AgentSwarmMember[], width: number): StatusSegment[] {
   const safeWidth = Math.max(1, width);
   const counts = statusBarCounts(members);
-  if (counts.length === 0) {
-    return chalk.hex(colors.textMuted)(STATUS_BAR_CHAR.repeat(safeWidth));
-  }
+  if (counts.length === 0) return [{ width: safeWidth, paint: 'textMuted' }];
 
   const segmentWidths = allocateSegmentWidths(counts.map((entry) => entry.count), safeWidth);
-  return counts.map((entry, index) => {
+  return counts.flatMap((entry, index) => {
     const segmentWidth = segmentWidths[index] ?? 0;
-    if (segmentWidth <= 0) return '';
-    return chalk.hex(statusBarColor(entry.phase, colors))(STATUS_BAR_CHAR.repeat(segmentWidth));
-  }).join('');
+    return segmentWidth > 0 ? [{ width: segmentWidth, paint: statusBarColor(entry.phase) }] : [];
+  });
 }
 
 function renderStatusLabel(label: string, color: string): string {
@@ -1280,16 +1854,9 @@ function renderStatusLabel(label: string, color: string): string {
 }
 
 function activityPrefixForTotalStatus(status: TotalStatus, colors: ColorPalette): string {
-  const marks: Record<TotalStatus, string> = {
-    completed: SUCCESS_MARK.trimEnd(),
-    failed: FAILURE_MARK.trimEnd(),
-    aborted: CANCELLED_MARK.trimEnd(),
-    working: '',
-    suspended: '',
-  };
-  const mark = marks[status];
+  const mark = TOTAL_STATUS_MARKS[status];
   return mark.length > 0
-    ? ` ${chalk.hex(totalStatusColor(status, colors))(mark)}`
+    ? ` ${chalk.hex(colors[totalStatusColor(status)])(mark)}`
     : ACTIVITY_SPINNER_PLACEHOLDER;
 }
 
@@ -1318,14 +1885,14 @@ function statusBarPhase(phase: AgentSwarmPhase): StatusBarPhase {
   return map[phase];
 }
 
-function statusBarColor(phase: StatusBarPhase, colors: ColorPalette): string {
-  const map: Record<StatusBarPhase, string> = {
-    queued: colors.textMuted,
-    working: colors.primary,
-    suspended: colors.textMuted,
-    completed: colors.success,
-    failed: colors.error,
-    cancelled: colors.warning,
+function statusBarColor(phase: StatusBarPhase): ColorToken {
+  const map: Record<StatusBarPhase, ColorToken> = {
+    queued: 'textMuted',
+    working: 'primary',
+    suspended: 'textMuted',
+    completed: 'success',
+    failed: 'error',
+    cancelled: 'warning',
   };
   return map[phase];
 }
@@ -1348,23 +1915,23 @@ function totalStatus(
 }
 
 function totalStatusLabel(status: TotalStatus): string {
-  const map: Record<TotalStatus, string> = {
+  const map: Record<TotalStatus, LocalizedText> = {
     working: WORKING_LABEL,
     completed: COMPLETED_LABEL,
     suspended: SUSPENDED_LABEL,
     failed: FAILED_LABEL,
     aborted: ABORTED_LABEL,
   };
-  return map[status];
+  return t(map[status]);
 }
 
-function totalStatusColor(status: TotalStatus, colors: ColorPalette): string {
-  const map: Record<TotalStatus, string> = {
-    working: colors.success,
-    completed: colors.success,
-    suspended: colors.textDim,
-    failed: colors.error,
-    aborted: colors.warning,
+function totalStatusColor(status: TotalStatus): ColorToken {
+  const map: Record<TotalStatus, ColorToken> = {
+    working: 'success',
+    completed: 'success',
+    suspended: 'textDim',
+    failed: 'error',
+    aborted: 'warning',
   };
   return map[status];
 }
@@ -1372,12 +1939,11 @@ function totalStatusColor(status: TotalStatus, colors: ColorPalette): string {
 function totalStatusLabelColor(
   status: TotalStatus,
   members: readonly AgentSwarmMember[],
-  colors: ColorPalette,
-): string {
+): ColorToken {
   if (status === 'working' && !members.some((member) => member.phase === 'completed')) {
-    return colors.primary;
+    return 'primary';
   }
-  return totalStatusColor(status, colors);
+  return totalStatusColor(status);
 }
 
 function allocateSegmentWidths(counts: readonly number[], width: number): number[] {
@@ -1399,112 +1965,102 @@ function allocateSegmentWidths(counts: readonly number[], width: number): number
   return widths;
 }
 
-function renderCellLabel(
+function cellView(
   member: AgentSwarmMember,
   snapshot: AgentSwarmSnapshot,
-  width: number,
+  layout: AgentSwarmGridLayout,
+  displayTicks: number,
   colors: ColorPalette,
-): string {
-  const latestLine = latestNonEmptyLine(snapshot.latestModelText);
-  if (snapshot.phase === 'running') {
-    return truncateWithColor(runningCellLabelText(member), width, colors.textDim);
+): CellView {
+  if (snapshot.phase === 'pending') {
+    const itemText = collapseWhitespace(member.itemText);
+    return { kind: 'label', label: { mark: '', text: itemText.length > 0 ? itemText : QUEUED_LABEL, paint: 'textDim' } };
   }
-  if (snapshot.phase === 'failed' && member.failureText !== undefined) {
-    return truncateWithColor(`${FAILURE_MARK}${member.failureText}`, width, colors.error);
+  if (snapshot.phase === 'cancelled' && snapshot.ticks <= 0) {
+    return { kind: 'label', label: cancelledCellLabel(member) };
   }
-  if (snapshot.phase === 'completed') {
-    return renderCompletedCellLabel(member.completedText ?? latestLine, width, colors);
+  if (layout.renderText && snapshot.phase === 'queued' && snapshot.ticks <= 0) {
+    return { kind: 'label', label: { mark: '', text: QUEUED_LABEL, paint: 'textDim' } };
   }
-  if (snapshot.phase === 'cancelled') {
-    return renderCancelledCellLabel(member, width, colors);
-  }
-  return truncateWithColor(PHASE_LABELS[snapshot.phase], width, phaseColor(snapshot.phase, colors));
+  const bar = brailleCells(
+    displayTicks,
+    snapshot.phase,
+    layout.barCells,
+    snapshot.phaseElapsedMs,
+    literalOr(member.cancelledBarColor, 'warning'),
+    colors,
+  );
+  if (!layout.renderText) return { kind: 'compact', bar, mark: compactTerminalMark(member, snapshot.phase) };
+  return { kind: 'text', bar, label: cellLabel(member, snapshot) };
 }
 
-function runningCellLabelText(member: AgentSwarmMember): string {
-  const latestLine = latestNonEmptyLine(member.latestModelText);
+function cellLabel(member: AgentSwarmMember, snapshot: AgentSwarmSnapshot): CellLabel {
+  if (snapshot.phase === 'running') {
+    const latestLine = latestNonEmptyLine(snapshot.latestModelText);
+    return { mark: '', text: runningCellLabelText(member, latestLine), paint: 'textDim' };
+  }
+  if (snapshot.phase === 'failed' && member.failureText !== undefined) {
+    return { mark: FAILURE_MARK, text: member.failureText, paint: 'error' };
+  }
+  if (snapshot.phase === 'completed') {
+    const finalText = normalizeFinalOutputText(
+      member.completedText ?? latestNonEmptyLine(snapshot.latestModelText),
+    );
+    return finalText === undefined
+      ? { mark: SUCCESS_MARK.trimEnd(), text: '', paint: 'success' }
+      : { mark: SUCCESS_MARK, text: finalText, paint: 'success' };
+  }
+  if (snapshot.phase === 'cancelled') return cancelledCellLabel(member);
+  return { mark: '', text: PHASE_LABELS[snapshot.phase], paint: phaseColor(snapshot.phase) };
+}
+
+function runningCellLabelText(member: AgentSwarmMember, latestLine: string): CellText {
   const itemText = collapseWhitespace(member.itemText);
   const text = latestLine.length > 0 ? latestLine : itemText;
   return text.length > 0 ? text : PHASE_LABELS.running;
 }
 
-function renderCancelledCellLabel(
-  member: AgentSwarmMember,
-  width: number,
-  colors: ColorPalette,
-): string {
-  const labelText = member.cancelledLabelText ?? ABORTED_LABEL;
-  const labelColor = member.cancelledLabelColor ?? colors.warning;
-  const markColor = member.cancelledMarkColor ?? colors.warning;
-  const labelStyle = chalk.hex(labelColor);
-  return truncateToWidth(
-    chalk.hex(markColor)(CANCELLED_MARK) + labelStyle(labelText),
-    width,
-    labelStyle('…'),
-  );
+function cancelledCellLabel(member: AgentSwarmMember): CellLabel {
+  return {
+    mark: CANCELLED_MARK,
+    markPaint: literalOr(member.cancelledMarkColor, 'warning'),
+    text: member.cancelledLabelText ?? ABORTED_LABEL,
+    paint: literalOr(member.cancelledLabelColor, 'warning'),
+  };
 }
 
-function renderCompletedCellLabel(
-  text: string,
-  width: number,
-  colors: ColorPalette,
-): string {
-  const finalText = normalizeFinalOutputText(text);
-  const label = finalText === undefined ? SUCCESS_MARK.trimEnd() : `${SUCCESS_MARK}${finalText}`;
-  return truncateWithColor(label, width, colors.success);
-}
-
-function compactTerminalMark(
-  member: AgentSwarmMember,
-  phase: AgentSwarmPhase,
-  colors: ColorPalette,
-): string {
-  if (phase === 'completed') return chalk.hex(colors.success)(SUCCESS_MARK.trimEnd());
-  if (phase === 'failed') return chalk.hex(colors.error)(FAILURE_MARK.trimEnd());
+function compactTerminalMark(member: AgentSwarmMember, phase: AgentSwarmPhase): Glyph | undefined {
+  if (phase === 'completed') return { char: SUCCESS_MARK.trimEnd(), paint: 'success' };
+  if (phase === 'failed') return { char: FAILURE_MARK.trimEnd(), paint: 'error' };
   if (phase === 'cancelled') {
-    return chalk.hex(member.cancelledMarkColor ?? colors.warning)(CANCELLED_MARK.trimEnd());
+    return { char: CANCELLED_MARK.trimEnd(), paint: literalOr(member.cancelledMarkColor, 'warning') };
   }
-  return '';
+  return undefined;
 }
 
-function renderPendingCell(
-  member: AgentSwarmMember,
-  width: number,
-  colors: ColorPalette,
-): string {
-  const id = chalk.hex(colors.primary)(member.id);
-  const prefix = `${id} `;
-  const itemText = collapseWhitespace(member.itemText);
-  const label = itemText.length > 0 ? itemText : QUEUED_LABEL;
-  const labelWidth = Math.max(1, width - visibleWidth(prefix));
-  return prefix + truncateWithColor(label, labelWidth, colors.textDim);
+function shownText(text: CellText): string {
+  return typeof text === 'string' ? text : t(text);
 }
 
-function renderQueuedCell(
-  member: AgentSwarmMember,
-  width: number,
-  colors: ColorPalette,
-): string {
-  const id = chalk.hex(colors.primary)(member.id);
-  const prefix = `${id} `;
-  const labelWidth = Math.max(1, width - visibleWidth(prefix));
-  return prefix + truncateWithColor(QUEUED_LABEL, labelWidth, colors.textDim);
+function renderCellLabel(label: CellLabel, width: number, colors: ColorPalette): string {
+  const style = chalk.hex(hexOf(label.paint, colors));
+  const labelText = shownText(label.text);
+  const text = label.markPaint === undefined
+    ? style(label.mark + labelText)
+    : chalk.hex(hexOf(label.markPaint, colors))(label.mark) + style(labelText);
+  return truncateToWidth(text, width, style('…'));
 }
 
-function renderCancelledUnstartedCell(
-  member: AgentSwarmMember,
-  width: number,
-  colors: ColorPalette,
-): string {
-  const id = chalk.hex(colors.primary)(member.id);
-  const prefix = `${id} `;
-  const labelWidth = Math.max(1, width - visibleWidth(prefix));
-  return prefix + renderCancelledCellLabel(member, labelWidth, colors);
+function literalOr(hex: string | undefined, token: ColorToken): Paint {
+  return hex === undefined ? token : { literal: hex };
 }
 
-function truncateWithColor(text: string, width: number, color: string): string {
-  const colorize = chalk.hex(color);
-  return truncateToWidth(colorize(text), width, colorize('…'));
+function hexOf(paint: Paint, colors: ColorPalette): string {
+  return typeof paint === 'string' ? colors[paint] : paint.literal;
+}
+
+function styleColorOf(paint: Paint): StyleColor {
+  return typeof paint === 'string' ? themeColor(paint) : parseColor(paint.literal);
 }
 
 function truncateStartToWidth(text: string, width: number): string {
@@ -1648,30 +2204,19 @@ function padAnsi(text: string, width: number): string {
   return truncated + ' '.repeat(Math.max(0, width - visibleWidth(truncated)));
 }
 
+function cellCacheKeyEquals(a: AgentSwarmCellCacheKey, b: AgentSwarmCellCacheKey): boolean {
+  if (a.length !== b.length) return false;
+  for (let index = 0; index < a.length; index += 1) {
+    if (a[index] !== b[index]) return false;
+  }
+  return true;
+}
+
 function completedDisplayTicks(ticks: number, width: number, phaseElapsedMs: number): number {
   const fullBarTicks = width * BRAILLE_LEVELS.length;
   if (ticks >= fullBarTicks) return fullBarTicks;
   const fillProgress = Math.max(0, Math.min(1, phaseElapsedMs / COMPLETE_FILL_MS));
   return Math.min(fullBarTicks, Math.ceil(ticks + (fullBarTicks - ticks) * fillProgress));
-}
-
-function failedBrailleBar(
-  ticks: number,
-  width: number,
-  phaseElapsedMs: number,
-  colors: ColorPalette,
-): string {
-  const redCellCount = Math.ceil(
-    completedDisplayTicks(ticks, width, phaseElapsedMs) / BRAILLE_LEVELS.length,
-  );
-  const placeholderColor = darkenRedHexColor(colors.error);
-  return accumulatedBrailleBar(
-    ticks,
-    width,
-    colors.error,
-    colors,
-    (cellIndex) => cellIndex < redCellCount ? placeholderColor : colors.textDim,
-  );
 }
 
 function darkenRedHexColor(hex: string): string {
@@ -1705,13 +2250,12 @@ function darkenHexColor(
   )}`;
 }
 
-function accumulatedBrailleBar(
+function brailleTicks(
   ticks: number,
   width: number,
-  filledColor: string,
-  colors: ColorPalette,
-  emptyColorForCell?: (cellIndex: number) => string,
-): string {
+  filled: Paint,
+  emptyForCell: (cellIndex: number) => Paint = () => 'textDim',
+): Glyph[] {
   const dotsPerCell = BRAILLE_LEVELS.length;
   const cycleSize = width * dotsPerCell;
   const safeTicks = Math.max(0, Math.ceil(ticks));
@@ -1722,36 +2266,118 @@ function accumulatedBrailleBar(
     ? activeCells
     : -1;
 
-  let out = '';
-  let pending = '';
-  let pendingColor: string | undefined;
-  const flush = (): void => {
-    if (pending.length === 0 || pendingColor === undefined) return;
-    out += chalk.hex(pendingColor)(pending);
-    pending = '';
-  };
-  const append = (char: string, color: string): void => {
-    if (pendingColor !== color) {
-      flush();
-      pendingColor = color;
-    }
-    pending += char;
-  };
-
-  for (let i = 0; i < width; i += 1) {
-    if (i === separatorIndex) {
-      append(BRAILLE_RIGHT_COLUMN_FULL, filledColor);
-      continue;
-    }
-
+  return Array.from({ length: width }, (_cell, i): Glyph => {
+    if (i === separatorIndex) return { char: BRAILLE_RIGHT_COLUMN_FULL, paint: filled };
     const cellStart = i * dotsPerCell;
     const countThisCycle = Math.max(0, Math.min(dotsPerCell, cycleTicks - cellStart));
     const count = countThisCycle > 0 ? countThisCycle : completedCycles > 0 ? dotsPerCell : 0;
-    append(
-      count === 0 ? BRAILLE_EMPTY : BRAILLE_LEVELS[count - 1]!,
-      count === 0 ? emptyColorForCell?.(i) ?? colors.textDim : filledColor,
-    );
+    return count === 0
+      ? { char: BRAILLE_EMPTY, paint: emptyForCell(i) }
+      : { char: BRAILLE_LEVELS[count - 1]!, paint: filled };
+  });
+}
+
+function chalkRuns(glyphs: readonly Glyph[], colors: ColorPalette): string {
+  const runs: { color: string; text: string }[] = [];
+  for (const glyph of glyphs) {
+    const color = hexOf(glyph.paint, colors);
+    const last = runs.at(-1);
+    if (last?.color === color) last.text += glyph.char;
+    else runs.push({ color, text: glyph.char });
   }
-  flush();
-  return out;
+  return runs.map((run) => chalk.hex(run.color)(run.text)).join('');
+}
+
+function snapshotOf(member: AgentSwarmMember, nowMs: number): AgentSwarmSnapshot {
+  return {
+    phase: member.phase,
+    ticks: member.ticks,
+    latestModelText: member.latestModelText,
+    phaseElapsedMs: terminalPhaseElapsedMs(member, nowMs),
+  };
+}
+
+function titleGlyphs(): Span[] {
+  const chars = Array.from(AGENT_SWARM_TITLE);
+  return chars.map((char, index) => {
+    const span = new Span(char);
+    const ratio = Math.min(1, (index / (chars.length - 1)) * AGENT_SWARM_TITLE_ACCENT_BIAS);
+    Object.assign(span.style, {
+      bold: true,
+      color: colorMix(themeColor('primary'), themeColor('accent'), ratio),
+      userSelect: 'none',
+    });
+    return span;
+  });
+}
+
+function scrollViewAround(element: Element): ScrollView | undefined {
+  for (let at = element.parent; at !== null; at = at.parent) {
+    if (at instanceof ScrollView) return at;
+  }
+  return undefined;
+}
+
+class AgentSwarmCell extends Box {
+  private readonly id = new TextBlock();
+  private readonly bar = new TextBlock();
+  private readonly open = new Span('[');
+  private readonly close = new Span(']');
+  private readonly mark = new Span();
+  private ticks: Span[] = [];
+  private readonly label = new TextBlock();
+  private readonly labelMark = new Span();
+  private readonly labelText = new Span();
+
+  constructor() {
+    super();
+    Object.assign(this.style, { flexDirection: 'row', flexShrink: 0, columnGap: 1 });
+    Object.assign(this.id.style, { flexShrink: 0, textWrap: 'nowrap', color: themeColor('primary'), ...DECORATION });
+    Object.assign(this.bar.style, { flexShrink: 0, textWrap: 'nowrap', userSelect: 'none' });
+    this.open.style.color = themeColor('textMuted');
+    this.close.style.color = themeColor('textMuted');
+    this.bar.append(this.open, this.close, this.mark);
+    Object.assign(this.label.style, {
+      flexGrow: 1,
+      flexBasis: 0,
+      textWrap: 'nowrap',
+      textOverflow: 'ellipsis',
+    });
+    Object.assign(this.labelMark.style, DECORATION);
+    this.label.append(this.labelMark, this.labelText);
+    this.append(this.id, this.bar, this.label);
+  }
+
+  show(id: string, view: CellView, width: number): void {
+    this.style.flexBasis = width;
+    this.id.textContent = id;
+    this.bar.hidden = view.kind === 'label';
+    this.label.hidden = view.kind === 'compact';
+    if (view.kind !== 'label') this.showBar(view.bar, view.kind === 'compact' ? view.mark : undefined);
+    if (view.kind === 'compact') this.style.userSelect = undefined;
+    else this.showLabel(view.label);
+  }
+
+  private showBar(cells: readonly Glyph[], mark: Glyph | undefined): void {
+    if (this.ticks.length !== cells.length) {
+      this.ticks = cells.map(() => new Span());
+      this.bar.replaceChildren(this.open, ...this.ticks, this.close, this.mark);
+    }
+    for (const [index, cell] of cells.entries()) {
+      const span = this.ticks[index]!;
+      span.textContent = cell.char;
+      span.style.color = styleColorOf(cell.paint);
+    }
+    this.mark.textContent = mark?.char ?? '';
+    if (mark !== undefined) this.mark.style.color = styleColorOf(mark.paint);
+  }
+
+  private showLabel(label: CellLabel): void {
+    const text = stripTerminalSequences(shownText(label.text));
+    this.labelMark.textContent = label.mark;
+    this.labelMark.style.color = styleColorOf(label.markPaint ?? label.paint);
+    this.labelText.textContent = text;
+    this.labelText.style.color = styleColorOf(label.paint);
+    this.style.userSelect = typeof label.text === 'string' && text.length > 0 ? 'text' : undefined;
+  }
 }

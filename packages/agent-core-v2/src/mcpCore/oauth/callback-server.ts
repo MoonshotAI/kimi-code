@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import type { AddressInfo, Socket } from 'node:net';
 
 export interface CallbackResult {
   readonly code: string;
@@ -19,10 +19,24 @@ export class OAuthCallbackClosedError extends Error {
   }
 }
 
+export class OAuthCallbackDeniedError extends Error {
+  constructor(description?: string) {
+    super(description ? `OAuth error: access_denied — ${description}` : 'OAuth error: access_denied');
+    this.name = 'OAuthCallbackDeniedError';
+  }
+}
+
 const SUCCESS_HTML =
   '<!doctype html><html><head><meta charset="utf-8"><title>Authorized</title></head>' +
   '<body style="font-family:system-ui,sans-serif;padding:2rem;">' +
   '<h1>Sign-in complete</h1>' +
+  '<p>You can close this tab and return to the application.</p>' +
+  '</body></html>';
+
+const CANCELLED_HTML =
+  '<!doctype html><html><head><meta charset="utf-8"><title>Authorization cancelled</title></head>' +
+  '<body style="font-family:system-ui,sans-serif;padding:2rem;">' +
+  '<h1>Sign-in cancelled</h1>' +
   '<p>You can close this tab and return to the application.</p>' +
   '</body></html>';
 
@@ -61,8 +75,14 @@ export async function startCallbackServer(): Promise<CallbackServer> {
     void closeServer();
   };
 
+  const unusedSockets = new Set<Socket>();
   const server: Server = createServer((req, res) => {
+    unusedSockets.delete(req.socket);
     handle(req, res);
+  });
+  server.on('connection', (socket) => {
+    unusedSockets.add(socket);
+    socket.once('close', () => unusedSockets.delete(socket));
   });
 
   function handle(req: IncomingMessage, res: ServerResponse): void {
@@ -81,15 +101,19 @@ export async function startCallbackServer(): Promise<CallbackServer> {
       res.writeHead(404).end();
       return;
     }
+    res.setHeader('connection', 'close');
     const errorParam = url.searchParams.get('error');
     if (errorParam !== null) {
       const description = url.searchParams.get('error_description') ?? '';
-      res.writeHead(400, { 'content-type': 'text/html; charset=utf-8' }).end(ERROR_HTML);
+      const denied = errorParam === 'access_denied';
+      res
+        .writeHead(400, { 'content-type': 'text/html; charset=utf-8' })
+        .end(denied ? CANCELLED_HTML : ERROR_HTML);
       settle({
         status: 'rejected',
-        reason: new Error(
-          `OAuth error: ${errorParam}${description ? ` — ${description}` : ''}`,
-        ),
+        reason: denied
+          ? new OAuthCallbackDeniedError(description || undefined)
+          : new Error(`OAuth error: ${errorParam}${description ? ` — ${description}` : ''}`),
       });
       return;
     }
@@ -123,6 +147,7 @@ export async function startCallbackServer(): Promise<CallbackServer> {
       server.close(() => {
         resolve();
       });
+      for (const socket of unusedSockets) socket.destroy();
     });
     return closeServerPromise;
   };

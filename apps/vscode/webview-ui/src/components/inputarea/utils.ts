@@ -13,16 +13,17 @@ interface InsertMentionResult {
 
 export function computeMentionInsert(params: InsertMentionParams): InsertMentionResult {
   const { text, cursorPos, filePath, activeToken, isAppend } = params;
+  const target = filePath.includes(" ") ? `"${filePath}"` : filePath;
 
   if (isAppend || !activeToken) {
-    const newText = text + `@${filePath} `;
+    const newText = text + `@${target} `;
     return { newText, newCursorPos: newText.length };
   }
 
   const before = text.slice(0, activeToken.start);
   const after = text.slice(cursorPos);
-  const newText = `${before}@${filePath} ${after}`;
-  const newCursorPos = activeToken.start + 1 + filePath.length + 1;
+  const newText = `${before}@${target} ${after}`;
+  const newCursorPos = activeToken.start + 1 + target.length + 1;
 
   return { newText, newCursorPos };
 }

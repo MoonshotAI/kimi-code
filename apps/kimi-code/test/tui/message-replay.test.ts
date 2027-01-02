@@ -4,6 +4,8 @@ import type {
   AgentReplayRecord,
   BackgroundTaskInfo,
   ContentPart,
+  ContextMessage,
+  Event,
   GoalSnapshot,
   PromptOrigin,
   ResumedAgentState,
@@ -11,14 +13,20 @@ import type {
   Session,
   ToolCall,
 } from '@moonshot-ai/kimi-code-sdk';
-import { describe, expect, it, vi } from 'vitest';
+import { DOM_ELEMENT, themeColor, type Element } from '@moonshot-ai/pi-tui/dom';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { SESSION_EFFORT, SESSION_MODEL } from '../helpers/kimi-models';
+import { baseAgentState } from '../helpers/resume-agent';
 
 import { KimiTUI, type KimiTUIStartupInput, type TUIState } from '#/tui/kimi-tui';
 import type { SessionEventHandler } from '#/tui/controllers/session-event-handler';
 import type { StreamingUIController } from '#/tui/controllers/streaming-ui';
 import { AgentGroupComponent } from '#/tui/components/messages/agent-group';
 import { AssistantMessageComponent } from '#/tui/components/messages/assistant-message';
+import { GoalCompletionMessageComponent } from '#/tui/components/messages/goal-panel';
 import { StepSummaryComponent } from '#/tui/components/messages/step-summary';
+import { UserMessageComponent } from '#/tui/components/messages/user-message';
+import { setLocale } from '#/tui/i18n';
 import {
   TRANSCRIPT_KEEP_RECENT_ASSISTANT_COMPLETED,
   TRANSCRIPT_KEEP_RECENT_STEPS,
@@ -27,12 +35,22 @@ import { ToolCallComponent } from '#/tui/components/messages/tool-call';
 import { ReadGroupComponent } from '#/tui/components/messages/read-group';
 import { replayBackgroundProjection } from '#/tui/utils/message-replay';
 import type { TaskNotificationOrigin } from '#/tui/utils/message-replay';
+import { isToolCallId, monotonicNow, phaseAt, type ToolCallId } from '#/tui/utils/turn-timeline';
 
 vi.mock('#/utils/open-url', () => ({ openUrl: vi.fn() }));
+
+afterEach(() => {
+  setLocale('en');
+});
 
 type GoalReplayRecord = Extract<AgentReplayRecord, { type: 'goal_updated' }>;
 
 const REPLAY_TIME = 1_700_000_000_000;
+
+function callId(id: string): ToolCallId {
+  if (!isToolCallId(id)) throw new Error('a tool call id is never empty');
+  return id;
+}
 
 function stripAnsi(text: string): string {
   return text.replaceAll(/\u001B\[[0-9;]*m/g, '');
@@ -60,6 +78,7 @@ function makeStartupInput(): KimiTUIStartupInput {
       skillsDirs: [],
       agent: undefined,
       agentFiles: [],
+      environment: undefined,
     },
     tuiConfig: {
       theme: 'dark',
@@ -67,6 +86,7 @@ function makeStartupInput(): KimiTUIStartupInput {
       editorCommand: null,
       notifications: { enabled: true, condition: 'unfocused' },
       upgrade: { autoInstall: true },
+      transcript: { toolCallDensity: 'compact', thinking: 'grouped' },
       statusLine: { items: null, command: null },
     },
     version: '0.0.0-test',
@@ -79,6 +99,7 @@ function message(
   content: readonly ContentPart[],
   extra: {
     readonly toolCalls?: readonly ToolCall[];
+    readonly toolCallDisplays?: ContextMessage['toolCallDisplays'];
     readonly toolCallId?: string;
     readonly origin?: PromptOrigin | TaskNotificationOrigin;
     readonly isError?: boolean;
@@ -91,6 +112,7 @@ function message(
       role,
       content: [...content],
       toolCalls: [...(extra.toolCalls ?? [])],
+      toolCallDisplays: extra.toolCallDisplays,
       toolCallId: extra.toolCallId,
       origin: extra.origin as PromptOrigin | undefined,
       isError: extra.isError,
@@ -145,40 +167,6 @@ function goalReplay(
   };
 }
 
-function baseAgentState(
-  replay: readonly AgentReplayRecord[],
-  overrides: Partial<ResumedAgentState> = {},
-): ResumedAgentState {
-  return {
-    type: 'main',
-    config: {
-      cwd: '/tmp/proj-a',
-      modelAlias: 'k2',
-      provider: undefined,
-      modelCapabilities: {
-        image_in: false,
-        video_in: false,
-        audio_in: false,
-        thinking: false,
-        tool_use: true,
-        max_context_tokens: 100,
-      },
-      thinkingEffort: 'off',
-      systemPrompt: '',
-    },
-    context: { history: [], tokenCount: 0 },
-    replay,
-    permission: { mode: 'manual', rules: [] },
-    plan: null,
-    swarmMode: false,
-    usage: {},
-    tools: [],
-    toolStore: {},
-    background: [],
-    ...overrides,
-  };
-}
-
 function makeSession(
   replay: readonly AgentReplayRecord[],
   overrides: Partial<ResumedAgentState> = {},
@@ -190,16 +178,17 @@ function makeSession(
     summary: { title: null },
     getStatus: vi.fn(async () => ({
       model: 'k2',
-      thinkingEffort: 'off',
+      thinkingEffort: SESSION_EFFORT,
       permission: 'manual',
       planMode: false,
       contextTokens: 0,
-      maxContextTokens: 100,
+      maxContextTokens: SESSION_MODEL.maxContextSize,
       contextUsage: 0,
     })),
     getGoal: vi.fn(async () => ({ goal: null })),
     setApprovalHandler: vi.fn(),
     setQuestionHandler: vi.fn(),
+    setStaleReloadHandler: vi.fn(),
     setModel: vi.fn(async () => {}),
     setThinking: vi.fn(async () => {}),
     setPermission: vi.fn(async () => {}),
@@ -220,10 +209,13 @@ function makeHarness(initialSession: Session) {
   return {
     getConfig: vi.fn(async () => ({
       models: {
-        k2: { model: 'moonshot-v1', maxContextSize: 100 },
+        k2: SESSION_MODEL,
       },
     })),
     setConfig: vi.fn(async () => ({ providers: {} })),
+    resolveSessionEnvironment: vi.fn(async () => ({ environmentId: 'local', cwd: undefined })),
+    onConfigSectionChanged: vi.fn(() => vi.fn()),
+    onConfigDiagnosticsChanged: vi.fn(() => vi.fn()),
     createSession: vi.fn(async () => initialSession),
     resumeSession: vi.fn(async () => initialSession),
     forkSession: vi.fn(async () => initialSession),
@@ -243,7 +235,6 @@ function makeHarness(initialSession: Session) {
       login: vi.fn(),
       logout: vi.fn(),
       getManagedUsage: vi.fn(),
-      submitFeedback: vi.fn(async () => ({ kind: 'ok', feedbackId: 3 })),
     },
   };
 }
@@ -321,9 +312,6 @@ describe('KimiTUI resume message replay', () => {
   });
 
   it('renders an uploaded image daemon ref as a bare placeholder on replay', async () => {
-    // An uploaded image persists as a self-contained `kimi-file://` part; on
-    // replay it renders as a bare `[image]` placeholder — neither the
-    // materialization path nor the internal url may surface.
     const driver = await replayIntoDriver([
       message(
         'user',
@@ -346,9 +334,6 @@ describe('KimiTUI resume message replay', () => {
   });
 
   it('keeps the tag of a legacy upload pair as user text on replay', async () => {
-    // Legacy history paired the daemon ref with an `<image path>` tag. The
-    // pairing is gone: the tag is plain user text and replays verbatim while
-    // the ref still renders as `[image]`.
     const driver = await replayIntoDriver([
       message(
         'user',
@@ -420,7 +405,7 @@ describe('KimiTUI resume message replay', () => {
       ),
     ]);
     const driver = await makeDriver(initial);
-    driver.state.toolOutputExpanded = true;
+    driver.state.transcriptContainer.toggleToolOutputExpansion();
     await driver.switchToSession(resumed, 'Resumed session (ses-replay).');
 
     const transcript = stripAnsi(driver.state.transcriptContainer.render(140).join('\n'));
@@ -564,6 +549,19 @@ describe('KimiTUI resume message replay', () => {
       renderMode: 'markdown',
       content: '✓ Goal complete.\nWorked 1 turn over 7m15s, using 4.1M tokens.',
     });
+  });
+
+  it('draws a replayed goal completion as a completion card in Chinese', async () => {
+    setLocale('zh');
+    const driver = await replayIntoDriver([
+      goalReplay(goalSnapshot({ status: 'complete' }), { kind: 'completion', status: 'complete' }),
+    ]);
+
+    expect(
+      driver.state.transcriptContainer.children.filter(
+        (child) => child instanceof GoalCompletionMessageComponent,
+      ),
+    ).toHaveLength(1);
   });
 
   it('does not replay model-facing goal completion prompts as transcript messages', async () => {
@@ -775,6 +773,8 @@ describe('KimiTUI resume message replay', () => {
     expect(driver.streamingUI.hasPendingReadGroup()).toBe(false);
     expect(driver.streamingUI.getToolComponent('call_read_1')).toBeUndefined();
     expect(driver.streamingUI.getToolComponent('call_read_2')).toBeUndefined();
+    expect(phaseAt(driver.streamingUI.timeline.call(callId('call_read_1')), monotonicNow())).toEqual({ kind: 'history' });
+    expect(driver.streamingUI.timeline.turn()).toBeUndefined();
   });
 
   it('renders replayed AgentSwarm calls as compact result summaries', async () => {
@@ -852,28 +852,97 @@ describe('KimiTUI resume message replay', () => {
     expect(transcript).not.toContain('<agent_swarm_result>');
   });
 
-  it('hydrates todo and background snapshot state from resumed main agent', async () => {
-    const driver = await replayIntoDriver([], {
-      toolStore: {
-        todo: [
-          { title: 'Review resume snapshot', status: 'done' },
-          { title: 'Render replay transcript', status: 'in_progress' },
-          { title: '', status: 'pending' },
+  it('does not render replayed AgentSwarm calls rejected before any subagent started', async () => {
+    const replay: AgentReplayRecord[] = [
+      message('user', [{ type: 'text', text: 'use agentswarm to review the files' }]),
+      message('assistant', [], {
+        toolCalls: [
+          toolCall('call_swarm', 'AgentSwarm', {
+            description: 'Review changed files',
+            prompt_template: 'Review {{item}}',
+            items: ['src/a.ts', 'src/b.ts'],
+          }),
         ],
-      },
+      }),
+      message(
+        'tool',
+        [{
+          type: 'text',
+          text: 'Swarm mode is off, so AgentSwarm did not run and no subagents were started.',
+        }],
+        { toolCallId: 'call_swarm', isError: true },
+      ),
+      message('assistant', [{ type: 'text', text: 'Swarm mode is off. Run /swarm <task> to start it.' }]),
+    ];
+
+    const driver = await replayIntoDriver(replay);
+    const transcript = stripAnsi(driver.state.transcriptContainer.render(140).join('\n'));
+
+    expect(transcript).toContain('use agentswarm to review the files');
+    expect(transcript).toContain('Run /swarm <task> to start it.');
+    expect(transcript).not.toContain('Agent swarm');
+    expect(transcript).not.toContain('Review changed files');
+    expect(transcript).not.toContain('AgentSwarm did not run');
+    expect(driver.streamingUI.getToolComponent('call_swarm')).toBeUndefined();
+  });
+
+  it('keeps replayed AgentSwarm calls cancelled before any subagent started', async () => {
+    const replay: AgentReplayRecord[] = [
+      message('user', [{ type: 'text', text: 'review files with a swarm' }]),
+      message('assistant', [], {
+        toolCalls: [
+          toolCall('call_swarm', 'AgentSwarm', {
+            description: 'Review changed files',
+            items: ['src/a.ts', 'src/b.ts'],
+          }),
+        ],
+      }),
+      message('tool', [{ type: 'text', text: 'Aborted by the user' }], {
+        toolCallId: 'call_swarm',
+        isError: true,
+      }),
+    ];
+
+    const driver = await replayIntoDriver(replay);
+    const transcript = stripAnsi(driver.state.transcriptContainer.render(140).join('\n'));
+
+    expect(transcript).toContain('Agent swarm: ⊘ Aborted.');
+  });
+
+  it('hydrates background snapshot state from resumed main agent', async () => {
+    const driver = await replayIntoDriver([], {
       background: [
         backgroundTask('agent-bg1', 'Review long-running work', 'running'),
         backgroundTask('bash-bg1', 'Build package', 'completed'),
       ],
     });
 
-    expect(driver.state.todoPanel.getTodos()).toEqual([
-      { title: 'Review resume snapshot', status: 'done' },
-      { title: 'Render replay transcript', status: 'in_progress' },
-    ]);
     expect(driver.sessionEventHandler.backgroundTasks.has('agent-bg1')).toBe(true);
     expect(driver.sessionEventHandler.backgroundTasks.has('bash-bg1')).toBe(true);
     expect(driver.sessionEventHandler.backgroundTaskTranscriptedTerminal.has('bash-bg1')).toBe(true);
+  });
+
+  it('shows the modes, running tasks and added folders of a resumed conversation', async () => {
+    const driver = await makeDriver(makeSession([]));
+    const resumed = makeSession([], {
+      permission: { mode: 'auto', rules: [] },
+      plan: { id: 'plan-1', path: '/plans/plan-1.md', content: '' },
+      swarmMode: true,
+      background: [
+        backgroundTask('agent-bg1', 'Review long-running work'),
+        backgroundTask('bash-bg1', 'Build package'),
+        backgroundTask('bash-bg2', 'Install packages', 'completed'),
+      ],
+    });
+    Object.assign(resumed, { summary: { title: null, additionalDirs: ['/tmp/shared'] } });
+
+    await driver.switchToSession(resumed, 'Resumed session (ses-replay).');
+
+    const footer = stripAnsi(driver.state.footer.render(120).join('\n'));
+    expect(footer).toContain('Never Ask plan swarm');
+    expect(footer).toContain('[1 task running]');
+    expect(footer).toContain('[1 agent running]');
+    expect(driver.state.appState.additionalDirs).toEqual(['/tmp/shared']);
   });
 
   it('matches completed resumed background agents by agent id when task id differs', async () => {
@@ -999,6 +1068,106 @@ describe('KimiTUI resume message replay', () => {
     expect(status?.backgroundAgentStatus?.headline).not.toContain('agent');
   });
 
+  it.each([
+    ['lost', '后台智能体已丢失'],
+    ['killed', '智能体已停止'],
+    ['timed_out', '智能体已超时'],
+  ] as const)('says in Chinese how a replayed agent ended: %s', async (status, headline) => {
+    setLocale('zh');
+    const driver = await replayIntoDriver(
+      [
+        message('user', [{ type: 'text', text: 'Background agent ended.' }], {
+          origin: {
+            kind: 'background_task',
+            taskId: 'agent-bg1',
+            status,
+            notificationId: `task:agent-bg1:${status}`,
+          },
+        }),
+      ],
+      { background: [backgroundTask('agent-bg1', 'Review long-running work', status)] },
+    );
+
+    const transcript = stripAnsi(driver.state.transcriptContainer.render(120).join('\n'));
+    expect(transcript).toContain(headline);
+  });
+
+  it.each([
+    ['failed', 'Background agent failed'],
+    ['killed', 'Background agent killed'],
+    ['timed_out', 'Background agent timed out'],
+    ['lost', 'Background agent lost'],
+  ] as const)('shows on the card of a background agent that it ended without finishing when the session opens again: %s', async (status, outcome) => {
+    const driver = await replayIntoDriver(
+      [
+        message('assistant', [], {
+          toolCalls: [toolCall('call_bg', 'Agent', { description: 'Review long-running work', prompt: 'Review it', run_in_background: true })],
+        }),
+        message('tool', [{ type: 'text', text: 'task_id: agent-bg1\nagent_id: agent-bg1\nstatus: running' }], { toolCallId: 'call_bg' }),
+      ],
+      { background: [backgroundTask('agent-bg1', 'Review long-running work', status)] },
+    );
+
+    const transcript = stripAnsi(driver.state.transcriptContainer.render(120).join('\n'));
+    expect(transcript).toContain('SubAgent Failed (Review long-running work)');
+    expect(transcript).toContain(outcome);
+    expect(transcript).not.toContain('status: running');
+  });
+
+  it('says why a background agent failed when the session opens again', async () => {
+    const driver = await replayIntoDriver(
+      [
+        message('user', [{ type: 'text', text: 'Background agent failed.' }], {
+          origin: { kind: 'background_task', taskId: 'agent-bg1', status: 'failed', notificationId: 'task:agent-bg1:failed' },
+        }),
+      ],
+      {
+        background: [
+          { ...backgroundTask('agent-bg1', 'Review long-running work', 'failed'), stopReason: 'The example service refused this helper.' },
+        ],
+      },
+    );
+
+    const transcript = stripAnsi(driver.state.transcriptContainer.render(120).join('\n'));
+    expect(transcript).toContain('agent failed in background');
+    expect(transcript).toContain('The example service refused this helper.');
+  });
+
+  it('shows the history after a permission record without a mode', async () => {
+    const driver = await replayIntoDriver([
+      { time: REPLAY_TIME, type: 'permission_updated' } as AgentReplayRecord,
+      message('user', [{ type: 'text', text: 'What comes next?' }]),
+    ]);
+
+    const transcript = stripAnsi(driver.state.transcriptContainer.render(120).join('\n'));
+    expect(transcript).toContain('What comes next?');
+    expect(transcript).not.toContain('undefined');
+  });
+
+  it.each([undefined, 'paused'])(
+    'takes the state of the task when its notification has no known one: %s',
+    async (status) => {
+      const driver = await replayIntoDriver(
+        [
+          message('user', [{ type: 'text', text: 'Background process ended.' }], {
+            origin: {
+              kind: 'task',
+              taskId: 'bash-done0000',
+              status,
+              notificationId: 'task:bash-done0000',
+            } as unknown as TaskNotificationOrigin,
+          }),
+          message('user', [{ type: 'text', text: 'What comes next?' }]),
+        ],
+        { background: [backgroundTask('bash-done0000', 'Build the app', 'completed')] },
+      );
+
+      const transcript = stripAnsi(driver.state.transcriptContainer.render(120).join('\n'));
+      expect(transcript).toContain('bash task completed in background');
+      expect(transcript).toContain('What comes next?');
+    },
+  );
+
   it('renders replayed v2 task notifications (task origin) as bash tasks', async () => {
     const driver = await replayIntoDriver(
       [
@@ -1031,7 +1200,6 @@ describe('KimiTUI resume message replay', () => {
 
     expect(status?.backgroundAgentStatus?.headline).toBe('bash task completed in background');
     expect(status?.backgroundAgentStatus?.detail).toContain('Codex comment poller');
-    // The raw notification XML must not leak into the visible transcript.
     expect(
       driver.state.transcriptEntries.some(
         (entry) => entry.kind === 'user' && entry.content.includes('<notification'),
@@ -1140,6 +1308,27 @@ describe('KimiTUI resume message replay', () => {
     expect(transcript).toContain('real answer');
   });
 
+  it('keeps the previous turn’s final answer visible when a task-notification turn follows in replay', async () => {
+    const driver = await replayIntoDriver([
+      message('user', [{ type: 'text', text: 'real prompt' }]),
+      message('assistant', [{ type: 'text', text: 'real answer' }]),
+      message('user', [{ type: 'text', text: 'task finished' }], {
+        origin: {
+          kind: 'task',
+          taskId: 'task-1',
+          status: 'completed',
+          notificationId: 'ntf-1',
+        },
+      }),
+      message('assistant', [{ type: 'text', text: 'task report part one' }]),
+      message('assistant', [{ type: 'text', text: 'task report final' }]),
+    ]);
+
+    const transcript = stripAnsi(driver.state.transcriptContainer.render(120).join('\n'));
+    expect(transcript).toContain('task report final');
+    expect(transcript).toContain('real answer');
+  });
+
   it('renders cron_missed origin records during replay without exposing raw XML', async () => {
     const cronMissed =
       '<cron-fire jobId="job-2" missed="true" count="3">\n3 one-shot tasks missed while offline\n</cron-fire>';
@@ -1167,6 +1356,174 @@ describe('KimiTUI resume message replay', () => {
     ).toEqual(['3 one-shot tasks missed while offline']);
   });
 
+  it('renders a bundled skill prompt as one user entry without skill cards', async () => {
+    const driver = await replayIntoDriver([
+      message(
+        'user',
+        [
+          {
+            type: 'text',
+            text: 'expanded review instructions',
+            meta: { source: 'skill activation', activationId: 'act-1' },
+          } as ContentPart,
+          {
+            type: 'text',
+            text: 'expanded security instructions',
+            meta: { source: 'skill activation', activationId: 'act-2' },
+          } as ContentPart,
+          { type: 'text', text: 'please /skill:review and /skill:security' },
+        ],
+        {
+          origin: {
+            kind: 'user',
+            skillActivations: [
+              { activationId: 'act-1', skillName: 'review', skillPath: '/work/A/review/SKILL.md' },
+              { activationId: 'act-2', skillName: 'security', skillPath: '/work/B/security/SKILL.md' },
+            ],
+          } as PromptOrigin,
+        },
+      ),
+    ]);
+
+    const entries = driver.state.transcriptEntries;
+    expect(entries.map((entry) => entry.kind)).toEqual(['user']);
+    expect(entries[0]!.content).toBe('please /skill:review and /skill:security');
+    expect(entries[0]!.skillNames).toEqual(['review', 'security']);
+    expect(entries[0]!.inlineSkillActivations).toEqual([
+      { skillName: 'review', path: '/work/A/review/SKILL.md' },
+      { skillName: 'security', path: '/work/B/security/SKILL.md' },
+    ]);
+    expect(driver.sessionEventHandler.seenSkillActivationIds.has('act-1')).toBe(true);
+    expect(driver.sessionEventHandler.seenSkillActivationIds.has('act-2')).toBe(true);
+    const transcript = stripAnsi(driver.state.transcriptContainer.render(120).join('\n'));
+    expect(transcript).toContain('please /skill:review and /skill:security');
+    expect(transcript).not.toContain('expanded review instructions');
+    expect(transcript).not.toContain('Activated skill');
+  });
+
+  it('strips unmarked leading skill parts of legacy bundled prompts', async () => {
+    const driver = await replayIntoDriver([
+      message(
+        'user',
+        [
+          { type: 'text', text: 'expanded legacy instructions' },
+          { type: 'text', text: 'please /commit' },
+        ],
+        {
+          origin: {
+            kind: 'user',
+            skillActivations: [{ activationId: 'act-3', skillName: 'commit' }],
+          } as PromptOrigin,
+        },
+      ),
+    ]);
+
+    const entries = driver.state.transcriptEntries;
+    expect(entries.map((entry) => entry.kind)).toEqual(['user']);
+    expect(entries[0]!.content).toBe('please /commit');
+    expect(entries[0]!.skillNames).toEqual(['commit']);
+    const transcript = stripAnsi(driver.state.transcriptContainer.render(120).join('\n'));
+    expect(transcript).not.toContain('expanded legacy instructions');
+  });
+
+  it('replays a steered bundled prompt using the existing turn rule', async () => {
+    const driver = await replayIntoDriver([
+      message('user', [{ type: 'text', text: 'first prompt' }], { origin: { kind: 'user' } }),
+      message('assistant', [{ type: 'text', text: 'first answer' }]),
+      message(
+        'user',
+        [
+          {
+            type: 'text',
+            text: 'expanded review instructions',
+            meta: { source: 'skill activation', activationId: 'act-steer' },
+          } as ContentPart,
+          { type: 'text', text: 'steered /skill:review note' },
+        ],
+        {
+          origin: {
+            kind: 'user',
+            inTurn: true,
+            skillActivations: [{ activationId: 'act-steer', skillName: 'review' }],
+          } as PromptOrigin,
+        },
+      ),
+    ]);
+
+    const users = driver.state.transcriptEntries.filter((entry) => entry.kind === 'user');
+    expect(users.map((entry) => entry.content)).toEqual([
+      'first prompt',
+      'steered /skill:review note',
+    ]);
+    expect(users[1]!.turnId).not.toBe(users[0]!.turnId);
+    expect(users[1]!.skillNames).toEqual(['review']);
+  });
+
+  it('replays /init as its own user turn showing the full generation prompt', async () => {
+    const driver = await replayIntoDriver([
+      message('user', [{ type: 'text', text: 'first prompt' }], { origin: { kind: 'user' } }),
+      message('assistant', [{ type: 'text', text: 'first answer' }]),
+      message('user', [{ type: 'text', text: 'raw /init generation prompt' }], {
+        origin: { kind: 'user' },
+      }),
+      message('assistant', [{ type: 'text', text: 'AGENTS.md is written.' }]),
+    ]);
+
+    const entries = driver.state.transcriptEntries;
+    expect(entries.map((entry) => entry.content)).toEqual([
+      'first prompt',
+      'first answer',
+      'raw /init generation prompt',
+      'AGENTS.md is written.',
+    ]);
+    expect(entries[2]!.kind).toBe('user');
+    const assistants = entries.filter((entry) => entry.kind === 'assistant');
+    expect(assistants).toHaveLength(2);
+    expect(assistants[1]!.turnId).not.toBe(assistants[0]!.turnId);
+    expect(assistants[1]!.turnId).toBe(entries[2]!.turnId);
+  });
+
+  it('records live user-slash skill activations without rendering a card', async () => {
+    const driver = await makeDriver(makeSession([]));
+
+    driver.sessionEventHandler.handleEvent(
+      {
+        type: 'skill.activated',
+        sessionId: 'ses-replay',
+        agentId: 'main',
+        activationId: 'act-live-user',
+        skillName: 'review',
+        skillArgs: 'src/app.ts',
+        trigger: 'user-slash',
+      } as Event,
+      () => {},
+    );
+
+    expect(driver.state.transcriptEntries).toEqual([]);
+    expect(driver.sessionEventHandler.seenSkillActivationIds.has('act-live-user')).toBe(true);
+  });
+
+  it('keeps rendering live model-tool skill activation cards', async () => {
+    const driver = await makeDriver(makeSession([]));
+
+    driver.sessionEventHandler.handleEvent(
+      {
+        type: 'skill.activated',
+        sessionId: 'ses-replay',
+        agentId: 'main',
+        activationId: 'act-live-model',
+        skillName: 'review',
+        trigger: 'model-tool',
+      } as Event,
+      () => {},
+    );
+
+    expect(driver.state.transcriptEntries.map((entry) => entry.kind)).toEqual([
+      'skill_activation',
+    ]);
+    expect(driver.sessionEventHandler.seenSkillActivationIds.has('act-live-model')).toBe(true);
+  });
+
   it('renders user-slash skill activation once without exposing injected prompt text', async () => {
     const activation = message(
       'user',
@@ -1176,6 +1533,7 @@ describe('KimiTUI resume message replay', () => {
           kind: 'skill_activation',
           activationId: 'act-review',
           skillName: 'review',
+          skillPath: '/work/B/review/SKILL.md',
           skillArgs: 'src/app.ts',
           trigger: 'user-slash',
         },
@@ -1183,12 +1541,175 @@ describe('KimiTUI resume message replay', () => {
     );
 
     const driver = await replayIntoDriver([activation, activation]);
-    const transcript = driver.state.transcriptContainer.render(120).join('\n');
+    const transcript = stripAnsi(driver.state.transcriptContainer.render(120).join('\n'));
 
-    expect(transcript).toContain('review');
-    expect(transcript).toContain('src/app.ts');
+    const entries = driver.state.transcriptEntries;
+    expect(entries.map((entry) => entry.kind)).toEqual(['user']);
+    expect(entries[0]!.content).toBe('/skill:review src/app.ts');
+    expect(entries[0]!.skillNames).toEqual(['review']);
+    expect(entries[0]!.inlineSkillActivations).toEqual([
+      { skillName: 'review', path: '/work/B/review/SKILL.md' },
+    ]);
+    expect(entries[0]!.skillActivationId).toBe('act-review');
+    expect(entries[0]!.skillName).toBe('review');
+    expect(entries[0]!.skillArgs).toBe('src/app.ts');
+    expect(entries[0]!.skillTrigger).toBe('user-slash');
+    expect(transcript).toContain('/skill:review src/app.ts');
     expect(transcript).not.toContain('Review the requested file');
-    expect(driver.sessionEventHandler.renderedSkillActivationIds.has('act-review')).toBe(true);
+    expect(transcript).not.toContain('Activated skill');
+    expect(driver.sessionEventHandler.seenSkillActivationIds.has('act-review')).toBe(true);
+  });
+
+  it('keeps full saved args when reconstructing the canonical skill command', async () => {
+    const longArgs = 'check ' + 'src/very/long/path/file.ts '.repeat(30).trim();
+    const driver = await replayIntoDriver([
+      message('user', [{ type: 'text', text: 'expanded skill body' }], {
+        origin: {
+          kind: 'skill_activation',
+          activationId: 'act-long',
+          skillName: 'review',
+          skillArgs: longArgs,
+          trigger: 'user-slash',
+        },
+      }),
+    ]);
+
+    const entries = driver.state.transcriptEntries;
+    expect(entries.map((entry) => entry.kind)).toEqual(['user']);
+    expect(entries[0]!.content).toBe(`/skill:review ${longArgs}`);
+    expect(entries[0]!.content).not.toContain('…');
+  });
+
+  it('reconstructs a bare canonical command when no args were saved', async () => {
+    const driver = await replayIntoDriver([
+      message('user', [{ type: 'text', text: 'expanded skill body' }], {
+        origin: {
+          kind: 'skill_activation',
+          activationId: 'act-bare',
+          skillName: 'commit',
+          trigger: 'user-slash',
+        },
+      }),
+    ]);
+
+    const entries = driver.state.transcriptEntries;
+    expect(entries.map((entry) => entry.kind)).toEqual(['user']);
+    expect(entries[0]!.content).toBe('/skill:commit');
+    expect(entries[0]!.skillNames).toEqual(['commit']);
+  });
+
+  it.each([
+    { skillArgs: undefined, expected: '/example' },
+    { skillArgs: 'inspect project', expected: '/example inspect project' },
+  ])('preserves recorded builtin command syntax in replay ($expected)', async ({ skillArgs, expected }) => {
+    const driver = await replayIntoDriver([
+      message('user', [{ type: 'text', text: 'expanded builtin skill body' }], {
+        origin: {
+          kind: 'skill_activation', activationId: 'act-builtin', skillName: 'example',
+          skillSource: 'builtin', skillArgs, trigger: 'user-slash',
+        },
+      }),
+    ]);
+    expect(driver.state.transcriptEntries.filter((entry) => entry.kind === 'user')).toEqual([
+      expect.objectContaining({ content: expected, skillNames: ['example'] }),
+    ]);
+  });
+
+  it('prefers explicitly saved caller text over the canonical reconstruction', async () => {
+    const driver = await replayIntoDriver([
+      message(
+        'user',
+        [
+          { type: 'text', text: 'expanded skill body' },
+          { type: 'text', text: '/review please check this carefully' },
+        ],
+        {
+          origin: {
+            kind: 'skill_activation',
+            activationId: 'act-caller',
+            skillName: 'review',
+            skillArgs: 'please check this carefully',
+            trigger: 'user-slash',
+          },
+        },
+      ),
+    ]);
+
+    const entries = driver.state.transcriptEntries;
+    expect(entries.map((entry) => entry.kind)).toEqual(['user']);
+    expect(entries[0]!.content).toBe('/review please check this carefully');
+    expect(entries[0]!.skillNames).toEqual(['review']);
+  });
+
+  it('keeps the skill command when an external activation carried attachments', async () => {
+    const driver = await replayIntoDriver([
+      message(
+        'user',
+        [
+          { type: 'text', text: 'expanded skill body' },
+          { type: 'text', text: 'Captured page evidence' },
+          { type: 'image_url', imageUrl: { url: 'kimi-file://file-evidence' } },
+        ] as ContentPart[],
+        {
+          origin: {
+            kind: 'skill_activation',
+            activationId: 'act-attachments',
+            skillName: 'review',
+            skillArgs: 'src/app.ts',
+            trigger: 'user-slash',
+          },
+        },
+      ),
+    ]);
+
+    const entries = driver.state.transcriptEntries;
+    expect(entries.map((entry) => entry.kind)).toEqual(['user']);
+    expect(entries[0]!.content).toBe('/skill:review src/app.ts Captured page evidence[image]');
+    expect(entries[0]!.skillNames).toEqual(['review']);
+  });
+
+  it('prepends the skill command when an external activation carried only text attachments', async () => {
+    const driver = await replayIntoDriver([
+      message(
+        'user',
+        [
+          { type: 'text', text: 'expanded skill body' },
+          { type: 'text', text: 'Captured page evidence' },
+        ],
+        {
+          origin: {
+            kind: 'skill_activation',
+            activationId: 'act-text-attachments',
+            skillName: 'review',
+            skillArgs: 'src/app.ts',
+            trigger: 'user-slash',
+          },
+        },
+      ),
+    ]);
+
+    const entries = driver.state.transcriptEntries;
+    expect(entries.map((entry) => entry.kind)).toEqual(['user']);
+    expect(entries[0]!.content).toBe('/skill:review src/app.ts Captured page evidence');
+    expect(entries[0]!.skillNames).toEqual(['review']);
+  });
+
+  it('keeps rendering replayed model-tool skill activation cards', async () => {
+    const driver = await replayIntoDriver([
+      message('user', [{ type: 'text', text: 'expanded skill body' }], {
+        origin: {
+          kind: 'skill_activation',
+          activationId: 'act-model',
+          skillName: 'review',
+          trigger: 'model-tool',
+        },
+      }),
+    ]);
+
+    const entries = driver.state.transcriptEntries;
+    expect(entries.map((entry) => entry.kind)).toEqual(['skill_activation']);
+    expect(entries[0]!.skillName).toBe('review');
+    expect(driver.sessionEventHandler.seenSkillActivationIds.has('act-model')).toBe(true);
   });
 
   it('renders replayed hook results as assistant transcript entries', async () => {
@@ -1200,6 +1721,34 @@ describe('KimiTUI resume message replay', () => {
       message('user', [{ type: 'text', text: hookResult }], {
         origin: { kind: 'hook_result', event: 'UserPromptSubmit' },
       }),
+      message('user', [
+        {
+          type: 'text',
+          text: '<hook_result hook_event="UserPromptSubmit">\nmerged hook note\n</hook_result>',
+          meta: { contentType: 'text/xml', source: 'user prompt submit hook' },
+        } as ContentPart,
+        { type: 'text', text: 'merged prompt' },
+      ]),
+      message(
+        'user',
+        [
+          {
+            type: 'text',
+            text: '<hook_result hook_event="UserPromptSubmit">\nskill hook note\n</hook_result>',
+            meta: { contentType: 'text/xml', source: 'user prompt submit hook' },
+          } as ContentPart,
+          { type: 'text', text: 'Review the requested file.' },
+        ],
+        {
+          origin: {
+            kind: 'skill_activation',
+            activationId: 'act-review',
+            skillName: 'review',
+            skillArgs: 'src/app.ts',
+            trigger: 'user-slash',
+          },
+        },
+      ),
     ]);
 
     const transcript = driver.state.transcriptContainer.render(120).join('\n');
@@ -1207,6 +1756,13 @@ describe('KimiTUI resume message replay', () => {
     expect(transcript).toContain('UserPromptSubmit hook');
     expect(transcript).toContain('hook response 1');
     expect(transcript).toContain('hook response 2');
+    expect(transcript).toContain('merged hook note');
+    expect(transcript).toContain('skill hook note');
+    expect(
+      driver.state.transcriptEntries
+        .filter((entry) => entry.kind === 'user')
+        .map((entry) => entry.content),
+    ).toEqual(['prompt', 'merged prompt', '/skill:review src/app.ts']);
   });
 
   it('renders replayed compaction records as completed compaction blocks', async () => {
@@ -1261,7 +1817,7 @@ describe('KimiTUI resume message replay', () => {
       },
     ]);
     const driver = await makeDriver(initial);
-    driver.state.toolOutputExpanded = true;
+    driver.state.transcriptContainer.toggleToolOutputExpansion();
     await driver.switchToSession(resumed, 'Resumed session (ses-replay).');
 
     const transcript = stripAnsi(driver.state.transcriptContainer.render(120).join('\n'));
@@ -1326,6 +1882,24 @@ describe('KimiTUI resume message replay', () => {
     expect(transcript).toContain('Ask When Needed mode: OFF');
     expect(transcript).toContain('Approved for session: run command');
     expect(transcript).toContain('Plan mode: OFF');
+  });
+
+  it.each([
+    [{ decision: 'rejected', feedback: 'keep the old files' }, 'Rejected: delete files — "keep the old files"'],
+    [{ decision: 'cancelled' }, 'Cancelled: delete files'],
+  ] as const)('shows an operation the user did not allow as %o', async (result, shown) => {
+    const driver = await replayIntoDriver([
+      {
+        time: REPLAY_TIME,
+        type: 'approval_result',
+        record: { turnId: 0, toolCallId: 'call_bash', action: 'delete files', toolName: 'Bash', result },
+      },
+    ]);
+
+    const transcript = stripAnsi(driver.state.transcriptContainer.render(120).join('\n'));
+
+    expect(transcript).toContain(shown);
+    expect(transcript).not.toContain('Approved');
   });
 
   it('keeps only the final approved plan card after rejected plan reviews', async () => {
@@ -1404,9 +1978,7 @@ describe('KimiTUI resume message replay', () => {
     const driver = await replayIntoDriver(replay);
     const transcript = stripAnsi(driver.state.transcriptContainer.render(140).join('\n'));
 
-    // Continuation prompts are model-facing and never render as user bubbles.
     expect(transcript).not.toContain('Continue working toward the active goal.');
-    // Only the most recent REPLAY_TURN_LIMIT goal turns are replayed.
     expect(transcript).not.toContain('round 0 summary');
     expect(transcript).not.toContain('round 14 summary');
     expect(transcript).toContain('round 15 summary');
@@ -1420,8 +1992,6 @@ describe('KimiTUI resume message replay', () => {
 
   it('folds oversized goal rounds even though continuation boundaries are hidden', async () => {
     const replay: AgentReplayRecord[] = [goalReplay(goalSnapshot(), { kind: 'created' })];
-    // Ten continuation rounds — exactly at the replay turn limit, so nothing
-    // is trimmed and only folding can bound the oversized final round.
     for (let i = 0; i < 9; i++) {
       replay.push(
         message('user', [{ type: 'text', text: 'Continue working toward the active goal.' }], {
@@ -1433,7 +2003,6 @@ describe('KimiTUI resume message replay', () => {
         message('tool', [{ type: 'text', text: 'ok' }], { toolCallId: `call_${i}` }),
       );
     }
-    // Final round: 40 tool calls and 5 assistant texts in one continuation turn.
     replay.push(
       message('user', [{ type: 'text', text: 'Continue working toward the active goal.' }], {
         origin: { kind: 'system_trigger', name: 'goal_continuation' },
@@ -1451,8 +2020,6 @@ describe('KimiTUI resume message replay', () => {
     const driver = await replayIntoDriver(replay);
     const children = driver.state.transcriptContainer.children;
 
-    // The oversized round folds to the per-turn caps even with no visible
-    // boundary component mounted for the continuation prompt.
     const tools = children.filter((child) => child instanceof ToolCallComponent);
     expect(tools).toHaveLength(9 + TRANSCRIPT_KEEP_RECENT_STEPS);
     const assistants = children.filter((child) => child instanceof AssistantMessageComponent);
@@ -1464,10 +2031,185 @@ describe('KimiTUI resume message replay', () => {
     expect(summaryText).toContain(`call ${40 - TRANSCRIPT_KEEP_RECENT_STEPS} tools`);
     expect(summaryText).toContain(`${5 - TRANSCRIPT_KEEP_RECENT_ASSISTANT_COMPLETED} messages`);
 
-    // The folded content is gone from view; the latest work stays.
     const transcript = stripAnsi(driver.state.transcriptContainer.render(140).join('\n'));
     expect(transcript).not.toContain('final text 0');
     expect(transcript).toContain('final text 4');
+  });
+
+  function shown(driver: ReplayDriver): string {
+    return stripAnsi(driver.state.transcriptContainer.render(140).join('\n'));
+  }
+
+  it('brings back shell commands, plugin commands, thinking and hook notes in the order they happened', async () => {
+    const release: PromptOrigin = {
+      kind: 'plugin_command',
+      activationId: 'act-1',
+      pluginId: 'demo',
+      commandName: 'release',
+      commandArgs: 'v2',
+      trigger: 'user-slash',
+    };
+    const driver = await replayIntoDriver([
+      message('user', [{ type: 'text', text: '<bash-input>\ngit status &amp;&amp; ls\n</bash-input>' }], {
+        origin: { kind: 'shell_command', phase: 'input' },
+      }),
+      message('user', [{ type: 'text', text: '<bash-stdout>working tree clean</bash-stdout><bash-stderr></bash-stderr>' }], {
+        origin: { kind: 'shell_command', phase: 'output' },
+      }),
+      message(
+        'user',
+        [
+          {
+            type: 'text',
+            text: '<hook_result hook_event="UserPromptSubmit">\nTag must be signed.\n</hook_result>',
+            meta: { contentType: 'text/xml', source: 'user prompt submit hook' },
+          } as ContentPart,
+          { type: 'text', text: 'Expanded release instructions' },
+        ],
+        { origin: release },
+      ),
+      message('user', [{ type: 'text', text: 'Expanded release instructions' }], { origin: release }),
+      message('assistant', [
+        { type: 'think', think: 'Look for the last tag.' },
+        { type: 'think', think: 'Redacted reasoning', hidden: true } as ContentPart,
+        { type: 'text', text: 'Tagged v2.' },
+      ]),
+    ]);
+
+    expect(shown(driver)).toMatch(
+      /\$ git status && ls[^]*working tree clean[^]*\/demo:release\s+v2[^]*UserPromptSubmit hook[^]*Tag must be signed\.[^]*Look for the last tag\.[^]*Tagged v2\./,
+    );
+    expect(shown(driver).split('/demo:release')).toHaveLength(2);
+    expect(shown(driver)).not.toContain('Expanded release instructions');
+    expect(shown(driver)).not.toContain('Redacted reasoning');
+  });
+
+  it('brings back a shell command in the shell color, held as a theme color', async () => {
+    const colors = (element: Element): unknown[] => [element.style.color, ...element.children.flatMap(colors)];
+    const driver = await replayIntoDriver([
+      message('user', [{ type: 'text', text: '<bash-input>\nls\n</bash-input>' }], {
+        origin: { kind: 'shell_command', phase: 'input' },
+      }),
+    ]);
+
+    expect(shown(driver)).toContain('$ ls');
+    const echo = driver.state.transcriptContainer.children.find((child) => child instanceof UserMessageComponent);
+    expect(colors(echo![DOM_ELEMENT]())).toContainEqual(themeColor('shellMode'));
+  });
+
+  it('keeps reminders and instructions meant only for the model out of the restored conversation', async () => {
+    const driver = await replayIntoDriver([
+      message('system', [{ type: 'text', text: 'You are a careful engineer.' }]),
+      message('user', [{ type: 'text', text: '<system-reminder>\nThe todo list is stale.\n</system-reminder>' }], {
+        origin: { kind: 'injection', variant: 'todo_list_reminder' },
+      }),
+      message('user', [{ type: 'text', text: 'Fix the parser' }], { origin: { kind: 'user' } }),
+      { time: REPLAY_TIME, type: 'config_updated', config: { modelAlias: 'k2' } },
+      message('assistant', [{ type: 'text', text: 'Fixed.' }]),
+    ]);
+
+    expect(shown(driver)).toMatch(/Fix the parser[^]*Fixed\./);
+    expect(shown(driver)).not.toContain('careful engineer');
+    expect(shown(driver)).not.toContain('todo list is stale');
+    expect(driver.state.transcriptEntries.filter((entry) => entry.kind === 'user')).toHaveLength(1);
+  });
+
+  it.each([
+    ['rejected', 'Use a dry run first', 'Rejected: run command — "Use a dry run first"'],
+    ['cancelled', undefined, 'Cancelled: run command'],
+  ] as const)('restores that a command was %s', async (decision, feedback, line) => {
+    const driver = await replayIntoDriver([
+      {
+        time: REPLAY_TIME,
+        type: 'approval_result',
+        record: { turnId: 0, toolCallId: 'call_bash', action: 'run command', toolName: 'Bash', result: { decision, feedback } },
+      },
+    ]);
+
+    expect(shown(driver)).toContain(line);
+  });
+
+  it('replaces a plan the user walked away from with a note and what they said', async () => {
+    const driver = await replayIntoDriver([
+      message('assistant', [], { toolCalls: [toolCall('call_plan', 'ExitPlanMode', { plan: '# Rewrite everything' })] }),
+      {
+        time: REPLAY_TIME,
+        type: 'approval_result',
+        record: {
+          turnId: 0,
+          toolCallId: 'call_plan',
+          action: 'Review plan',
+          toolName: 'ExitPlanMode',
+          result: { decision: 'cancelled', feedback: 'Later' },
+        },
+      },
+    ]);
+
+    expect(shown(driver)).toMatch(/Plan review cancelled\s+Feedback: Later/);
+    expect(shown(driver)).not.toContain('Rewrite everything');
+  });
+
+  it('restores tool calls whose arguments were cut off and whose result is an image', async () => {
+    const driver = await replayIntoDriver([
+      message('user', [{ type: 'text', text: 'Look at the chart' }], { origin: { kind: 'user' } }),
+      message('assistant', [], {
+        toolCalls: [
+          { type: 'function', id: 'call_cut', name: 'Bash', arguments: '{"command":"npm te' },
+          { type: 'function', id: 'call_list', name: 'Bash', arguments: '["npm test"]' },
+          toolCall('call_image', 'ReadMediaFile', { path: 'chart.png' }),
+        ],
+      }),
+      message('tool', [{ type: 'text', text: 'Invalid arguments' }], { toolCallId: 'call_cut', isError: true }),
+      message('tool', [{ type: 'text', text: 'Invalid list' }], { toolCallId: 'call_list', isError: true }),
+      message(
+        'tool',
+        [
+          { type: 'text', text: '<image path="chart.png">' },
+          { type: 'image_url', imageUrl: { url: 'data:image/png;base64,QUFBQUFBQUE=' } },
+          { type: 'text', text: '</image>' },
+        ],
+        { toolCallId: 'call_image' },
+      ),
+      message('assistant', [{ type: 'text', text: 'Sales went up.' }]),
+    ]);
+
+    expect(shown(driver)).toMatch(/Look at the chart[^]*Invalid arguments[^]*Invalid list[^]*chart\.png[^]*image\/png[^]*Sales went up\./);
+    expect(shown(driver)).not.toContain('QUFBQUFBQUE');
+    expect(shown(driver)).not.toContain('Failed to replay');
+  });
+
+  it.each<[string, ContentPart, string]>([
+    ['a video', { type: 'video_url', videoUrl: { url: 'kimi-file://f_1' } }, '[video]'],
+    ['a recording', { type: 'audio_url', audioUrl: { url: 'data:audio/wav;base64,QUFB' } }, '[audio audio/wav, 3 B]'],
+  ])('shows %s the user sent as a placeholder', async (_what, part, placeholder) => {
+    const driver = await replayIntoDriver([
+      message('user', [{ type: 'text', text: 'Watch this ' }, part], { origin: { kind: 'user' } }),
+    ]);
+
+    expect(shown(driver)).toContain(`Watch this ${placeholder}`);
+  });
+
+  it.each<[string, Role, string, RegExp]>([
+    ['is not wrapped at all', 'user', 'Lint failed in a.ts', /Stop hook blocked[^]*Lint failed in a\.ts/],
+    ['was saved as a reply', 'assistant', 'Lint failed in a.ts', /Stop hook blocked[^]*Lint failed in a\.ts/],
+    [
+      'has other text before the wrapper',
+      'user',
+      'Lint failed\n<hook_result hook_event="PostToolUse">\nsee a.ts\n</hook_result>',
+      /Stop hook blocked[^]*Lint failed[^]*see a\.ts/,
+    ],
+    [
+      'names its own event',
+      'user',
+      '<hook_result hook_event="PostToolUse">\nsee a.ts\n</hook_result>',
+      /PostToolUse hook blocked[^]*see a\.ts/,
+    ],
+  ])('keeps the whole text of an old hook note that %s', async (_case, role, text, note) => {
+    const driver = await replayIntoDriver([
+      message(role, [{ type: 'text', text }], { origin: { kind: 'hook_result', event: 'Stop', blocked: true } }),
+    ]);
+
+    expect(shown(driver)).toMatch(note);
   });
 });
 

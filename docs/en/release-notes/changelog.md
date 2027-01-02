@@ -6,6 +6,602 @@ outline: 2
 
 This page documents the changes in each Kimi Code CLI release.
 
+## 2.12.0 (2026-12-30)
+
+### Features
+
+- Add a Chinese interface to the terminal UI, selectable under `Language` in `/settings`
+- Enable prompt prediction by default in the terminal UI
+
+### Polish
+
+- Show an input box while the fullscreen terminal UI is loading and keep what is typed into it
+- Read images and videos with `Read` in new sessions; update permission rules and hook matchers targeting `ReadMediaFile` to target `Read`
+- Switch session lock takeover to cooperative handoff requests, with confirmation before ending another instance's background tasks
+- Stop reloading `tui.toml` and plugins with `/reload`; use `/reload-tui` and `/plugins reload` instead
+- Stop processes started with `&` or `nohup` when a session closes or Kimi Code exits on macOS and Linux
+
+### Bug Fixes
+
+- Fix `/compact` finishing before compaction completes or ignoring cancellation in editors using `kimi acp`
+- Fix stuck tool cards, missing context usage, or outdated messages after reopening sessions in editors using `kimi acp`
+- Fix errors reporting only "Internal error" and missing permission configuration or MCP connection warnings in editors using `kimi acp`
+- Fix `/undo` in the terminal removing more conversation than the selected prompt
+- Fix multiple Windows compatibility issues across updates, shell command execution and stopping, paths, and concurrent sign-in
+- Fix several known issues and make various refinements. See the [changelog on GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md) for more technical entries
+
+## 2.11.1 (2026-12-27)
+
+### Polish
+
+- Optimize prompts
+
+## 2.11.0 (2026-12-23)
+
+### Polish
+
+- Polish subagent model configuration rules and interactions via the `/secondary-model` command
+- Add `--stdin` and `--file` flags to `kimi -p` to read prompts from stdin or a UTF-8 file
+- Support installing plugins from Git repository URLs or GitHub and GitLab monorepo subdirectories with `/plugins install`
+- Support receiving and inserting follow-up messages during a turn in `kimi acp`
+- Remove the default 10-minute timeout for background Bash tasks
+- Switch terminal theme automatically with terminal light/dark mode when `theme = auto` is set
+- Support running `/goal resume` during a turn or foreground `!` command to continue the goal once it finishes
+- Support `[model_overrides] stream = false` in `config.toml` for non-streaming model requests
+- Reduce memory usage from heavy streaming tool output in long sessions
+- Experimental: add Tool approval review, where a separate model reviews Bash and MCP tool calls in Ask When Needed and Never Ask modes
+- Experimental: enable New fullscreen renderer (Beta) in `/lab` for modal model and status panels and improved mouse interaction and image previews
+
+### Bug Fixes
+
+- Fix incomplete MCP tool pagination and duplicate tool calls after dropped responses or malformed results
+- Fix losing the latest instruction when reopening or forking a session compacted after an interrupted tool call
+- Fix empty error messages on non-JSON gateway error pages and auto-compact oversized images before retrying
+- Fix occasional crashes when exiting CLI right after a reply and pixel misalignment when pasting images with `Alt+V` on Windows
+- Make various refinements and fix known issues. See the full changelog on [GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md)
+## 2.10.2 (2026-12-21)
+
+### Bug Fixes
+
+- Fix truncated replies and repeated empty-response retries near the model context window limit.
+- Fix several known issues and make various refinements. See the [changelog on GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md) for more technical entries.
+
+## 2.10.1 (2026-12-15)
+
+### Polish
+
+- Compact the context automatically after the current turn when `/compact` is sent during a reply.
+- Apply new or updated MCP server configurations automatically.
+- Support case-insensitive matching in `@` file completion, with exact matches shown first.
+- Preserve original image resolution when reading and pasting images.
+- Preserve the entire first user message during context compaction.
+- Support disabling specific skills in `config.toml`.
+
+### Bug Fixes
+
+- Fix context compaction failing repeatedly or triggering unexpectedly.
+- Fix background commands being interrupted by oversized output and background processes crashing unexpectedly after exit.
+- Fix certain MCP tools causing persistent session errors.
+- Fix styling on overly wide lines overflowing onto the next line in fullscreen mode.
+- Fix several known issues and make various refinements. See the [changelog on GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md) for more technical entries.
+
+## 2.10.0 (2026-12-10)
+
+### Polish
+
+- Experimental: batch-schedule Tower subagents via scripts to reduce token usage.
+- Improve execution ordering for parallel tool calls.
+- Apply changes to `hooks` in `config.toml` automatically without manual reloading.
+- Make agent responses more direct, with fewer unnecessary disclaimers and redundant explanations.
+- Remove global full-text search (`/api/v1/search` and its configuration options are no longer available).
+
+### Bug Fixes
+
+- Fix MCP servers and background command processes remaining running after exiting the CLI.
+- Fix tasks still running when stopped immediately after approving a command or sending a message.
+- Fix valid `config.toml` configurations causing errors during sign-in, sign-out, or workspace switching, and other service configurations being removed on sign-out.
+- Fix occasional failures when compacting long conversations and when resuming older sessions with images, videos, or audio.
+- Fix multiple Windows compatibility issues across sign-in, path completion, `worktree` cleanup, and status line commands.
+- Fix several known issues and make various refinements. See the [changelog on GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md) for more technical entries.
+
+## 2.9.1 (2026-12-07)
+
+### Bug Fixes
+
+- Show invalid tool call arguments as a failed tool result so the agent can correct the call instead of ending the turn with a provider error. Invalid calls are no longer retried transparently in the background: the failed tool call, the assistant text before it, and its token usage are now kept visible in the conversation.
+- Preserve custom extension fields returned by OpenAI-compatible third-party providers, fixing HTTP 400 errors on follow-up requests after tool calls.
+- Fix model requests failing with HTTP 400 when an MCP server or user-registered tool provides an empty or untyped parameter schema.
+
+## 2.9.0 (2026-12-03)
+
+### Features
+
+- Add Git worktree support: run `kimi -w` to start a session in an isolated worktree, or use `/worktree` to list, create, switch, and delete worktrees.
+- Add the `/workspace` slash command to switch between personal and business workspaces.
+- The terminal UI now starts in fullscreen mode by default; switch back to Regular in `/settings` → `TUI mode`.
+- Search conversations in fullscreen mode with `Ctrl+F` or `/find`.
+- Mouse-wheel scrolling in fullscreen mode now defaults to `auto` speed; adjust Scroll speed in `/settings`.
+- MCP tools now load on demand by default.
+- Rename the Lab command to `/lab` and refine its options and interactions.
+
+### Bug Fixes
+
+- Fix known issues with external Hooks.
+- Fix automatic compaction being discarded and turns ending as cancelled when `loop_control.compaction_trigger_ratio` is set below `0.85`.
+- Fix undone or follow-up prompts being duplicated, misassigned, or reappearing, and `/undo` failing right after a turn, when reopening or forking older sessions.
+- Fix known issues with ACP editors.
+- Make various refinements and fix known issues.
+
+## 2.8.1 (2026-11-26)
+
+### Bug Fixes
+
+- Fix some issues with the Gemini provider.
+- Fix `unloaded_tool` session errors when tools change or a session resumes.
+
+## 2.8.0 (2026-11-25)
+
+### Polish
+
+- Improve prompt prediction; enable it in `/experiments`.
+- In the TUI, consecutive queued turns skip intermediate completion alerts; background tasks still notify.
+
+### Bug Fixes
+
+- Fix sessions that could not be restored after their model became unavailable.
+- Fix several known issues and make refinements. See [GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md) for technical entries.
+
+## 2.7.3 (2026-11-24)
+
+### Bug Fixes
+
+- Fix sessions that could not open after their model became unavailable.
+
+## 2.7.2 (2026-11-20)
+
+### Bug Fixes
+
+- Web: Fix the draft thinking effort inherited from the global thinking setting reverting to the model default after sending.
+
+## 2.7.1 (2026-11-20)
+
+### Bug Fixes
+
+- Fix turn-specific fork failures after restoring sessions with in-turn steering.
+- Keep queued prompts pending until background notification turns finish.
+- Web: Fix draft thinking effort selections reverting to the model default after sending.
+- Web: Fix the input composer disappearing when accessed over insecure HTTP.
+
+## 2.7.0 (2026-11-19)
+
+### Features
+
+- Add a Follow-up behavior setting under `/settings`; choose Steer to make Enter steer your message into the running turn instead of queueing it.
+- View running foreground agents and their activity in `/tasks`.
+- Web: Show project and session titles in browser tab titles.
+- Support configuring SSH hosts for Kimi Code projects, with each host using its own Kimi login and optional copied custom model providers.
+- Allow resuming sessions that are open in another client.
+- Support Amazon Bedrock models. See the [Amazon Bedrock configuration guide](https://moonshotai.github.io/kimi-code/en/configuration/providers.html#bedrock).
+- Add experimental next-prompt predictions in the TUI after completed turns. Enable with `KIMI_CODE_EXPERIMENTAL_PROMPT_PREDICTION=1` and press Tab or Right Arrow to accept.
+
+### Bug Fixes
+
+- Fix subagents timing out immediately in `kimi -p` and when `[subagent] timeout_ms = 0` is set.
+- Fix several known issues and make various refinements. See the [changelog on GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md) for more technical entries.
+
+## 2.6.3 (2026-11-17)
+
+### Bug Fixes
+
+- Fix duplicate output and a lingering loading spinner after foreground shell commands.
+- Fix background notifications incorrectly stopping Tower tasks.
+- Fix external Stop hooks not running after each completed turn.
+- Prevent restored background task notifications from starting model requests when sessions are resumed or forked.
+- Fix Windows WebBridge updates failing while the daemon is running.
+- Fix several known issues.
+
+## 2.6.2 (2026-11-14)
+
+### Features
+
+- Support optional `search_url` and `feedback_url` fields on custom registry (`api.json`) providers for `WebSearch` and `/feedback`.
+
+### Polish
+
+- Remove the text-only "No attachment" option from `/feedback` (text-only `/feedback` submissions are no longer available), show the current session's files before confirmation, and include session `request_id` metadata.
+
+### Bug Fixes
+
+- Fix multi-second loading delays when reopening long sessions with many tool calls.
+- Reject failed or unfinished Kimi media uploads instead of caching unusable file references.
+- Fix missing live subagent updates in the Swarm panel during execution.
+- web: Improved interactions and fixed known bugs.
+
+## 2.6.1 (2026-11-13)
+
+### Bug Fixes
+
+- Fix multi-second loading delays when reopening long sessions.
+- Fix long sessions stalling with empty replies instead of compacting when tool results include notes, errors, or timing headers.
+
+## 2.6.0 (2026-11-12)
+
+We recommend switching to fullscreen mode via `/settings -> TUI mode -> Fullscreen` (takes effect after restarting) for a better experience.
+
+### Features
+
+- Fold consecutive tool calls and thinking into summary lines in fullscreen mode and hide Activated skill cards for model-loaded skills; adjust folding in `/settings`, or set `tool_call_density = "ungrouped"` and `thinking = "ungrouped"` under `[transcript]` in `tui.toml` to keep the previous layout.
+- Include hidden and `.gitignore`-ignored paths by default in `@` file path completion, ranking non-ignored files first at equal match quality.
+- Keep same-name workspace skills selectable in a dedicated TUI Skills group, with directory, global, or built-in labels distinguishing their sources.
+- Support copying selected text with `Ctrl-C` or `Cmd-C` in fullscreen mode, and add a Copy on select toggle in `/settings`.
+- Persist user and local-project permission rules (in `config.toml` and trusted `.kimi-code/local.toml`) and apply them when sessions start, with `deny` taking precedence over `ask` and `allow`.
+- Add artifact missions in Tower with key-deliverable review and human acceptance, and show mission kinds in status and mission views.
+
+### Polish
+
+- Copy only to the system clipboard outside SSH and mosh instead of also sending OSC 52 through the terminal; set `KIMI_CODE_CLIPBOARD_OSC52=1` to keep the old behavior.
+- Allow `primary` as an ordinary `[secondary_model]` model alias; Tower reviewers now use the pool default instead of the primary model, so using the primary model requires selecting an explicit pool alias or setting `default_model`.
+- Add the `KIMI_CODE_TUI_ANIMATION_FPS` environment variable (an integer from `1` to `60`) to adjust the frame rate of in-progress title shimmer animations.
+
+### Bug Fixes
+
+- Apply `[[permission.rules]]` from `config.toml` when a session starts, including `deny`, `ask`, and `allow` rules in print mode.
+- Follow the current primary directory for default local workdirs after a primary swap while keeping tools, project configuration, and session indexes in sync; pass an explicit `environmentCwd` to retain pinned-directory behavior.
+- Fix several known issues and make various refinements. See the [changelog on GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md) for more technical entries.
+
+## 2.5.3 (2026-11-10)
+
+### Features
+
+- Improve steer interruption logic.
+
+### Bug Fixes
+
+- web: Improved interactions and fixed known bugs.
+- Fix stdio MCP servers configured with script commands such as `npx` failing to start on Windows.
+
+## 2.5.2 (2026-11-06)
+
+### Bug Fixes
+
+- Fix duplicate tool declaration errors in select_tools when MCP tool definitions change.
+- web: Fix steered messages being incorrectly queued while a session is running.
+- web: Fix project creation when accessing the Web UI over HTTP.
+
+## 2.5.1 (2026-11-05)
+
+### Bug Fixes
+
+- Fix repeated HTTP 400 errors in sessions caused by empty system messages for dynamic tool schemas.
+- Fix missing image and video previews in live and reloaded tool results.
+- Hide sessions belonging to deleted workspaces from session lists.
+- web: Fix session titles not being generated automatically after the first turn of a new session.
+- web: Fix local images not displaying when their paths contain spaces.
+- web: Fix the session info panel automatically floating over and covering chat messages in narrow layouts.
+- web: Hide stale empty implicit workspaces from the workspace list.
+- web: Fix tool call summaries repeatedly expanding and collapsing while a response is in progress.
+
+## 2.5.0 (2026-11-04)
+
+### Features
+
+- Use `/model` and `/effort` while the agent is working; changes apply from the next turn.
+- Merge project-level Skills from the primary and remembered additional directories; the primary wins name conflicts.
+- Create remote sessions in SSH, Docker, or custom-command environments.
+- `[workspace] require_trust = false` treats every workspace as trusted and skips trust prompts after `/reload`; use it only when every workspace is trusted.
+
+### Polish
+
+- Web cross-session full-text search is off by default; set `[database] global_search = true` to enable it.
+- With only `default_model` configured, newly spawned Agent and AgentSwarm subagents use that model; the legacy `force` key is ignored with a warning.
+- Agent and AgentSwarm remove the implicit `primary`; list the main model explicitly in the pool to use it. Without `[secondary_model]`, subagents still inherit the caller's model.
+
+### Bug Fixes
+
+- Fix several known issues and make various refinements. See the [changelog on GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md) for more technical entries.
+
+## 2.4.1 (2026-10-30)
+
+### Polish
+
+- A single file read by the agent now returns at most 100,000 characters or about 25,000 tokens, whichever comes first, instead of up to 500,000 characters; set `max_chars` under `[read]` in config.toml to raise both limits again.
+- Optimize built-in prompts.
+
+### Bug Fixes
+
+- web: Improved interactions and fixed known bugs.
+
+## 2.4.0 (2026-10-28)
+
+### Features
+
+- Add `/import-sessions` and `kimi import-sessions` to import Claude Code and Codex sessions from the last 15 or 30 days. Run either one and choose a time range.
+- Add `/provider refresh [providerId]` to re-fetch provider model lists at runtime.
+- Expand streaming thinking with Ctrl-O.
+- Report main-session and subagent status to compatible terminals with OSC 7501, including pending interactions and retained results.
+- Support per-task model selection and the `max_running_tasks` limit in Tower, and raise its default agent concurrency limit from 16 to 256.
+
+### Polish
+
+- Plan mode can now only be enabled by the user instead of being entered automatically by the agent; every plan requires user review, Never Ask no longer approves plans automatically, and `kimi -p` skips `default_plan_mode` and cannot approve a plan in a session already in Plan mode.
+- Web sessions now unload from memory after 30 minutes idle and resume transparently on next access.
+- Improve the layout and interaction experience of some Fullscreen components, including approval option display, mouse selection, and focus switching.
+- Move todo lists into expandable transcript cards and remove the old input-area panel and `Ctrl-T` shortcut.
+- Improve the built-in `/import-from-cc-codex` skill.
+
+### Bug Fixes
+
+- Reconnect workspace MCP servers automatically with backoff when the initial connection fails or the connection drops; tune the interval with `[mcp] reconnect_initial_delay_ms` and `reconnect_max_delay_ms`.
+- Fix several known issues and make various refinements. See the [changelog on GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md) for more technical entries.
+
+## 2.3.3 (2026-10-26)
+
+### Polish
+
+- Show a high-usage warning when you turn on swarm mode with `/swarm`.
+- Update model switch confirmation prompts.
+- Merge the two repeated permission-mode notice lines in the swarm and goal start confirmation prompts into one sentence each.
+
+### Bug Fixes
+
+- Stop showing a failed swarm for `AgentSwarm` calls rejected before any subagent starts, such as while swarm mode is off; after such a rejection, the agent points you to `/swarm` if you asked for a swarm.
+- web: Improved interactions and fixed known bugs.
+
+## 2.3.2 (2026-10-25)
+
+### Bug Fixes
+
+- Handle tasks directly by default instead of proactively launching subagents; request delegation explicitly in your message, AGENTS.md, a skill, or an enabled multi-agent mode.
+- Agent swarms now start only when you turn on swarm mode: the agent can no longer launch `AgentSwarm` by itself, so swarms are no longer available in `kimi -p` or ACP clients such as Zed.
+
+## 2.3.1 (2026-10-23)
+
+### Features
+
+- Offer to take over a session that is still in use after a retry, so sessions left locked by an exited process can be used again, and add a `KIMI_CODE_SESSION_LOCK=0` switch that turns off the session lock.
+
+### Polish
+
+- Show the holding client's name in session-in-use errors.
+
+### Bug Fixes
+
+- Fix sessions occasionally remaining occupied after an application crash on macOS and Linux.
+- Fix workspace trust failures when Git Bash is unavailable on Windows.
+- web: Improved interactions and fixed known bugs.
+
+## 2.3.0 (2026-10-21)
+
+### Features
+
+- Plugin skills are now invoked by qualified name `<pluginID>:<skillName>`, so same-named skills from different plugins no longer shadow each other; bare-name invocation no longer works.
+- When the same session is open in multiple clients, sending a message from another client now shows an occupancy prompt, with options to retry or cancel.
+- A session title is now generated automatically after the first turn and shown as the terminal window title.
+- Switching models mid-session now shows a confirmation dialog: start a new session, compact and continue, or continue directly.
+- Remote control now supports streaming, and the limit is raised from 10 MiB to 100 MiB.
+
+### Polish
+
+- `/compact` now queues while the agent is busy instead of failing with an error.
+- The session rating toggle moves from tui.toml to config.toml.
+- `dangerous_command_guard = false` now disables all built-in confirmation guardrails, not only dangerous commands.
+
+### Bug Fixes
+
+- Hooks now run in the session's project directory instead of the server startup directory.
+- Fix several known issues and make various refinements. See the [changelog on GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md) for more technical entries.
+
+## 2.2.0 (2026-10-14)
+
+### Features
+
+- Add an opt-in NotifyUser progress update feature (off by default): new sessions can show the agent's mid-turn progress updates. Enable it in the TUI `/experiments` panel.
+- Add `kimi app [path]` to open a new desktop chat in the current or specified directory.
+- Add sticky user message summaries in fullscreen mode: when a user message scrolls out of view, a one-line summary stays on screen, and clicking it jumps back to the original message. Fullscreen mode is enabled via the TUI mode setting in `/settings`, or `tui_mode = "fullscreen"` in `~/.kimi-code/tui.toml`.
+
+### Polish
+
+- Replace user skill cards with highlighted prompts, and support Ctrl-S for skill prompts.
+- Tower mode: a message sent while the agent is running aborts the in-progress turn and runs as its own turn.
+- Show a "Shutting down" status hint while shutdown hooks run during exit; press Ctrl+C during that window to force an immediate exit instead of waiting for the hook timeout.
+
+### Bug Fixes
+
+- Fix shifted turns, lost replies, and out-of-place rendering in sessions where a UserPromptSubmit hook injects text; hook JSON output without a "message" field is no longer added to the conversation.
+- Remove the never-implemented `executor = "kaos"` option from MCP stdio server configuration; configs using it now fail validation at load time.
+- Cron tasks from the source session no longer fire inside a forked session.
+- Fix several known issues and make various refinements. See the [changelog on GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md) for more technical entries.
+
+## 2.1.1 (2026-09-24)
+
+### Polish
+
+- Revert filesystem watchers for config and workspace files to on by default. Set `[watch] enabled` to `false` or `KIMI_CODE_WATCH=0` to keep them off. See [`watch`](../configuration/config-files.md#watch) for details.
+
+### Bug Fixes
+
+- Roll back some of the overly defensive changes in 2.1.0.
+
+## 2.1.0 (2026-09-23)
+
+### Features
+
+- Add an experimental fullscreen mode toggle for the TUI. Enable it via the TUI mode setting in `/settings`, or set `tui_mode = "fullscreen"` in `~/.kimi-code/tui.toml`; it takes effect after restarting Kimi Code.
+- In fullscreen, click a folded block to open or close it.
+- Add a clickable "Jump to bottom" indicator to the fullscreen TUI.
+
+### Polish
+
+- Reduce the CLI's startup time and memory usage.
+- Turn off filesystem watchers for config and workspace files by default. Set `[watch] enabled` to `true` or `KIMI_CODE_WATCH=1` to turn them back on. See [`watch`](../configuration/config-files.md#watch) for details.
+
+### Bug Fixes
+
+- Harden workspace security: block file tools from accessing files outside the working directory through symlinks, apply project-local configuration only after the workspace is trusted, block repository git configuration from executing commands during background git operations, and reject additional directories that resolve to the home directory or filesystem root.
+- Fix several known issues and make various refinements. See the [changelog on GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md) for more technical entries.
+
+## 2.0.2 (2026-09-19)
+
+### Polish
+
+- The agent no longer assumes the current working directory is the project root.
+
+### Bug Fixes
+
+- Fix compaction failing after switching to a model with a smaller context window.
+- Fix new messages occasionally landing at an old position in the conversation after resuming a session.
+- Fix a message sent while the agent was running sometimes appearing twice in the chat.
+- web: Improved interactions and fixed known bugs.
+
+## 2.0.1 (2026-09-18)
+
+### Polish
+
+- Remove the system-prompt rule that forbade all file access outside the working directory.
+- Providers can read their API key from a named environment variable via [`api_key_env`](../configuration/providers.md) in `config.toml`.
+- Stop workspace file watchers from scanning an unbounded project root, and add `[watch] enabled` / `KIMI_CODE_WATCH` to disable watching entirely. See [`watch`](../configuration/config-files.md#watch) for details.
+- Stop asking for approval of bash commands that cannot be statically analyzed in Ask When Needed permission mode.
+- Rename the `kimi install-app` subcommand to `kimi install-desktop`; the old name keeps working as a hidden alias.
+
+### Bug Fixes
+
+- Fix several known issues and make various refinements. See the [changelog on GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md) for more technical entries.
+
+## 2.0.0 (2026-09-17)
+
+### Features
+
+- Add the `/desktop` slash command (alias `/install-desktop`) and the `kimi install-app` subcommand.
+- Render mermaid code blocks as diagrams in the terminal; turn it off under `/settings` → Mermaid diagrams, or set `mermaid = "off"` in the `[markdown]` section of tui.toml.
+
+### Polish
+
+- The built-in browser plugin now appears as "Kimi Browser Extension" in the plugins panel, marketplace catalog, and docs, matching the product rename.
+
+### Bug Fixes
+
+- Fix several known issues and make various refinements. See the [changelog on GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md) for more technical entries.
+
+## 0.43.1 (2026-09-15)
+
+### Features
+
+- Add native clipboard support on Linux X11, so copying from the TUI no longer depends on the terminal's OSC 52 support.
+
+### Polish
+
+- Reduce event-loop stalls and GC churn in sessions with many concurrent subagents.
+
+### Bug Fixes
+
+- Fix pressing Ctrl+C while subagents are running exiting the whole CLI instead of just interrupting the subagents.
+- Fix progressively slower rendering on each round of large agent swarm runs.
+- Fix memory not being released when subagent scopes are disposed.
+- Fix tower mode mistaking newly spawned agents for previous sessions' roster entries.
+- Stop returning deleted sessions from global search before the search index catches up.
+- Fix link colors in wrapped markdown tables and `@` file-completion ordering.
+
+## 0.43.0 (2026-09-14)
+
+### Features
+
+- web: AI session titles are now always on — a title is generated after the first turn and can be regenerated from the rename field, with no experimental flag required.
+- Delete sessions from the session picker: press Ctrl+X on a session, then y to confirm.
+- Add `-y, --yes` to `kimi upgrade` (alias `kimi update`) to skip the confirmation prompt and install the update directly.
+- Add the `loop_control.compaction_max_attempts` config option to set the maximum total attempts for a failing compaction request (default 5). See [`loop_control`](../configuration/config-files.md#loop-control) for details.
+
+### Polish
+
+- Skip the confirmation prompt for rm -rf commands that target only /tmp or /temp paths.
+- Allow steering messages to interrupt waits for background tasks.
+- Goal time budgets no longer count time spent with the session closed, and the 24-hour limit is removed.
+- Add the `KIMI_CODE_PERMISSION_MODE_REMINDER` environment variable: set it to `0` to stop injecting the auto permission-mode reminders into the model context.
+
+### Bug Fixes
+
+- Fix several known issues and make various refinements. See the [changelog on GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md) for more technical entries.
+
+## 0.42.0 (2026-09-09)
+
+### Features
+
+- Remote Control is now always on; the experimental `KIMI_CODE_EXPERIMENTAL_REMOTE_CONTROL` flag has been removed. See [Remote Control](../guides/remote-control.md) for details.
+- web: Support permanently deleting sessions from the session row context menu, with a confirmation prompt.
+- Add read-only tools to the `/btw` side agent.
+- web: Preview images and videos in a reorderable media rail in the composer, mention them in the text on demand, and keep the previews after queueing and sending.
+- Accept HEIC, HEIF, and BMP images in prompt attachments and `ReadMediaFile` when the model is served by Kimi.
+
+### Polish
+
+- Collapse finished tool calls in the transcript to a header plus one marked outcome row: short output is shown whole, hidden output is counted (`N more lines`, `+N more`) and revealed by `Ctrl-O`, which the footer advertises while it is available.
+- Upgrade the default thinking effort to the recommended level for eligible users.
+- The subagent model pool (`[secondary_model]`) is now always on; the experimental secondary-model flag and the `KIMI_CODE_EXPERIMENTAL_SECONDARY_MODEL` opt-out have been removed.
+- Add configurable character limits and resumable long-line file reads without repeated output truncation; see [`read`](../configuration/config-files.md#read) for details.
+- The minidb session-index read model and global search worker are now always on; the experimental flags have been replaced by the `[database]` config section and the `KIMI_CODE_PERSISTENCE_MINIDB_READMODEL` / `KIMI_CODE_SEARCH_WORKER` env vars; see [`database`](../configuration/config-files.md#database) for details.
+
+### Bug Fixes
+
+- Fix several known issues and make various refinements. See the [changelog on GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md) for more technical entries.
+
+## 0.41.0 (2026-09-04)
+
+### Features
+
+- web: Add tower multi-agent collaboration mode (experimental), enabled via the `/tower` command or the composer plus menu; `/tower` supports specifying a base branch (e.g. `/tower add-new-feature`).
+- web: Add selection annotation — select text in messages, file previews, the diff and per-turn changes panels, or the terminal to add a comment or quote it into the chat.
+- CLI: Add a session rating prompt that invites you to rate the session at appropriate times above the input box.
+
+### Polish
+
+- Auto permission mode no longer blocks dangerous commands and commands that cannot be statically analyzed.
+- Remind the model of its context budget before automatic compaction, and after compaction point it at the session's event log for exact details.
+- web: Rename the three permission modes to Always Ask / Ask When Needed / Never Ask and update their descriptions; switching to Ask When Needed or Never Ask permission mode now warns that files may be modified or deleted directly in that mode.
+- web: Esc no longer closes the right detail panel.
+- web: Restyle Bash commands in the right-side panel in terminal style.
+- Deliver background question answers to the agent directly instead of via a saved output file.
+- Subagent final messages under 200 characters are no longer bounced back for expansion.
+
+### Bug Fixes
+
+- Fix print mode (`kimi -p`) losing session records when the run exits on an error or a termination signal.
+- Fix print mode (`kimi -p`) ignoring the `KIMI_DISABLE_TELEMETRY` environment variable.
+- Tower mode (experimental): fix tower mode never starting when enabled through `[experimental] tower = true` in config.toml instead of the environment variable, and make `/tower` work in directories that are not git repositories; enablement errors now name the actual blocker.
+- Fix background questions being cancelled as soon as the agent finishes its turn.
+- Fix resuming a subagent by its agent id after the session is reopened in a new process; the resumed subagent follows the current permission mode and is matched by its own profile in permission rules.
+- web: Fix per-turn file change previews showing added/removed lines that never existed and inaccurate line counts when the same file is edited multiple times in one turn; change cards now show only exact line statistics.
+- web: Fix the default thinking effort in settings not being settable to the highest level (Max).
+- Fix several known issues and make various refinements. See the [changelog on GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md) for more technical entries.
+
+## 0.40.1 (2026-09-02)
+
+### Bug Fixes
+
+- Fix the condition for showing the kimi-cli migration prompt.
+
+## 0.40.0 (2026-09-02)
+
+### Features
+
+- web: Add a Plugins panel to Settings for browsing the plugin marketplace and installing, enabling, disabling, and removing plugins.
+- web: Support activating multiple skills from a single message.
+- Add the `kimi session list` command to list sessions from the command line.
+- Tower mode (experimental, `KIMI_CODE_EXPERIMENTAL_TOWER=1`): the agent no longer enters tower mode on its own — turn it on with `/tower on` or `/tower <base-branch>`.
+- The subagent model setting (`[secondary_model]`) graduates from experimental to stable.
+- Block dangerous shell commands such as shutdown, reboot, or rm -rf in Auto mode, and always ask before running them in Manual and YOLO modes; disable the guard with `[permission] dangerous_command_guard = false` or `KIMI_CODE_DANGEROUS_COMMAND_GUARD=false`.
+
+### Polish
+
+- Preserve comments, key order, and formatting in config.toml when configuration values are updated.
+- Remove the workspace restriction on the Bash tool's cwd parameter.
+- Default the workspace trust prompt selection to "Trust this folder" instead of "Don't trust".
+- The `kimi acp` subcommand no longer honors `KIMI_CODE_LEGACY_FLAG`; it always runs on the default agent engine.
+- web: Add a code wrap toggle to the diff panel and streamline its header.
+
+### Bug Fixes
+
+- Honor explicit `[experimental]` config entries over the `KIMI_CODE_EXPERIMENTAL_FLAG` master switch, so a flag set to `false` in config.toml stays off; per-feature `KIMI_CODE_EXPERIMENTAL_<NAME>` variables still override both.
+- Fix several known issues and make various refinements. See the [changelog on GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md) for more technical entries.
+
 ## 0.39.1 (2026-08-28)
 
 ### Bug Fixes

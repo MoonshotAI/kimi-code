@@ -14,7 +14,7 @@ import {
   Event2,
   registerEvent2Class,
 } from '#/app/event/event2';
-import { foldEventStateContributions } from '#/state/stateContribution';
+import { collectEventClasses } from '#/state/stateContribution';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PKG_ROOT = join(__dirname, '..', '..');
@@ -98,15 +98,12 @@ describe('event-uniqueness', () => {
     }
   });
 
-  it('foldEventStateContributions keeps the first record of a duplicated type and reports the rest', () => {
+  it('collectEventClasses keeps the first record of a duplicated type and reports the rest', () => {
     const errors: unknown[] = [];
     setUnexpectedErrorHandler((error) => errors.push(error));
     try {
-      const folded = foldEventStateContributions(
-        [{ events: [LintFoldA] }, { events: [LintFoldB] }],
-        [],
-      );
-      expect(folded.events.get('lint.duplicate.contributed')).toBe(LintFoldA);
+      const events = collectEventClasses([{ events: [LintFoldA] }, { events: [LintFoldB] }]);
+      expect(events.get('lint.duplicate.contributed')).toBe(LintFoldA);
       expect(errors).toHaveLength(1);
       expect(String(errors[0])).toContain('lint.duplicate.contributed');
     } finally {
