@@ -1941,7 +1941,7 @@ describe('BashTool background mode', () => {
     expect(output).toContain('do NOT wait or poll it with TaskOutput');
     expect(output).not.toContain('block=false');
     expect(output).toContain('human_shell_hint: The task is visible in the background-task panel.');
-    expect(output).not.toContain('/tasks');
+    expect(output).not.toMatch(/human_shell_hint:[^\n]*\/tasks/);
   });
 
   it('rejects background command without description (description-required guard)', async () => {

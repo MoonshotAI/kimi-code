@@ -718,6 +718,7 @@ export * from '#/agent/profile/profile';
 export * from '#/agent/profile/profileService';
 export * from '#/agent/profile/context';
 export * from '#/agent/environmentBinding/environmentSnapshotReminder';
+export * from '#/agent/environmentBinding/tempDirReminder';
 export * from '#/agent/environmentBinding/workspaceDirsReminder';
 export * from '#/agent/agentsMdReminder/agentsMdContextReminder';
 export * from '#/agent/prompt/messageContent';
