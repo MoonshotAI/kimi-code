@@ -34,16 +34,25 @@ const test = base.extend<AgentFixtures>({
   },
 });
 
-async function writeAgent(dir: string, name: string, prompt: string): Promise<string> {
+const deniedTools = ['Read', 'Write', 'Edit'];
+
+async function writeAgent(
+  dir: string,
+  name: string,
+  prompt: string,
+  disallowedTools: readonly string[] = [],
+): Promise<string> {
   await mkdir(dir, { recursive: true });
   const file = join(dir, `${name}.md`);
-  await writeFile(file, `---\nname: ${name}\ndescription: ${name} agent.\n---\n\n${prompt}\n`);
+  const toolPolicy = disallowedTools.map((tool) => `  - ${tool}\n`).join('');
+  const frontmatter = toolPolicy === '' ? '' : `disallowedTools:\n${toolPolicy}`;
+  await writeFile(file, `---\nname: ${name}\ndescription: ${name} agent.\n${frontmatter}---\n\n${prompt}\n`);
   return file;
 }
 
 describe('starting a session with a chosen agent', () => {
-  test('answers the first question as the agent picked by name', async ({ openHarness, model, testHome }) => {
-    await writeAgent(join(testHome.dataDir, 'agents'), 'reviewer', 'You only review code.');
+  test('uses the named agent and its tool denylist on the first request', async ({ openHarness, model, testHome }) => {
+    await writeAgent(join(testHome.dataDir, 'agents'), 'reviewer', 'You only review code.', deniedTools);
     model.script(say('Looks fine.'));
     const harness = await openHarness();
 
@@ -51,12 +60,15 @@ describe('starting a session with a chosen agent', () => {
     await session.prompt('Check this change');
 
     await vi.waitFor(() => { expect(model.requests('main')[0]?.state).toBe('finished'); });
-    expect(JSON.stringify(model.requests('main')[0]?.body)).toContain('You only review code.');
+    const request = model.requests('main')[0]!;
+    expect(JSON.stringify(request.body)).toContain('You only review code.');
+    expect(request.tools).toContain('Glob');
+    for (const tool of deniedTools) expect(request.tools).not.toContain(tool);
     model.verify();
   });
 
-  test('answers as the agent of a file given at launch', async ({ openHarness, model, testHome }) => {
-    const file = await writeAgent(testHome.workspace, 'translator', 'You only translate text.');
+  test('uses the launch-time agent file and its tool denylist on the first request', async ({ openHarness, model, testHome }) => {
+    const file = await writeAgent(testHome.workspace, 'translator', 'You only translate text.', deniedTools);
     model.script(say('Bonjour.'));
     const harness = await openHarness({ agentFiles: [file] });
 
@@ -64,7 +76,10 @@ describe('starting a session with a chosen agent', () => {
     await session.prompt('Hello');
 
     await vi.waitFor(() => { expect(model.requests('main')[0]?.state).toBe('finished'); });
-    expect(JSON.stringify(model.requests('main')[0]?.body)).toContain('You only translate text.');
+    const request = model.requests('main')[0]!;
+    expect(JSON.stringify(request.body)).toContain('You only translate text.');
+    expect(request.tools).toContain('Glob');
+    for (const tool of deniedTools) expect(request.tools).not.toContain(tool);
     model.verify();
   });
 
