@@ -619,7 +619,9 @@ export class BashTool implements IBashTool {
       `status: ${status}\n` +
       detachedByUser +
       `automatic_notification: true\n` +
+      `output_path: ${this.taskOutputs.taskOutputPhysicalPath(taskId)}\n` +
       this.nextStepLines(scenario) +
+      'output_hint: Task completion is delivered automatically; you can Read the file at output_path to get the task output.\n' +
       'human_shell_hint: The task is visible in the background-task panel.';
 
     const foregroundResult = builder.ok('');
